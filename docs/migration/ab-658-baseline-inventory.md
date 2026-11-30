@@ -210,10 +210,11 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    [ADR 0001](../adr/0001-private-gcp-synthetic-pilot.md). Obtain access to an
    approved private staging project and a test principal with access to the
    internal ingress. For the current mappings, set the Cloud SQL MySQL flag
-   `lower_case_table_names=1` when creating the staging instance; it cannot
-   be changed after initialization. Alternatively, correct the Hibernate
-   naming and verify schema validation on case-sensitive MySQL first. Verify
-   the setting or corrected mapping on the restore target as well.
+   `lower_case_table_names=1` at creation for every Snowman Cloud SQL instance,
+   including staging, pilot and restore targets; it cannot be changed after
+   initialization. Verify it before connecting workloads. Alternatively,
+   correct the Hibernate naming and verify schema validation on case-sensitive
+   MySQL before using the corrected mapping on any instance without the flag.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the specific private
