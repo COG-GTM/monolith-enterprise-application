@@ -102,7 +102,7 @@ C4Container
 - **On-call rotation:** TBD; Devin GCP on-call bot triages Cloud Monitoring alerts in Slack.
 - **Runbook:** `docs/migration/cutover-runbook.md` (to be written in the cutover ticket).
 - **Dashboards / alarms:** Cloud Monitoring uptime check, SLO burn, error rate, Cloud SQL replication lag.
-- **Rollback plan:** DNS back to the DC; reverse replication from Cloud SQL during the rollback window.
+- **Rollback plan:** DC MySQL runs as an external replica of Cloud SQL from promotion through the rollback window; failback stops Cloud SQL writes, checks the DC has applied Cloud SQL's final GTID, then moves DNS back to the DC.
 - **Migration / cut-over plan:** see the plan's phases 6-9.
 
 ## Policy exceptions requested
