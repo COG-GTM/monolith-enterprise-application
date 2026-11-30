@@ -231,6 +231,10 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    while issuance is failing, is an auth/token failure, not downtime. Other
    HTTP 401/403 responses require auth/configuration investigation, not an
    automatic downtime count.
+   The sampler returns 0 for healthy, 1 for application failure, 2 for
+   auth/token failure, and 3 for an unattributed HTTP or transport failure.
+   Capture the code on each 1 Hz tick as shown below. Count code 1 as
+   downtime and investigate code 3 before attributing it to the application.
    Do not sign off a window with gaps that prevent evaluating the gate.
    Send the header over stdin so it never appears in curl arguments. Run
    from Bash with tracing disabled:
@@ -275,27 +279,43 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
                        echo "auth/token failure: HTTP $status while issuance is failing"
                    else
                        echo "auth/configuration failure: HTTP $status"
-                   fi ;;
+                   fi
+                   return 2 ;;
                200)
                    if printf '%s\n' "${response%$'\n'*}" |
                        jq -es 'length == 1 and .[0].status == "UP"' >/dev/null 2>&1; then
                        echo 'app up'
+                       return 0
                    else
                        echo 'app failure: expected health status UP'
+                       return 1
                    fi ;;
-               *) echo "probe failed: HTTP $status; attribute before counting downtime" ;;
+               *)
+                   echo "probe failed: HTTP $status; attribute before counting downtime"
+                   return 3 ;;
            esac
        else
            rc=$?
            if [[ "$rc" == 125 ]]; then
                echo 'auth/token failure: no valid token'
+               return 2
            else
                echo "probe failed: curl exit $rc; attribute before counting downtime"
+               return 3
            fi
        fi
    }
    refresh_staging_token || echo 'auth/token failure: token issuance failed' >&2
-   staging_health_sample
+   # Once per 1 Hz tick:
+   sample_rc=0
+   staging_health_sample || sample_rc=$?
+   case "$sample_rc" in
+       0) sample_class=healthy ;;
+       1) sample_class=app_failure ;;
+       2) sample_class=auth_token_failure ;;
+       3) sample_class=unattributed_failure ;;
+   esac
+   printf 'availability sample: %s (exit %s)\n' "$sample_class" "$sample_rc"
    ```
 
    Repeat without a token using `curl -q` (must be denied). Set
