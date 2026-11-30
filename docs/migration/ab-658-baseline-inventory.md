@@ -137,7 +137,9 @@ database/broker or GCP credentials. Each invocation uses a fresh private
 temporary directory for response scratch space, logs and the build tree.
 On exit it removes the work tree and copies the results, logs and dependency
 tree to the chosen output directory, refusing symlink targets. It then
-removes the temporary directory. Do not commit raw logs.
+removes the temporary directory only if export succeeds. On export failure,
+the harness reports the private directory where evidence was retained.
+Do not commit raw logs.
 
 ```bash
 JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline

@@ -17,6 +17,12 @@ check_target() {
         return 1
     fi
 }
+publish_artifact() {
+    local artifact=$1 name=${1##*/}
+    cp -p "$artifact" "$publish_dir/" &&
+        check_target "$out/$name" &&
+        mv -f "$publish_dir/$name" "$out/"
+}
 check_target "$out/results.txt"
 run=$(mktemp -d)
 work="$run/work"
@@ -36,7 +42,7 @@ if [[ -n ${BASELINE_M2:-} ]]; then
 fi
 cleanup() {
     local status=$?
-    local name artifact target
+    local name artifact publish_dir export_ok=1
     trap - EXIT
     trap '' INT TERM
     for name in "$app" "$mq" "$db"; do
@@ -53,20 +59,27 @@ cleanup() {
         rm -r -- "$work" || status=1
     fi
     exec >&3 2>&4 3>&- 4>&-
-    for artifact in "$run"/*.log "$run/compat-dependency-tree.txt"; do
-        [[ -f "$artifact" ]] || continue
-        target="$out/${artifact##*/}"
-        if ! check_target "$target" || ! cp --remove-destination -T -- "$artifact" "$target"; then
-            status=1
-        fi
-    done
+    if publish_dir=$(mktemp -d "$out/.baseline-export.XXXXXXXX"); then
+        for artifact in "$run"/*.log "$run/compat-dependency-tree.txt"; do
+            [[ -f "$artifact" ]] || continue
+            publish_artifact "$artifact" || export_ok=0
+        done
+    else
+        export_ok=0
+    fi
+    if [[ "$export_ok" == 0 ]]; then status=1; fi
     printf 'Baseline harness exit: %s\n' "$status" >> "$run/results.txt" || status=1
-    if ! check_target "$out/results.txt" ||
-        ! cp --remove-destination -T -- "$run/results.txt" "$out/results.txt"; then
-        status=1
+    if [[ -n "$publish_dir" ]]; then
+        publish_artifact "$run/results.txt" || export_ok=0
+        rm -r -- "$publish_dir" || status=1
     fi
     cat "$run/results.txt" || status=1
-    rm -r -- "$run" || status=1
+    if [[ "$export_ok" == 1 ]]; then
+        rm -r -- "$run" || status=1
+    else
+        printf 'Evidence export failed; retained private run directory: %s\n' "$run" >&2
+        status=1
+    fi
     exit "$status"
 }
 exec 3>&1 4>&2
