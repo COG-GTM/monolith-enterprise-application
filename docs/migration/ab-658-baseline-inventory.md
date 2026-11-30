@@ -148,7 +148,10 @@ JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
 ```
 
 Optional `BASELINE_M2` points at a clean Maven repository if the environment's
-cache is corrupt. Override `MYSQL_IMAGE`, `BROKER_IMAGE` and `JRE_IMAGE` to
+cache is corrupt. The harness records the Git revision and whether the
+worktree is clean. It refuses staged, unstaged or untracked changes unless
+`BASELINE_ALLOW_DIRTY=1` is explicitly set; those runs are labelled dirty.
+Override `MYSQL_IMAGE`, `BROKER_IMAGE` and `JRE_IMAGE` to
 replay the digests in the [captured results](ab-658-baseline-results.txt). If
 Docker Hub rate-limits MySQL, try `MYSQL_IMAGE=mirror.gcr.io/library/mysql:8.0`.
 The application container shares only the disposable DB network namespace so

@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 : "${JAVA_HOME:?Set JAVA_HOME to a JDK 8 installation}"
+source_revision=$(git rev-parse HEAD)
+source_status=$(git status --porcelain)
+if [[ -n "$source_status" && "${BASELINE_ALLOW_DIRTY:-0}" != 1 ]]; then
+    printf '%s\n' 'Refusing to run on a dirty worktree; commit changes or set BASELINE_ALLOW_DIRTY=1.' >&2
+    exit 1
+fi
 out=${1:-target/ab-658-baseline}
 while [[ "$out" != / && "$out" == */ ]]; do out=${out%/}; done
 if [[ -L "$out" ]]; then
@@ -107,7 +113,12 @@ wait_for() {
     return 1
 }
 
-printf 'Source: %s\n' "$(git rev-parse --short HEAD)"
+printf 'Source: %s\n' "$source_revision"
+if [[ -n "$source_status" ]]; then
+    printf 'Source worktree: dirty (explicit override)\n'
+else
+    printf 'Source worktree: clean\n'
+fi
 "$JAVA_HOME/bin/java" -version
 cp pom.xml "$work/"
 cp -R src "$work/"
