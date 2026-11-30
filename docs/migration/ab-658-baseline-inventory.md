@@ -261,9 +261,11 @@ not for any shared deployment.
    and check single-active effects, lag and duplicates against the ADR. Review
    both redacted request/log evidence and negative access checks before a
    shared pilot deployment.
-6. Insert timestamped synthetic SQL markers, record the last committed marker,
-   restore privately into an isolated Cloud SQL instance and reconcile the
-   markers and domain counts. Deploy the approved digest as a separate private
+6. Insert timestamped synthetic SQL markers and record the last committed
+   marker. Start the RTO clock at the declared incident time (or at the
+   declared restore-drill start if there is no simulated incident), before
+   initiating the SQL restore. Restore privately into an isolated Cloud SQL
+   instance and reconcile the markers and domain counts. Deploy the approved digest as a separate private
    restore-drill service with all SQL paths configured to use only the restored
    instance and isolated integration fixtures. Set `BASE_URL` to that service's
    URL, obtain an identity token valid for it, and verify the database target
@@ -272,7 +274,9 @@ not for any shared deployment.
    the Client System and JMS contracts in steps 3–4 and the worker checks in
    step 5 with restore-drill configuration. Time synthetic cutover and
    rollback while probing the active drill target at 1 Hz using authenticated
-   `/health` checks. Count API and integration recovery only after they pass
-   against the restored instance; record observed RPO, RTO and downtime.
+   `/health` checks. Stop the RTO clock only when the API and integration
+   probes pass against the restored instance. The ≤30-minute gate includes
+   SQL restore, reconciliation, deployment and validation, not just cutover.
+   Record observed RPO, RTO and downtime separately.
    Leave the original service and database unchanged; do not switch real
    consumers or retire any legacy capacity.
