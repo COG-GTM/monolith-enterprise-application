@@ -135,11 +135,13 @@ synthetic error cases, runs a test producer/consumer on the isolated broker
 and captures status codes (not user payloads). It does not use any existing
 database/broker or GCP credentials. Each invocation uses a fresh private
 temporary directory for response scratch space, logs and the build tree.
-On exit it removes the work tree and copies the results, logs and dependency
-tree to the chosen output directory, refusing symlink targets. It then
-removes the temporary directory only if export succeeds. On export failure,
-the harness reports the private directory where evidence was retained.
-Do not commit raw logs.
+On exit it removes the work tree and publishes the results, logs and
+dependency tree together by renaming one staged directory to `<out>/<run_id>/`.
+Use the printed evidence path; each run has its own directory, and both
+`results.txt` and `compat-dependency-tree.txt` carry the run ID. If the
+tree was not generated, the results say it is absent. The harness refuses
+to replace an existing evidence target, including a symlink, and retains
+the private run directory if export fails. Do not commit raw logs.
 
 ```bash
 JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline

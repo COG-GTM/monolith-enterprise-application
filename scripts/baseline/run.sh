@@ -11,19 +11,6 @@ if [[ -L "$out" ]]; then
 fi
 mkdir -p "$out"
 out=$(realpath "$out")
-check_target() {
-    if [[ -L "$1" || ( -e "$1" && ! -f "$1" ) ]]; then
-        printf 'Refusing to write to a symlink or non-regular output target: %s\n' "$1" >&2
-        return 1
-    fi
-}
-publish_artifact() {
-    local artifact=$1 name=${1##*/}
-    cp -p "$artifact" "$publish_dir/" &&
-        check_target "$out/$name" &&
-        mv -f "$publish_dir/$name" "$out/"
-}
-check_target "$out/results.txt"
 tmp_parent=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
 run=$(mktemp -d "$tmp_parent/snowman-ab658.XXXXXXXXXX")
 work="$run/work"
@@ -31,6 +18,7 @@ mysql_image=${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9
 broker_image=${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
 jre_image=${JRE_IMAGE:-eclipse-temurin:8-jre@sha256:68e8313d6f8d85753934d883f0eee201293eb1f0b09c387bdf39f9f3c7f168f7}
 run_id="snowman-ab658-$$-$(printf '%s' "${run##*.}" | tr '[:upper:]' '[:lower:]')"
+evidence="$out/$run_id"
 network_id=
 image_built=0
 app_image="$run_id:local"
@@ -40,9 +28,28 @@ mvn_args=(-B -Dstyle.color=never -Dspring.version=4.3.30.RELEASE
 if [[ -n ${BASELINE_M2:-} ]]; then
     mvn_args+=("-Dmaven.repo.local=$BASELINE_M2")
 fi
+stage_evidence() {
+    local bundle=$1 artifact
+    mkdir "$bundle" || return 1
+    cp -p "$run/results.txt" "$bundle/" || return 1
+    for artifact in "$run"/*.log; do
+        [[ -f "$artifact" ]] || continue
+        cp -p "$artifact" "$bundle/" || return 1
+    done
+    if [[ -f "$run/compat-dependency-tree.txt" ]]; then
+        {
+            printf 'Run ID: %s\n' "$run_id" &&
+                cat "$run/compat-dependency-tree.txt"
+        } > "$bundle/compat-dependency-tree.txt" || return 1
+    fi
+    if [[ -e "$evidence" || -L "$evidence" ]]; then
+        printf 'Refusing to replace an existing evidence target: %s\n' "$evidence" >&2
+        return 1
+    fi
+}
 cleanup() {
     local status=$?
-    local name id artifact publish_dir export_ok=1
+    local name id publish_dir
     trap - EXIT
     trap '' INT TERM
     for name in hibernate-probe jms-probe app mq db; do
@@ -63,26 +70,22 @@ cleanup() {
         rm -r -- "$work" || status=1
     fi
     exec >&3 2>&4 3>&- 4>&-
-    if publish_dir=$(mktemp -d "$out/.baseline-export.XXXXXXXX"); then
-        for artifact in "$run"/*.log "$run/compat-dependency-tree.txt"; do
-            [[ -f "$artifact" ]] || continue
-            publish_artifact "$artifact" || export_ok=0
-        done
-    else
-        export_ok=0
+    if [[ ! -f "$run/compat-dependency-tree.txt" ]]; then
+        printf 'Dependency tree: absent (not generated for this run)\n' >> "$run/results.txt" || status=1
     fi
-    if [[ "$export_ok" == 0 ]]; then status=1; fi
     printf 'Baseline harness exit: %s\n' "$status" >> "$run/results.txt" || status=1
-    if [[ -n "$publish_dir" ]]; then
-        publish_artifact "$run/results.txt" || export_ok=0
-        rm -r -- "$publish_dir" || status=1
-    fi
     cat "$run/results.txt" || status=1
-    if [[ "$export_ok" == 1 ]]; then
+    if publish_dir=$(mktemp -d "$out/.baseline-export.XXXXXXXX") &&
+        stage_evidence "$publish_dir/$run_id" &&
+        mv "$publish_dir/$run_id" "$out/"; then
+        printf 'Evidence: %s\n' "$evidence"
         rm -r -- "$run" || status=1
     else
         printf 'Evidence export failed; retained private run directory: %s\n' "$run" >&2
         status=1
+    fi
+    if [[ -n "$publish_dir" ]]; then
+        rm -r -- "$publish_dir" || status=1
     fi
     exit "$status"
 }
@@ -91,6 +94,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 exec >"$run/results.txt" 2>&1
+printf 'Run ID: %s\n' "$run_id"
 mkdir "$work"
 
 wait_for() {
@@ -140,12 +144,12 @@ wait_for 90 broker_ready
 if ! docker image inspect "$jre_image" >/dev/null 2>&1; then
     if ! docker pull "$jre_image" >"$run/jre-pull.log" 2>&1; then
         if [[ "$jre_image" != eclipse-temurin:* ]]; then
-            echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
+            echo "Could not pull $jre_image; see $evidence/jre-pull.log" >&2
             exit 1
         fi
         jre_image="mirror.gcr.io/library/$jre_image"
         docker pull "$jre_image" >>"$run/jre-pull.log" 2>&1 || {
-            echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
+            echo "Could not pull $jre_image; see $evidence/jre-pull.log" >&2
             exit 1
         }
     fi
