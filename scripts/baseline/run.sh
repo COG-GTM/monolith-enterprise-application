@@ -82,6 +82,19 @@ broker_ready() {
     docker logs "$mq" 2>&1 | grep -F 'Listening for connections' >/dev/null
 }
 wait_for 90 broker_ready
+if ! docker image inspect "$jre_image" >/dev/null 2>&1; then
+    if ! docker pull "$jre_image" >"$out/jre-pull.log" 2>&1; then
+        if [[ "$jre_image" != eclipse-temurin:* ]]; then
+            echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
+            exit 1
+        fi
+        jre_image="mirror.gcr.io/library/$jre_image"
+        docker pull "$jre_image" >>"$out/jre-pull.log" 2>&1 || {
+            echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
+            exit 1
+        }
+    fi
+fi
 for image in "$mysql_image" "$broker_image" "$jre_image"; do
     docker image inspect "$image" --format 'Image: {{index .RepoDigests 0}}'
 done
