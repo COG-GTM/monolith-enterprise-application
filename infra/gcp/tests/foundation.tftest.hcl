@@ -129,6 +129,42 @@ run "private_dms_routes" {
   }
 }
 
+run "bootstrap_dms_without_app_inputs" {
+  command = plan
+
+  plan_options {
+    target = [
+      google_compute_subnetwork.run,
+      google_compute_network_peering_routes_config.private_services,
+      module.ha_vpn,
+      google_sql_database_instance.snowman,
+    ]
+  }
+
+  variables {
+    app_image              = null
+    liquibase_image        = null
+    broker_secret_versions = null
+  }
+
+  override_resource {
+    target          = google_service_networking_connection.private_services
+    override_during = plan
+    values          = { peering = "servicenetworking-googleapis-com" }
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.name == "snowman-mysql" &&
+      !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
+      length(google_compute_subnetwork.run) == 2 &&
+      google_compute_network_peering_routes_config.private_services.peering == "servicenetworking-googleapis-com" &&
+      google_compute_network_peering_routes_config.private_services.export_custom_routes
+    )
+    error_message = "The targeted DMS bootstrap must plan private SQL, workload subnets, and PSA route export without app inputs."
+  }
+}
+
 run "pinned_private_services_range" {
   command = plan
 

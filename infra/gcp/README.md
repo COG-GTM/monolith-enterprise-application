@@ -106,6 +106,25 @@ or test real service behavior.
   disables the per-instance client cache (ticket 2). The cap alone does not prevent
   overlapping revisions from running the scheduler during rollouts.
 
+### DMS destination bootstrap after ARB approval
+
+In the DMS destination project and state, use this targeted plan before the
+Cloud Run images and broker secret versions are available. Leave
+`enable_liquibase_job = false` and supply the VPN inputs as above.
+
+```sh
+terraform plan -out=dms-bootstrap.tfplan \
+  -target=google_compute_subnetwork.run \
+  -target=google_compute_network_peering_routes_config.private_services \
+  -target=module.ha_vpn \
+  -target=google_sql_database_instance.snowman
+```
+
+Terraform includes the VPC, private services range and peering, and required
+APIs as dependencies. After reviewing the plan, apply the saved plan with the
+VPN secrets supplied again, then verify the VPN and routes in both directions
+before starting DMS. Do not run a full apply during migration.
+
 ### First staging rollout after ARB approval
 
 1. In the staging project and state, plan and apply only the bootstrap targets:
