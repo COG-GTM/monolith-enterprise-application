@@ -196,10 +196,12 @@ capacity and no material cross-region egress. Platform must verify rates/quotas.
   parity and promotes digest after Platform readiness and data-owner DB approval.
 - **Rollback plan:** Proposed Cloud Platform duty lead, TBD-owner-confirm,
   executes rollback; release lead declares go/no-go and data owner signs
-  reconciliation. Fence new worker, route API back to prior approved digest,
-  restart previous worker after confirming single lock holder and restore SQL
-  to an isolated instance only if schema is incompatible. Verify markers and
-  private contracts before resuming.
+  reconciliation. Fence the new worker and pause affected API traffic. If
+  the schema is incompatible with the prior digest, roll back the schema or
+  restore SQL to an isolated instance first; verify schema compatibility and
+  reconcile data before reactivating either workload. Then route API traffic
+  back to the prior approved digest and restart its worker after confirming
+  single lock ownership. Verify the private API and integration contracts.
 - **Migration / cut-over plan:** Explicit Liquibase step and snapshot checkpoint
   before promotion. Rehearse cutover/rollback with synthetic requests only.
   **No live cutover, real data, consumer switch or legacy retirement.**

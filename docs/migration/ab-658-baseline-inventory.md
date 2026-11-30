@@ -278,9 +278,13 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    marker. Start the RTO clock at the declared incident time (or at the
    declared restore-drill start if there is no simulated incident), before
    initiating the SQL restore. Restore privately into an isolated Cloud SQL
-   instance and reconcile the markers and domain counts. Deploy the approved digest as a separate private
-   restore-drill service with all SQL paths configured to use only the restored
-   instance and isolated integration fixtures. Set `BASE_URL` to that service's
+   instance and reconcile the markers and domain counts. In an incompatible
+   schema rollback, fence the current worker and pause drill API traffic.
+   Restore SQL or roll back the schema and verify compatibility and
+   reconciliation before reactivating the prior API or worker. Deploy the
+   prior approved digest to the separate private restore-drill service, using
+   only the compatible database and isolated integration fixtures. Confirm a
+   single lease holder before reactivating its worker. Set `BASE_URL` to that service's
    URL and mint a new token with that URL as the audience using step 2.
    Verify the database target
    by observing a drill-only fixture through the API and reconciling it
