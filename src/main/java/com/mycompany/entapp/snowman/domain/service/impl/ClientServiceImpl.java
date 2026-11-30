@@ -30,7 +30,6 @@ import java.util.HashSet;
 import java.util.Set;
 
 @Service
-@Transactional
 public class ClientServiceImpl implements ClientService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
@@ -48,7 +47,6 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     @Override
-    @Transactional(readOnly = true)
     public Client getClient(int clientId) {
         Client client = clientRepository.getClient(clientId);
 
@@ -107,11 +105,12 @@ public class ClientServiceImpl implements ClientService {
     }
 
     @Override
+    @Transactional
     public void createClient(Client client) throws SnowmanException {
 
         LOG.info("Creating client {}", client);
 
-        if (getClient(client.getId()) != null) {
+        if (clientRepository.getClient(client.getId()) != null) {
             throw new SnowmanException("Client already exists");
         }
 
@@ -119,11 +118,12 @@ public class ClientServiceImpl implements ClientService {
     }
 
     @Override
+    @Transactional
     public void updateClient(Client client) throws SnowmanException {
 
         LOG.info("Updating client {}", client);
 
-        if (getClient(client.getId()) == null) {
+        if (clientRepository.getClient(client.getId()) == null) {
             throw new SnowmanException("Client doesn't exists");
         }
 
@@ -131,11 +131,12 @@ public class ClientServiceImpl implements ClientService {
     }
 
     @Override
+    @Transactional
     public void deleteClient(int clientId) throws SnowmanException {
 
         LOG.info("Deleting client with id {}", clientId);
 
-        if (getClient(clientId) == null) {
+        if (clientRepository.getClient(clientId) == null) {
             LOG.error("Trying to delete a client with id {} that doesn't exist", clientId);
             throw new SnowmanException("Client doesn't exists");
         }

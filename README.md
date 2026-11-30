@@ -157,6 +157,7 @@ MySQL Quartz tables. The app uses environment variables with these local develop
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616`, unset username/password |
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
+| `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_EMAILS` | Unset; protected user operations fail closed |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |

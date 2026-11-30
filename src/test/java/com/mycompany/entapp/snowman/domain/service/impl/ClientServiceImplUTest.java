@@ -11,7 +11,6 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -76,9 +75,6 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
-                ArgumentMatchers.eq(client.getId())))
-                .thenReturn(ResponseEntity.ok("{}"));
         classUnderTest.createClient(client);
     }
 
@@ -87,14 +83,12 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
-                ArgumentMatchers.eq(client.getId())))
-                .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).updateClient(client);
 
         classUnderTest.updateClient(client);
 
         Mockito.verify(clientRepository, times(1)).updateClient(client);
+        Mockito.verifyNoInteractions(restTemplate);
     }
 
     @Test
@@ -102,14 +96,12 @@ public class ClientServiceImplUTest {
         int clientId = 1;
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(new Client());
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
-                ArgumentMatchers.eq(clientId)))
-                .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 
         classUnderTest.deleteClient(clientId);
 
         Mockito.verify(clientRepository, times(1)).deleteClient(clientId);
+        Mockito.verifyNoInteractions(restTemplate);
     }
 
     @Test(expected = SnowmanException.class)

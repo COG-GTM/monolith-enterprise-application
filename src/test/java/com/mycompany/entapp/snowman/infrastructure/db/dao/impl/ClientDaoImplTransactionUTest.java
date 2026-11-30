@@ -8,6 +8,7 @@ import com.mycompany.entapp.snowman.domain.service.ClientService;
 import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -16,8 +17,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Date;
@@ -27,6 +31,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 public class ClientDaoImplTransactionUTest {
 
@@ -147,5 +153,24 @@ public class ClientDaoImplTransactionUTest {
         assertNotNull(loaded.getProjects());
         assertFalse(loaded.getProjects().isEmpty());
         assertEquals("Snowman Migration", loaded.getProjects().iterator().next().getProjectTitle());
+    }
+
+    @Test
+    public void clientSystemCallRunsAfterReturningThePooledConnection() {
+        Client client = new Client();
+        client.setClientName("No local projects");
+        clientDao.saveClient(client);
+        HikariDataSource dataSource = context.getBean(HikariDataSource.class);
+        MockRestServiceServer server = MockRestServiceServer.bindTo(context.getBean(RestTemplate.class)).build();
+        server.expect(requestTo("http://localhost:8080/client-system/client/" + client.getId() + "/projects"))
+            .andRespond(request -> {
+                assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+                assertEquals(0, dataSource.getHikariPoolMXBean().getActiveConnections());
+                return withSuccess("{\"project\":[{\"projectId\":42,\"title\":\"Remote project\"}]}",
+                    MediaType.APPLICATION_JSON).createResponse(request);
+            });
+
+        assertEquals("Remote project", clientService.getClient(client.getId()).getProjects().iterator().next().getProjectTitle());
+        server.verify();
     }
 }

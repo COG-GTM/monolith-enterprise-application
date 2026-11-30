@@ -8,6 +8,7 @@ package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractHibernateDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.domain.model.Client;
+import org.hibernate.Hibernate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +19,11 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
     @Override
     @Transactional(readOnly = true)
     public Client getClient(int clientId) {
-        return getEntityManager().find(Client.class, clientId);
+        Client client = getEntityManager().find(Client.class, clientId);
+        if (client != null) {
+            Hibernate.initialize(client.getProjects());
+        }
+        return client;
     }
 
     @Override
