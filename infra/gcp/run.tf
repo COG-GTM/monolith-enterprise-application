@@ -58,7 +58,7 @@ resource "google_cloud_run_v2_service" "app" {
           value_source {
             secret_key_ref {
               secret  = env.value.secret_id
-              version = "latest"
+              version = var.broker_secret_versions[env.key]
             }
           }
         }

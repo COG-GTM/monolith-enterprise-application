@@ -7,6 +7,10 @@ variables {
   liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain             = "snowman.example.org"
   iap_access_members = ["group:snowman@example.org"]
+  broker_secret_versions = {
+    JMS_USERNAME = "2"
+    JMS_PASSWORD = "5"
+  }
   dc_vpn = {
     gateway_ips = ["192.0.2.10", "192.0.2.11"]
     bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
@@ -199,4 +203,17 @@ run "reject_mutable_image_tags" {
   }
 
   expect_failures = [var.app_image, var.liquibase_image]
+}
+
+run "reject_unpinned_broker_credentials" {
+  command = plan
+
+  variables {
+    broker_secret_versions = {
+      JMS_USERNAME = "2"
+      JMS_PASSWORD = "latest"
+    }
+  }
+
+  expect_failures = [var.broker_secret_versions]
 }

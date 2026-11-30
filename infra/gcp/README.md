@@ -35,7 +35,8 @@ or test real service behavior.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Publish both images and supply
   their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
-  Add active broker secret versions out of band; do not put secret payloads in Terraform state.
+  Add active broker secret versions out of band and set `broker_secret_versions`
+  to their version numbers; do not put secret payloads in Terraform state.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
@@ -50,11 +51,11 @@ or test real service behavior.
   Create the database out of band for standalone staging and enable the job.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`,
   and `JMS_PASSWORD` from its environment.
-- When rotating broker credentials, allow both old and new credentials on the broker
-  while publishing both new secret versions. Deploy a fresh Cloud Run revision,
-  verify broker connectivity and complete the traffic cutover, and only then revoke
-  the old credentials. Existing instances read secret environment variables only
-  at startup; publishing a new version does not restart them.
+- When rotating broker credentials, keep the old pair active while creating the
+  new pair on the broker and publishing both new secret versions. Update both
+  entries in `broker_secret_versions` in one plan so the new Cloud Run revision
+  uses the matching pair. Verify broker connectivity and complete the traffic
+  cutover before disabling the old versions and revoking the old credentials.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
