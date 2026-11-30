@@ -45,6 +45,9 @@ or test real service behavior.
   neither SQL users nor the application database, and `enable_liquibase_job` defaults
   to false. Leave the **fresh DMS destination** untouched until migration and promotion
   (ticket 6): no application database, IAM database users, or Liquibase executions.
+  Before provisioning Cloud SQL for DMS, set `private_services_range` with an
+  `address` and `prefix_length` for a block that does not overlap DC or VPC
+  address space. If unset, Google allocates a /16.
   Before starting DMS, verify that the Cloud SQL producer learns the DC MySQL
   prefix through private services access and that the DC learns the allocated
   private services range over both VPN BGP sessions.

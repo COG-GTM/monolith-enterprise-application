@@ -84,6 +84,37 @@ variable "subnet_cidrs" {
   }
 }
 
+variable "private_services_range" {
+  description = "Optional IPv4 block for private services access. If unset, Google allocates a /16."
+  type = object({
+    address       = string
+    prefix_length = number
+  })
+  default = null
+
+  validation {
+    condition = var.private_services_range == null ? true : try(
+      var.private_services_range.prefix_length > 0 &&
+      var.private_services_range.prefix_length <= 24 &&
+      can(cidrnetmask("${var.private_services_range.address}/${var.private_services_range.prefix_length}")) &&
+      var.private_services_range.address == cidrhost("${var.private_services_range.address}/${var.private_services_range.prefix_length}", 0),
+      false
+    )
+    error_message = "Set private_services_range to an IPv4 network address with a prefix length from /1 through /24."
+  }
+
+  validation {
+    condition = var.private_services_range == null ? true : alltrue([
+      for cidr in var.dc_vpn.route_cidrs : try(
+        cidrhost("${split("/", cidr)[0]}/${var.private_services_range.prefix_length}", 0) != var.private_services_range.address &&
+        cidrhost("${var.private_services_range.address}/${split("/", cidr)[1]}", 0) != split("/", cidr)[0],
+        true
+      )
+    ])
+    error_message = "The private services range must not overlap any of the DC route prefixes in dc_vpn.route_cidrs."
+  }
+}
+
 variable "dc_vpn" {
   description = "Two DC gateway IPv4 addresses, paired link-local BGP /30 networks, both ASNs, and the exact DC service prefixes to accept."
   type = object({

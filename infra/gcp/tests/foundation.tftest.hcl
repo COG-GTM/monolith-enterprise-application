@@ -129,6 +129,52 @@ run "private_dms_routes" {
   }
 }
 
+run "pinned_private_services_range" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "10.91.0.0"
+      prefix_length = 20
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_global_address.services.address == "10.91.0.0" &&
+      google_compute_global_address.services.prefix_length == 20 &&
+      contains(module.ha_vpn.advertised_cidrs, "10.91.0.0/20")
+    )
+    error_message = "The explicit private services range must be reserved and advertised to the DC."
+  }
+}
+
+run "reject_unaligned_private_services_range" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "10.91.0.1"
+      prefix_length = 20
+    }
+  }
+
+  expect_failures = [var.private_services_range]
+}
+
+run "reject_private_services_range_overlapping_dc" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "10.80.0.0"
+      prefix_length = 20
+    }
+  }
+
+  expect_failures = [var.private_services_range]
+}
+
 run "monitoring_only_health_route" {
   command = plan
 

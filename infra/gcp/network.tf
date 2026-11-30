@@ -52,7 +52,8 @@ resource "google_compute_global_address" "services" {
   name          = "snowman-service-networking"
   address_type  = "INTERNAL"
   purpose       = "VPC_PEERING"
-  prefix_length = 16
+  address       = var.private_services_range == null ? null : var.private_services_range.address
+  prefix_length = var.private_services_range == null ? 16 : var.private_services_range.prefix_length
   network       = google_compute_network.snowman.id
 }
 
