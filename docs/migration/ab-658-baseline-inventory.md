@@ -173,6 +173,21 @@ not for any shared deployment.
   expected. Hibernate-backed HTTP operations fail in the baseline; the
   separate probe supplies an explicit Spring transaction and verifies real
   `ClientDao` and `ProjectDao` reads against the same database.
+- **Pre-existing user-read gap:** On the local MySQL baseline with the seeded
+  user, `GET /user/1` returned the following (selected headers and HTML
+  fields; stack trace omitted and HTML entities decoded):
+
+  ```text
+  HTTP/1.1 500 Server Error
+  Content-Type: text/html;charset=iso-8859-1
+  URI: /user/1
+  STATUS: 500
+  CAUSED BY: java.sql.SQLException: Column 'lastname' not found.
+  ```
+
+  `UserDaoImpl.findUser` runs `SELECT * FROM user where id = ?` and its
+  row mapper calls `getString("lastname")`; the Liquibase `user` table
+  defines `secondname`, not `lastname`. No user DTO was returned.
 - An isolated subscriber received the notification, and isolated queue
   consumers deserialized and verified the converter-built `EmployeeDTO`
   and `ClientDTO` bodies, including a project in each collection, and checked
@@ -267,8 +282,14 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    response is a failure. `DBHealthCheck` opens a raw JDBC connection
    and queries `app_info` on every request. Verify the gate by interrupting
    SQL in isolated staging after startup and observing failure, then recovery.
-   Check the cached app-info version separately for route parity. Exercise JdbcTemplate via synthetic user
-   read/delete with SQL row reconciliation, and Hibernate via a supported
+   Check the cached app-info version separately for route parity. Compare
+   the seeded `GET /user/1` result with the captured baseline above: HTTP
+   500 is the known exclusion, not success. Verify the cause in redacted
+   server evidence; do not require leaking the baseline stack trace or
+   copying its HTML error page. If the read gap is separately fixed, record
+   that intentional change and verify the successful response still honors
+   the sensitive-field exception. Exercise the supported JdbcTemplate
+   delete with SQL row reconciliation and Hibernate via a supported
    client/project read in a transaction. Treat user saves as unsupported
    unless separately implemented; keep legacy errors out of success counts.
    Test cache update/evict/clear and stale reads across revisions at one then
