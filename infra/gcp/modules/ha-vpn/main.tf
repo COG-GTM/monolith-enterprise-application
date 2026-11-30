@@ -10,6 +10,7 @@ terraform {
 }
 
 locals {
+  dc_route_cidrs = sort(tolist(var.peer.route_cidrs))
   links = {
     for index, cidr in var.peer.bgp_cidrs : tostring(index) => {
       index     = index
@@ -86,13 +87,13 @@ resource "google_compute_router_interface" "dc" {
 
 resource "google_compute_router_route_policy" "dc" {
   provider = google-beta
-  name     = "snowman-dc-import"
+  name     = "snowman-dc-import-${substr(sha256(jsonencode(local.dc_route_cidrs)), 0, 12)}"
   region   = var.region
   router   = google_compute_router.vpn.name
   type     = "ROUTE_POLICY_TYPE_IMPORT"
 
   dynamic "terms" {
-    for_each = sort(tolist(var.peer.route_cidrs))
+    for_each = local.dc_route_cidrs
     content {
       priority = terms.key + 1
 
@@ -116,6 +117,10 @@ resource "google_compute_router_route_policy" "dc" {
     actions {
       expression = "drop()"
     }
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
