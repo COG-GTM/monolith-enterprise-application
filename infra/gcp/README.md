@@ -45,6 +45,9 @@ or test real service behavior.
   neither SQL users nor the application database, and `enable_liquibase_job` defaults
   to false. Leave the **fresh DMS destination** untouched until migration and promotion
   (ticket 6): no application database, IAM database users, or Liquibase executions.
+  Before starting DMS, verify that the Cloud SQL producer learns the DC MySQL
+  prefix through private services access and that the DC learns the allocated
+  private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
   migration. After promotion, review and apply a fresh plan to reconcile the
@@ -85,8 +88,9 @@ or test real service behavior.
   delete the detached certificate. Only the primary hostname serves the uptime route.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
-  Supply them as `dc_vpn`. Both tunnels advertise the workload subnets back to
-  the DC. Configure the DC side with the two `vpn_gateway_interfaces` outputs, the
+  Supply them as `dc_vpn`. Both tunnels advertise the workload subnets and the
+  private services range back to the DC. Configure the DC side with the two
+  `vpn_gateway_interfaces` outputs, the
   second host IP of each /30, and the matching IKEv2 keys. Inject the keys from your
   approved secret store as `TF_VAR_dc_vpn_shared_secrets` at plan and apply time; do
   not put them in repository files. Rotate one key and its `dc_vpn_secret_versions`

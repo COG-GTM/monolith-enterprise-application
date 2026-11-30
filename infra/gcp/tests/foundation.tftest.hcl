@@ -98,6 +98,37 @@ run "empty_dms_destination" {
   }
 }
 
+run "private_dms_routes" {
+  command = plan
+
+  override_resource {
+    target          = google_compute_global_address.services
+    override_during = plan
+    values          = { address = "10.90.0.0" }
+  }
+
+  override_resource {
+    target          = google_service_networking_connection.private_services
+    override_during = plan
+    values          = { peering = "servicenetworking-googleapis-com" }
+  }
+
+  assert {
+    condition = (
+      google_compute_network_peering_routes_config.private_services.network == google_compute_network.snowman.name &&
+      google_compute_network_peering_routes_config.private_services.peering == google_service_networking_connection.private_services.peering &&
+      google_compute_network_peering_routes_config.private_services.export_custom_routes &&
+      !google_compute_network_peering_routes_config.private_services.import_custom_routes
+    )
+    error_message = "Private services access must export custom routes to the Cloud SQL producer without importing custom routes."
+  }
+
+  assert {
+    condition     = module.ha_vpn.advertised_cidrs == setunion(toset(values(var.subnet_cidrs)), toset(["10.90.0.0/16"]))
+    error_message = "The HA VPN Cloud Router must advertise the allocated private services range alongside the workload subnets."
+  }
+}
+
 run "monitoring_only_health_route" {
   command = plan
 

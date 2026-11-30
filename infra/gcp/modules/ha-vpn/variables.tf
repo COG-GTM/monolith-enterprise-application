@@ -20,8 +20,8 @@ variable "peer" {
 }
 
 variable "advertised_cidrs" {
-  description = "Local subnets announced to the DC on both BGP sessions."
-  type        = set(string)
+  description = "CIDR ranges announced to the DC on both BGP sessions."
+  type        = list(string)
 }
 
 variable "shared_secrets" {

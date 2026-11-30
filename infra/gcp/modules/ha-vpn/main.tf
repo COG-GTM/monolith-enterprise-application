@@ -142,6 +142,11 @@ output "gateway_interfaces" {
   description = "Public VPN gateway interfaces for configuring the DC peer."
 }
 
+output "advertised_cidrs" {
+  value       = toset([for route in one(google_compute_router.vpn.bgp).advertised_ip_ranges : route.range])
+  description = "CIDR ranges advertised by the VPN Cloud Router."
+}
+
 output "tunnels" {
   value = {
     for key, tunnel in google_compute_vpn_tunnel.dc : key => {
