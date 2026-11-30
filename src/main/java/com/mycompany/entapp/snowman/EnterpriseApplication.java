@@ -26,7 +26,7 @@ public class EnterpriseApplication {
 
         final ServerConnector serverConnector = new ServerConnector(server);
 
-        serverConnector.setPort(resolvePort());
+        serverConnector.setPort(resolvePort(System.getenv("PORT"), System.getProperty("port")));
 
         server.setConnectors(new Connector[]{serverConnector});
 
@@ -54,11 +54,14 @@ public class EnterpriseApplication {
         return resourceURL.toString();
     }
 
-    private static int resolvePort() {
-        String port = System.getenv("PORT");
+    static int resolvePort(String port, String legacyPort) {
         if (port != null && !port.isBlank()) {
             return Integer.parseInt(port);
         }
-        return Integer.getInteger("port", DEFAULT_PORT);
+        try {
+            return Integer.parseInt(legacyPort);
+        } catch (NumberFormatException e) {
+            return DEFAULT_PORT;
+        }
     }
 }
