@@ -80,7 +80,7 @@ C4Container
 - **Data classification:** Internal; `user` table holds credentials and emails (PII).
 - **Encryption at rest:** Google-managed keys by default; CMEK if required by policy.
 - **Encryption in transit:** TLS at the LB; Cloud SQL connector (TLS); HA VPN (IPsec) to the DC.
-- **AuthN / AuthZ:** The API has none today. Cloud Run uses `internal-and-cloud-load-balancing` ingress to block direct public traffic and disables the default `run.app` URL to prevent an internal bypass. Grant `roles/run.invoker` to `allUsers` for the unauthenticated uptime probe and retain the IAP service agent grant. The LB path matcher sends only exact `/health` to the IAP-disabled backend and every other path to the IAP-protected backend. IAP group membership is the only gate for `/client` and `/project` for now; `/user` gets per-account authorization using IAP's signed caller identity header and stops returning stored passwords before prod. Least-privilege service accounts.
+- **AuthN / AuthZ:** The API has none today. Cloud Run uses `internal-and-cloud-load-balancing` ingress to block direct public traffic and disables the default `run.app` URL to prevent an internal bypass. Grant `roles/run.invoker` to `allUsers` for the unauthenticated uptime probe and retain the IAP service agent grant. The LB path matcher sends only exact `/health` to the IAP-disabled backend and every other path to the IAP-protected backend. Apply a Cloud Armor rate-limit rule to `/health` on the IAP-disabled backend. IAP group membership is the only gate for `/client` and `/project` for now; `/user` gets per-account authorization using IAP's signed caller identity header and stops returning stored passwords before prod. Least-privilege service accounts.
 - **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `liquibase.properties`.
 - **Audit logging:** Cloud Audit Logs (admin + data access on Cloud SQL and Secret Manager).
 - **Data residency / regions:** `us-central1` proposed; confirm.
@@ -102,7 +102,7 @@ C4Container
 - **On-call rotation:** TBD; Devin GCP on-call bot triages Cloud Monitoring alerts in Slack.
 - **Runbook:** `docs/migration/cutover-runbook.md` (to be written in the cutover ticket).
 - **Dashboards / alarms:** Cloud Monitoring uptime check, SLO burn, error rate, Cloud SQL replication lag.
-- **Rollback plan:** DC MySQL runs as an external replica of Cloud SQL from promotion through the rollback window; failback stops Cloud SQL writes, checks the DC has applied Cloud SQL's final GTID, turns off DC MySQL `read_only`, starts the DC app (hardened build) behind the same LB/IAP via a hybrid NEG, and shifts traffic once `/health` and a canary write pass.
+- **Rollback plan:** Immediately after promoting Cloud SQL, set up DC MySQL as its external replica while application writes stay frozen; unfreeze only after a controlled canary write on Cloud SQL appears on DC MySQL and the Quartz `QRTZ_*` tables exist there. Keep ActiveMQ through the rollback window because the failback build still publishes over JMS. For failback, stop Cloud SQL writes, check the DC has applied Cloud SQL's final GTID, turn off DC MySQL `read_only`, and start the DC app (hardened build) behind the same LB/IAP via a hybrid NEG. Check the DC app's own `/health` directly on the DC backend, repoint the LB `/health` route to that backend (not Cloud Run), and pass a canary write through the DC app before shifting traffic back.
 - **Migration / cut-over plan:** see the plan's phases 6-9.
 
 ## Policy exceptions requested
