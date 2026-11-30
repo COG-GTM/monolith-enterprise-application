@@ -242,10 +242,16 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    with `refresh_staging_token`, and confirm it
    can still get `/health` before testing denials.
    `staging_curl -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
-   and
-   `staging_curl -o /dev/null -w '%{http_code}' "$BASE_URL/cache/clientFindCache/clear"`
-   must each return 403. Use a disposable synthetic user ID and an isolated
-   cache fixture; verify the row and cache fixture are unchanged. Cloud Run IAM
+   must return 403. The `clearClientCache` mapping has no method restriction:
+   exercise `GET`, `HEAD` (use `--head`), `POST`, `PUT`, `PATCH`, `DELETE`,
+   `OPTIONS`, `TRACE`, `CONNECT` and any extension methods admitted by the
+   ingress against `/cache/clientFindCache/clear`. Require 403 for every method
+   that can reach the handler. If a method is rejected or handled by the
+   ingress or servlet without dispatch, verify it cannot invoke the handler;
+   do not treat an automatic `OPTIONS` or `TRACE` response as a denial test
+   for methods that do dispatch. Block untested methods at ingress. Use a
+   disposable synthetic user ID and an isolated cache fixture; verify the row
+   and cache fixture are unchanged after each request. Cloud Run IAM
    alone cannot pass this gate: if the routes remain accessible, block shared
    staging acceptance until a route-level authorization control is in place.
    Switch back to the approved test identity, mint its token, and exercise the route/method
