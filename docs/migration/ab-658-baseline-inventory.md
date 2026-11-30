@@ -240,8 +240,14 @@ not for any shared deployment.
 4. Use isolated queues/topic and test consumer identities, not any real payroll
    or invoice subscribers. After remediating the app's legacy client, reproduce
    the contract in `JmsProbe.java` with an approved, patched staging test client
-   using the broker's private TLS endpoint and scoped identities. Do not point
-   the local `JmsProbe.java` at staging. Observe
+   using the broker's private TLS endpoint and scoped identities. Use a
+   separate consumer process whose deserialization classpath uses the DTO
+   classes built from the baseline `master` commit
+   `49a4a5d726d1bdc979ca6b7f5ba6a547b729b991`, not from the candidate
+   digest or a moving branch. Record the baseline SHA and candidate digest
+   with the evidence. Require the baseline consumer to decode and verify
+   both candidate ObjectMessage bodies, including their project collections.
+   Do not point the local `JmsProbe.java` at staging. Observe
    correlations, types, delivery mode, priority/expiry and topic fan-out;
    test deny-by-default ACLs, broker interruption and reconnect. Confirm whether
    each adapter has a required invocation path with its eventual owner.
