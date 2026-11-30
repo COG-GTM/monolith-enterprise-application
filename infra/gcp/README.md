@@ -45,6 +45,10 @@ or test real service behavior.
   neither SQL users nor the application database, and `enable_liquibase_job` defaults
   to false. Leave the **fresh DMS destination** untouched until migration and promotion
   (ticket 6): no application database, IAM database users, or Liquibase executions.
+  [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
+  on an existing destination. Pause Terraform applies to that destination during
+  migration. After promotion, review and apply a fresh plan to reconcile the
+  settings, and verify automated backups and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   For staging or after DMS promotion, create the two IAM database users out of band
   and grant only the required runtime DML or Liquibase DDL/changelog permissions.
