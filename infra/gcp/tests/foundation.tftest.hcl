@@ -291,6 +291,33 @@ run "reject_mutable_image_tags" {
   expect_failures = [var.app_image, var.liquibase_image]
 }
 
+run "bootstrap_without_broker_secret_versions" {
+  command = plan
+
+  plan_options {
+    target = [google_secret_manager_secret.app]
+  }
+
+  variables {
+    broker_secret_versions = null
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret.app) == 2
+    error_message = "Bootstrap must create both secret containers before their versions exist."
+  }
+}
+
+run "reject_app_without_broker_secret_versions" {
+  command = plan
+
+  variables {
+    broker_secret_versions = null
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
 run "reject_unpinned_broker_credentials" {
   command = plan
 

@@ -37,9 +37,10 @@ variable "broker_secret_versions" {
     JMS_USERNAME = string
     JMS_PASSWORD = string
   })
+  default = null
 
   validation {
-    condition     = alltrue([for version in values(var.broker_secret_versions) : can(regex("^[1-9][0-9]*$", version))])
+    condition     = var.broker_secret_versions == null ? true : alltrue([for version in values(var.broker_secret_versions) : can(regex("^[1-9][0-9]*$", version))])
     error_message = "Pin both broker secrets to numeric versions; aliases such as latest are not supported."
   }
 }

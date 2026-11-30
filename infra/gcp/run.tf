@@ -11,6 +11,11 @@ resource "google_cloud_run_v2_service" "app" {
       condition     = var.app_image != null
       error_message = "Publish the Snowman image and set app_image to its digest before deploying the service."
     }
+
+    precondition {
+      condition     = var.broker_secret_versions != null
+      error_message = "Publish both broker secret versions and set broker_secret_versions before deploying the service."
+    }
   }
 
   template {
@@ -58,7 +63,7 @@ resource "google_cloud_run_v2_service" "app" {
           value_source {
             secret_key_ref {
               secret  = env.value.secret_id
-              version = var.broker_secret_versions[env.key]
+              version = try(var.broker_secret_versions[env.key], null)
             }
           }
         }
