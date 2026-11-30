@@ -76,8 +76,9 @@ employees, six clients, five projects, five employee/project links, four
 users and one app-info row. MySQL estimated 180,224 allocated schema bytes
 (includes Liquibase metadata and InnoDB allocation; not payload size).
 Live schema/data volume is unknown and not assumed zero. On a case-sensitive
-MySQL server, the compatibility build failed validation on the implicit
-`Client` table vs. lowercase schema; the controlled fixture uses
+MySQL server, the compatibility build failed validation: Hibernate uses
+the implicit table name `Client` from the `@Entity` without a `@Table`,
+while Liquibase creates lowercase `client`. The controlled fixture uses
 `lower_case_table_names=1` at database initialization.
 
 ## Integrations and state
@@ -172,7 +173,12 @@ not for any shared deployment.
 1. Get ARB region/resource approval, named owners and signed gates from
    [ADR 0001](../adr/0001-private-gcp-synthetic-pilot.md). Obtain access to an
    approved private staging project and a test principal with access to the
-   internal ingress. Promote the CI-scanned digest; back up the isolated schema
+   internal ingress. For the current mappings, set the Cloud SQL MySQL flag
+   `lower_case_table_names=1` when creating the staging instance; it cannot
+   be changed after initialization. Alternatively, correct the Hibernate
+   naming and verify schema validation on case-sensitive MySQL first. Verify
+   the setting or corrected mapping on the restore target as well.
+   Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the private service URL.
    Run `curl --fail-with-body -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$BASE_URL/health" | jq -e '.status == "UP"'`

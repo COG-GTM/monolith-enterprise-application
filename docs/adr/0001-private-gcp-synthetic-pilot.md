@@ -174,6 +174,11 @@ capacity and no material cross-region egress. Platform must verify rates/quotas.
   hours and downstream on-calls are TBD-owner-confirm.
 - **Environments:** Local → private staging → separate private synthetic pilot.
   Staging and pilot use separate networks, identities and fixtures.
+- **Cloud SQL prerequisite:** Hibernate implicitly maps `Client` while
+  Liquibase creates `client`. The local baseline depends on
+  `lower_case_table_names=1`. Set that flag at Cloud SQL MySQL instance
+  creation for staging and verify it on the restore target, or correct the
+  mapping and verify schema validation on case-sensitive MySQL first.
 - **Runbook:** [Baseline and staging procedure](../migration/ab-658-baseline-inventory.md#staging-procedure-not-executed-requires-gcp-project).
 - **Dashboards / alarms:** Auth denials, latency/errors, SQL connections and
   backup age, broker backlog or rejects, missed/duplicate Quartz ticks and lease
