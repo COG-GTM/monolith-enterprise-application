@@ -43,13 +43,19 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
-                .thenReturn(ResponseEntity.ok("{}"));
+        String urlTemplate = "http://localhost:8080/client-system/client/{clientId}/projects";
+        Mockito.when(restTemplate.getForEntity(urlTemplate, String.class, clientId))
+                .thenReturn(ResponseEntity.ok("{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}"));
 
         Client actualClient = classUnderTest.getClient(clientId);
 
         assertTrue(actualClient != null);
         assertEquals(client, actualClient);
+        assertEquals(1, actualClient.getProjects().size());
+        Project project = actualClient.getProjects().iterator().next();
+        assertEquals(42, project.getId());
+        assertEquals("External project", project.getProjectTitle());
+        assertTrue(client.getProjects().isEmpty());
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
     }
 
@@ -70,7 +76,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
+                ArgumentMatchers.eq(client.getId())))
                 .thenReturn(ResponseEntity.ok("{}"));
         classUnderTest.createClient(client);
     }
@@ -80,7 +87,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
+                ArgumentMatchers.eq(client.getId())))
                 .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).updateClient(client);
 
@@ -94,7 +102,8 @@ public class ClientServiceImplUTest {
         int clientId = 1;
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(new Client());
-        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class),
+                ArgumentMatchers.eq(clientId)))
                 .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 

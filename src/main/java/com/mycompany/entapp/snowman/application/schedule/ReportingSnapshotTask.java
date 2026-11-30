@@ -23,6 +23,8 @@ public class ReportingSnapshotTask {
     private ReportingService reportingService;
 
     public void executeTask() {
-        LOGGER.info(reportingService.retrieveReportingData().toString());
+        if (reportingService.retrieveReportingData() != null) {
+            LOGGER.info("Reporting snapshot collected");
+        }
     }
 }

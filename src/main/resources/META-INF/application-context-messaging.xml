@@ -4,8 +4,11 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean id="amqConnectionFactory" class="org.apache.activemq.ActiveMQConnectionFactory">
-        <constructor-arg index="0" value="${jms.brokerUrl}"/>
+    <bean id="amqConnectionFactory" class="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
+          factory-method="create">
+        <constructor-arg value="${jms.brokerUrl}"/>
+        <constructor-arg value="${jms.username}"/>
+        <constructor-arg value="${jms.password}"/>
     </bean>
 
     <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">
@@ -14,7 +17,7 @@
 
     <!-- Begin: Queue allows sending project belonging to Client info to Invoice System (external system) -->
     <bean id="invoiceSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
-        <constructor-arg index="0" value="invoice-system-queue"/>
+        <constructor-arg index="0" value="${jms.invoiceQueue}"/>
     </bean>
 
     <bean id="invoiceJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
@@ -25,7 +28,7 @@
 
     <!-- Begin: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
     <bean id="payrollSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
-        <constructor-arg index="0" value="payroll-system-queue"/>
+        <constructor-arg index="0" value="${jms.payrollQueue}"/>
     </bean>
 
     <bean id="payrollJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
@@ -36,7 +39,7 @@
 
     <!-- Begin: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems -->
     <bean id="notificationTopic" class="org.apache.activemq.command.ActiveMQTopic">
-        <constructor-arg index="0" value="notification-topic"/>
+        <constructor-arg index="0" value="${jms.notificationTopic}"/>
     </bean>
 
     <bean id="notificationJmsTemplate" class="org.springframework.jms.core.JmsTemplate">

@@ -9,6 +9,7 @@ import org.eclipse.jetty.ee10.webapp.WebAppContext;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.server.handler.GracefulHandler;
 
 import java.net.URL;
 
@@ -34,24 +35,12 @@ public class EnterpriseApplication {
         webAppContext.setBaseResourceAsString(getResource("webapp"));
         webAppContext.setContextPath("/");
         webAppContext.setParentLoaderPriority(true);
+        webAppContext.setThrowUnavailableOnStartupException(true);
 
-        server.setHandler(webAppContext);
+        server.setHandler(new GracefulHandler(webAppContext));
+        server.setStopTimeout(8000);
+        server.setStopAtShutdown(true);
         server.start();
-
-        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
-            @Override
-            public void run() {
-                if (server.isStarted()) {
-                    server.setStopAtShutdown(true);
-
-                    try {
-                        server.stop();
-                    } catch (Exception e) {
-                        throw new RuntimeException(e);
-                    }
-                }
-            }
-        }));
 
         server.join();
 
@@ -66,10 +55,10 @@ public class EnterpriseApplication {
     }
 
     private static int resolvePort() {
-        try {
-            return Integer.parseInt(System.getProperty("port"));
-        } catch (NumberFormatException ex) {
-            return DEFAULT_PORT;
+        String port = System.getenv("PORT");
+        if (port != null && !port.isBlank()) {
+            return Integer.parseInt(port);
         }
+        return Integer.getInteger("port", DEFAULT_PORT);
     }
 }

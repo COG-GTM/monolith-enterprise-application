@@ -3,29 +3,33 @@
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <!--<bean id="reportingSnapshotTask" class="com.mycompany.entapp.snowman.application.schedule.ReportingSnapshotTask"/>-->
-
     <bean name="reportingSnapshotJob" class="org.springframework.scheduling.quartz.JobDetailFactoryBean">
         <property name="jobClass" value="com.mycompany.entapp.snowman.infrastructure.scheduling.ReportingSnapshotJob"/>
-        <property name="jobDataAsMap">
-            <map>
-                <entry key="reportingSnapshotTask" value-ref="reportingSnapshotTask"/>
-            </map>
-        </property>
         <property name="durability" value="true" />
     </bean>
 
     <bean id="simpleTrigger" class="org.springframework.scheduling.quartz.SimpleTriggerFactoryBean">
         <property name="jobDetail" ref="reportingSnapshotJob"/>
-        <property name="repeatInterval" value="5000"/>
-        <property name="startDelay" value="1000"/>
+        <property name="repeatInterval" value="${quartz.reportingIntervalMs}"/>
+        <property name="startDelay" value="${quartz.reportingStartDelayMs}"/>
+        <property name="misfireInstructionName" value="MISFIRE_INSTRUCTION_RESCHEDULE_NEXT_WITH_REMAINING_COUNT"/>
     </bean>
 
     <bean class="org.springframework.scheduling.quartz.SchedulerFactoryBean">
-        <property name="jobDetails">
-            <list>
-                <ref bean="reportingSnapshotJob"/>
-            </list>
+        <property name="schedulerName" value="snowman"/>
+        <property name="dataSource" ref="dataSource"/>
+        <property name="transactionManager" ref="transactionManager"/>
+        <property name="jobFactory">
+            <bean class="org.springframework.scheduling.quartz.SpringBeanJobFactory"/>
+        </property>
+        <property name="quartzProperties">
+            <props>
+                <prop key="org.quartz.scheduler.instanceId">AUTO</prop>
+                <prop key="org.quartz.threadPool.threadCount">${quartz.threadCount}</prop>
+                <prop key="org.quartz.jobStore.driverDelegateClass">org.quartz.impl.jdbcjobstore.StdJDBCDelegate</prop>
+                <prop key="org.quartz.jobStore.isClustered">true</prop>
+                <prop key="org.quartz.jobStore.useProperties">true</prop>
+            </props>
         </property>
         <property name="triggers">
             <list>

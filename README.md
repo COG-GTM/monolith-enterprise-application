@@ -141,6 +141,56 @@ And to rollback those particular patches:
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
+### Runtime configuration
+
+Apply Liquibase before starting the app; startup requires the existing schema and the
+MySQL Quartz tables. The app uses environment variables with these local development defaults:
+
+| Environment variable | Default |
+| --- | --- |
+| `PORT` | `8090` (legacy `-Dport` is a fallback) |
+| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true` |
+| `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
+| `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
+| `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
+| `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
+| `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616`, unset username/password |
+| `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
+| `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
+| `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
+| `IAP_AUDIENCE`, `IAP_ADMIN_EMAILS` | Unset; protected user operations fail closed |
+| `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
+
+MySQL health is checked through the same pool used for application queries.
+`GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
+HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
+requests on SIGTERM, then closes the application context, scheduler and connection pool.
+
+For `GET /user/{id}`, `POST /user/update`, and `DELETE /user/{id}/delete`, the app
+verifies the Google-signed IAP assertion and compares its email with the **stored**
+user email or the comma-separated `IAP_ADMIN_EMAILS` allowlist. Set `IAP_AUDIENCE`
+to the backend service resource path (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`),
+not an OAuth client ID. Configure and allowlist a client for programmatic IAP access at
+the edge before CLI use; the client presents its token to IAP, which issues the
+separate assertion that this app verifies. Do not send an email header to substitute
+for verification. User write payloads use JSON request bodies, never a password in
+the URL. The existing persistence limitation in `UserDaoImpl.saveUser` is unchanged.
+
+The packaged app includes the Cloud SQL Java connector used by the migration's
+private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
+string for the app instead of using its local demo default. IAM database authentication
+uses the workload service account, not a database password.
+
+The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
+Java connector. Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and
+`LIQUIBASE_COMMAND_USERNAME` for the job's IAM database user. Leave
+`LIQUIBASE_COMMAND_PASSWORD` unset: the connector's
+[MySQL IAM integration test](https://github.com/GoogleCloudPlatform/cloud-sql-jdbc-socket-factory/blob/v1.31.1/jdbc/mysql-j-8/src/test/java/com/google/cloud/sql/mysql/JdbcMysqlJ8IamAuthIntegrationTests.java)
+connects with no password property. Do not use the local Maven Liquibase credentials
+in the job image. The Terraform job stays disabled by default until its image and IAM
+connection can be verified. Cloud SQL and real IAP access require the migration's
+approved infrastructure and are not needed to run the local MySQL check.
+
 ### <a name="scalability"></a>Scalability
 
 1. Horizonantal Scalability
@@ -152,11 +202,12 @@ To support horizontal scalability you run multiple instances of the same applica
 
 You can do this manually like:
 
-```java
-java -jar -Dport=[port number] target/Snowman.jar
+```bash
+PORT=8091 ./run.sh
 ```
 
-where port number is an unused port
+Use an unused port for each instance. Client lookups no longer use a per-replica cache;
+the existing client cache clear route is a no-op.
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 
@@ -170,8 +221,9 @@ java -jar -Xms256m -Xmx2048m target/Snowman.jar
 
 ### <a name="clustering"></a>Clustering
 
-No clustering options. This application does not run in a managed cluster. Horizontal scalability
-was chosen as demonstration in favour of running Cluster Servers to achieve Clustering.
+Quartz instances sharing the same MySQL schema coordinate the reporting snapshot
+through a clustered JDBC JobStore. Existing trigger settings are persisted; changing the
+interval or start delay in the environment does not reschedule an already registered trigger.
 
 See [Scalability](#scalability) for more info.
 

@@ -1,3 +1,3 @@
 #!/bin/bash
 
-java -jar target/Snowman.jar
+exec java -jar target/Snowman.jar

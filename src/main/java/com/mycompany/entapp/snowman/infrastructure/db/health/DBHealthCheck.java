@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -20,39 +21,23 @@ public class DBHealthCheck extends AbstractJDBCDao {
 
     private static final Logger LOG = LoggerFactory.getLogger(DBHealthCheck.class);
 
-    private static final String SELECT_MIN_1_FROM_APP_INFO = "SELECT min(1) from app_info";
+    private static final String PROBE_QUERY = "SELECT 1 FROM app_info LIMIT 1";
+    private static final int PROBE_NETWORK_TIMEOUT_MS = 2000;
+
+    public DBHealthCheck(DataSource dataSource) {
+        super(dataSource);
+    }
 
     public boolean getDBStatus() {
-        Statement stmt = null;
-        Connection connection = null;
-
-        try {
-            setupDBDriver();
-            connection = getConnection();
-            stmt = connection.createStatement();
-            ResultSet rs = stmt.executeQuery(SELECT_MIN_1_FROM_APP_INFO);
-
-            if (rs.next()) {
-                return true;
+        try (Connection connection = getConnection()) {
+            connection.setNetworkTimeout(Runnable::run, PROBE_NETWORK_TIMEOUT_MS);
+            try (Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery(PROBE_QUERY)) {
+                return rs.next();
             }
-
         } catch (SQLException e) {
-            LOG.error("{}", e);
-        } finally {
-            try {
-                if (connection != null) {
-                    connection.close();
-                }
-
-                if (stmt != null) {
-                    stmt.close();
-                }
-
-            } catch (SQLException e) {
-                LOG.error("{}", e);
-            }
+            LOG.warn("Database health check failed (SQL state {})", e.getSQLState());
+            return false;
         }
-
-        return false;
     }
 }

@@ -1,0 +1,146 @@
+package com.mycompany.entapp.snowman.infrastructure.rest.security;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mycompany.entapp.snowman.domain.model.User;
+import com.mycompany.entapp.snowman.domain.service.UserService;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.Date;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+public class UserHttpUTest {
+
+    private static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
+    private static final String AUDIENCE = "/projects/123/global/backendServices/456";
+    private static final String ISSUER = "https://cloud.google.com/iap";
+    private static final String OWNER = "owner@example.test";
+
+    private final UserService service = mock(UserService.class);
+    private MockMvc mvc;
+    private ECKey signingKey;
+
+    @Before
+    public void setUp() throws JOSEException {
+        signingKey = new ECKeyGenerator(Curve.P_256).keyID("test-key").generate();
+        IapIdentity identity = new IapIdentity(AUDIENCE, "Admin@Example.test",
+            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
+        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service, identity)).build();
+        User user = new User();
+        user.setUserId(1);
+        user.setEmail(OWNER);
+        user.setPassword("never-serialize-this");
+        when(service.findUser("1")).thenReturn(user);
+    }
+
+    @Test
+    public void ownerCanReadWithoutExposingPasswordInJsonOrLogs() throws Exception {
+        String result = mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode json = new ObjectMapper().readTree(result);
+        assertEquals(1, json.path("userId").asInt());
+        assertEquals(OWNER, json.path("email").asText());
+        assertFalse(json.has("password"));
+        assertFalse(service.findUser("1").toString().contains("never-serialize-this"));
+    }
+
+    @Test
+    public void deniesMissingForgedExpiredAndWrongAudienceAssertions() throws Exception {
+        mvc.perform(get("/user/1").header("X-Goog-Authenticated-User-Email", OWNER))
+            .andExpect(status().isUnauthorized());
+        ECKey forged = new ECKeyGenerator(Curve.P_256).keyID(signingKey.getKeyID()).generate();
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OWNER, AUDIENCE, ISSUER, Instant.now(), forged)))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OWNER, AUDIENCE, ISSUER, Instant.now().minusSeconds(600), signingKey)))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OWNER, "/projects/123/global/backendServices/999", ISSUER, Instant.now(), signingKey)))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OWNER, AUDIENCE, "https://other.example.test", Instant.now(), signingKey)))
+            .andExpect(status().isUnauthorized());
+        verify(service, never()).findUser("1");
+    }
+
+    @Test
+    public void deniesNonOwnerEvenIfTheirEmailIsInUpdateBody() throws Exception {
+        String assertion = assertion("other@example.test");
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1,\"email\":\"other@example.test\"}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, assertion))
+            .andExpect(status().isForbidden());
+        verify(service, never()).updateUser(any());
+        verify(service, never()).deleteUser(1);
+    }
+
+    @Test
+    public void adminCanReadAndDeleteAndOwnerCanSubmitPasswordInJson() throws Exception {
+        String admin = assertion("admin@example.test");
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1,\"password\":\"body-only\"}"))
+            .andExpect(status().isOk());
+        verify(service).deleteUser(1);
+        ArgumentCaptor<User> updated = ArgumentCaptor.forClass(User.class);
+        verify(service).updateUser(updated.capture());
+        assertEquals("body-only", updated.getValue().getPassword());
+    }
+
+    @Test
+    public void rejectsPasswordInQueryBeforeWriting() throws Exception {
+        mvc.perform(post(URI.create("/user/update?%70assword=query-value"))
+                .header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
+            .andExpect(status().isBadRequest());
+        verify(service, never()).updateUser(any());
+    }
+
+    private String assertion(String email) throws JOSEException {
+        return assertion(email, AUDIENCE, ISSUER, Instant.now(), signingKey);
+    }
+
+    private String assertion(String email, String audience, String issuer, Instant issuedAt, ECKey key)
+            throws JOSEException {
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(),
+            new JWTClaimsSet.Builder().issuer(issuer).audience(audience).claim("email", email)
+                .issueTime(Date.from(issuedAt)).expirationTime(Date.from(issuedAt.plusSeconds(300))).build());
+        jwt.sign(new ECDSASigner(key));
+        return jwt.serialize();
+    }
+}

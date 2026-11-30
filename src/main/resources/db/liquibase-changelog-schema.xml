@@ -12,5 +12,6 @@
     <include file="changelog/003_Insert_App_Info.xml" relativeToChangelogFile="true" />
     <include file="changelog/004_Insert_Dummy_Users.xml" relativeToChangelogFile="true" />
     <include file="changelog/005_Client_Id_Auto_Increment.xml" relativeToChangelogFile="true" />
+    <include file="changelog/006_Quartz_JobStore.sql" relativeToChangelogFile="true" />
 
 </databaseChangeLog>

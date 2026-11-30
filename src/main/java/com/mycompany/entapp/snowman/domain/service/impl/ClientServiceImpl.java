@@ -12,9 +12,12 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
+import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -22,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -32,7 +36,10 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
-    private static final String URI = "http://localhost:8080/client-system/client/{clientId}/projects";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
+    private String projectsUrl = "http://localhost:8080/client-system/client/{clientId}/projects";
 
     @Autowired
     private RestTemplate restTemplate;
@@ -50,7 +57,7 @@ public class ClientServiceImpl implements ClientService {
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
             // call Client System REST endpoint to get its project data.
 
-            ResponseEntity<String> response = makeRequest();
+            ResponseEntity<String> response = makeRequest(clientId);
 
             // retry
             int retryCount = 0;
@@ -59,30 +66,44 @@ public class ClientServiceImpl implements ClientService {
                     break;
                 }
 
-                response = makeRequest();
+                response = makeRequest(clientId);
                 retryCount++;
             }
 
-            processResponse(response.getBody(), client);
+            if (response.getStatusCode() == HttpStatus.OK) {
+                return processResponse(response.getBody(), client);
+            }
         }
 
         return client;
     }
 
-    private void processResponse(String body, Client client) {
-        ObjectMapper objectMapper = new ObjectMapper();
+    private Client processResponse(String body, Client client) {
+        Set<Project> projects = new HashSet<>();
         try {
-            JsonNode root = objectMapper.readTree(body);
-            JsonNode project = root.path("project");
-            Set<Project> projects = new HashSet<>();
-            projects.add(new Project());
+            if (body != null && !body.isBlank()) {
+                JsonNode projectData = OBJECT_MAPPER.readTree(body).path("project");
+                Iterable<JsonNode> entries = projectData.isObject()
+                    ? Collections.singleton(projectData) : projectData;
+                for (JsonNode entry : entries) {
+                    ProjectResource resource = OBJECT_MAPPER.treeToValue(entry, ProjectResource.class);
+                    projects.add(ProjectResourceMapper.mapToProject(resource));
+                }
+            }
         } catch (IOException e) {
-           LOG.error("{}", e);
+            LOG.warn("Unable to read projects from client-system for client {}", client.getId());
+            projects.clear();
         }
+
+        Client enrichedClient = new Client();
+        enrichedClient.setId(client.getId());
+        enrichedClient.setClientName(client.getClientName());
+        enrichedClient.setProjects(projects);
+        return enrichedClient;
     }
 
-    private ResponseEntity<String> makeRequest() {
-        return restTemplate.getForEntity(URI, String.class);
+    private ResponseEntity<String> makeRequest(int clientId) {
+        return restTemplate.getForEntity(projectsUrl, String.class, clientId);
     }
 
     @Override
