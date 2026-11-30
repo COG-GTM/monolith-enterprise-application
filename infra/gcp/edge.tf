@@ -166,24 +166,24 @@ resource "google_compute_url_map" "app" {
 }
 
 resource "google_compute_managed_ssl_certificate" "app" {
-  name = "snowman-${substr(sha256(lower(var.domain)), 0, 12)}"
+  for_each = toset([for domain in setunion([var.domain], var.additional_certificate_domains) : lower(domain)])
+  name     = "snowman-${substr(sha256(each.key), 0, 12)}"
 
   managed {
-    domains = [lower(var.domain)]
-  }
-
-  lifecycle {
-    create_before_destroy = true
+    domains = [each.key]
   }
 
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
 }
 
 resource "google_compute_target_https_proxy" "app" {
-  name             = "snowman"
-  url_map          = google_compute_url_map.app.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.app.id]
-  ssl_policy       = google_compute_ssl_policy.app.id
+  name    = "snowman"
+  url_map = google_compute_url_map.app.id
+  ssl_certificates = concat(
+    [google_compute_managed_ssl_certificate.app[lower(var.domain)].id],
+    [for domain, certificate in google_compute_managed_ssl_certificate.app : certificate.id if domain != lower(var.domain)]
+  )
+  ssl_policy = google_compute_ssl_policy.app.id
 }
 
 resource "google_compute_ssl_policy" "app" {

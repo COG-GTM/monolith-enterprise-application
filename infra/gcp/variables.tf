@@ -49,6 +49,12 @@ variable "domain" {
   type        = string
 }
 
+variable "additional_certificate_domains" {
+  description = "Extra hostnames to keep attached to the HTTPS proxy while preparing or draining a hostname cutover."
+  type        = set(string)
+  default     = []
+}
+
 variable "iap_access_members" {
   description = "Google Workspace users or groups allowed to access Snowman through IAP."
   type        = set(string)

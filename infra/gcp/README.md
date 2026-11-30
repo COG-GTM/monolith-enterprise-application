@@ -68,6 +68,11 @@ or test real service behavior.
   IAP enforcement on other paths after DNS and the managed certificate are live.
   Leave load-balancer request logging disabled until the application rejects
   passwords in URL query strings and request log handling has been reviewed.
+- To change hostnames, point the new hostname at the existing load balancer and
+  add it to `additional_certificate_domains` without changing `domain`. Apply
+  and wait for the new certificate to be active before switching `domain`. Keep
+  the old hostname in `additional_certificate_domains` until old clients have
+  drained; then remove it. Only the primary hostname serves the uptime route.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise only the workload subnets back to

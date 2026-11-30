@@ -217,3 +217,19 @@ run "reject_unpinned_broker_credentials" {
 
   expect_failures = [var.broker_secret_versions]
 }
+
+run "overlap_certificates_for_hostname_cutover" {
+  command = plan
+
+  variables {
+    additional_certificate_domains = ["new.snowman.example.org"]
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_compute_managed_ssl_certificate.app)) == toset(["snowman.example.org", "new.snowman.example.org"]) &&
+      length(google_compute_target_https_proxy.app.ssl_certificates) == 2
+    )
+    error_message = "The HTTPS proxy must keep both hostname certificates attached during cutover."
+  }
+}
