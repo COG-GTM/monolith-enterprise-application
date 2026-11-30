@@ -54,7 +54,7 @@ authentication in the inspected dispatcher.
 | Controller | Declared routes | Backing path and known limitations |
 | --- | --- | --- |
 | Health | GET /health | `DBHealthCheck` uses raw JDBC; always HTTP 200 if the handler returns, with UP/DOWN in the payload. The default statement is forward-only but code calls `ResultSet.first()`; inspect payload, not just HTTP status. |
-| App info | GET /app/info | Raw JDBC (`ApplicationInfoDaoImpl`) reads `app_info`. `AbstractJDBCDao` opens its own DriverManager connection to localhost:3306/snowman with embedded credentials; does not share Spring configuration. |
+| App info | GET /app/info | `ApplicationInfoRepositoryImpl` loads `app_info` via raw JDBC once at startup and serves an in-memory map. This route can still return 200 after SQL becomes unavailable; it is not a database availability probe. Both raw JDBC paths use `AbstractJDBCDao`, which opens its own DriverManager connection to localhost:3306/snowman with embedded credentials rather than using Spring configuration. |
 | User | GET /user/{id}; POST /user/create and /user/update; DELETE /user/{id}/delete | `UserDaoImpl` uses Spring JdbcTemplate. GET asks for `lastname` but schema has `secondname`. `saveUser` throws Not Yet Implemented on both writes. Delete issues a parameterized SQL delete. |
 | Employee | GET /employee/{id}; POST /employee/create and /employee/update; DELETE /employee/{id}/delete | Hibernate DAO; retrieval returns null and save needs a current session. Update/delete check existence first. |
 | Client | GET /client/{id}; POST /client/new and /client/update (JSON); DELETE /client/{id} | Hibernate DAO + local cache. Service checks existing client before writes and can dereference null. Client System is conditional. |
@@ -175,11 +175,16 @@ not for any shared deployment.
    internal ingress. Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the private service URL.
-   Run `curl --fail-with-body -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$BASE_URL/app/info"`
+   Run `curl --fail-with-body -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$BASE_URL/health" | jq -e '.status == "UP"'`
    and repeat without a token (must be denied). Exercise the route/method
    matrix above with seed IDs and equivalent synthetic fixtures. Compare
    status and sanitized contracts, recording known exclusions separately.
-   Query raw JDBC via app-info/health, JdbcTemplate via synthetic user
+   Count an availability sample as successful only for HTTP 200 with
+   JSON `status: "UP"`; HTTP 200 with `DOWN`, a timeout or a malformed
+   response is a failure. `DBHealthCheck` opens a raw JDBC connection
+   and queries `app_info` on every request. Verify the gate by interrupting
+   SQL in isolated staging after startup and observing failure, then recovery.
+   Check the cached app-info version separately for route parity. Exercise JdbcTemplate via synthetic user
    read/delete with SQL row reconciliation, and Hibernate via a supported
    client/project read in a transaction. Treat user saves as unsupported
    unless separately implemented; keep legacy errors out of success counts.
