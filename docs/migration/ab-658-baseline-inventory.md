@@ -96,6 +96,11 @@ JMS configuration defaults to `tcp://localhost:61616`. No application
 service calls the three outbound ports in this baseline; successful direct
 adapter sends do not imply any HTTP request sends an event. No real broker,
 consumer processing, or downstream deliveries are verified by a local broker.
+Both resolved dependency trees include `activemq-client:5.10.0` via
+`activemq-spring`, a pre-existing dependency affected by CVE-2023-46604.
+`JmsProbe.java` connects only to the disposable local broker the harness
+starts, not to a staging or shared broker. Upgrade and verify the client
+before shared staging; the application POM is unchanged here.
 
 Quartz uses a 1 s initial delay and 5 s repeat interval via
 `application-context-scheduling.xml`; default in-process RAM job store.
@@ -228,9 +233,10 @@ not for any shared deployment.
    data mapping and timeout/retry outcomes for the second. Include non-2xx
    and disconnect cases; record source gaps until separately fixed.
 4. Use isolated queues/topic and test consumer identities, not any real payroll
-   or invoice subscribers. Run the contract in `JmsProbe.java` against the
-   staging broker using its approved TLS endpoint and scoped identities
-   (adapt the local test connection bootstrap for credentials/TLS). Observe
+   or invoice subscribers. After remediating the app's legacy client, reproduce
+   the contract in `JmsProbe.java` with an approved, patched staging test client
+   using the broker's private TLS endpoint and scoped identities. Do not point
+   the local `JmsProbe.java` at staging. Observe
    correlations, types, delivery mode, priority/expiry and topic fan-out;
    test deny-by-default ACLs, broker interruption and reconnect. Confirm whether
    each adapter has a required invocation path with its eventual owner.

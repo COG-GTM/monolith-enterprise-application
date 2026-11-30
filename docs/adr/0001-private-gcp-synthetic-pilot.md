@@ -152,6 +152,10 @@ anonymous invocations or sensitive user fields in evidence.
   broker admin exposure, unsafe ObjectMessage deserialization, unexpected
   egress, cache divergence and split-brain scheduler. Bind isolated identities
   and authorize only trusted DTOs on consumers.
+- **Pre-existing dependency risk:** The app and local JMS probe use
+  `activemq-client:5.10.0` (CVE-2023-46604). The probe connects only to the
+  disposable local broker started by the harness. Upgrade and verify the
+  client before shared staging; do not use the local probe against it.
 
 ## Cost
 
