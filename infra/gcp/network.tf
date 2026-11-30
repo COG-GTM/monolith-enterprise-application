@@ -1,0 +1,68 @@
+resource "google_compute_network" "snowman" {
+  name                    = "snowman"
+  auto_create_subnetworks = false
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+resource "google_compute_subnetwork" "run" {
+  for_each                 = var.subnet_cidrs
+  name                     = "snowman-${each.key}"
+  region                   = var.region
+  network                  = google_compute_network.snowman.id
+  ip_cidr_range            = each.value
+  private_ip_google_access = true
+
+  log_config {
+    aggregation_interval = "INTERVAL_5_SEC"
+    flow_sampling        = 0.5
+    metadata             = "INCLUDE_ALL_METADATA"
+  }
+}
+
+resource "google_compute_router" "snowman" {
+  name    = "snowman"
+  region  = var.region
+  network = google_compute_network.snowman.id
+}
+
+resource "google_compute_router_nat" "snowman" {
+  name                               = "snowman"
+  region                             = var.region
+  router                             = google_compute_router.snowman.name
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
+
+  dynamic "subnetwork" {
+    for_each = google_compute_subnetwork.run
+    content {
+      name                    = subnetwork.value.id
+      source_ip_ranges_to_nat = ["PRIMARY_IP_RANGE"]
+    }
+  }
+
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
+}
+
+resource "google_compute_global_address" "services" {
+  name          = "snowman-service-networking"
+  address_type  = "INTERNAL"
+  purpose       = "VPC_PEERING"
+  prefix_length = 16
+  network       = google_compute_network.snowman.id
+}
+
+resource "google_service_networking_connection" "private_services" {
+  network                 = google_compute_network.snowman.id
+  service                 = "servicenetworking.googleapis.com"
+  reserved_peering_ranges = [google_compute_global_address.services.name]
+
+  depends_on = [google_project_service.foundation["servicenetworking.googleapis.com"]]
+}
+
+module "ha_vpn" {
+  source = "./modules/ha-vpn"
+}

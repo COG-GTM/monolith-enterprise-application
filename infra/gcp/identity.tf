@@ -1,0 +1,65 @@
+resource "google_service_account" "run" {
+  for_each = {
+    app       = "Snowman Cloud Run service"
+    liquibase = "Snowman Liquibase job"
+  }
+  account_id   = "snowman-${each.key}"
+  display_name = each.value
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+locals {
+  sql_roles = {
+    app_connect       = { workload = "app", role = "roles/cloudsql.client" }
+    app_login         = { workload = "app", role = "roles/cloudsql.instanceUser" }
+    liquibase_connect = { workload = "liquibase", role = "roles/cloudsql.client" }
+    liquibase_login   = { workload = "liquibase", role = "roles/cloudsql.instanceUser" }
+  }
+
+  app_secrets = {
+    JMS_USERNAME = "snowman-jms-username"
+    JMS_PASSWORD = "snowman-jms-password"
+  }
+}
+
+resource "google_project_iam_member" "cloud_sql" {
+  for_each = local.sql_roles
+  project  = var.project_id
+  role     = each.value.role
+  member   = google_service_account.run[each.value.workload].member
+}
+
+resource "google_secret_manager_secret" "app" {
+  for_each  = local.app_secrets
+  secret_id = each.value
+
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["secretmanager.googleapis.com"]]
+}
+
+resource "google_secret_manager_secret_iam_member" "app" {
+  for_each  = google_secret_manager_secret.app
+  secret_id = each.value.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = google_service_account.run["app"].member
+}
+
+resource "google_project_service_identity" "iap" {
+  provider = google-beta
+  service  = google_project_service.foundation["iap.googleapis.com"].service
+}
+
+resource "google_cloud_run_v2_service_iam_member" "iap" {
+  location = google_cloud_run_v2_service.app.location
+  name     = google_cloud_run_v2_service.app.name
+  role     = "roles/run.invoker"
+  member   = google_project_service_identity.iap.member
+}

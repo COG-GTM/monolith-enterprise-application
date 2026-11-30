@@ -1,0 +1,124 @@
+resource "google_compute_region_network_endpoint_group" "app" {
+  name                  = "snowman"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.app.name
+  }
+}
+
+resource "google_compute_security_policy" "app" {
+  name = "snowman"
+
+  rule {
+    action      = "deny(403)"
+    priority    = 1000
+    description = "Block SQL injection signatures"
+    match {
+      expr {
+        expression = "evaluatePreconfiguredWaf('sqli-v33-stable', {'sensitivity': 1})"
+      }
+    }
+  }
+
+  rule {
+    action      = "deny(403)"
+    priority    = 1010
+    description = "Block cross-site scripting signatures"
+    match {
+      expr {
+        expression = "evaluatePreconfiguredWaf('xss-v33-stable', {'sensitivity': 1})"
+      }
+    }
+  }
+
+  rule {
+    action   = "allow"
+    priority = 2147483647
+    match {
+      versioned_expr = "SRC_IPS_V1"
+      config {
+        src_ip_ranges = ["*"]
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+resource "google_compute_backend_service" "app" {
+  name                  = "snowman"
+  protocol              = "HTTP"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app.id
+
+  backend {
+    group = google_compute_region_network_endpoint_group.app.id
+  }
+
+  iap {
+    enabled = true
+  }
+
+  log_config {
+    enable      = true
+    sample_rate = 1
+  }
+
+  depends_on = [google_cloud_run_v2_service_iam_member.iap]
+}
+
+resource "google_iap_web_backend_service_iam_member" "access" {
+  for_each            = var.iap_access_members
+  web_backend_service = google_compute_backend_service.app.name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+}
+
+resource "google_compute_url_map" "app" {
+  name            = "snowman"
+  default_service = google_compute_backend_service.app.id
+}
+
+resource "google_compute_managed_ssl_certificate" "app" {
+  name = "snowman"
+
+  managed {
+    domains = [var.domain]
+  }
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+resource "google_compute_target_https_proxy" "app" {
+  name             = "snowman"
+  url_map          = google_compute_url_map.app.id
+  ssl_certificates = [google_compute_managed_ssl_certificate.app.id]
+  ssl_policy       = google_compute_ssl_policy.app.id
+}
+
+resource "google_compute_ssl_policy" "app" {
+  name            = "snowman"
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+resource "google_compute_global_address" "app" {
+  name         = "snowman"
+  address_type = "EXTERNAL"
+  ip_version   = "IPV4"
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+resource "google_compute_global_forwarding_rule" "https" {
+  name                  = "snowman-https"
+  target                = google_compute_target_https_proxy.app.id
+  ip_address            = google_compute_global_address.app.address
+  ip_protocol           = "TCP"
+  port_range            = "443"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+}

@@ -1,0 +1,24 @@
+output "artifact_registry_repository" {
+  description = "Docker repository URL for the Snowman and Liquibase images."
+  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.snowman.repository_id}"
+}
+
+output "cloud_run_service" {
+  description = "Cloud Run service name for release automation."
+  value       = google_cloud_run_v2_service.app.name
+}
+
+output "liquibase_job" {
+  description = "Cloud Run job name for release automation."
+  value       = google_cloud_run_v2_job.liquibase.name
+}
+
+output "cloud_sql_connection_name" {
+  description = "Cloud SQL instance connection name for administration through a connector."
+  value       = google_sql_database_instance.snowman.connection_name
+}
+
+output "load_balancer_ip" {
+  description = "IPv4 address to publish as the HTTPS hostname's DNS A record."
+  value       = google_compute_global_address.app.address
+}

@@ -1,0 +1,110 @@
+resource "google_cloud_run_v2_service" "app" {
+  name                 = "snowman"
+  location             = var.region
+  ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  invoker_iam_disabled = false
+  default_uri_disabled = true
+  provider             = google-beta
+
+  template {
+    service_account       = google_service_account.run["app"].email
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+
+    scaling {
+      min_instance_count = 1
+      max_instance_count = 1
+    }
+
+    vpc_access {
+      egress = "ALL_TRAFFIC"
+      network_interfaces {
+        network    = google_compute_network.snowman.name
+        subnetwork = google_compute_subnetwork.run["app"].name
+      }
+    }
+
+    containers {
+      image = var.app_image
+
+      resources {
+        cpu_idle = false
+      }
+
+      env {
+        name  = "JDBC_URL"
+        value = local.jdbc_url
+      }
+
+      env {
+        name  = "JDBC_USERNAME"
+        value = google_service_account.run["app"].account_id
+      }
+
+      dynamic "env" {
+        for_each = google_secret_manager_secret.app
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.foundation["run.googleapis.com"],
+    google_compute_router_nat.snowman,
+    google_project_iam_member.cloud_sql,
+    google_secret_manager_secret_iam_member.app,
+    google_sql_user.workloads,
+  ]
+}
+
+resource "google_cloud_run_v2_job" "liquibase" {
+  name     = "snowman-liquibase"
+  location = var.region
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      max_retries     = 0
+      service_account = google_service_account.run["liquibase"].email
+
+      vpc_access {
+        egress = "ALL_TRAFFIC"
+        network_interfaces {
+          network    = google_compute_network.snowman.name
+          subnetwork = google_compute_subnetwork.run["liquibase"].name
+        }
+      }
+
+      containers {
+        image = var.liquibase_image
+        args  = ["update"]
+
+        env {
+          name  = "LIQUIBASE_COMMAND_URL"
+          value = local.jdbc_url
+        }
+
+        env {
+          name  = "LIQUIBASE_COMMAND_USERNAME"
+          value = google_service_account.run["liquibase"].account_id
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.foundation["run.googleapis.com"],
+    google_compute_router_nat.snowman,
+    google_project_iam_member.cloud_sql,
+    google_sql_user.workloads,
+  ]
+}
