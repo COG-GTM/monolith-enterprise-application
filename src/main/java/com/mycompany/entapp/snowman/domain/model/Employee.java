@@ -17,11 +17,13 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
 import jakarta.persistence.OneToOne;
 import java.util.HashSet;
 import java.util.Set;
 
 @Entity
+@Table(name = "employee")
 public class Employee {
 
     @Id
