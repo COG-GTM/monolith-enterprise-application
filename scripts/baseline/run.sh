@@ -24,7 +24,8 @@ publish_artifact() {
         mv -f "$publish_dir/$name" "$out/"
 }
 check_target "$out/results.txt"
-run=$(mktemp -d)
+tmp_parent=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
+run=$(mktemp -d "$tmp_parent/snowman-ab658.XXXXXXXXXX")
 work="$run/work"
 mysql_image=${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
 broker_image=${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
