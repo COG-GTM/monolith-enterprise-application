@@ -209,6 +209,16 @@ not for any shared deployment.
    shared pilot deployment.
 6. Insert timestamped synthetic SQL markers, record the last committed marker,
    restore privately into an isolated Cloud SQL instance and reconcile the
-   markers and domain counts. Time digest cutover and rollback while collecting
-   1 Hz authenticated probe results, recording observed RPO, RTO and downtime.
-   Do not switch real consumers or retire any legacy capacity.
+   markers and domain counts. Deploy the approved digest as a separate private
+   restore-drill service with all SQL paths configured to use only the restored
+   instance and isolated integration fixtures. Set `BASE_URL` to that service's
+   URL, obtain an identity token valid for it, and verify the database target
+   by observing a drill-only fixture through the API and reconciling it
+   against the restored database. Repeat the API and database tests in step 2,
+   the Client System and JMS contracts in steps 3–4 and the worker checks in
+   step 5 with restore-drill configuration. Time synthetic cutover and
+   rollback while probing the active drill target at 1 Hz using authenticated
+   `/health` checks. Count API and integration recovery only after they pass
+   against the restored instance; record observed RPO, RTO and downtime.
+   Leave the original service and database unchanged; do not switch real
+   consumers or retire any legacy capacity.
