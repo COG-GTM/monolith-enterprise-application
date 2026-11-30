@@ -56,6 +56,12 @@ variable "additional_certificate_domains" {
   default     = []
 }
 
+variable "detached_certificate_domains" {
+  description = "Keep drained hostname certificates during the apply that detaches them from the HTTPS proxy. Remove them in a later apply."
+  type        = set(string)
+  default     = []
+}
+
 variable "iap_access_members" {
   description = "Google Workspace users or groups allowed to access Snowman through IAP."
   type        = set(string)

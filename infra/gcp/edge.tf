@@ -134,7 +134,8 @@ resource "google_compute_backend_service" "health" {
 }
 
 locals {
-  active_health_backend = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
+  active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
+  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains) : lower(domain)])
 }
 
 resource "google_compute_url_map" "app" {
@@ -170,7 +171,7 @@ resource "google_compute_url_map" "app" {
 }
 
 resource "google_compute_managed_ssl_certificate" "app" {
-  for_each = toset([for domain in setunion([var.domain], var.additional_certificate_domains) : lower(domain)])
+  for_each = setunion(local.attached_certificate_domains, toset([for domain in var.detached_certificate_domains : lower(domain)]))
   name     = "snowman-${substr(sha256(each.key), 0, 12)}"
 
   managed {
@@ -185,7 +186,7 @@ resource "google_compute_target_https_proxy" "app" {
   url_map = google_compute_url_map.app.id
   ssl_certificates = concat(
     [google_compute_managed_ssl_certificate.app[lower(var.domain)].id],
-    [for domain, certificate in google_compute_managed_ssl_certificate.app : certificate.id if domain != lower(var.domain)]
+    [for domain in local.attached_certificate_domains : google_compute_managed_ssl_certificate.app[domain].id if domain != lower(var.domain)]
   )
   ssl_policy = google_compute_ssl_policy.app.id
 }

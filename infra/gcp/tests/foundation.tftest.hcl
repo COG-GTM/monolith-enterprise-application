@@ -346,3 +346,20 @@ run "overlap_certificates_for_hostname_cutover" {
     error_message = "The HTTPS proxy must keep both hostname certificates attached during cutover."
   }
 }
+
+run "detach_drained_certificate_before_deletion" {
+  command = plan
+
+  variables {
+    domain                       = "new.snowman.example.org"
+    detached_certificate_domains = ["snowman.example.org"]
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_compute_managed_ssl_certificate.app)) == toset(["snowman.example.org", "new.snowman.example.org"]) &&
+      length(google_compute_target_https_proxy.app.ssl_certificates) == 1
+    )
+    error_message = "Draining an old certificate must detach it without deleting it in the same apply."
+  }
+}
