@@ -10,16 +10,17 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <spring.version>5.3.39</spring.version>
+        <spring.version>6.2.3</spring.version>
         <junit.version>4.13.2</junit.version>
         <java.version>17</java.version>
         <mockito.version>4.11.0</mockito.version>
-        <jetty.version>10.0.24</jetty.version>
-        <jaxrs.version>2.1.1</jaxrs.version>
-        <bean.validation.version>2.0.1.Final</bean.validation.version>
-        <expression.language.version>3.0.0</expression.language.version>
-        <glassfish.expression.language>2.2.6</glassfish.expression.language>
-        <hibernate.validator.version>6.2.5.Final</hibernate.validator.version>
+        <jetty.version>12.0.41</jetty.version>
+        <jaxrs.version>3.1.0</jaxrs.version>
+        <bean.validation.version>3.0.2</bean.validation.version>
+        <jakarta.el.api.version>5.0.1</jakarta.el.api.version>
+        <expressly.version>5.0.0</expressly.version>
+        <jakarta.annotation.version>2.1.1</jakarta.annotation.version>
+        <hibernate.validator.version>8.0.1.Final</hibernate.validator.version>
         <apache.commons-lang3.version>3.14.0</apache.commons-lang3.version>
         <jackson.databind.version>2.17.2</jackson.databind.version>
         <hyperSql.version>2.7.2</hyperSql.version>
@@ -27,26 +28,33 @@
         <derby.version>10.14.2.0</derby.version>
         <mysql.version>8.0.33</mysql.version>
         <slf4j.api.version>2.0.16</slf4j.api.version>
-        <hibernate.core.version>5.6.15.Final</hibernate.core.version>
-        <jaxb.api.version>2.3.1</jaxb.api.version>
-        <jaxb.runtime.version>2.3.9</jaxb.runtime.version>
+        <hibernate.core.version>6.6.7.Final</hibernate.core.version>
+        <jaxb.api.version>4.0.2</jaxb.api.version>
+        <jaxb.runtime.version>4.0.5</jaxb.runtime.version>
         <joda.time.version>2.12.7</joda.time.version>
-        <ehcache.version>2.10.9.2</ehcache.version>
-        <activemq-spring.version>5.18.6</activemq-spring.version>
-        <quartz.version>2.3.2</quartz.version>
+        <jcache.version>1.1.1</jcache.version>
+        <ehcache.version>3.10.8</ehcache.version>
+        <activemq.version>6.1.4</activemq.version>
+        <quartz.version>2.5.0</quartz.version>
     </properties>
 
     <dependencies>
 
         <dependency>
-            <groupId>javax.ws.rs</groupId>
-            <artifactId>javax.ws.rs-api</artifactId>
+            <groupId>jakarta.ws.rs</groupId>
+            <artifactId>jakarta.ws.rs-api</artifactId>
             <version>${jaxrs.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>javax.validation</groupId>
-            <artifactId>validation-api</artifactId>
+            <groupId>jakarta.annotation</groupId>
+            <artifactId>jakarta.annotation-api</artifactId>
+            <version>${jakarta.annotation.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
             <version>${bean.validation.version}</version>
         </dependency>
 
@@ -57,15 +65,15 @@
         </dependency>
 
         <dependency>
-            <groupId>javax.el</groupId>
-            <artifactId>javax.el-api</artifactId>
-            <version>${expression.language.version}</version>
+            <groupId>jakarta.el</groupId>
+            <artifactId>jakarta.el-api</artifactId>
+            <version>${jakarta.el.api.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>org.glassfish.web</groupId>
-            <artifactId>javax.el</artifactId>
-            <version>${glassfish.expression.language}</version>
+            <groupId>org.glassfish.expressly</groupId>
+            <artifactId>expressly</artifactId>
+            <version>${expressly.version}</version>
         </dependency>
 
         <dependency>
@@ -125,14 +133,14 @@
         </dependency>
 
         <dependency>
-            <groupId>org.eclipse.jetty</groupId>
-            <artifactId>jetty-servlet</artifactId>
+            <groupId>org.eclipse.jetty.ee10</groupId>
+            <artifactId>jetty-ee10-servlet</artifactId>
             <version>${jetty.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>org.eclipse.jetty</groupId>
-            <artifactId>jetty-webapp</artifactId>
+            <groupId>org.eclipse.jetty.ee10</groupId>
+            <artifactId>jetty-ee10-webapp</artifactId>
             <version>${jetty.version}</version>
         </dependency>
 
@@ -173,20 +181,26 @@
         </dependency>
 
         <dependency>
-            <groupId>org.hibernate</groupId>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <version>${slf4j.api.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-core</artifactId>
             <version>${hibernate.core.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>org.hibernate</groupId>
+            <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-c3p0</artifactId>
             <version>${hibernate.core.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>javax.xml.bind</groupId>
-            <artifactId>jaxb-api</artifactId>
+            <groupId>jakarta.xml.bind</groupId>
+            <artifactId>jakarta.xml.bind-api</artifactId>
             <version>${jaxb.api.version}</version>
         </dependency>
 
@@ -203,12 +217,25 @@
         </dependency>
 
         <dependency>
-            <groupId>net.sf.ehcache</groupId>
-            <artifactId>ehcache</artifactId>
-            <version>${ehcache.version}</version>
+            <groupId>javax.cache</groupId>
+            <artifactId>cache-api</artifactId>
+            <version>${jcache.version}</version>
         </dependency>
 
-        <!-- Support for Ehcache and others -->
+        <dependency>
+            <groupId>org.ehcache</groupId>
+            <artifactId>ehcache</artifactId>
+            <version>${ehcache.version}</version>
+            <classifier>jakarta</classifier>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.glassfish.jaxb</groupId>
+                    <artifactId>jaxb-runtime</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- Support for Quartz and others -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-context-support</artifactId>
@@ -223,8 +250,8 @@
 
         <dependency>
             <groupId>org.apache.activemq</groupId>
-            <artifactId>activemq-spring</artifactId>
-            <version>${activemq-spring.version}</version>
+            <artifactId>activemq-client</artifactId>
+            <version>${activemq.version}</version>
         </dependency>
 
         <dependency>
@@ -289,6 +316,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-install-plugin</artifactId>
+                <version>3.1.2</version>
             </plugin>
 
             <plugin>
