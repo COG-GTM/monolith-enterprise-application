@@ -221,6 +221,11 @@ not for any shared deployment.
    Switch back to the approved test identity and exercise the route/method
    matrix above with seed IDs and equivalent synthetic fixtures. Compare
    status and sanitized contracts, recording known exclusions separately.
+   **Approved parity exception:** Removing `password` and sensitive personal
+   fields such as `email`, `firstName` and `secondName` from user REST
+   responses is a deliberate response-shape change, not a parity failure.
+   Require those fields to be absent in the candidate's successful user
+   responses; compare the remaining supported fields with the baseline.
    Count an availability sample as successful only for HTTP 200 with
    JSON `status: "UP"`; HTTP 200 with `DOWN`, a timeout or a malformed
    response is a failure. `DBHealthCheck` opens a raw JDBC connection

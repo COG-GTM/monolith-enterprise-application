@@ -126,6 +126,11 @@ baseline exclusions; tested JMS send/receive for both queues and topic; Client
 System stub validates interpolated ID, success and faults; zero unintended
 anonymous invocations or sensitive user fields in evidence.
 
+**Approved parity exception:** Remove `password` and other sensitive user
+fields (such as email and names) from REST responses. Require their absence
+in successful candidate responses and compare the remaining supported fields
+with the baseline. This response-shape exception does not grant ARB approval.
+
 ## Security & compliance
 
 - **Data classification:** Internal synthetic-only pilot. Real names/email
@@ -238,7 +243,7 @@ itself does not provision resources or change production code.
 | T1 | Yes — separately deployable scheduler and migration job |
 | T2 | Yes — Cloud SQL and durable scheduling state |
 | T3 | Yes — managed GCP provider/services new to the app |
-| T4 | No — preserve initial API/JMS contracts; stubs only in isolated environments |
+| T4 | Yes — removing password and sensitive personal fields changes the user REST response contract; approved parity exception. JMS contracts are otherwise held to baseline parity. |
 | T5 | Yes — GCP region/resources not on the available allowlist |
 | T6 | Yes — private ingress/egress, CI federation and service identities |
 | T7 | Yes — JDK 21 modernization planned from the JDK 8-era runtime |
