@@ -20,7 +20,11 @@
 
     <context:annotation-config/>
 
-    <mvc:annotation-driven validator="validator"/>
+    <mvc:annotation-driven validator="validator">
+        <mvc:path-matching path-matcher="antPathMatcher" trailing-slash="true"/>
+    </mvc:annotation-driven>
+
+    <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher"/>
 
     <!-- properties source -->
     <bean id="messageSource"
