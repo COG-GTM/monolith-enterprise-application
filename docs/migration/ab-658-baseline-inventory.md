@@ -183,8 +183,21 @@ not for any shared deployment.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the private service URL.
-   Run `curl --fail-with-body -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$BASE_URL/health" | jq -e '.status == "UP"'`
-   and repeat without a token (must be denied). Exercise the route/method
+   Send the identity-token header over stdin so the token never appears
+   in curl arguments. Run from Bash with tracing disabled:
+
+   ```bash
+   set -o pipefail
+   staging_curl() {
+       (token=$(gcloud auth print-identity-token) &&
+           printf 'Authorization: Bearer %s\n' "$token") |
+           curl --silent --show-error --max-time 5 -H @- "$@"
+   }
+   staging_curl --write-out '\n%{http_code}\n' "$BASE_URL/health" |
+       jq -s -e 'length == 2 and .[0].status == "UP" and .[1] == 200'
+   ```
+
+   Repeat without a token (must be denied). Exercise the route/method
    matrix above with seed IDs and equivalent synthetic fixtures. Compare
    status and sanitized contracts, recording known exclusions separately.
    Count an availability sample as successful only for HTTP 200 with
