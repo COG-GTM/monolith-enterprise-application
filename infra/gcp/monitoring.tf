@@ -25,7 +25,7 @@ resource "google_monitoring_uptime_check_config" "health" {
 
   content_matchers {
     matcher = "MATCHES_JSON_PATH"
-    content = "UP"
+    content = jsonencode("UP")
 
     json_path_matcher {
       json_path    = "$.status"

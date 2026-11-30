@@ -177,7 +177,7 @@ run "monitoring_only_health_route" {
   assert {
     condition = (
       one(google_monitoring_uptime_check_config.health.content_matchers).matcher == "MATCHES_JSON_PATH" &&
-      one(google_monitoring_uptime_check_config.health.content_matchers).content == "UP" &&
+      one(google_monitoring_uptime_check_config.health.content_matchers).content == "\"UP\"" &&
       one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_path == "$.status" &&
       one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_matcher == "EXACT_MATCH"
     )
