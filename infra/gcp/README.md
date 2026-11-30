@@ -79,7 +79,7 @@ or test real service behavior.
   drained; then remove it. Only the primary hostname serves the uptime route.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
-  Supply them as `dc_vpn`. Both tunnels advertise only the workload subnets back to
+  Supply them as `dc_vpn`. Both tunnels advertise the workload subnets back to
   the DC. Configure the DC side with the two `vpn_gateway_interfaces` outputs, the
   second host IP of each /30, and the matching IKEv2 keys. Inject the keys from your
   approved secret store as `TF_VAR_dc_vpn_shared_secrets` at plan and apply time; do
@@ -105,3 +105,18 @@ or test real service behavior.
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
    Do not run these staging bootstrap steps against the reserved DMS destination.
+
+### Fail back the uptime check
+
+1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
+   zone in `region`. Leave `route_health` false while preparing. Include the app
+   endpoint in the exact DC BGP routes and permit TCP to that port from
+   `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
+   dynamic routing and advertises those return ranges over both VPN tunnels.
+2. Follow the migration runbook to stop cloud writes and validate the DC app's own
+   `/health` and a canary write directly on the DC backend. Confirm the hybrid NEG
+   backend is healthy before switching the route.
+3. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
+   on exactly `/health`; only its backend changes. The DC backend uses the same
+   Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
+   application backend; the subsequent API traffic switch is a ticket 9 runbook step.

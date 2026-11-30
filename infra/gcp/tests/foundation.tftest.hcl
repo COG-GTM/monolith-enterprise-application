@@ -123,6 +123,7 @@ run "monitoring_only_health_route" {
   assert {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
+      length(google_compute_backend_service.dc_health) == 0 &&
       !google_compute_backend_service.health.iap[0].enabled &&
       google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
       one(google_compute_url_map.app.path_matcher).default_service == google_compute_backend_service.app.id &&
@@ -181,6 +182,91 @@ run "monitoring_only_health_route" {
       one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_matcher == "EXACT_MATCH"
     )
     error_message = "An HTTP 200 with a DOWN status must not pass the health check."
+  }
+}
+
+run "failback_prepares_dc_without_switching_health" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address = "10.80.2.25"
+      port       = 8090
+      zone       = "us-central1-a"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.health
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/backendServices/snowman-health"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_backend_service.dc_health) == 1 &&
+      google_compute_network.snowman.routing_mode == "GLOBAL" &&
+      google_compute_network_endpoint_group.dc_health[0].network_endpoint_type == "NON_GCP_PRIVATE_IP_PORT" &&
+      google_compute_network_endpoint.dc_health[0].ip_address == "10.80.2.25" &&
+      google_compute_network_endpoint.dc_health[0].port == 8090 &&
+      one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id
+    )
+    error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
+  }
+}
+
+run "failback_switches_only_the_existing_uptime_route" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/backendServices/snowman"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/backendServices/snowman-dc-health"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["health"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/securityPolicies/snowman-health"
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.app.iap[0].enabled &&
+      !google_compute_backend_service.dc_health[0].iap[0].enabled &&
+      google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
+      one(google_compute_url_map.app.path_matcher).default_service == google_compute_backend_service.app.id &&
+      one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.dc_health[0].id &&
+      one(one(one(google_compute_url_map.app.path_matcher).path_rule).paths) == "/health" &&
+      one(one(google_compute_url_map.app.host_rule).hosts) == lower(var.domain) &&
+      google_compute_backend_service.dc_health[0].security_policy == google_compute_security_policy.app["health"].id &&
+      google_compute_backend_service.dc_health[0].security_policy == google_compute_backend_service.health.security_policy &&
+      google_monitoring_uptime_check_config.health.http_check[0].path == "/health"
+    )
+    error_message = "Failback must move the single IAP-free, rate-limited uptime route to the DC without moving other traffic."
   }
 }
 

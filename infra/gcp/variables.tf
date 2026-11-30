@@ -106,6 +106,27 @@ variable "dc_vpn" {
   }
 }
 
+variable "dc_failback" {
+  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write."
+  type = object({
+    ip_address   = string
+    port         = number
+    zone         = string
+    route_health = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition = var.dc_failback == null ? true : (
+      can(cidrnetmask("${var.dc_failback.ip_address}/32")) &&
+      var.dc_failback.port >= 1 && var.dc_failback.port <= 65535 &&
+      floor(var.dc_failback.port) == var.dc_failback.port &&
+      startswith(var.dc_failback.zone, "${var.region}-")
+    )
+    error_message = "The DC endpoint needs an IPv4 address, a valid TCP port, and a NEG zone in the selected region."
+  }
+}
+
 variable "dc_vpn_shared_secrets" {
   description = "IKEv2 preshared keys for tunnels 0 and 1, injected at plan/apply time and never persisted to Terraform state."
   type        = tuple([string, string])

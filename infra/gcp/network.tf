@@ -1,6 +1,7 @@
 resource "google_compute_network" "snowman" {
   name                    = "snowman"
   auto_create_subnetworks = false
+  routing_mode            = var.dc_failback == null ? "REGIONAL" : "GLOBAL"
 
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
 }
@@ -72,7 +73,7 @@ module "ha_vpn" {
   network          = google_compute_network.snowman.id
   region           = var.region
   peer             = var.dc_vpn
-  advertised_cidrs = toset(values(var.subnet_cidrs))
+  advertised_cidrs = setunion(toset(values(var.subnet_cidrs)), var.dc_failback == null ? [] : local.hybrid_lb_source_ranges)
   shared_secrets   = var.dc_vpn_shared_secrets
   secret_versions  = var.dc_vpn_secret_versions
 }

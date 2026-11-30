@@ -133,6 +133,10 @@ resource "google_compute_backend_service" "health" {
   }
 }
 
+locals {
+  active_health_backend = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
+}
+
 resource "google_compute_url_map" "app" {
   name            = "snowman"
   default_service = google_compute_backend_service.app.id
@@ -148,14 +152,14 @@ resource "google_compute_url_map" "app" {
 
     path_rule {
       paths   = [local.health_path]
-      service = google_compute_backend_service.health.id
+      service = local.active_health_backend
     }
   }
 
   test {
     host    = lower(var.domain)
     path    = local.health_path
-    service = google_compute_backend_service.health.id
+    service = local.active_health_backend
   }
 
   test {
