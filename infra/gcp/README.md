@@ -58,6 +58,8 @@ or test real service behavior.
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Cloud Run retains its invoker IAM check, restricts
   external ingress to the load balancer, and disables the default service URL.
+  Leave load-balancer request logging disabled until the application rejects
+  passwords in URL query strings and request log handling has been reviewed.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise only the workload subnets back to
