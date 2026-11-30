@@ -1,0 +1,125 @@
+# 0001. Migrate Snowman from the legacy data center to GCP
+
+- **Status:** Proposed
+- **Date:** 2026-11-30
+- **ARB ticket:** TO BE CREATED
+- **Authors:** Devin (for Abhay Aggarwal)
+- **Owning team:** TBD — owner to confirm before ARB
+- **Related ADRs:** none
+- **Plan:** [GCP migration plan](../migration/gcp-migration-plan.md)
+
+## Context
+
+Snowman (this repo) runs in a legacy data center as an embedded-Jetty fat JAR with a local MySQL 8
+database, an ActiveMQ 5.10 broker, an in-process Quartz scheduler, and an outbound REST call to the
+DC-hosted client-system. Its build is not reproducible (open dependency ranges, Java 7 target) and
+it has no CI. The goal is to run it on GCP with managed services and retire the DC footprint.
+
+ARB triggers: T1 (new deployable service on Cloud Run + Liquibase job), T2 (data store moves to Cloud
+SQL), T4 (JMS contract to payroll/invoice moves to Pub/Sub in phase 2), T5 (GCP is not in
+`approved-infra.yaml`), T6 (new public ingress, VPC, HA VPN to the DC, new IAM trust via Workload
+Identity Federation), T7 (Java 7 to 17, Spring 4 to 5.3), T8 (payroll/invoice/client-system owners).
+
+## Decision
+
+We will rehost Snowman on Cloud Run (Java 17 container) backed by Cloud SQL for MySQL 8, move data with
+Database Migration Service, keep ActiveMQ over HA VPN during a hybrid phase and then replace it with
+Pub/Sub adapters behind the existing messaging ports, provision everything with Terraform, and deploy
+through GitHub Actions with Workload Identity Federation.
+
+## Alternatives considered
+
+| Alternative | Pros | Cons | Why rejected |
+| --- | --- | --- | --- |
+| Do nothing | No migration cost | DC exit not met; unreproducible build stays | Goal is DC exit |
+| GCE managed instance group (pure lift-and-shift) | Least code change | VM patching, no scale-to-demand, same ops burden | Cloud Run gives the same runtime with far less ops |
+| GKE Autopilot | Flexible, sidecars, stateful sets | Cluster ops and cost for one service | Overkill for a single stateless JAR |
+| Rewrite to Spring Boot microservices first | Modern stack | Large scope before any move | Move first, modernize in place after |
+
+## Architecture
+
+```mermaid
+C4Container
+    title Snowman on GCP
+    Person(user, "API client")
+    System_Boundary(b, "GCP project") {
+        Container(lb, "HTTPS Load Balancer", "Cloud LB + Cloud Armor + IAP", "Edge, authn")
+        Container(svc, "snowman", "Cloud Run, Java 17, Jetty", "REST API, Quartz reporting job")
+        Container(job, "liquibase", "Cloud Run job", "Schema migrations")
+        ContainerDb(db, "snowman DB", "Cloud SQL MySQL 8", "Employees, clients, projects, users")
+        Container(ps, "Pub/Sub", "phase 2", "payroll, invoice, notification topics")
+        Container(sm, "Secret Manager", "", "DB and broker credentials")
+    }
+    System_Ext(amq, "ActiveMQ (DC)", "phase 1 broker")
+    System_Ext(cs, "client-system (DC)", "Project lookup")
+    System_Ext(pay, "Payroll / Invoice systems (DC)", "Consumers")
+    Rel(user, lb, "HTTPS / IAP or API key")
+    Rel(lb, svc, "HTTPS / serverless NEG")
+    Rel(svc, db, "Cloud SQL connector / IAM DB auth")
+    Rel(job, db, "Cloud SQL connector / IAM")
+    Rel(svc, sm, "Secret env vars / service account")
+    Rel(svc, amq, "OpenWire over HA VPN / broker creds")
+    Rel(svc, ps, "gRPC / service account")
+    Rel(svc, cs, "HTTPS over HA VPN")
+    Rel(amq, pay, "JMS")
+```
+
+## Non-functional requirements
+
+| NFR | Target | How met |
+| --- | --- | --- |
+| Availability SLO | 99.5% (proposed) | Cloud Run regional, Cloud SQL HA |
+| p95 latency | TBD — owner to confirm before ARB | Uptime check + latency alert |
+| RPO / RTO | RPO 5 min / RTO 1 h (proposed) | Cloud SQL PITR, DNS rollback to DC during the rollback window |
+| Peak load | TBD — owner to confirm before ARB | Cloud Run autoscaling (after Quartz moves to Cloud Scheduler) |
+| Scaling model | 1 instance until scheduler moves, then horizontal | `max-instances` lifted in phase 2 |
+| Data retention | Same as DC; 7-day PITR, 30-day backups | Cloud SQL backup policy |
+
+## Security & compliance
+
+- **Data classification:** Internal; `user` table holds credentials and emails (PII).
+- **Encryption at rest:** Google-managed keys by default; CMEK if required by policy.
+- **Encryption in transit:** TLS at the LB; Cloud SQL connector (TLS); HA VPN (IPsec) to the DC.
+- **AuthN / AuthZ:** The API has none today; IAP or API key at the LB edge. Least-privilege service accounts.
+- **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `liquibase.properties`.
+- **Audit logging:** Cloud Audit Logs (admin + data access on Cloud SQL and Secret Manager).
+- **Data residency / regions:** `us-central1` proposed; confirm.
+- **Policy sections satisfied:** none directly; policy is AWS-only (see exceptions).
+- **Threats considered:** public exposure of an unauthenticated API; credential leakage; VPN as lateral path into the DC.
+
+## Cost
+
+| Item | Assumption | Monthly estimate |
+| --- | --- | --- |
+| Cloud SQL | HA, 2 vCPU / 7.5 GB, 50 GB SSD, per env | TBD (~$250-350) |
+| Cloud Run | 1 min instance, always-on CPU | TBD (~$40-70) |
+| LB + Cloud Armor | 1 forwarding rule | TBD (~$20-30) |
+| HA VPN | 2 tunnels | TBD (~$75) |
+| **Total** | staging + prod | TBD — below the $2k/mo threshold expected |
+
+## Operations
+
+- **On-call rotation:** TBD; Devin GCP on-call bot triages Cloud Monitoring alerts in Slack.
+- **Runbook:** `docs/migration/cutover-runbook.md` (to be written in the cutover ticket).
+- **Dashboards / alarms:** Cloud Monitoring uptime check, SLO burn, error rate, Cloud SQL replication lag.
+- **Rollback plan:** DNS back to the DC; reverse replication from Cloud SQL during the rollback window.
+- **Migration / cut-over plan:** see the plan's phases 6-9.
+
+## Policy exceptions requested
+
+| Rule | Resource | Justification | Compensating control | Expiry |
+| --- | --- | --- | --- | --- |
+| allowed_services / allowed_regions (AWS-only) | All GCP resources (Cloud Run, Cloud SQL, Pub/Sub, VPC, LB, Secret Manager, Artifact Registry) | Target platform is GCP | Terraform plans reviewed in PR; least-privilege IAM; org policy constraints on the GCP project | Until a GCP section is added to the policy |
+
+## Consequences
+
+- Positive: DC exit, managed DB/backup, reproducible build and CI/CD, IaC.
+- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz single-instance limit.
+- Follow-ups: GCP section in `approved-infra.yaml`; Pub/Sub contract with payroll/invoice owners.
+
+## Open questions
+
+- Owning team and on-call.
+- Region / residency.
+- Latency and peak-load targets.
+- Whether payroll/invoice consumers can accept JSON over Pub/Sub.

@@ -1,0 +1,110 @@
+# Snowman: legacy data center to GCP migration plan
+
+Status: **Proposed** (scoping). Execution follows in separate tickets, one PR each.
+Architecture decision: [ADR 0001](../adr/0001-migrate-snowman-to-gcp.md).
+
+## 1. What runs in the data center today
+
+| Component | Where it is configured | Today | Migration concern |
+| --- | --- | --- | --- |
+| App runtime | `EnterpriseApplication.java`, `pom.xml` | Fat JAR (`Snowman-jar-with-dependencies.jar`) with embedded Jetty on port 8090 (`-Dport`) | Port must come from `$PORT`; `run.sh` points at a jar name the build does not produce |
+| Build | `pom.xml`, `.travis.yml` | Java 7 target, open version ranges (`spring [4.3.18,)`, `jetty [9.4.11,)`), Travis CI (dead) | Not reproducible; verified: JDK 21 build fails with "Source option 7 is no longer supported"; ranges resolve to Spring 7.1.0 / Jetty 12.1.15 (need Java 17+) |
+| Database | `application.properties`, `application-context-db.xml`, `db/liquibase.properties` | MySQL 8 on `localhost:3306/snowman`, plaintext `username`/`password`, `DriverManagerDataSource` (no pool) | Cloud SQL target; credentials to Secret Manager; add a pool (HikariCP) |
+| Schema | `db/changelog/*.xml` (Liquibase 3.0.5, runs in `process-resources`) | Migrations run from the developer's Maven build | Run Liquibase as a one-off Cloud Run job, not at build time |
+| ORM config | `application-context-db.xml` | `orm.hibernate4.*` beans against `hibernate-core 5.4.24` | Must move to `orm.hibernate5` before any runtime test |
+| Messaging | `application-context-messaging.xml`, `*SystemAdapter.java` | ActiveMQ 5.10 at `tcp://localhost:61616`; `payroll-system-queue`, `invoice-system-queue`, `notification-topic`; Java-serialized `ObjectMessage` DTOs | Payroll/Invoice consumers are external DC systems: contract (T4) and network dependency |
+| Outbound REST | `ClientServiceImpl.java:33` | Hard-coded `http://localhost:8080/client-system/...` with 3 retries | Externalize URL; reachable from GCP over hybrid network until client-system moves |
+| Scheduler | `application-context-scheduling.xml` | In-process Quartz, RAM store, every 5 s | Must run on exactly one instance, or move to Cloud Scheduler |
+| Cache | `application-context-cache.xml`, `WEB-INF/ehcache.xml` | Local EhCache 2 (`clientFindCache`), disk spill to `java.io.tmpdir` | Fine per instance; no cluster coherence needed for the demo |
+| API surface | `infrastructure/rest/endpoint/*` | 25 unauthenticated REST mappings on `/` | Must not become a public unauthenticated endpoint (T6) |
+| Tests | `src/test/java` | 17 unit test classes, no integration tests | Need a container smoke test before cutover |
+
+## 2. Target architecture on GCP
+
+```mermaid
+flowchart LR
+  C[API clients] -->|HTTPS| LB[External HTTPS LB + Cloud Armor / IAP]
+  LB --> CR[Cloud Run: snowman<br/>Java 17 container]
+  CR -->|Cloud SQL connector, IAM| SQL[(Cloud SQL for MySQL 8<br/>private IP, HA)]
+  CR -->|Secret Manager| SM[Secrets]
+  CR -->|phase 1: JMS over VPN| AMQ[ActiveMQ<br/>DC, then GCE]
+  CR -->|phase 2| PS[Pub/Sub topics]
+  CR -->|HTTPS over HA VPN| CS[client-system in DC]
+  JOB[Cloud Run job: Liquibase] --> SQL
+  DMS[Database Migration Service] -->|continuous replication| SQL
+  DCDB[(DC MySQL)] --> DMS
+  AR[Artifact Registry] --> CR
+  GH[GitHub Actions + Workload Identity Federation] --> AR
+```
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| Compute | Cloud Run service, `min-instances=1`, CPU always allocated | Fat JAR already self-hosts Jetty; no cluster to run. Quartz needs an always-on instance |
+| Scheduler | Phase 1: Quartz pinned to one instance (`max-instances=1` until moved); phase 2: Cloud Scheduler calling an internal endpoint | Avoids duplicate runs when Cloud Run scales out |
+| Database | Cloud SQL for MySQL 8.0, private IP, regional HA, PITR | Same engine as today; no SQL changes |
+| Data move | Database Migration Service (continuous MySQL replication), then cutover | Near-zero-downtime cutover with a rollback window |
+| Schema | Liquibase as a Cloud Run job per release | Decouples schema from `mvn` builds |
+| Messaging | Phase 1: keep ActiveMQ (reached over HA VPN, later rehosted on GCE); phase 2: Pub/Sub adapters behind the existing `PayrollSystemPort` / invoice port, JSON payloads | Payroll/Invoice consumers stay in the DC; the hexagonal ports let us swap adapters behind a flag |
+| Secrets/config | Secret Manager mounted as env vars; Spring placeholders read env | Removes plaintext credentials from the repo |
+| Network | Custom VPC, Direct VPC egress from Cloud Run, HA VPN to the DC, Cloud NAT | DC systems (client-system, ActiveMQ consumers, source MySQL) stay reachable during the hybrid period |
+| Ingress | External HTTPS LB + Cloud Armor; IAP or API key at the edge | The API has no auth today |
+| IaC | Terraform (`infra/gcp/`), remote state in GCS | Org policy tooling already reads Terraform plans; CDK is AWS-only |
+| CI/CD | GitHub Actions, Workload Identity Federation (no keys), build with Jib or Dockerfile, push to Artifact Registry, deploy staging then prod | Replaces dead Travis CI |
+| Observability | Cloud Logging (JSON logs), Cloud Monitoring uptime check + SLO alerts, Error Reporting | On-call bot hooks into these alerts |
+| Region | `us-central1` (default; confirm) | Change before Terraform lands if data residency needs Canada (`northamerica-northeast2`) |
+
+## 3. Phases and execution tickets
+
+Each row is one ticket and one PR. Order is the dependency order.
+
+| # | Ticket | Scope | Done when |
+| --- | --- | --- | --- |
+| 0 | Provide GCP project and access | Project + billing, Terraform state bucket, Workload Identity pool for GitHub, a deployer identity Devin can use | `gcloud projects describe` works from a Devin session |
+| 0b | File ARB exception for GCP | GCP is not in `approved-infra.yaml` (AWS-only), so the whole move needs ARB + a T5 exception; ADR 0001 is the submission | ARB ticket approved |
+| 1 | Modernize build to Java 17 | Pin every version, Spring 5.3, Hibernate 5.6 (`orm.hibernate5`), Jetty 10, `mysql-connector-j`, Mockito 4 (drop PowerMock), fix `run.sh` | `mvn clean verify` green on JDK 17 |
+| 2 | Make the app cloud-ready | Port from `$PORT`; all config from env with current values as defaults; client-system URL configurable; HikariCP; `/health` endpoint; JSON logging; graceful shutdown on SIGTERM | Unit tests green; app boots with env-only config |
+| 3 | Containerize and simulate the DC locally | Dockerfile (Temurin 17 JRE), `docker-compose` with MySQL 8 + ActiveMQ + a stub client-system as the "legacy DC"; Liquibase container; smoke test hitting every endpoint | `docker compose up` + smoke test pass in CI |
+| 4 | Terraform GCP foundation | VPC, subnets, NAT, Artifact Registry, Cloud SQL (private IP, HA, PITR), Secret Manager, service accounts with least privilege, Cloud Run service + Liquibase job, LB + Cloud Armor; HA VPN module stubbed | `terraform plan` clean; apply to staging |
+| 5 | CI/CD to Cloud Run | GitHub Actions: test, build, push, run Liquibase job, deploy staging, manual gate to prod; WIF auth | Merge to main deploys staging automatically |
+| 6 | Data migration | DMS job from DC MySQL to Cloud SQL; parity check script (row counts + checksums per table) | Replication lag ~0 and parity check green |
+| 7 | Messaging, phase 1 | Point JMS at the DC broker over VPN (or ActiveMQ on GCE); verify payroll/invoice delivery | Messages reach DC consumers from Cloud Run |
+| 8 | Observability and SLOs | Uptime check, 99.5% availability SLO, p95 latency alert, error-rate alert, log-based metrics for JMS/REST retries | Alerts fire into Slack in a staged failure |
+| 9 | Cutover | Runbook: freeze writes, drain DMS, promote Cloud SQL, switch DNS, smoke test; rollback = DNS back + reverse replication | Prod traffic on GCP; rollback rehearsed in staging |
+| 10 | Messaging, phase 2 | Pub/Sub adapters behind ports, JSON payloads, feature flag; coordinate consumer change | Flag on in prod; ActiveMQ retired |
+| 11 | Decommission DC | Stop DC app/DB/broker after the rollback window; archive final backup | DC resources off |
+
+## 4. Supporting bots
+
+| Bot | Trigger | What it does |
+| --- | --- | --- |
+| Migration tracker | Schedule (daily) | Reads the migration board and open PRs, posts a short status and blockers to Slack, keeps ticket statuses honest |
+| CI/deploy fixer | GitHub Actions failure on `main` or a migration PR | Triages the failed job, pushes a fix to the PR or opens one |
+| Data parity checker | Schedule (hourly) during phase 6-9 | Runs the parity script against DC MySQL and Cloud SQL; alerts on drift or replication lag |
+| Infra drift and cost | Schedule (daily) | `terraform plan` for drift, billing export check against budget; opens a PR or alerts |
+| GCP on-call | Cloud Monitoring alert to Slack | Triages from Cloud Logging/Monitoring, opens a fix PR, posts findings in the alert thread |
+
+These are set up as Devin automations once their inputs exist (bots 2, 4 after ticket 5; bot 3 after ticket 6; bot 5 after ticket 8). Bot 1 can start now.
+
+## 5. Decisions (defaults taken unless changed)
+
+| Decision | Default | Alternative |
+| --- | --- | --- |
+| Compute | Cloud Run | GKE Autopilot (more ops, needed only if we add sidecars/stateful pieces) or GCE MIG lift-and-shift |
+| Region | `us-central1` | `northamerica-northeast2` for Canadian residency |
+| Messaging end state | Pub/Sub | Keep ActiveMQ on GCE long-term |
+| IaC | Terraform | Pulumi / Config Connector |
+| Legacy DC for the demo | Simulated with `docker-compose` (ticket 3) as the source system | A real VM-hosted "DC" (e.g. GCE VMs in a separate project) for a more realistic DMS run |
+
+## 6. Blockers and risks
+
+- **No GCP access in Devin sessions yet.** Tickets 4-11 need ticket 0 (project, billing, WIF/deployer identity).
+- **Org policy is AWS-only.** Every GCP resource is outside `approved-infra.yaml`; ARB exception (ticket 0b) gates merging infra.
+- **Build is broken/non-reproducible today** (open ranges + Java 7 target); ticket 1 comes first.
+- **Hibernate 4 Spring beans with Hibernate 5 core** will likely fail at runtime; no integration test covers it.
+- **External DC consumers** (payroll, invoice, client-system) keep a hybrid network dependency until they move or switch to Pub/Sub.
+- **Quartz duplication** if Cloud Run scales beyond one instance before phase 2.
+- **Unauthenticated API**: must sit behind IAP/API key at the LB.
+
+## 7. Cost (staging + prod, rough, list price)
+
+`TBD — confirm with GCP pricing calculator once region/sizing is fixed.` Expected order of magnitude: Cloud SQL HA `db-custom-2-7680` dominates (~$250-350/mo per env), Cloud Run with 1 min instance (~$40-70/mo), LB (~$20/mo), VPN (~$75/mo per tunnel pair). Well under the $2k/mo ARB cost threshold.
