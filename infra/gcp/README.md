@@ -49,6 +49,11 @@ or test real service behavior.
   application revision if the application validates the schema at startup. The
   application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`, and
   `JMS_PASSWORD` from its environment.
+- When rotating broker credentials, allow both old and new credentials on the broker
+  while publishing both new secret versions. Deploy a fresh Cloud Run revision,
+  verify broker connectivity and complete the traffic cutover, and only then revoke
+  the old credentials. Existing instances read secret environment variables only
+  at startup; publishing a new version does not restart them.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Cloud Run retains its invoker IAM check, restricts
