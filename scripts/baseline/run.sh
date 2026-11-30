@@ -4,10 +4,22 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 : "${JAVA_HOME:?Set JAVA_HOME to a JDK 8 installation}"
 out=${1:-target/ab-658-baseline}
+while [[ "$out" != / && "$out" == */ ]]; do out=${out%/}; done
+if [[ -L "$out" ]]; then
+    printf 'Refusing to use a symlink as the output directory: %s\n' "$out" >&2
+    exit 1
+fi
 mkdir -p "$out"
 out=$(realpath "$out")
-work=$(mktemp -d "$out/work.XXXXXXXX")
-exec > >(tee "$out/results.txt") 2>&1
+check_target() {
+    if [[ -L "$1" || ( -e "$1" && ! -f "$1" ) ]]; then
+        printf 'Refusing to write to a symlink or non-regular output target: %s\n' "$1" >&2
+        return 1
+    fi
+}
+check_target "$out/results.txt"
+run=$(mktemp -d)
+work="$run/work"
 mysql_image=${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
 broker_image=${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
 jre_image=${JRE_IMAGE:-eclipse-temurin:8-jre@sha256:68e8313d6f8d85753934d883f0eee201293eb1f0b09c387bdf39f9f3c7f168f7}
@@ -24,21 +36,45 @@ if [[ -n ${BASELINE_M2:-} ]]; then
 fi
 cleanup() {
     local status=$?
+    local name artifact target
     trap - EXIT
+    trap '' INT TERM
     for name in "$app" "$mq" "$db"; do
         if docker container inspect "$name" >/dev/null 2>&1; then
-            docker logs "$name" 2>&1 | sed '/GENERATED ROOT PASSWORD/d' > "$out/$name.log" || true
-            docker rm -fv "$name" >/dev/null
+            docker logs "$name" 2>&1 | sed '/GENERATED ROOT PASSWORD/d' > "$run/$name.log" || status=1
+            docker rm -fv "$name" >/dev/null || status=1
         fi
     done
     if docker network inspect "$run_id" >/dev/null 2>&1; then
-        docker network rm "$run_id" >/dev/null
+        docker network rm "$run_id" >/dev/null || status=1
     fi
     docker image rm "$app_image" >/dev/null 2>&1 || true
-    printf 'Baseline harness exit: %s\n' "$status"
+    if [[ -d "$work" ]]; then
+        rm -r -- "$work" || status=1
+    fi
+    exec >&3 2>&4 3>&- 4>&-
+    for artifact in "$run"/*.log "$run/compat-dependency-tree.txt"; do
+        [[ -f "$artifact" ]] || continue
+        target="$out/${artifact##*/}"
+        if ! check_target "$target" || ! cp --remove-destination -T -- "$artifact" "$target"; then
+            status=1
+        fi
+    done
+    printf 'Baseline harness exit: %s\n' "$status" >> "$run/results.txt" || status=1
+    if ! check_target "$out/results.txt" ||
+        ! cp --remove-destination -T -- "$run/results.txt" "$out/results.txt"; then
+        status=1
+    fi
+    cat "$run/results.txt" || status=1
+    rm -r -- "$run" || status=1
     exit "$status"
 }
+exec 3>&1 4>&2
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+exec >"$run/results.txt" 2>&1
+mkdir "$work"
 
 wait_for() {
     local limit=$1
@@ -58,10 +94,10 @@ cp scripts/baseline/*Probe.java "$work/"
 (
     cd "$work"
     mvn "${mvn_args[@]}" -Dliquibase.should.run=false -DskipTests package
-    mvn "${mvn_args[@]}" org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -DoutputFile="$out/compat-dependency-tree.txt"
+    mvn "${mvn_args[@]}" org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -DoutputFile="$run/compat-dependency-tree.txt"
     mvn "${mvn_args[@]}" org.apache.maven.plugins:maven-dependency-plugin:3.6.1:copy \
         -Dartifact=org.slf4j:slf4j-simple:1.7.25 -DoutputDirectory="$work/target"
-) > "$out/build.log" 2>&1
+) > "$run/build.log" 2>&1
 echo 'BUILD: shaded JAR (compatibility inputs, unchanged Java source)'
 shaded="$work/target/Snowman.jar"
 test -s "$shaded"
@@ -83,13 +119,13 @@ broker_ready() {
 }
 wait_for 90 broker_ready
 if ! docker image inspect "$jre_image" >/dev/null 2>&1; then
-    if ! docker pull "$jre_image" >"$out/jre-pull.log" 2>&1; then
+    if ! docker pull "$jre_image" >"$run/jre-pull.log" 2>&1; then
         if [[ "$jre_image" != eclipse-temurin:* ]]; then
             echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
             exit 1
         fi
         jre_image="mirror.gcr.io/library/$jre_image"
-        docker pull "$jre_image" >>"$out/jre-pull.log" 2>&1 || {
+        docker pull "$jre_image" >>"$run/jre-pull.log" 2>&1 || {
             echo "Could not pull $jre_image; see $out/jre-pull.log" >&2
             exit 1
         }
@@ -104,7 +140,7 @@ mysql_addr=$(docker port "$db" 3306/tcp)
     mvn "${mvn_args[@]}" liquibase:update \
         "-Dliquibase.url=jdbc:mysql://$mysql_addr/snowman?allowPublicKeyRetrieval=true&useSSL=false&nullNamePatternMatchesAll=true" \
         -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
-) > "$out/liquibase.log" 2>&1
+) > "$run/liquibase.log" 2>&1
 echo 'LIQUIBASE: update complete'
 mysql_query -e "
   SELECT 'mysql_version', VERSION();
@@ -118,10 +154,10 @@ mysql_query -e "
   UNION ALL SELECT 'changesets', COUNT(*) FROM DATABASECHANGELOG;
   SELECT 'allocated_schema_bytes_estimate', SUM(DATA_LENGTH+INDEX_LENGTH)
   FROM information_schema.tables WHERE TABLE_SCHEMA='snowman';
-" 2>"$out/mysql-client.log"
+" 2>"$run/mysql-client.log"
 
 docker build --build-arg "JRE_IMAGE=$jre_image" -t "$app_image" \
-    -f scripts/baseline/Dockerfile "$work/target" >"$out/image-build.log" 2>&1
+    -f scripts/baseline/Dockerfile "$work/target" >"$run/image-build.log" 2>&1
 echo 'DOCKER: baseline image built'
 docker run -d --name "$app" --network "container:$db" "$app_image" >/dev/null
 base="http://$(docker port "$db" 8090/tcp)"
@@ -130,7 +166,7 @@ ready() { curl -fsS --max-time 2 -o /dev/null "$base/health"; }
 probe() {
     local method=$1 path=$2 expected=$3 status
     shift 3
-    status=$(curl -sS --max-time 5 -o "$out/response.tmp" -w '%{http_code}' \
+    status=$(curl -sS --max-time 5 -o "$run/response.tmp" -w '%{http_code}' \
         -X "$method" "$@" "$base$path") || status=000
     printf 'HTTP %-6s %-25s %s\n' "$method" "$path" "$status"
     if [[ "$status" != "$expected" ]]; then
@@ -139,21 +175,21 @@ probe() {
     fi
     case "$path:$status" in
         /app/info:200)
-            if grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.0\.0"' "$out/response.tmp"; then
+            if grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.0\.0"' "$run/response.tmp"; then
                 echo 'RAW JDBC: app-info seed version verified'
             else
                 echo 'RAW JDBC: expected app-info seed version missing'
                 unexpected=1
             fi ;;
         /health:200)
-            if jq -es 'length == 1 and .[0].status == "UP"' "$out/response.tmp" >/dev/null; then
+            if jq -es 'length == 1 and .[0].status == "UP"' "$run/response.tmp" >/dev/null; then
                 echo 'Health payload: UP'
             else
                 echo 'Health payload: expected status UP'
                 unexpected=1
             fi ;;
     esac
-    rm -f "$out/response.tmp"
+    rm -f "$run/response.tmp"
 }
 
 unexpected=0
@@ -168,7 +204,7 @@ if wait_for 30 ready; then
         probe POST "$path" 500 --data 'userId=9001&username=synthetic&firstName=Local&secondName=Pilot'
     done
     probe DELETE /user/4/delete 200
-    remaining=$(mysql_query -e 'SELECT COUNT(*) FROM user WHERE id=4' 2>>"$out/mysql-client.log")
+    remaining=$(mysql_query -e 'SELECT COUNT(*) FROM user WHERE id=4' 2>>"$run/mysql-client.log")
     echo "JdbcTemplate delete row count (fixture ID 4): $remaining"
     if [[ "$remaining" != 0 ]]; then unexpected=1; fi
     probe POST /employee/create 500 --data 'firstName=Local&secondName=Pilot&role=Synthetic'
@@ -203,8 +239,8 @@ fi
 "$JAVA_HOME/bin/javac" -cp "$shaded" -d "$work/target" "$work/"*Probe.java
 docker run --rm --network "container:$db" -v "$work/target:/baseline:ro" "$jre_image" \
     java -cp '/baseline:/baseline/Snowman.jar:/baseline/slf4j-simple-1.7.25.jar' HibernateProbe \
-    2>"$out/hibernate.log"
+    2>"$run/hibernate.log"
 docker run --rm --network "$run_id" -v "$work/target:/baseline:ro" "$jre_image" \
     java -cp '/baseline:/baseline/Snowman.jar:/baseline/slf4j-simple-1.7.25.jar' JmsProbe \
-    2>"$out/jms.log"
+    2>"$run/jms.log"
 exit "$unexpected"

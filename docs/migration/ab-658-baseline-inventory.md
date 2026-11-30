@@ -131,10 +131,11 @@ image and starts the JAR entry point with a separate SLF4J binding so firing
 timestamps are visible. It tests loopback-published HTTP routes and deliberate
 synthetic error cases, runs a test producer/consumer on the isolated broker
 and captures status codes (not user payloads). It does not use any existing
-database/broker or GCP credentials. Logs, response scratch space and generated
-files stay under the chosen output directory. Each invocation builds from
-a new `work.*` directory there; old build directories are not reused.
-Do not commit raw logs.
+database/broker or GCP credentials. Each invocation uses a fresh private
+temporary directory for response scratch space, logs and the build tree.
+On exit it removes the work tree and copies the results, logs and dependency
+tree to the chosen output directory, refusing symlink targets. It then
+removes the temporary directory. Do not commit raw logs.
 
 ```bash
 JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
