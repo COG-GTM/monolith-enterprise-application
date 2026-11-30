@@ -76,3 +76,16 @@ or test real service behavior.
   `app_max_instances` only after the image uses clustered Quartz JDBC JobStore and
   disables the per-instance client cache (ticket 2). The cap alone does not prevent
   overlapping revisions from running the scheduler during rollouts.
+
+### First staging rollout after ARB approval
+
+1. In the staging project and state, plan and apply only the bootstrap targets:
+   `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
+   `google_sql_database_instance.snowman`, and `google_service_account.run`. Terraform
+   brings in their dependencies. Do not target the Cloud Run service yet.
+2. Publish the two workload images and pin their digests, populate the two broker
+   secret containers, and prepare the staging database and IAM grants as above.
+3. Set `enable_liquibase_job=true` and plan and apply only
+   `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
+4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
+   Do not run these staging bootstrap steps against the reserved DMS destination.
