@@ -15,6 +15,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
 import java.io.Serializable;
 import java.util.Date;
 
@@ -32,9 +34,11 @@ public class EmployeeProject implements Serializable {
     @JoinColumn(name = "project_id")
     private Project project;
 
+    @Temporal(TemporalType.DATE)
     @Column(name = "date_started")
     private Date dateStarted;
 
+    @Temporal(TemporalType.DATE)
     @Column(name = "date_ended")
     private Date dateEnded;
 
