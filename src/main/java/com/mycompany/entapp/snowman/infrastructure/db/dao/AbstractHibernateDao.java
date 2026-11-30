@@ -5,16 +5,15 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.db.dao;
 
-import org.hibernate.Session;
-import org.hibernate.SessionFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 
 public abstract class AbstractHibernateDao {
 
-    @Autowired
-    private SessionFactory sessionFactory;
+    @PersistenceContext
+    private EntityManager entityManager;
 
-    protected Session getCurrentSession() {
-        return sessionFactory.getCurrentSession();
+    protected EntityManager getEntityManager() {
+        return entityManager;
     }
 }

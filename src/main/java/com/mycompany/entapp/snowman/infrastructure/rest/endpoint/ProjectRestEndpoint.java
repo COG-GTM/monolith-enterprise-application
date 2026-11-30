@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import javax.validation.Valid;
+import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/project")
@@ -47,7 +47,7 @@ public class ProjectRestEndpoint {
         projectService.deleteProject(projectId);
     }
 
-    @RequestMapping("/update}")
+    @RequestMapping("/update")
     public ResponseEntity<?> updateProject(ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);

@@ -13,18 +13,16 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest(UserResourceMapper.class)
+@RunWith(MockitoJUnitRunner.class)
 public class UserRestEndpointUTest {
 
     @Mock
@@ -36,71 +34,70 @@ public class UserRestEndpointUTest {
 
     @Test
     public void getUserWithUserIdShouldReturnTheUser() {
-        User user = new User();
+        try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
+            User user = new User();
 
-        UserResource userResource = new UserResource();
-        userResource.setUserId(1);
-        userResource.setUsername("Username");
-        userResource.setPassword("Password");
-        userResource.setFirstName("Firstname");
-        userResource.setSecondName("Secondname");
-        userResource.setEmail("Email");
+            UserResource userResource = new UserResource();
+            userResource.setUserId(1);
+            userResource.setUsername("Username");
+            userResource.setPassword("Password");
+            userResource.setFirstName("Firstname");
+            userResource.setSecondName("Secondname");
+            userResource.setEmail("Email");
 
-        Mockito.when(userService.findUser("1")).thenReturn(user);
+            Mockito.when(userService.findUser("1")).thenReturn(user);
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+            mockedMapper.when(() -> UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
 
-        PowerMockito.when(UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
+            ResponseEntity<UserResource> responseEntity = classInTest.getUser("1");
 
-        ResponseEntity<UserResource> responseEntity = classInTest.getUser("1");
-
-        assertTrue(responseEntity.getStatusCode() == HttpStatus.OK);
-        assertEquals(userResource, responseEntity.getBody());
+            assertTrue(responseEntity.getStatusCode() == HttpStatus.OK);
+            assertEquals(userResource, responseEntity.getBody());
+        }
     }
 
     @Test
     public void createUserShouldCreateUser(){
+        try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
+            UserResource userResource = new UserResource();
 
-        UserResource userResource = new UserResource();
+            User user = new User();
+            user.setUserId(1);
+            user.setUsername("Username");
+            user.setPassword("Password");
+            user.setFirstname("Firstname");
+            user.setLastname("Lastname");
+            user.setEmail("Email");
 
-        User user = new User();
-        user.setUserId(1);
-        user.setUsername("Username");
-        user.setPassword("Password");
-        user.setFirstname("Firstname");
-        user.setLastname("Lastname");
-        user.setEmail("Email");
+            mockedMapper.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
+            Mockito.doNothing().when(userService).createUser(user);
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+            classInTest.createNewUser(userResource);
 
-        PowerMockito.when(UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
-        Mockito.doNothing().when(userService).createUser(user);
-
-        classInTest.createNewUser(userResource);
-
-        Mockito.verify(userService, Mockito.times(1)).createUser(user);
+            Mockito.verify(userService, Mockito.times(1)).createUser(user);
+        }
     }
 
     @Test
     public void testUpdateUser(){
-        UserResource userResource = new UserResource();
+        try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
+            UserResource userResource = new UserResource();
 
-        User user = new User();
-        user.setUserId(1);
-        user.setUsername("Username");
-        user.setPassword("Password");
-        user.setFirstname("Firstname");
-        user.setLastname("Lastname");
-        user.setEmail("Email");
+            User user = new User();
+            user.setUserId(1);
+            user.setUsername("Username");
+            user.setPassword("Password");
+            user.setFirstname("Firstname");
+            user.setLastname("Lastname");
+            user.setEmail("Email");
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+            mockedMapper.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
+            Mockito.doNothing().when(userService).updateUser(user);
 
-        PowerMockito.when(UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
-        Mockito.doNothing().when(userService).updateUser(user);
+            classInTest.updateExistingUser(userResource);
 
-        classInTest.updateExistingUser(userResource);
-
-        Mockito.verify(userService, Mockito.times(1)).createUser(user);
+            Mockito.verify(userService, Mockito.times(1)).updateUser(user);
+        }
     }
 
     @Test

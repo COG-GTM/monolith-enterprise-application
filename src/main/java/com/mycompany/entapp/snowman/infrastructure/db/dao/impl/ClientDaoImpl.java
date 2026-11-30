@@ -9,23 +9,32 @@ import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractHibernateDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
+@Transactional
 public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
 
     @Override
+    @Transactional(readOnly = true)
     public Client getClient(int clientId) {
-        return (Client) getCurrentSession().get(Client.class, clientId);
+        return getEntityManager().find(Client.class, clientId);
     }
 
     @Override
     public void saveClient(Client client) {
-        getCurrentSession().save(client);
+        if (client.getId() == 0) {
+            getEntityManager().persist(client);
+        } else {
+            getEntityManager().merge(client);
+        }
     }
 
     @Override
     public void removeClient(int clientId) {
         Client clientToDelete = getClient(clientId);
-        getCurrentSession().delete(clientToDelete);
+        if (clientToDelete != null) {
+            getEntityManager().remove(clientToDelete);
+        }
     }
 }

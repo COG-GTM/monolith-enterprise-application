@@ -9,21 +9,31 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractHibernateDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
+@Transactional
 public class ProjectDaoImpl extends AbstractHibernateDao implements ProjectDao {
     @Override
+    @Transactional(readOnly = true)
     public Project retrieveProject(int projectId) {
-        return (Project) getCurrentSession().get(Project.class, projectId);
+        return getEntityManager().find(Project.class, projectId);
     }
 
     @Override
     public void saveProject(Project project) {
-        getCurrentSession().save(project);
+        if (project.getId() == 0) {
+            getEntityManager().persist(project);
+        } else {
+            getEntityManager().merge(project);
+        }
     }
 
     @Override
     public void removeProject(int projectId) {
-        getCurrentSession().delete(projectId);
+        Project projectToDelete = retrieveProject(projectId);
+        if (projectToDelete != null) {
+            getEntityManager().remove(projectToDelete);
+        }
     }
 }
