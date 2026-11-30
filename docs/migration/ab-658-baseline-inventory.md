@@ -194,23 +194,29 @@ not for any shared deployment.
    the setting or corrected mapping on the restore target as well.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
-2. From an approved in-VPC runner, set `BASE_URL` to the private service URL.
-   Send the identity-token header over stdin so the token never appears
-   in curl arguments. Run from Bash with tracing disabled:
+2. From an approved in-VPC runner, set `BASE_URL` to the specific private
+   target service URL and `INVOKER_SERVICE_ACCOUNT` to the approved invoker
+   identity the runner can impersonate. Mint a target-specific identity token
+   with that URL (no path or trailing slash) as its audience; never reuse a
+   token for another target. Send the header over stdin so it never appears in
+   curl arguments. Run from Bash with tracing disabled:
 
    ```bash
    set -o pipefail
    staging_curl() {
-       (token=$(gcloud auth print-identity-token) &&
+       (token=$(gcloud auth print-identity-token \
+           --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
+           --audiences="$BASE_URL" --include-email) &&
            printf 'Authorization: Bearer %s\n' "$token") |
-           curl --silent --show-error --max-time 5 -H @- "$@"
+           curl -q --silent --show-error --max-time 5 -H @- "$@"
    }
    staging_curl --write-out '\n%{http_code}\n' "$BASE_URL/health" |
        jq -s -e 'length == 2 and .[0].status == "UP" and .[1] == 200'
    ```
 
-   Repeat without a token (must be denied). Switch to the approved read-only
-   invoker and confirm it can still get `/health` before testing denials.
+   Repeat without a token using `curl -q` (must be denied). Set
+   `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker and confirm it
+   can still get `/health` before testing denials.
    `staging_curl -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
    and
    `staging_curl -o /dev/null -w '%{http_code}' "$BASE_URL/cache/clientFindCache/clear"`
@@ -268,7 +274,8 @@ not for any shared deployment.
    instance and reconcile the markers and domain counts. Deploy the approved digest as a separate private
    restore-drill service with all SQL paths configured to use only the restored
    instance and isolated integration fixtures. Set `BASE_URL` to that service's
-   URL, obtain an identity token valid for it, and verify the database target
+   URL and mint a new token with that URL as the audience using step 2.
+   Verify the database target
    by observing a drill-only fixture through the API and reconciling it
    against the restored database. Repeat the API and database tests in step 2,
    the Client System and JMS contracts in steps 3–4 and the worker checks in
