@@ -11,6 +11,8 @@ import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
 import org.junit.Test;
 
+import java.util.Collections;
+
 import static org.junit.Assert.*;
 
 public class EmployeeResourceMapperUTest {
@@ -18,12 +20,13 @@ public class EmployeeResourceMapperUTest {
     @Test
     public void givenEmployee_whenMapEmployeeToEmployeeResource_thenReturnEmployeeResource() {
         Employee employee = EmployeeTestHelper.getEmployee();
+        employee.getRole().setRole("role");
 
         EmployeeResource actualEmployeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);
 
         assertEquals(1, actualEmployeeResource.getEmployeeId());
-        assertEquals("firstName", actualEmployeeResource.getFirstName());
-        assertEquals("surName", actualEmployeeResource.getSecondName());
+        assertEquals("FirstName", actualEmployeeResource.getFirstName());
+        assertEquals("Surname", actualEmployeeResource.getSecondName());
         assertEquals("role", actualEmployeeResource.getRole());
     }
 
@@ -45,7 +48,7 @@ public class EmployeeResourceMapperUTest {
         assertEquals("firstName", actualEmployee.getFirstname());
         assertEquals("surname", actualEmployee.getSurname());
         assertEquals(employeeRole, actualEmployee.getRole());
-        assertEquals(null, actualEmployee.getProjects());
+        assertEquals(Collections.emptySet(), actualEmployee.getProjects());
     }
 
 }

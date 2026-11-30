@@ -11,10 +11,13 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.runners.MockitoJUnitRunner;
+import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestTemplate;
 
 import java.util.Collections;
 
@@ -23,6 +26,9 @@ import static org.mockito.Mockito.times;
 
 @RunWith(MockitoJUnitRunner.class)
 public class ClientServiceImplUTest {
+
+    @Mock
+    private RestTemplate restTemplate;
 
     @Mock
     private ClientRepository clientRepository;
@@ -37,6 +43,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{}"));
 
         Client actualClient = classUnderTest.getClient(clientId);
 
@@ -49,7 +57,7 @@ public class ClientServiceImplUTest {
     public void testCreateClient() throws Exception {
         Client client = getClient();
 
-        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(null);
         Mockito.doNothing().when(clientRepository).createClient(client);
 
         classUnderTest.createClient(client);
@@ -62,6 +70,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{}"));
         classUnderTest.createClient(client);
     }
 
@@ -70,6 +80,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).updateClient(client);
 
         classUnderTest.updateClient(client);
@@ -82,6 +94,8 @@ public class ClientServiceImplUTest {
         int clientId = 1;
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(new Client());
+        Mockito.when(restTemplate.getForEntity(ArgumentMatchers.anyString(), ArgumentMatchers.eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{}"));
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 
         classUnderTest.deleteClient(clientId);
