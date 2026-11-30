@@ -25,12 +25,13 @@ import javax.jms.Session;
 import javax.jms.TextMessage;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Map;
 
 public class JmsProbe {
     public static void main(String[] args) throws Exception {
         ObjectInputFilter dtoFilter = ObjectInputFilter.Config.createFilter(
-                EmployeeDTO.class.getPackage().getName() + ".*;java.util.ArrayList;java.util.HashSet;!*");
+                EmployeeDTO.class.getPackage().getName() + ".*;java.util.ArrayList;java.util.HashSet;java.util.Date;!*");
         ObjectInputFilter.Config.setSerialFilter(info -> {
             // ArrayList and HashSet also check their backing arrays during readObject.
             if (info.serialClass() == Object[].class || info.serialClass() == Map.Entry[].class) {
@@ -57,6 +58,8 @@ public class JmsProbe {
                 Project project = new Project();
                 project.setId(9003);
                 project.setProjectTitle("Synthetic Project");
+                project.setDateStarted(new Date(1609459200000L));
+                project.setDateEnded(new Date(1640995200000L));
                 EmployeeRole role = new EmployeeRole();
                 role.setRole("Pilot");
                 EmployeeProject assignment = new EmployeeProject();
@@ -76,7 +79,7 @@ public class JmsProbe {
                 Object payrollBody = ((ObjectMessage) payrollMessage).getObject();
                 require(employee.equals(payrollBody), "payroll EmployeeDTO body");
                 requireProject(((EmployeeDTO) payrollBody).getProjectDTOList(), project, "payroll");
-                System.out.printf("JMS payroll-system-queue: EmployeeDTO body and projects, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
+                System.out.printf("JMS payroll-system-queue: EmployeeDTO body, project dates, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
                         payrollMessage.getJMSDeliveryMode(), payrollMessage.getJMSPriority(), payrollMessage.getJMSExpiration());
 
                 Client clientFixture = new Client();
@@ -91,7 +94,7 @@ public class JmsProbe {
                 Object invoiceBody = ((ObjectMessage) invoiceMessage).getObject();
                 require(client.equals(invoiceBody), "invoice ClientDTO body");
                 requireProject(((ClientDTO) invoiceBody).getProjectDTOS(), project, "invoice");
-                System.out.println("JMS invoice-system-queue: ClientDTO body and projects, and correlation verified");
+                System.out.println("JMS invoice-system-queue: ClientDTO body, project dates and correlation verified");
 
                 context.getBean(NotificationAdapter.class).broadcastUpdates("synthetic");
                 Message notification = notifications.receive(5000);
@@ -109,6 +112,8 @@ public class JmsProbe {
         ProjectDTO project = projects.iterator().next();
         require(project != null && project.getProjectId() == expected.getId()
                 && expected.getProjectTitle().equals(project.getProjectTitle()), contract + " project ID and title");
+        require(expected.getDateStarted().equals(project.getDateStarted())
+                && expected.getDateEnded().equals(project.getDateEnded()), contract + " project start/end dates");
     }
 
     private static void require(boolean test, String contract) {

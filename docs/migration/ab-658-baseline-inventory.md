@@ -124,9 +124,9 @@ state only. There is no cross-instance invalidation or durable cache state.
 Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Start from the
 repo root. The local JMS probe requires Java 8 serialization filtering:
 only the application's messaging DTO package, `ArrayList` and `HashSet`
-and their required backing-array checks are allowed for object deserialization
-in the probe JVM. The synthetic project fixture checks IDs and titles;
-project dates are left null to keep that allowlist narrow.
+and their required backing-array checks, and `java.util.Date` are allowed
+for object deserialization in the probe JVM. The synthetic project fixture
+checks IDs, titles and both project dates.
 The script builds the executable shaded archive, resolves its dependencies,
 starts disposable MySQL/ActiveMQ, runs Liquibase, builds a local-only Docker
 image and starts the JAR entry point with a separate SLF4J binding so firing
