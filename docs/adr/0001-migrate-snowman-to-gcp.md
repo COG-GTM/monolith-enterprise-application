@@ -53,7 +53,7 @@ C4Container
     System_Ext(amq, "ActiveMQ (DC)", "phase 1 broker")
     System_Ext(cs, "client-system (DC)", "Project lookup")
     System_Ext(pay, "Payroll / Invoice systems (DC)", "Consumers")
-    Rel(user, lb, "HTTPS / IAP or API key")
+    Rel(user, lb, "HTTPS / IAP")
     Rel(lb, svc, "HTTPS / serverless NEG")
     Rel(svc, db, "Cloud SQL connector / IAM DB auth")
     Rel(job, db, "Cloud SQL connector / IAM")
@@ -80,7 +80,7 @@ C4Container
 - **Data classification:** Internal; `user` table holds credentials and emails (PII).
 - **Encryption at rest:** Google-managed keys by default; CMEK if required by policy.
 - **Encryption in transit:** TLS at the LB; Cloud SQL connector (TLS); HA VPN (IPsec) to the DC.
-- **AuthN / AuthZ:** The API has none today; IAP or API key at the LB edge; Cloud Run accepts traffic only from the LB. Edge auth is coarse, so `/user` gets per-account authorization and stops returning stored passwords before prod. Least-privilege service accounts.
+- **AuthN / AuthZ:** The API has none today; IAP at the LB edge, with the caller identity from IAP's signed header; Cloud Run accepts traffic only from the LB. Edge auth is coarse, so `/user` gets per-account authorization and stops returning stored passwords before prod. Least-privilege service accounts.
 - **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `liquibase.properties`.
 - **Audit logging:** Cloud Audit Logs (admin + data access on Cloud SQL and Secret Manager).
 - **Data residency / regions:** `us-central1` proposed; confirm.
