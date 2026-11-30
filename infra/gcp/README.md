@@ -116,9 +116,12 @@ or test real service behavior.
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
    dynamic routing and advertises those return ranges over both VPN tunnels.
 2. Follow the migration runbook to stop cloud writes and validate the DC app's own
-   `/health` and a canary write directly on the DC backend. Confirm the hybrid NEG
-   backend is healthy before switching the route.
+   `/health` and a canary write directly on the DC backend. Verify private endpoint
+   reachability over the VPN. Do not wait for load-balancer backend health yet:
+   Google does not health-check the DC backend while it is unattached.
 3. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
+   Check load-balancer backend health and the public uptime probe immediately after
+   switching. If they do not pass, set `route_health = false` to restore the prior route.
