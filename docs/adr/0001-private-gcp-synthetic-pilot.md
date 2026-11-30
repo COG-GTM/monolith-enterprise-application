@@ -201,8 +201,10 @@ capacity and no material cross-region egress. Platform must verify rates/quotas.
   the schema is incompatible with the prior digest, roll back the schema or
   restore SQL to an isolated instance first; verify schema compatibility and
   reconcile data before reactivating either workload. Then route API traffic
-  back to the prior approved digest and restart its worker after confirming
-  single lock ownership. Verify the private API and integration contracts.
+  back to the prior approved digest. Confirm the outgoing worker is stopped
+  and no active lease holder remains. Start the rollback worker, then
+  verify it acquired the lease and is the sole active holder. Verify the
+  private API and integration contracts.
 - **Migration / cut-over plan:** Explicit Liquibase step and snapshot checkpoint
   before promotion. Rehearse cutover/rollback with synthetic requests only.
   **No live cutover, real data, consumer switch or legacy retirement.**

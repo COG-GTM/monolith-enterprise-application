@@ -411,9 +411,11 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    prior approved digest only if rehearsing a schema-incompatible rollback:
    fence the current worker and pause drill API traffic, then restore SQL or
    roll back the schema and verify compatibility and reconciliation before
-   reactivating the prior API or worker. Confirm a single lease holder before
-   activating the worker for whichever digest is under test. Set `BASE_URL` to that service's
-   URL and mint a new token with that URL as the audience using step 2.
+   reactivating the prior API or worker. For either digest, first confirm
+   any previous worker for the drill is stopped and no active lease holder
+   remains. Start the drill worker, then verify that it acquired the lease
+   and is the sole active holder. Set `BASE_URL` to the drill service URL
+   and mint a new token with that URL as the audience using step 2.
    Verify the database target
    by observing a drill-only fixture through the API and reconciling it
    against the restored database. Repeat the API and database tests in step 2,
