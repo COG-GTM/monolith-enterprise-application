@@ -236,8 +236,10 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    Capture the code on each 1 Hz tick as shown below. Count code 1 as
    downtime and investigate code 3 before attributing it to the application.
    Do not sign off a window with gaps that prevent evaluating the gate.
-   Send the header over stdin so it never appears in curl arguments. Run
-   from Bash with tracing disabled:
+   Send the header over stdin so it never appears in curl arguments.
+   `staging_curl METHOD URL` accepts only the token audience itself or a
+   path on that origin. It does not follow redirects. Run from Bash with
+   tracing disabled:
 
    ```bash
    set -o pipefail
@@ -261,17 +263,29 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
        STAGING_ISSUER_FAILED=0
    }
    staging_curl() {
-       local now
+       local method=$1 url=$2 now
+       local -a method_args
+       [[ $# == 2 ]] || return 125
        [[ ${STAGING_TOKEN_URL:-} == "$BASE_URL" &&
           ${STAGING_TOKEN_INVOKER:-} == "$INVOKER_SERVICE_ACCOUNT" ]] || return 125
+       if [[ "$url" != "$STAGING_TOKEN_URL" && "$url" != "$STAGING_TOKEN_URL/"* ]]; then
+           echo 'Refusing to send a staging token outside its audience' >&2
+           return 125
+       fi
        now=$(date +%s) || return 125
        (( STAGING_TOKEN_EXP > now )) || return 125
+       if [[ "$method" == HEAD ]]; then
+           method_args=(--head)
+       else
+           method_args=(--request "$method")
+       fi
        printf 'Authorization: Bearer %s\n' "$STAGING_TOKEN" |
-           curl -q --silent --show-error --max-time 5 -H @- "$@"
+           curl -q --silent --show-error --globoff --max-time 5 -H @- \
+               --write-out '\n%{http_code}' "${method_args[@]}" -- "$url"
    }
    staging_health_sample() {
        local response rc status
-       if response=$(staging_curl --write-out '\n%{http_code}' "$BASE_URL/health"); then
+       if response=$(staging_curl GET "$BASE_URL/health"); then
            status=${response##*$'\n'}
            case "$status" in
                401|403)
@@ -297,7 +311,7 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
        else
            rc=$?
            if [[ "$rc" == 125 ]]; then
-               echo 'auth/token failure: no valid token'
+               echo 'auth/token failure: token unavailable or request refused'
                return 2
            else
                echo "probe failed: curl exit $rc; attribute before counting downtime"
@@ -322,9 +336,10 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker, mint its token
    with `refresh_staging_token`, and confirm it
    can still get `/health` before testing denials.
-   `staging_curl -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
-   must return 403. The `clearClientCache` mapping has no method restriction:
-   exercise `GET`, `HEAD` (use `--head`), `POST`, `PUT`, `PATCH`, `DELETE`,
+   `staging_curl DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
+   must report HTTP 403 on its final output line. The `clearClientCache`
+   mapping has no method restriction: use the helper to exercise
+   `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`,
    `OPTIONS`, `TRACE`, `CONNECT` and any extension methods admitted by the
    ingress against `/cache/clientFindCache/clear`. Require 403 for every method
    that can reach the handler. If a method is rejected or handled by the
