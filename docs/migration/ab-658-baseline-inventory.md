@@ -189,6 +189,8 @@ not for any shared deployment.
 
 ## Staging procedure (not executed: requires GCP project)
 
+ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
+
 1. Get ARB region/resource approval, named owners and signed gates from
    [ADR 0001](../adr/0001-private-gcp-synthetic-pilot.md). Obtain access to an
    approved private staging project and a test principal with access to the

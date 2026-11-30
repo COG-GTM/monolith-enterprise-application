@@ -15,7 +15,7 @@ No live deployment, real consumers or traffic are established by discovery.
 No GCP project or credentials are available. See the
 [source inventory](../migration/ab-658-baseline-inventory.md) for baseline gaps.
 
-ARB triggers: T1, T2, T3, T5, T6, T7, T8 (see Architecture review).
+ARB triggers: T1, T2, T3, T4, T5, T6, T7, T8 (see Architecture review).
 
 ## Decision
 
@@ -235,7 +235,8 @@ capacity and no material cross-region egress. Platform must verify rates/quotas.
 
 **Disposition: Pending. ARB ticket: TO BE CREATED. No approval granted.**
 
-**ARB triage: ARB_REQUIRED** for the epic proposal (manual evaluation). AB-658
+**ARB triage: ARB_REQUIRED** for the epic proposal (manual evaluation:
+T1, T2, T3, T4, T5, T6, T7, T8). AB-658
 itself does not provision resources or change production code.
 
 | Trigger | Result and evidence |
