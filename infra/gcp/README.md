@@ -126,5 +126,6 @@ or test real service behavior.
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
-   Check load-balancer backend health and the public uptime probe immediately after
-   switching. If they do not pass, set `route_health = false` to restore the prior route.
+   Once the switch has propagated, wait for both a public uptime check result and
+   a DC load-balancer backend health result timestamped after propagation. Proceed
+   only if both pass; otherwise set `route_health = false` to restore the prior route.
