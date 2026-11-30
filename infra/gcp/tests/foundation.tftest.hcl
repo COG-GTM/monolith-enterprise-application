@@ -19,6 +19,10 @@ variables {
 run "protected_foundation" {
   command = plan
 
+  variables {
+    enable_liquibase_job = true
+  }
+
   assert {
     condition = (
       google_sql_database_instance.snowman.region == "us-central1" &&
@@ -47,7 +51,7 @@ run "protected_foundation" {
       google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 1 &&
       google_cloud_run_v2_service.app.template[0].containers[0].ports[0].container_port == 8090 &&
       !google_cloud_run_v2_service.app.template[0].containers[0].resources[0].cpu_idle &&
-      google_cloud_run_v2_job.liquibase.template[0].task_count == 1
+      google_cloud_run_v2_job.liquibase[0].template[0].task_count == 1
     )
     error_message = "The app needs one always-on instance on port 8090 and the Liquibase job needs a single task."
   }
@@ -63,6 +67,15 @@ run "protected_foundation" {
       module.ha_vpn.tunnels["1"].bgp_peer_ip == "169.254.10.6"
     )
     error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
+  }
+}
+
+run "empty_dms_destination" {
+  command = plan
+
+  assert {
+    condition     = length(google_cloud_run_v2_job.liquibase) == 0 && output.liquibase_job == null
+    error_message = "Before migration the default configuration must not even provision the Liquibase job."
   }
 }
 

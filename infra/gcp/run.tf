@@ -64,11 +64,11 @@ resource "google_cloud_run_v2_service" "app" {
     google_compute_router_nat.snowman,
     google_project_iam_member.cloud_sql,
     google_secret_manager_secret_iam_member.app,
-    google_sql_user.workloads,
   ]
 }
 
 resource "google_cloud_run_v2_job" "liquibase" {
+  count    = var.enable_liquibase_job ? 1 : 0
   name     = "snowman-liquibase"
   location = var.region
 
@@ -109,6 +109,5 @@ resource "google_cloud_run_v2_job" "liquibase" {
     google_project_service.foundation["run.googleapis.com"],
     google_compute_router_nat.snowman,
     google_project_iam_member.cloud_sql,
-    google_sql_user.workloads,
   ]
 }

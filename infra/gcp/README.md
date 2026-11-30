@@ -32,23 +32,23 @@ or test real service behavior.
   `terraform init -backend-config="bucket=BUCKET_NAME"`. This root enables the project APIs
   it uses and manages the service-level audit logging configuration for Cloud SQL and
   Secret Manager. Review existing settings before using a non-dedicated project.
-- Bootstrap the Artifact Registry repository, database and IAM users, and Secret Manager
+- Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Publish both images and add active
   broker secret versions out of band; do not put secret payloads in Terraform state.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
 - The workloads authenticate to private Cloud SQL with their respective service accounts;
-  the Java connector supplies short-lived credentials and TLS. There is no static DB
-  password. Grant the two IAM database users only their required SQL permissions on
-  the `snowman` schema (runtime DML versus Liquibase DDL and changelog operations) before
-  starting the app. Leave the migration destination without user databases for DMS
-  to populate in ticket 6; on a separate staging instance that isn't a DMS
-  destination, create the empty `snowman` database out of band. Terraform never
-  owns or drops the application database. Bootstrap and run the Liquibase job before starting the first
-  application revision if the application validates the schema at startup. The
-  application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`, and
-  `JMS_PASSWORD` from its environment.
+  the Java connector supplies short-lived credentials and TLS. Terraform provisions
+  neither SQL users nor the application database, and `enable_liquibase_job` defaults
+  to false. Leave the **fresh DMS destination** untouched until migration and promotion
+  (ticket 6): no application database, IAM database users, or Liquibase executions.
+  Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
+  For staging or after DMS promotion, create the two IAM database users out of band
+  and grant only the required runtime DML or Liquibase DDL/changelog permissions.
+  Create the database out of band for standalone staging and enable the job.
+  The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`,
+  and `JMS_PASSWORD` from its environment.
 - When rotating broker credentials, allow both old and new credentials on the broker
   while publishing both new secret versions. Deploy a fresh Cloud Run revision,
   verify broker connectivity and complete the traffic cutover, and only then revoke

@@ -9,8 +9,8 @@ output "cloud_run_service" {
 }
 
 output "liquibase_job" {
-  description = "Cloud Run job name for release automation."
-  value       = google_cloud_run_v2_job.liquibase.name
+  description = "Cloud Run job name for release automation, or null if the job is disabled."
+  value       = one(google_cloud_run_v2_job.liquibase[*].name)
 }
 
 output "cloud_sql_connection_name" {

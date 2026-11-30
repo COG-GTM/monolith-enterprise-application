@@ -98,3 +98,9 @@ variable "app_max_instances" {
     error_message = "The app instance cap must be a positive integer."
   }
 }
+
+variable "enable_liquibase_job" {
+  description = "Provision the on-demand Liquibase job. Enable only for staging or once the separate DMS destination has been promoted."
+  type        = bool
+  default     = false
+}
