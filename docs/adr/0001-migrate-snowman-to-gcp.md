@@ -80,7 +80,7 @@ C4Container
 - **Data classification:** Internal; `user` table holds credentials and emails (PII).
 - **Encryption at rest:** Google-managed keys by default; CMEK if required by policy.
 - **Encryption in transit:** TLS at the LB; Cloud SQL connector (TLS); HA VPN (IPsec) to the DC.
-- **AuthN / AuthZ:** The API has none today; IAP or API key at the LB edge. Least-privilege service accounts.
+- **AuthN / AuthZ:** The API has none today; IAP or API key at the LB edge; Cloud Run accepts traffic only from the LB. Edge auth is coarse, so `/user` gets per-account authorization and stops returning stored passwords before prod. Least-privilege service accounts.
 - **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `liquibase.properties`.
 - **Audit logging:** Cloud Audit Logs (admin + data access on Cloud SQL and Secret Manager).
 - **Data residency / regions:** `us-central1` proposed; confirm.
