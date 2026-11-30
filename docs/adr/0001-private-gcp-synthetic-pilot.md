@@ -112,10 +112,10 @@ The application, data and platform owners must sign off before shared acceptance
 
 | NFR | Proposed target | How met / measured |
 | --- | --- | --- |
-| Availability SLO | ≥99.5% successful eligible probes over 24 h | Authenticated `GET /health` must return HTTP 200 and JSON `status: "UP"`; it queries SQL on every call. Record all failures except intentional negatives. `/app/info` uses a startup cache and does not measure SQL availability. |
+| Availability SLO | ≥99.5% successful eligible probes over 24 h | Authenticated `GET /health` must return HTTP 200 and JSON `status: "UP"`; it queries SQL on every call. Record auth/token and runner failures separately from application failures; exclude intentional negatives. `/app/info` uses a startup cache and does not measure SQL availability. |
 | p95 latency | ≤500 ms warm supported local-data reads at 5 req/s for 10 min | In-region runner, cold starts reported separately |
 | RPO / RTO | ≤5 min committed synthetic SQL data loss; ≤30 min to regain API and integration function | Isolated MySQL PITR restore and timestamped marker reconciliation; JMS data RPO TBD by consumers |
-| Downtime | ≤5 min consecutive synthetic probe failures per transition | One authenticated `/health` probe/second using the same success criteria before and during rollout and rollback |
+| Downtime | ≤5 min consecutive application failures per transition | One authenticated `/health` probe/second using the same success criteria before and during rollout and rollback; count only failures attributed to the application |
 | Quartz | If cadence confirmed, ≥99% of healthy intervals within 4–6 s over 10 min, no duplicate durable effects, resume within 30 s after restart/rollout | Terminate worker, expire lease, run overlapping revisions; use GKE worker if Cloud Run misses gate |
 | Peak load | 5 req/s sustained, 10 req/s burst, ≤1 GiB synthetic data | Planning assumptions, not discovered demand; record CPU, RSS and connections |
 | Scaling model | API 0–2 instances, 1 vCPU/1 GiB, concurrency 8, max 1 until cache gate; worker 1 vCPU/512 MiB | Pool ≤10 SQL connections/API instance and ≤5/worker; reserve headroom for migrations/ops |

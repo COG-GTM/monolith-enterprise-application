@@ -224,9 +224,11 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    token for another target or invoker. Mint once before starting a probe
    series and refresh outside the 1 Hz sampling loop before expiry (schedule
    renewal at least five minutes before the token's `exp`). On refresh
-   failure, record a token-issuance error separately and continue using the
-   still-valid token; if there is no valid token, record missing samples and
-   do not classify them as application downtime or successful probes.
+   failure, record a token-issuance error separately and use the cached token
+   only until its `exp`. A sample without a valid token, or with HTTP 401/403
+   while issuance is failing, is an auth/token failure, not downtime. Other
+   HTTP 401/403 responses require auth/configuration investigation, not an
+   automatic downtime count.
    Do not sign off a window with gaps that prevent evaluating the gate.
    Send the header over stdin so it never appears in curl arguments. Run
    from Bash with tracing disabled:
@@ -234,23 +236,64 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    ```bash
    set -o pipefail
    refresh_staging_token() {
-       local token
+       local token expires now
+       STAGING_ISSUER_FAILED=1
        token=$(gcloud auth print-identity-token \
            --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
-           --audiences="$BASE_URL" --include-email) && [[ -n "$token" ]] || return 1
+           --audiences="$BASE_URL" --include-email) || return 1
+       expires=$(printf '%s\n' "$token" | jq -Rer '
+           split(".") | select(length == 3) | .[1] |
+           gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
+           .exp | select(type == "number" and . > 0 and floor == .)
+       ') || return 1
+       now=$(date +%s) || return 1
+       (( expires > now )) || return 1
        STAGING_TOKEN=$token
+       STAGING_TOKEN_EXP=$expires
        STAGING_TOKEN_URL=$BASE_URL
        STAGING_TOKEN_INVOKER=$INVOKER_SERVICE_ACCOUNT
+       STAGING_ISSUER_FAILED=0
    }
    staging_curl() {
+       local now
        [[ ${STAGING_TOKEN_URL:-} == "$BASE_URL" &&
-          ${STAGING_TOKEN_INVOKER:-} == "$INVOKER_SERVICE_ACCOUNT" ]] || return 1
+          ${STAGING_TOKEN_INVOKER:-} == "$INVOKER_SERVICE_ACCOUNT" ]] || return 125
+       now=$(date +%s) || return 125
+       (( STAGING_TOKEN_EXP > now )) || return 125
        printf 'Authorization: Bearer %s\n' "$STAGING_TOKEN" |
            curl -q --silent --show-error --max-time 5 -H @- "$@"
    }
-   refresh_staging_token &&
-       staging_curl --write-out '\n%{http_code}\n' "$BASE_URL/health" |
-       jq -s -e 'length == 2 and .[0].status == "UP" and .[1] == 200'
+   staging_health_sample() {
+       local response rc status
+       if response=$(staging_curl --write-out '\n%{http_code}' "$BASE_URL/health"); then
+           status=${response##*$'\n'}
+           case "$status" in
+               401|403)
+                   if [[ ${STAGING_ISSUER_FAILED:-0} == 1 ]]; then
+                       echo "auth/token failure: HTTP $status while issuance is failing"
+                   else
+                       echo "auth/configuration failure: HTTP $status"
+                   fi ;;
+               200)
+                   if printf '%s\n' "${response%$'\n'*}" |
+                       jq -es 'length == 1 and .[0].status == "UP"' >/dev/null 2>&1; then
+                       echo 'app up'
+                   else
+                       echo 'app failure: expected health status UP'
+                   fi ;;
+               *) echo "probe failed: HTTP $status; attribute before counting downtime" ;;
+           esac
+       else
+           rc=$?
+           if [[ "$rc" == 125 ]]; then
+               echo 'auth/token failure: no valid token'
+           else
+               echo "probe failed: curl exit $rc; attribute before counting downtime"
+           fi
+       fi
+   }
+   refresh_staging_token || echo 'auth/token failure: token issuance failed' >&2
+   staging_health_sample
    ```
 
    Repeat without a token using `curl -q` (must be denied). Set
@@ -280,7 +323,9 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    responses; compare the remaining supported fields with the baseline.
    Count an availability sample as successful only for HTTP 200 with
    JSON `status: "UP"`; HTTP 200 with `DOWN`, a timeout or a malformed
-   response is a failure. `DBHealthCheck` opens a raw JDBC connection
+   response is a failed probe. Count only failures attributed to the
+   application toward downtime; separate auth/token and runner failures.
+   `DBHealthCheck` opens a raw JDBC connection
    and queries `app_info` on every request. Verify the gate by interrupting
    SQL in isolated staging after startup and observing failure, then recovery.
    Check the cached app-info version separately for route parity. Compare
