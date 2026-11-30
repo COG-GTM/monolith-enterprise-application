@@ -15,10 +15,10 @@
         <property name="misfireInstructionName" value="MISFIRE_INSTRUCTION_RESCHEDULE_NEXT_WITH_REMAINING_COUNT"/>
     </bean>
 
-    <bean class="org.springframework.scheduling.quartz.SchedulerFactoryBean">
+    <bean class="com.mycompany.entapp.snowman.infrastructure.scheduling.ClusteredSchedulerFactoryBean">
+        <constructor-arg ref="transactionManager"/>
         <property name="schedulerName" value="snowman"/>
         <property name="dataSource" ref="dataSource"/>
-        <property name="transactionManager" ref="transactionManager"/>
         <property name="jobFactory">
             <bean class="org.springframework.scheduling.quartz.SpringBeanJobFactory"/>
         </property>
