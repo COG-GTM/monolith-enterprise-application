@@ -145,6 +145,16 @@ run "monitoring_only_health_route" {
     )
     error_message = "The health probe must use the load balancer's HTTPS /health endpoint without credentials."
   }
+
+  assert {
+    condition = (
+      one(google_monitoring_uptime_check_config.health.content_matchers).matcher == "MATCHES_JSON_PATH" &&
+      one(google_monitoring_uptime_check_config.health.content_matchers).content == "UP" &&
+      one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_path == "$.status" &&
+      one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_matcher == "EXACT_MATCH"
+    )
+    error_message = "An HTTP 200 with a DOWN status must not pass the health check."
+  }
 }
 
 run "reject_public_iap_grant" {

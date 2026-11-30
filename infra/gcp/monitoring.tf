@@ -23,6 +23,16 @@ resource "google_monitoring_uptime_check_config" "health" {
     validate_ssl   = true
   }
 
+  content_matchers {
+    matcher = "MATCHES_JSON_PATH"
+    content = "UP"
+
+    json_path_matcher {
+      json_path    = "$.status"
+      json_matcher = "EXACT_MATCH"
+    }
+  }
+
   depends_on = [
     google_cloud_run_v2_service_iam_member.public,
     google_project_service.foundation["monitoring.googleapis.com"],
