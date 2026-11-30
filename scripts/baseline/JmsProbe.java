@@ -1,8 +1,16 @@
+import com.mycompany.entapp.snowman.domain.model.Client;
+import com.mycompany.entapp.snowman.domain.model.Employee;
+import com.mycompany.entapp.snowman.domain.model.EmployeeProject;
+import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
+import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.InvoiceSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.NotificationAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.PayrollSystemAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.converter.ClientDTOConverter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.converter.EmployeeDTOConverter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
@@ -15,11 +23,21 @@ import javax.jms.MessageConsumer;
 import javax.jms.ObjectMessage;
 import javax.jms.Session;
 import javax.jms.TextMessage;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Map;
 
 public class JmsProbe {
     public static void main(String[] args) throws Exception {
-        ObjectInputFilter.Config.setSerialFilter(ObjectInputFilter.Config.createFilter(
-                EmployeeDTO.class.getPackage().getName() + ".*;!*"));
+        ObjectInputFilter dtoFilter = ObjectInputFilter.Config.createFilter(
+                EmployeeDTO.class.getPackage().getName() + ".*;java.util.ArrayList;java.util.HashSet;!*");
+        ObjectInputFilter.Config.setSerialFilter(info -> {
+            // ArrayList and HashSet also check their backing arrays during readObject.
+            if (info.serialClass() == Object[].class || info.serialClass() == Map.Entry[].class) {
+                return ObjectInputFilter.Status.ALLOWED;
+            }
+            return dtoFilter.checkInput(info);
+        });
         System.setProperty("jms.brokerUrl", "tcp://broker:61616");
         try (GenericXmlApplicationContext context = new GenericXmlApplicationContext()) {
             context.load("classpath:META-INF/application-context-messaging.xml");
@@ -36,11 +54,20 @@ public class JmsProbe {
                 MessageConsumer notifications = session.createConsumer(session.createTopic("notification-topic"));
                 connection.start();
 
-                EmployeeDTO employee = new EmployeeDTO();
-                employee.setId(9001);
-                employee.setFirstName("Synthetic");
-                employee.setSurname("Employee");
-                employee.setRole("Pilot");
+                Project project = new Project();
+                project.setId(9003);
+                project.setProjectTitle("Synthetic Project");
+                EmployeeRole role = new EmployeeRole();
+                role.setRole("Pilot");
+                EmployeeProject assignment = new EmployeeProject();
+                assignment.setProject(project);
+                Employee employeeFixture = new Employee();
+                employeeFixture.setId(9001);
+                employeeFixture.setFirstname("Synthetic");
+                employeeFixture.setSurname("Employee");
+                employeeFixture.setRole(role);
+                employeeFixture.setProjects(Collections.singleton(assignment));
+                EmployeeDTO employee = EmployeeDTOConverter.convertToEmployeeDTO(employeeFixture);
                 context.getBean(PayrollSystemAdapter.class).sendEmployeeInfo(employee);
                 Message payrollMessage = payroll.receive(5000);
                 require(payrollMessage instanceof ObjectMessage
@@ -48,19 +75,23 @@ public class JmsProbe {
                         && payrollMessage.getBooleanProperty("pristine"), "payroll message");
                 Object payrollBody = ((ObjectMessage) payrollMessage).getObject();
                 require(employee.equals(payrollBody), "payroll EmployeeDTO body");
-                System.out.printf("JMS payroll-system-queue: EmployeeDTO body, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
+                requireProject(((EmployeeDTO) payrollBody).getProjectDTOList(), project, "payroll");
+                System.out.printf("JMS payroll-system-queue: EmployeeDTO body and projects, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
                         payrollMessage.getJMSDeliveryMode(), payrollMessage.getJMSPriority(), payrollMessage.getJMSExpiration());
 
-                ClientDTO client = new ClientDTO();
-                client.setClientId(9002);
-                client.setClientName("Synthetic Client");
+                Client clientFixture = new Client();
+                clientFixture.setId(9002);
+                clientFixture.setClientName("Synthetic Client");
+                clientFixture.setProjects(Collections.singleton(project));
+                ClientDTO client = ClientDTOConverter.convertToClientDTO(clientFixture);
                 context.getBean(InvoiceSystemAdapter.class).sendProjectInfo(client);
                 Message invoiceMessage = invoice.receive(5000);
                 require(invoiceMessage instanceof ObjectMessage
                         && "ClientID-9002".equals(invoiceMessage.getJMSCorrelationID()), "invoice message");
                 Object invoiceBody = ((ObjectMessage) invoiceMessage).getObject();
                 require(client.equals(invoiceBody), "invoice ClientDTO body");
-                System.out.println("JMS invoice-system-queue: ClientDTO body and correlation verified");
+                requireProject(((ClientDTO) invoiceBody).getProjectDTOS(), project, "invoice");
+                System.out.println("JMS invoice-system-queue: ClientDTO body and projects, and correlation verified");
 
                 context.getBean(NotificationAdapter.class).broadcastUpdates("synthetic");
                 Message notification = notifications.receive(5000);
@@ -71,6 +102,13 @@ public class JmsProbe {
                 connection.close();
             }
         }
+    }
+
+    private static void requireProject(Collection<ProjectDTO> projects, Project expected, String contract) {
+        require(projects != null && projects.size() == 1, contract + " project collection with one project");
+        ProjectDTO project = projects.iterator().next();
+        require(project != null && project.getProjectId() == expected.getId()
+                && expected.getProjectTitle().equals(project.getProjectTitle()), contract + " project ID and title");
     }
 
     private static void require(boolean test, String contract) {

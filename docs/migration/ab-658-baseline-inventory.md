@@ -123,8 +123,10 @@ state only. There is no cross-instance invalidation or durable cache state.
 
 Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Start from the
 repo root. The local JMS probe requires Java 8 serialization filtering:
-only classes in the application's messaging DTO package are allowed for
-object deserialization in the probe JVM.
+only the application's messaging DTO package, `ArrayList` and `HashSet`
+and their required backing-array checks are allowed for object deserialization
+in the probe JVM. The synthetic project fixture checks IDs and titles;
+project dates are left null to keep that allowlist narrow.
 The script builds the executable shaded archive, resolves its dependencies,
 starts disposable MySQL/ActiveMQ, runs Liquibase, builds a local-only Docker
 image and starts the JAR entry point with a separate SLF4J binding so firing
@@ -170,8 +172,9 @@ not for any shared deployment.
   separate probe supplies an explicit Spring transaction and verifies real
   `ClientDao` and `ProjectDao` reads against the same database.
 - An isolated subscriber received the notification, and isolated queue
-  consumers deserialized and verified the `EmployeeDTO` and `ClientDTO` bodies
-  and checked the expected correlation IDs. Payroll's
+  consumers deserialized and verified the converter-built `EmployeeDTO`
+  and `ClientDTO` bodies, including a project in each collection, and checked
+  the expected correlation IDs. Payroll's
   observed wire headers were persistent (2), priority 4, no expiry (0),
   not the adapter's attempted non-persistent/priority 1/5 s settings.
   That difference is a contract finding, not a correction in this ticket.
