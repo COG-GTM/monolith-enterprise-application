@@ -14,8 +14,8 @@ Architecture decision: [ADR 0001](../adr/0001-migrate-snowman-to-gcp.md).
 | ORM config | `application-context-db.xml` | `orm.hibernate4.*` beans against `hibernate-core 5.4.24` | Must move to `orm.hibernate5` before any runtime test |
 | Messaging | `application-context-messaging.xml`, `*SystemAdapter.java` | ActiveMQ 5.10 at `tcp://localhost:61616`; `payroll-system-queue`, `invoice-system-queue`, `notification-topic`; Java-serialized `ObjectMessage` DTOs | Payroll/Invoice consumers are external DC systems: contract (T4) and network dependency |
 | Outbound REST | `ClientServiceImpl.java:33` | Hard-coded `http://localhost:8080/client-system/...` with 3 retries | Externalize URL; reachable from GCP over hybrid network until client-system moves |
-| Scheduler | `application-context-scheduling.xml` | In-process Quartz, RAM store, every 5 s | Must run on exactly one instance, or move to Cloud Scheduler |
-| Cache | `application-context-cache.xml`, `WEB-INF/ehcache.xml` | Local EhCache 2 (`clientFindCache`), disk spill to `java.io.tmpdir` | Fine per instance; no cluster coherence needed for the demo |
+| Scheduler | `application-context-scheduling.xml` | In-process Quartz, RAM store, every 5 s | Must run exactly once per tick across instances and overlapping revisions |
+| Cache | `application-context-cache.xml`, `WEB-INF/ehcache.xml` | Local EhCache 2 (`clientFindCache`), disk spill to `java.io.tmpdir` | Evictions are per instance: a deleted client can be served by another replica once scaled out |
 | API surface | `infrastructure/rest/endpoint/*` | 25 unauthenticated REST mappings on `/` | Must not become a public unauthenticated endpoint (T6) |
 | Tests | `src/test/java` | 17 unit test classes, no integration tests | Need a container smoke test before cutover |
 
@@ -40,7 +40,7 @@ flowchart LR
 | Concern | Choice | Why |
 | --- | --- | --- |
 | Compute | Cloud Run service, `min-instances=1`, CPU always allocated | Fat JAR already self-hosts Jetty; no cluster to run. Quartz needs an always-on instance |
-| Scheduler | Phase 1: Quartz pinned to one instance (`max-instances=1` until moved); phase 2: Cloud Scheduler calling an internal endpoint | Avoids duplicate runs when Cloud Run scales out |
+| Scheduler | Quartz clustered JDBC JobStore in Cloud SQL (`isClustered=true`), keeping the 5 s trigger | Row locks give one run per tick across replicas and during rollouts where old and new revisions overlap; Cloud Scheduler is rejected because its 1-minute minimum breaks the 5 s cadence |
 | Database | Cloud SQL for MySQL 8.0, private IP, regional HA, PITR | Same engine as today; no SQL changes |
 | Data move | Database Migration Service (continuous MySQL replication), then cutover | Near-zero-downtime cutover with a rollback window |
 | Schema | Liquibase as a Cloud Run job per release | Decouples schema from `mvn` builds |
@@ -61,24 +61,24 @@ Each row is one ticket and one PR. Order is the dependency order.
 | --- | --- | --- | --- |
 | 0 | Provide GCP project and access | Project + billing, Terraform state bucket, Workload Identity pool for GitHub, a deployer identity Devin can use | `gcloud projects describe` works from a Devin session |
 | 0b | File ARB exception for GCP | GCP is not in `approved-infra.yaml` (AWS-only), so the whole move needs ARB + a T5 exception; ADR 0001 is the submission | ARB ticket approved |
-| 1 | Modernize build to Java 17 | Pin every version, Spring 5.3, Hibernate 5.6 (`orm.hibernate5`), Jetty 10, `mysql-connector-j`, Mockito 4 (drop PowerMock), fix `run.sh` | `mvn clean verify` green on JDK 17 |
-| 2 | Make the app cloud-ready | Port from `$PORT`; all config from env with current values as defaults; client-system URL configurable; HikariCP; `/health` endpoint; JSON logging; graceful shutdown on SIGTERM | Unit tests green; app boots with env-only config |
-| 3 | Containerize and simulate the DC locally | Dockerfile (Temurin 17 JRE), `docker-compose` with MySQL 8 + ActiveMQ + a stub client-system as the "legacy DC"; Liquibase container; smoke test hitting every endpoint | `docker compose up` + smoke test pass in CI |
+| 1 | Modernize build to Java 17 | Pin every version, Spring 5.3, Hibernate 5.6 (`orm.hibernate5`), Jetty 10, `mysql-connector-j`, Mockito 4 (drop PowerMock), fix `run.sh` | `mvn clean verify -Dliquibase.should.run=false` green on JDK 17 (Liquibase needs a DB) |
+| 2 | Make the app cloud-ready | Port from `$PORT`; all config from env with current values as defaults, including `AbstractJDBCDao` (raw JDBC, used by `DBHealthCheck` and `ApplicationInfoDaoImpl`), not only the Spring pool; Quartz JDBC JobStore (clustered) + its Liquibase tables; `clientFindCache` disabled or TTL ≤ 30 s before the instance cap is lifted; client-system URL configurable; HikariCP; `/health` endpoint; JSON logging; graceful shutdown on SIGTERM | Unit tests green; app boots with env-only config |
+| 3 | Containerize and simulate the DC locally | Dockerfile (Temurin 17 JRE), `docker-compose` with MySQL 8 + ActiveMQ + a stub client-system as the "legacy DC"; Liquibase container; smoke test hitting every endpoint | `docker compose up` + smoke test pass locally; ticket 5 runs it in CI |
 | 4 | Terraform GCP foundation | VPC, subnets, NAT, Artifact Registry, Cloud SQL (private IP, HA, PITR), Secret Manager, service accounts with least privilege, Cloud Run service + Liquibase job, LB + Cloud Armor; HA VPN module stubbed | `terraform plan` clean; apply to staging |
-| 5 | CI/CD to Cloud Run | GitHub Actions: test, build, push, run Liquibase job, deploy staging, manual gate to prod; WIF auth | Merge to main deploys staging automatically |
+| 5 | CI/CD to Cloud Run | GitHub Actions: test, build, container smoke test, push, run Liquibase job, deploy staging, manual gate to prod; WIF auth | Merge to `master` deploys staging automatically |
 | 6 | Data migration | DMS job from DC MySQL to Cloud SQL; parity check script (row counts + checksums per table) | Replication lag ~0 and parity check green |
-| 7 | Messaging, phase 1 | Point JMS at the DC broker over VPN (or ActiveMQ on GCE); verify payroll/invoice delivery | Messages reach DC consumers from Cloud Run |
+| 7 | Messaging, phase 1 | Point JMS at the DC broker over VPN (or ActiveMQ on GCE). No app code calls `sendEmployeeInfo`/`sendProjectInfo` today, so verify with an integration test that invokes both adapters against the broker, and confirm with payroll/invoice owners which publisher they rely on | Messages reach DC consumers from Cloud Run |
 | 8 | Observability and SLOs | Uptime check, 99.5% availability SLO, p95 latency alert, error-rate alert, log-based metrics for JMS/REST retries | Alerts fire into Slack in a staged failure |
-| 9 | Cutover | Runbook: freeze writes, drain DMS, promote Cloud SQL, switch DNS, smoke test; rollback = DNS back + reverse replication | Prod traffic on GCP; rollback rehearsed in staging |
+| 9 | Cutover | Runbook: freeze writes, drain DMS, promote Cloud SQL, switch DNS, smoke test; rollback = stop writes on Cloud SQL, wait for reverse replication lag 0, then DNS back | Prod traffic on GCP; staging rehearsal proves writes acknowledged on GCP survive failback |
 | 10 | Messaging, phase 2 | Pub/Sub adapters behind ports, JSON payloads, feature flag; coordinate consumer change | Flag on in prod; ActiveMQ retired |
-| 11 | Decommission DC | Stop DC app/DB/broker after the rollback window; archive final backup | DC resources off |
+| 11 | Decommission DC | Stop DC app/DB/broker after the rollback window; archive final backup. Gate: client-system (called by `ClientServiceImpl.getClient`) migrated or its route kept | DC resources off; client lookups still succeed |
 
 ## 4. Supporting bots
 
 | Bot | Trigger | What it does |
 | --- | --- | --- |
 | Migration tracker | Schedule (daily) | Reads the migration board and open PRs, posts a short status and blockers to Slack, keeps ticket statuses honest |
-| CI/deploy fixer | GitHub Actions failure on `main` or a migration PR | Triages the failed job, pushes a fix to the PR or opens one |
+| CI/deploy fixer | GitHub Actions failure on `master` or a migration PR | Triages the failed job, pushes a fix to the PR or opens one |
 | Data parity checker | Schedule (hourly) during phase 6-9 | Runs the parity script against DC MySQL and Cloud SQL; alerts on drift or replication lag |
 | Infra drift and cost | Schedule (daily) | `terraform plan` for drift, billing export check against budget; opens a PR or alerts |
 | GCP on-call | Cloud Monitoring alert to Slack | Triages from Cloud Logging/Monitoring, opens a fix PR, posts findings in the alert thread |
@@ -102,7 +102,7 @@ These are set up as Devin automations once their inputs exist (bots 2, 4 after t
 - **Build is broken/non-reproducible today** (open ranges + Java 7 target); ticket 1 comes first.
 - **Hibernate 4 Spring beans with Hibernate 5 core** will likely fail at runtime; no integration test covers it.
 - **External DC consumers** (payroll, invoice, client-system) keep a hybrid network dependency until they move or switch to Pub/Sub.
-- **Quartz duplication** if Cloud Run scales beyond one instance before phase 2.
+- **Quartz duplication** if the clustered JobStore is not in place before Cloud Run runs more than one instance or revision.
 - **Unauthenticated API**: must sit behind IAP/API key at the LB.
 
 ## 7. Cost (staging + prod, rough, list price)

@@ -71,8 +71,8 @@ C4Container
 | Availability SLO | 99.5% (proposed) | Cloud Run regional, Cloud SQL HA |
 | p95 latency | TBD — owner to confirm before ARB | Uptime check + latency alert |
 | RPO / RTO | RPO 5 min / RTO 1 h (proposed) | Cloud SQL PITR, DNS rollback to DC during the rollback window |
-| Peak load | TBD — owner to confirm before ARB | Cloud Run autoscaling (after Quartz moves to Cloud Scheduler) |
-| Scaling model | 1 instance until scheduler moves, then horizontal | `max-instances` lifted in phase 2 |
+| Peak load | TBD — owner to confirm before ARB | Cloud Run autoscaling (Quartz clustered JobStore) |
+| Scaling model | Horizontal once Quartz uses the clustered JDBC JobStore and `clientFindCache` is disabled or short-TTL | Both land in the cloud-ready ticket, before any scale-out |
 | Data retention | Same as DC; 7-day PITR, 30-day backups | Cloud SQL backup policy |
 
 ## Security & compliance
@@ -114,7 +114,7 @@ C4Container
 ## Consequences
 
 - Positive: DC exit, managed DB/backup, reproducible build and CI/CD, IaC.
-- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz single-instance limit.
+- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore so overlapping revisions and replicas don't double-run.
 - Follow-ups: GCP section in `approved-infra.yaml`; Pub/Sub contract with payroll/invoice owners.
 
 ## Open questions
