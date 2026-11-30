@@ -43,11 +43,6 @@ resource "google_sql_database_instance" "snowman" {
   ]
 }
 
-resource "google_sql_database" "snowman" {
-  name     = "snowman"
-  instance = google_sql_database_instance.snowman.name
-}
-
 resource "google_sql_user" "workloads" {
   for_each = google_service_account.run
   name     = each.value.email
@@ -56,5 +51,5 @@ resource "google_sql_user" "workloads" {
 }
 
 locals {
-  jdbc_url = "jdbc:mysql:///${google_sql_database.snowman.name}?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
+  jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
 }

@@ -42,7 +42,10 @@ or test real service behavior.
   the Java connector supplies short-lived credentials and TLS. There is no static DB
   password. Grant the two IAM database users only their required SQL permissions on
   the `snowman` schema (runtime DML versus Liquibase DDL and changelog operations) before
-  starting the app. Bootstrap and run the Liquibase job before starting the first
+  starting the app. Leave the migration destination without user databases for DMS
+  to populate in ticket 6; on a separate staging instance that isn't a DMS
+  destination, create the empty `snowman` database out of band. Terraform never
+  owns or drops the application database. Bootstrap and run the Liquibase job before starting the first
   application revision if the application validates the schema at startup. The
   application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`, and
   `JMS_PASSWORD` from its environment.
