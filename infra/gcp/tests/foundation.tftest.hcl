@@ -175,6 +175,19 @@ run "reject_private_services_range_overlapping_dc" {
   expect_failures = [var.private_services_range]
 }
 
+run "reject_private_services_range_overlapping_workload_subnets" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "10.72.0.0"
+      prefix_length = 20
+    }
+  }
+
+  expect_failures = [var.private_services_range]
+}
+
 run "monitoring_only_health_route" {
   command = plan
 
