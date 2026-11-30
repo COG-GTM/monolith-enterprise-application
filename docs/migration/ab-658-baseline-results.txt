@@ -1,9 +1,9 @@
-Source: acc1a11
+Source: dacedf1 (with the JMS probe changes applied)
 openjdk version "1.8.0_514"
 OpenJDK Runtime Environment (build 1.8.0_514-8u514-b01~us1-0ubuntu1~22.04.1-b01)
 OpenJDK 64-Bit Server VM (build 25.514-b01, mixed mode)
 BUILD: shaded JAR (compatibility inputs, unchanged Java source)
-JAR SHA-256: 834b0accd41743aa91b82d8802f510da4b8dd305c907f383fc0d47a13eb2d99e
+JAR SHA-256: 1b761f04f9564a3a2838dba1739cb4c90ff4f51eb1b3396bd5b892ab9c4e1e0a
 Image: mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
 Image: apache/activemq-classic@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c
 Image: eclipse-temurin@sha256:68e8313d6f8d85753934d883f0eee201293eb1f0b09c387bdf39f9f3c7f168f7
@@ -43,11 +43,21 @@ HTTP POST   /project/create           500
 HTTP DELETE /project/1/delete         500
 HTTP POST   /project/update%7D        500
 HTTP GET    /project/update           400
-Quartz fired at 2820 ms
-Quartz fired at 7817 ms
-Quartz fired at 12816 ms
+Quartz fired at 3223 ms
+Quartz fired at 8220 ms
+Quartz fired at 13220 ms
+JmsProbe.java:9: warning: ObjectInputFilter is internal proprietary API and may be removed in a future release
+import sun.misc.ObjectInputFilter;
+               ^
+JmsProbe.java:21: warning: ObjectInputFilter is internal proprietary API and may be removed in a future release
+        ObjectInputFilter.Config.setSerialFilter(ObjectInputFilter.Config.createFilter(
+                                                 ^
+JmsProbe.java:21: warning: ObjectInputFilter is internal proprietary API and may be removed in a future release
+        ObjectInputFilter.Config.setSerialFilter(ObjectInputFilter.Config.createFilter(
+        ^
+3 warnings
 HIBERNATE: real ClientDao and ProjectDao read seeded IDs under explicit transaction
-JMS payroll-system-queue: ObjectMessage; correlation and pristine verified; delivery=2 priority=4 expiry=0
-JMS invoice-system-queue: ObjectMessage and correlation verified
+JMS payroll-system-queue: EmployeeDTO body, correlation and pristine verified; delivery=2 priority=4 expiry=0
+JMS invoice-system-queue: ClientDTO body and correlation verified
 JMS notification-topic: TextMessage received by live isolated subscriber
 Baseline harness exit: 0

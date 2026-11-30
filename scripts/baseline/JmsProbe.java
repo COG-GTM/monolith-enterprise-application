@@ -6,6 +6,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import sun.misc.ObjectInputFilter;
 
 import javax.jms.Connection;
 import javax.jms.ConnectionFactory;
@@ -17,6 +18,8 @@ import javax.jms.TextMessage;
 
 public class JmsProbe {
     public static void main(String[] args) throws Exception {
+        ObjectInputFilter.Config.setSerialFilter(ObjectInputFilter.Config.createFilter(
+                EmployeeDTO.class.getPackage().getName() + ".*;!*"));
         System.setProperty("jms.brokerUrl", "tcp://broker:61616");
         try (GenericXmlApplicationContext context = new GenericXmlApplicationContext()) {
             context.load("classpath:META-INF/application-context-messaging.xml");
@@ -35,21 +38,29 @@ public class JmsProbe {
 
                 EmployeeDTO employee = new EmployeeDTO();
                 employee.setId(9001);
+                employee.setFirstName("Synthetic");
+                employee.setSurname("Employee");
+                employee.setRole("Pilot");
                 context.getBean(PayrollSystemAdapter.class).sendEmployeeInfo(employee);
                 Message payrollMessage = payroll.receive(5000);
                 require(payrollMessage instanceof ObjectMessage
                         && "EmployeeId-9001".equals(payrollMessage.getJMSCorrelationID())
                         && payrollMessage.getBooleanProperty("pristine"), "payroll message");
-                System.out.printf("JMS payroll-system-queue: ObjectMessage; correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
+                Object payrollBody = ((ObjectMessage) payrollMessage).getObject();
+                require(employee.equals(payrollBody), "payroll EmployeeDTO body");
+                System.out.printf("JMS payroll-system-queue: EmployeeDTO body, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
                         payrollMessage.getJMSDeliveryMode(), payrollMessage.getJMSPriority(), payrollMessage.getJMSExpiration());
 
                 ClientDTO client = new ClientDTO();
                 client.setClientId(9002);
+                client.setClientName("Synthetic Client");
                 context.getBean(InvoiceSystemAdapter.class).sendProjectInfo(client);
                 Message invoiceMessage = invoice.receive(5000);
                 require(invoiceMessage instanceof ObjectMessage
                         && "ClientID-9002".equals(invoiceMessage.getJMSCorrelationID()), "invoice message");
-                System.out.println("JMS invoice-system-queue: ObjectMessage and correlation verified");
+                Object invoiceBody = ((ObjectMessage) invoiceMessage).getObject();
+                require(client.equals(invoiceBody), "invoice ClientDTO body");
+                System.out.println("JMS invoice-system-queue: ClientDTO body and correlation verified");
 
                 context.getBean(NotificationAdapter.class).broadcastUpdates("synthetic");
                 Message notification = notifications.receive(5000);
