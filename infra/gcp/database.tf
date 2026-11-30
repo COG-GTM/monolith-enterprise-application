@@ -4,6 +4,10 @@ resource "google_sql_database_instance" "snowman" {
   region              = var.region
   deletion_protection = true
 
+  lifecycle {
+    ignore_changes = [settings[0].disk_size]
+  }
+
   settings {
     tier                        = "db-custom-2-7680"
     edition                     = "ENTERPRISE"
