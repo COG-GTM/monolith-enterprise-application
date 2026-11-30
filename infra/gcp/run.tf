@@ -6,6 +6,13 @@ resource "google_cloud_run_v2_service" "app" {
   default_uri_disabled = true
   provider             = google-beta
 
+  lifecycle {
+    precondition {
+      condition     = var.app_image != null
+      error_message = "Publish the Snowman image and set app_image to its digest before deploying the service."
+    }
+  }
+
   template {
     service_account       = google_service_account.run["app"].email
     execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
@@ -71,6 +78,13 @@ resource "google_cloud_run_v2_job" "liquibase" {
   count    = var.enable_liquibase_job ? 1 : 0
   name     = "snowman-liquibase"
   location = var.region
+
+  lifecycle {
+    precondition {
+      condition     = var.liquibase_image != null
+      error_message = "Publish the Liquibase image and set liquibase_image to its digest before enabling the job."
+    }
+  }
 
   template {
     task_count  = 1

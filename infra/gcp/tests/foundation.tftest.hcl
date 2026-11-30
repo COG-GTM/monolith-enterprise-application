@@ -3,8 +3,8 @@ mock_provider "google-beta" {}
 
 variables {
   project_id         = "snowman-test"
-  app_image          = "us-central1-docker.pkg.dev/snowman-test/snowman/app:fixture"
-  liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase:fixture"
+  app_image          = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain             = "snowman.example.org"
   iap_access_members = ["group:snowman@example.org"]
   dc_vpn = {
@@ -97,4 +97,15 @@ run "reject_public_iap_grant" {
   }
 
   expect_failures = [var.iap_access_members]
+}
+
+run "reject_mutable_image_tags" {
+  command = plan
+
+  variables {
+    app_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/app:mutable"
+    liquibase_image = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase:mutable"
+  }
+
+  expect_failures = [var.app_image, var.liquibase_image]
 }

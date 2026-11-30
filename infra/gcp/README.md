@@ -23,8 +23,8 @@ or test real service behavior.
 
 ## Before a future staging deployment
 
-- Supply the existing billed `project_id`, `region` (defaults to `us-central1`), app and
-  Liquibase image references, the HTTPS `domain`, and at least one internal Workspace IAM
+- Supply the existing billed `project_id`, `region` (defaults to `us-central1`),
+  the HTTPS `domain`, and at least one internal Workspace IAM
   user or group in `iap_access_members`. Verify the egress subnets and private-service
   address allocation do not overlap DC ranges before connecting the networks.
 - Ticket 0 supplies the GCS state bucket and deployment identity. Use a dedicated,
@@ -33,8 +33,9 @@ or test real service behavior.
   it uses and manages the service-level audit logging configuration for Cloud SQL and
   Secret Manager. Review existing settings before using a non-dedicated project.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
-  secret containers before provisioning Cloud Run. Publish both images and add active
-  broker secret versions out of band; do not put secret payloads in Terraform state.
+  secret containers before provisioning Cloud Run. Publish both images and supply
+  their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
+  Add active broker secret versions out of band; do not put secret payloads in Terraform state.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.

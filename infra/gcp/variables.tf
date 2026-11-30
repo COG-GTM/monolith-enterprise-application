@@ -10,13 +10,25 @@ variable "region" {
 }
 
 variable "app_image" {
-  description = "Fully qualified Snowman image with the Cloud SQL Java connector, published before workload provisioning."
+  description = "Fully qualified, SHA-256-pinned Snowman image with the Cloud SQL Java connector."
   type        = string
+  default     = null
+
+  validation {
+    condition     = var.app_image == null || can(regex("^[^[:space:]@]+@sha256:[0-9a-f]{64}$", var.app_image))
+    error_message = "The app image must be pinned by its sha256 digest; mutable tags are not allowed."
+  }
 }
 
 variable "liquibase_image" {
-  description = "Fully qualified Liquibase image, including changelogs and the Cloud SQL Java connector."
+  description = "Fully qualified, SHA-256-pinned Liquibase image with changelogs and the Cloud SQL Java connector."
   type        = string
+  default     = null
+
+  validation {
+    condition     = var.liquibase_image == null || can(regex("^[^[:space:]@]+@sha256:[0-9a-f]{64}$", var.liquibase_image))
+    error_message = "The Liquibase image must be pinned by its sha256 digest; mutable tags are not allowed."
+  }
 }
 
 variable "domain" {
