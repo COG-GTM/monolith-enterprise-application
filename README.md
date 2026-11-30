@@ -175,7 +175,9 @@ not an OAuth client ID. Configure and allowlist a client for programmatic IAP ac
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User write payloads use JSON request bodies, never a password in
-the URL. The existing persistence limitation in `UserDaoImpl.saveUser` is unchanged.
+the URL or form parameters. Cloud Run can record the request URL before the app
+rejects it, so clients must not include passwords in URLs even for requests they
+expect to fail. The existing persistence limitation in `UserDaoImpl.saveUser` is unchanged.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty

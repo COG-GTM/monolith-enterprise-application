@@ -131,6 +131,24 @@ public class UserHttpUTest {
         verify(service, never()).updateUser(any());
     }
 
+    @Test
+    public void createPasswordCanOnlyBeSubmittedInJsonBody() throws Exception {
+        mvc.perform(post("/user/create?password=query-value")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .content("password=form-value"))
+            .andExpect(status().isUnsupportedMediaType());
+        verify(service, never()).createUser(any());
+
+        mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":1,\"password\":\"body-value\"}"))
+            .andExpect(status().isOk());
+        ArgumentCaptor<User> created = ArgumentCaptor.forClass(User.class);
+        verify(service).createUser(created.capture());
+        assertEquals("body-value", created.getValue().getPassword());
+    }
+
     private String assertion(String email) throws JOSEException {
         return assertion(email, AUDIENCE, ISSUER, Instant.now(), signingKey);
     }
