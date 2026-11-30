@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 out=${1:-target/ab-658-baseline}
 mkdir -p "$out"
 out=$(realpath "$out")
-mkdir -p "$out/work"
+work=$(mktemp -d "$out/work.XXXXXXXX")
 exec > >(tee "$out/results.txt") 2>&1
 mysql_image=${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
 broker_image=${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
@@ -52,18 +52,18 @@ wait_for() {
 
 printf 'Source: %s\n' "$(git rev-parse --short HEAD)"
 "$JAVA_HOME/bin/java" -version
-cp pom.xml "$out/work/"
-cp -R src "$out/work/"
-cp scripts/baseline/*Probe.java "$out/work/"
+cp pom.xml "$work/"
+cp -R src "$work/"
+cp scripts/baseline/*Probe.java "$work/"
 (
-    cd "$out/work"
+    cd "$work"
     mvn "${mvn_args[@]}" -Dliquibase.should.run=false -DskipTests package
     mvn "${mvn_args[@]}" org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -DoutputFile="$out/compat-dependency-tree.txt"
     mvn "${mvn_args[@]}" org.apache.maven.plugins:maven-dependency-plugin:3.6.1:copy \
-        -Dartifact=org.slf4j:slf4j-simple:1.7.25 -DoutputDirectory="$out/work/target"
+        -Dartifact=org.slf4j:slf4j-simple:1.7.25 -DoutputDirectory="$work/target"
 ) > "$out/build.log" 2>&1
 echo 'BUILD: shaded JAR (compatibility inputs, unchanged Java source)'
-shaded="$out/work/target/Snowman.jar"
+shaded="$work/target/Snowman.jar"
 test -s "$shaded"
 sha256sum "$shaded" | awk '{print "JAR SHA-256: " $1}'
 
@@ -100,7 +100,7 @@ for image in "$mysql_image" "$broker_image" "$jre_image"; do
 done
 mysql_addr=$(docker port "$db" 3306/tcp)
 (
-    cd "$out/work"
+    cd "$work"
     mvn "${mvn_args[@]}" liquibase:update \
         "-Dliquibase.url=jdbc:mysql://$mysql_addr/snowman?allowPublicKeyRetrieval=true&useSSL=false&nullNamePatternMatchesAll=true" \
         -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
@@ -121,7 +121,7 @@ mysql_query -e "
 " 2>"$out/mysql-client.log"
 
 docker build --build-arg "JRE_IMAGE=$jre_image" -t "$app_image" \
-    -f scripts/baseline/Dockerfile "$out/work/target" >"$out/image-build.log" 2>&1
+    -f scripts/baseline/Dockerfile "$work/target" >"$out/image-build.log" 2>&1
 echo 'DOCKER: baseline image built'
 docker run -d --name "$app" --network "container:$db" "$app_image" >/dev/null
 base="http://$(docker port "$db" 8090/tcp)"
@@ -198,11 +198,11 @@ else
     unexpected=1
 fi
 
-"$JAVA_HOME/bin/javac" -cp "$shaded" -d "$out/work/target" "$out/work/"*Probe.java
-docker run --rm --network "container:$db" -v "$out/work/target:/baseline:ro" "$jre_image" \
+"$JAVA_HOME/bin/javac" -cp "$shaded" -d "$work/target" "$work/"*Probe.java
+docker run --rm --network "container:$db" -v "$work/target:/baseline:ro" "$jre_image" \
     java -cp '/baseline:/baseline/Snowman.jar:/baseline/slf4j-simple-1.7.25.jar' HibernateProbe \
     2>"$out/hibernate.log"
-docker run --rm --network "$run_id" -v "$out/work/target:/baseline:ro" "$jre_image" \
+docker run --rm --network "$run_id" -v "$work/target:/baseline:ro" "$jre_image" \
     java -cp '/baseline:/baseline/Snowman.jar:/baseline/slf4j-simple-1.7.25.jar' JmsProbe \
     2>"$out/jms.log"
 exit "$unexpected"

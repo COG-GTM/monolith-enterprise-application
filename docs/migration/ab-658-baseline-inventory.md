@@ -122,7 +122,9 @@ timestamps are visible. It tests loopback-published HTTP routes and deliberate
 synthetic error cases, runs a test producer/consumer on the isolated broker
 and captures status codes (not user payloads). It does not use any existing
 database/broker or GCP credentials. Logs, response scratch space and generated
-files stay under the chosen output directory; do not commit raw logs.
+files stay under the chosen output directory. Each invocation builds from
+a new `work.*` directory there; old build directories are not reused.
+Do not commit raw logs.
 
 ```bash
 JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
