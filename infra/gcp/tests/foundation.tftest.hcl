@@ -108,14 +108,6 @@ run "monitoring_only_health_route" {
     }
   }
 
-  override_resource {
-    target          = google_project_service_identity.monitoring
-    override_during = plan
-    values = {
-      member = "serviceAccount:service-123456789012@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
-    }
-  }
-
   assert {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
@@ -131,15 +123,27 @@ run "monitoring_only_health_route" {
 
   assert {
     condition = (
-      google_monitoring_uptime_check_config.health.http_check[0].path == "/health" &&
-      google_monitoring_uptime_check_config.health.http_check[0].validate_ssl &&
-      google_monitoring_uptime_check_config.health.http_check[0].service_agent_authentication[0].type == "OIDC_TOKEN" &&
-      contains(google_cloud_run_v2_service.app.custom_audiences, "https://${var.domain}") &&
-      !google_cloud_run_v2_service.app.invoker_iam_disabled &&
-      google_cloud_run_v2_service_iam_member.monitoring.role == "roles/run.invoker" &&
-      google_cloud_run_v2_service_iam_member.monitoring.member == "serviceAccount:service-123456789012@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+      google_cloud_run_v2_service_iam_member.public.role == "roles/run.invoker" &&
+      google_cloud_run_v2_service_iam_member.public.member == "allUsers" &&
+      google_cloud_run_v2_service_iam_member.public.name == google_cloud_run_v2_service.app.name &&
+      google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      !google_cloud_run_v2_service.app.invoker_iam_disabled
     )
-    error_message = "The health probe must use HTTPS and Cloud Run IAM without allowing public invocation."
+    error_message = "The public invoker grant must be restricted to the load-balanced service with no default URL."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_uptime_check_config.health.monitored_resource[0].labels.host == lower(var.domain) &&
+      google_monitoring_uptime_check_config.health.http_check[0].path == "/health" &&
+      google_monitoring_uptime_check_config.health.http_check[0].port == 443 &&
+      google_monitoring_uptime_check_config.health.http_check[0].use_ssl &&
+      google_monitoring_uptime_check_config.health.http_check[0].validate_ssl &&
+      length(google_monitoring_uptime_check_config.health.http_check[0].auth_info) == 0 &&
+      length(google_monitoring_uptime_check_config.health.http_check[0].service_agent_authentication) == 0
+    )
+    error_message = "The health probe must use the load balancer's HTTPS /health endpoint without credentials."
   }
 }
 

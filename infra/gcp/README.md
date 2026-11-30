@@ -57,12 +57,13 @@ or test real service behavior.
   at startup; publishing a new version does not restart them.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. The load balancer uses Google's managed
-  OAuth client for internal users. Cloud Run retains its invoker IAM check, restricts
-  external ingress to the load balancer, and disables the default service URL.
-  The only IAP exception is exactly `/health` on the configured hostname; that
-  backend still uses Cloud Armor, and Cloud Run requires the Monitoring service
-  agent's OIDC token with the HTTPS origin as audience. No public invoker is
-  granted. Verify the uptime check after DNS and the managed certificate are live.
+  OAuth client for internal users. Per the migration plan, Cloud Run grants
+  invoker to `allUsers` for the credential-free uptime probe and retains the
+  IAP service agent's invoker grant. Keep ingress restricted to internal and
+  load-balancer traffic and the default `run.app` URL disabled to prevent
+  bypassing the edge. Only exact `/health` on the configured hostname bypasses
+  IAP, and that backend still uses Cloud Armor. Verify the uptime check and
+  IAP enforcement on other paths after DNS and the managed certificate are live.
   Leave load-balancer request logging disabled until the application rejects
   passwords in URL query strings and request log handling has been reviewed.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
