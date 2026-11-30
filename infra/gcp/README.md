@@ -70,8 +70,9 @@ or test real service behavior.
   IAP service agent's invoker grant. Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the configured hostname bypasses
-  IAP. That backend uses Cloud Armor to throttle `/health` at 10 requests per
-  minute per source IP; excess requests receive HTTP 429. Verify the uptime check and
+  IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
+  at 10 requests per minute per source IP. Excess requests receive HTTP 429;
+  other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   Leave load-balancer request logging disabled until the application rejects
   passwords in URL query strings and request log handling has been reviewed.

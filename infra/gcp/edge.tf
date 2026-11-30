@@ -45,7 +45,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = "allow"
+    action   = each.key == "health" ? "deny(403)" : "allow"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -65,7 +65,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "request.path == '${rule.value}'"
+          expression = "request.path == '${rule.value}' && (request.method == 'GET' || request.method == 'HEAD')"
         }
       }
 

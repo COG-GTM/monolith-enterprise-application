@@ -145,13 +145,24 @@ run "monitoring_only_health_route" {
       alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "throttle"]) &&
       length([
         for rule in google_compute_security_policy.app["health"].rule : rule
+        if rule.priority == 2147483647 &&
+        rule.action == "deny(403)" &&
+        try(one(rule.match).versioned_expr == "SRC_IPS_V1" && toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"]), false)
+      ]) == 1 &&
+      alltrue([for rule in google_compute_security_policy.app["health"].rule : rule.action == "deny(403)" || rule.action == "throttle"]) &&
+      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "throttle"]) == 1 &&
+      length([
+        for rule in google_compute_security_policy.app["health"].rule : rule
         if rule.action == "throttle" &&
-        try(one(one(rule.match).expr).expression == "request.path == '/health'", false) &&
+        try(one(one(rule.match).expr).expression == "request.path == '/health' && (request.method == 'GET' || request.method == 'HEAD')", false) &&
+        try(one(rule.rate_limit_options).conform_action == "allow", false) &&
         try(one(rule.rate_limit_options).enforce_on_key == "IP", false) &&
-        try(one(rule.rate_limit_options).exceed_action == "deny(429)", false)
+        try(one(rule.rate_limit_options).exceed_action == "deny(429)", false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 10, false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ]) == 1
     )
-    error_message = "Only the health backend must throttle exact /health requests per source IP."
+    error_message = "The health policy must deny by default and only permit rate-limited GET and HEAD requests to exact /health."
   }
 
   assert {
