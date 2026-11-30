@@ -1,7 +1,13 @@
 package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
 
 import com.mycompany.entapp.snowman.domain.model.Client;
+import com.mycompany.entapp.snowman.domain.model.Project;
+import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.mycompany.entapp.snowman.domain.repository.impl.ClientRepositoryImpl;
+import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
+import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -12,10 +18,13 @@ import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
+import org.springframework.web.client.RestTemplate;
 
+import java.util.Date;
 import java.util.Properties;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -23,6 +32,8 @@ public class ClientDaoImplTransactionUTest {
 
     private AnnotationConfigApplicationContext context;
     private ClientDao clientDao;
+    private ProjectDao projectDao;
+    private ClientService clientService;
     private JdbcTemplate jdbcTemplate;
 
     @Configuration
@@ -52,12 +63,34 @@ public class ClientDaoImplTransactionUTest {
         ClientDao clientDao() {
             return new ClientDaoImpl();
         }
+
+        @Bean
+        ProjectDao projectDao() {
+            return new ProjectDaoImpl();
+        }
+
+        @Bean
+        ClientRepository clientRepository() {
+            return new ClientRepositoryImpl();
+        }
+
+        @Bean
+        RestTemplate restTemplate() {
+            return new RestTemplate();
+        }
+
+        @Bean
+        ClientService clientService() {
+            return new ClientServiceImpl();
+        }
     }
 
     @Before
     public void setUp() {
         context = new AnnotationConfigApplicationContext(TestDbConfig.class);
         clientDao = context.getBean(ClientDao.class);
+        projectDao = context.getBean(ProjectDao.class);
+        clientService = context.getBean(ClientService.class);
         jdbcTemplate = context.getBean(JdbcTemplate.class);
     }
 
@@ -95,5 +128,24 @@ public class ClientDaoImplTransactionUTest {
             client.getId()
         );
         assertEquals(Integer.valueOf(0), remaining);
+    }
+
+    @Test
+    public void testClientServiceGetClientLoadsLazyProjectsInTransaction() {
+        Client client = new Client();
+        client.setClientName("Lazy Load Client");
+        clientDao.saveClient(client);
+
+        Project project = new Project();
+        project.setProjectTitle("Snowman Migration");
+        project.setDateStarted(new Date());
+        project.setClient(client);
+        projectDao.saveProject(project);
+
+        Client loaded = clientService.getClient(client.getId());
+        assertNotNull(loaded);
+        assertNotNull(loaded.getProjects());
+        assertFalse(loaded.getProjects().isEmpty());
+        assertEquals("Snowman Migration", loaded.getProjects().iterator().next().getProjectTitle());
     }
 }

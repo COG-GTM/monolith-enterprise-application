@@ -10,14 +10,17 @@ import com.mycompany.entapp.snowman.domain.repository.EmployeeRepository;
 import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@Transactional
 public class EmployeeServiceImpl implements EmployeeService {
 
     @Autowired
     private EmployeeRepository employeeRepository;
 
     @Override
+    @Transactional(readOnly = true)
     public Employee getEmployee(int employeeId) {
         return employeeRepository.findEmployee(employeeId);
     }
