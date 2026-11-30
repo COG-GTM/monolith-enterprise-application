@@ -15,7 +15,7 @@ terraform init -backend=false -lockfile=readonly
 terraform validate
 terraform test
 tflint --init
-tflint --recursive
+tflint --recursive --config "$PWD/.tflint.hcl"
 ```
 
 The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
