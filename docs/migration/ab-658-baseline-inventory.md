@@ -48,8 +48,10 @@ later identifies a live workload, stop and re-scope before any cutover.
 
 `EnterpriseApplication` reads JVM `-Dport` (default 8090), not
 `PORT`; `web.xml` maps the Spring dispatcher at root. The routes below
-are declared mappings, not promises that they work. There is no route
-authentication in the inspected dispatcher.
+are declared mappings, not promises that they work. There is no route-level
+authorization in the inspected dispatcher or in `deleteUser` and
+`clearClientCache`. Cloud Run IAM authorizes invocation of the whole service
+and does not implement read-only access to selected routes.
 
 | Controller | Declared routes | Backing path and known limitations |
 | --- | --- | --- |
@@ -197,7 +199,16 @@ not for any shared deployment.
        jq -s -e 'length == 2 and .[0].status == "UP" and .[1] == 200'
    ```
 
-   Repeat without a token (must be denied). Exercise the route/method
+   Repeat without a token (must be denied). Switch to the approved read-only
+   invoker and confirm it can still get `/health` before testing denials.
+   `staging_curl -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
+   and
+   `staging_curl -o /dev/null -w '%{http_code}' "$BASE_URL/cache/clientFindCache/clear"`
+   must each return 403. Use a disposable synthetic user ID and an isolated
+   cache fixture; verify the row and cache fixture are unchanged. Cloud Run IAM
+   alone cannot pass this gate: if the routes remain accessible, block shared
+   staging acceptance until a route-level authorization control is in place.
+   Switch back to the approved test identity and exercise the route/method
    matrix above with seed IDs and equivalent synthetic fixtures. Compare
    status and sanitized contracts, recording known exclusions separately.
    Count an availability sample as successful only for HTTP 200 with
