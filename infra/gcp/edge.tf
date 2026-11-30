@@ -8,6 +8,16 @@ resource "google_compute_region_network_endpoint_group" "app" {
   }
 }
 
+resource "google_compute_region_network_endpoint_group" "health" {
+  name                  = "snowman-health"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.app.name
+  }
+}
+
 resource "google_compute_security_policy" "app" {
   name = "snowman"
 
@@ -75,9 +85,51 @@ resource "google_iap_web_backend_service_iam_member" "access" {
   member              = each.value
 }
 
+resource "google_compute_backend_service" "health" {
+  name                  = "snowman-health"
+  protocol              = "HTTP"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app.id
+
+  backend {
+    group = google_compute_region_network_endpoint_group.health.id
+  }
+
+  iap {
+    enabled = false
+  }
+}
+
 resource "google_compute_url_map" "app" {
   name            = "snowman"
   default_service = google_compute_backend_service.app.id
+
+  host_rule {
+    hosts        = [lower(var.domain)]
+    path_matcher = "snowman"
+  }
+
+  path_matcher {
+    name            = "snowman"
+    default_service = google_compute_backend_service.app.id
+
+    path_rule {
+      paths   = [local.health_path]
+      service = google_compute_backend_service.health.id
+    }
+  }
+
+  test {
+    host    = lower(var.domain)
+    path    = local.health_path
+    service = google_compute_backend_service.health.id
+  }
+
+  test {
+    host    = lower(var.domain)
+    path    = "${local.health_path}/other"
+    service = google_compute_backend_service.app.id
+  }
 }
 
 resource "google_compute_managed_ssl_certificate" "app" {

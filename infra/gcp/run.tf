@@ -4,6 +4,7 @@ resource "google_cloud_run_v2_service" "app" {
   ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   invoker_iam_disabled = false
   default_uri_disabled = true
+  custom_audiences     = ["https://${lower(var.domain)}"]
   provider             = google-beta
 
   lifecycle {

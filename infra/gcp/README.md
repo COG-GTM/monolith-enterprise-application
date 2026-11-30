@@ -59,6 +59,10 @@ or test real service behavior.
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Cloud Run retains its invoker IAM check, restricts
   external ingress to the load balancer, and disables the default service URL.
+  The only IAP exception is exactly `/health` on the configured hostname; that
+  backend still uses Cloud Armor, and Cloud Run requires the Monitoring service
+  agent's OIDC token with the HTTPS origin as audience. No public invoker is
+  granted. Verify the uptime check after DNS and the managed certificate are live.
   Leave load-balancer request logging disabled until the application rejects
   passwords in URL query strings and request log handling has been reviewed.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP

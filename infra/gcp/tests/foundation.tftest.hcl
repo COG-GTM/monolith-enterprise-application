@@ -89,6 +89,60 @@ run "empty_dms_destination" {
   }
 }
 
+run "monitoring_only_health_route" {
+  command = plan
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/backendServices/snowman"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.health
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/backendServices/snowman-health"
+    }
+  }
+
+  override_resource {
+    target          = google_project_service_identity.monitoring
+    override_during = plan
+    values = {
+      member = "serviceAccount:service-123456789012@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.app.iap[0].enabled &&
+      !google_compute_backend_service.health.iap[0].enabled &&
+      google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
+      one(google_compute_url_map.app.path_matcher).default_service == google_compute_backend_service.app.id &&
+      one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id &&
+      one(one(one(google_compute_url_map.app.path_matcher).path_rule).paths) == "/health" &&
+      one(one(google_compute_url_map.app.host_rule).hosts) == var.domain
+    )
+    error_message = "Only the configured hostname's exact /health path may bypass IAP."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_uptime_check_config.health.http_check[0].path == "/health" &&
+      google_monitoring_uptime_check_config.health.http_check[0].validate_ssl &&
+      google_monitoring_uptime_check_config.health.http_check[0].service_agent_authentication[0].type == "OIDC_TOKEN" &&
+      contains(google_cloud_run_v2_service.app.custom_audiences, "https://${var.domain}") &&
+      !google_cloud_run_v2_service.app.invoker_iam_disabled &&
+      google_cloud_run_v2_service_iam_member.monitoring.role == "roles/run.invoker" &&
+      google_cloud_run_v2_service_iam_member.monitoring.member == "serviceAccount:service-123456789012@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+    )
+    error_message = "The health probe must use HTTPS and Cloud Run IAM without allowing public invocation."
+  }
+}
+
 run "reject_public_iap_grant" {
   command = plan
 
