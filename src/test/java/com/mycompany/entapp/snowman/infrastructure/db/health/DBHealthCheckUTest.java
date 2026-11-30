@@ -1,9 +1,11 @@
 package com.mycompany.entapp.snowman.infrastructure.db.health;
 
 import org.junit.Test;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -53,5 +55,15 @@ public class DBHealthCheckUTest {
         verify(resultSet).close();
         verify(statement).close();
         verify(connection).close();
+    }
+
+    @Test
+    public void emptyAppInfoTableIsHealthy() throws SQLException {
+        try (Connection database = DriverManager.getConnection("jdbc:h2:mem:health_empty_app_info");
+             Statement statement = database.createStatement()) {
+            statement.execute("CREATE TABLE app_info (id INT)");
+            DataSource dataSource = new SingleConnectionDataSource(database, true);
+            assertTrue(new DBHealthCheck(dataSource).getDBStatus());
+        }
     }
 }
