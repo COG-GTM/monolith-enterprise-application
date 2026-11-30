@@ -1,5 +1,9 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.security;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.model.User;
@@ -19,6 +23,7 @@ import com.nimbusds.jwt.SignedJWT;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -29,6 +34,7 @@ import java.util.Date;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -72,6 +78,25 @@ public class UserHttpUTest {
         assertEquals(OWNER, json.path("email").asText());
         assertFalse(json.has("password"));
         assertFalse(service.findUser("1").toString().contains("never-serialize-this"));
+    }
+
+    @Test
+    public void springMvcCannotTraceIapAssertionEvenWithTraceAtTheRoot() throws Exception {
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Level originalLevel = root.getLevel();
+        ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        root.addAppender(captured);
+        try {
+            root.setLevel(Level.TRACE);
+            String token = assertion(OWNER);
+            mvc.perform(get("/user/1").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            assertTrue(captured.list.stream().noneMatch(event -> event.getFormattedMessage().contains(token)));
+        } finally {
+            root.setLevel(originalLevel);
+            root.detachAppender(captured);
+            captured.stop();
+        }
     }
 
     @Test
