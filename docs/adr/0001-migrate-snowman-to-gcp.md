@@ -18,7 +18,7 @@ it has no CI. The goal is to run it on GCP with managed services and retire the 
 ARB triggers: T1 (new deployable service on Cloud Run + Liquibase job), T2 (data store moves to Cloud
 SQL), T4 (JMS contract to payroll/invoice moves to Pub/Sub in phase 2), T5 (GCP is not in
 `approved-infra.yaml`), T6 (new public ingress, VPC, HA VPN to the DC, new IAM trust via Workload
-Identity Federation), T7 (Java 7 to 17, Spring 4 to 5.3), T8 (payroll/invoice/client-system owners).
+Identity Federation), T7 (Java 7 to 17, Spring 4 to 6.2, Jetty 12), T8 (payroll/invoice/client-system owners).
 
 ## Decision
 
@@ -72,7 +72,7 @@ C4Container
 | p95 latency | TBD — owner to confirm before ARB | Uptime check + latency alert |
 | RPO / RTO | RPO 5 min / RTO 1 h (proposed) | Cloud SQL PITR, DNS rollback to DC during the rollback window |
 | Peak load | TBD — owner to confirm before ARB | Cloud Run autoscaling (Quartz clustered JobStore) |
-| Scaling model | Horizontal once Quartz uses the clustered JDBC JobStore and `clientFindCache` is disabled or short-TTL | Both land in the cloud-ready ticket, before any scale-out |
+| Scaling model | Horizontal once Quartz uses the clustered JDBC JobStore and `clientFindCache` is disabled | Both land in the cloud-ready ticket, before any scale-out |
 | Data retention | Same as DC; 7-day PITR, 30-day backups | Cloud SQL backup policy |
 
 ## Security & compliance
@@ -102,7 +102,7 @@ C4Container
 - **On-call rotation:** TBD; Devin GCP on-call bot triages Cloud Monitoring alerts in Slack.
 - **Runbook:** `docs/migration/cutover-runbook.md` (to be written in the cutover ticket).
 - **Dashboards / alarms:** Cloud Monitoring uptime check, SLO burn, error rate, Cloud SQL replication lag.
-- **Rollback plan:** DC MySQL runs as an external replica of Cloud SQL from promotion through the rollback window; failback stops Cloud SQL writes, checks the DC has applied Cloud SQL's final GTID, then moves DNS back to the DC.
+- **Rollback plan:** DC MySQL runs as an external replica of Cloud SQL from promotion through the rollback window; failback stops Cloud SQL writes, checks the DC has applied Cloud SQL's final GTID, starts the DC app (hardened build) behind the same LB/IAP via a hybrid NEG, and shifts traffic once `/health` passes.
 - **Migration / cut-over plan:** see the plan's phases 6-9.
 
 ## Policy exceptions requested
