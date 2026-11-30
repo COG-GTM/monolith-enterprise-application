@@ -205,24 +205,41 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    target service URL and `INVOKER_SERVICE_ACCOUNT` to the approved invoker
    identity the runner can impersonate. Mint a target-specific identity token
    with that URL (no path or trailing slash) as its audience; never reuse a
-   token for another target. Send the header over stdin so it never appears in
-   curl arguments. Run from Bash with tracing disabled:
+   token for another target or invoker. Mint once before starting a probe
+   series and refresh outside the 1 Hz sampling loop before expiry (schedule
+   renewal at least five minutes before the token's `exp`). On refresh
+   failure, record a token-issuance error separately and continue using the
+   still-valid token; if there is no valid token, record missing samples and
+   do not classify them as application downtime or successful probes.
+   Do not sign off a window with gaps that prevent evaluating the gate.
+   Send the header over stdin so it never appears in curl arguments. Run
+   from Bash with tracing disabled:
 
    ```bash
    set -o pipefail
-   staging_curl() {
-       (token=$(gcloud auth print-identity-token \
+   refresh_staging_token() {
+       local token
+       token=$(gcloud auth print-identity-token \
            --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
-           --audiences="$BASE_URL" --include-email) &&
-           printf 'Authorization: Bearer %s\n' "$token") |
+           --audiences="$BASE_URL" --include-email) && [[ -n "$token" ]] || return 1
+       STAGING_TOKEN=$token
+       STAGING_TOKEN_URL=$BASE_URL
+       STAGING_TOKEN_INVOKER=$INVOKER_SERVICE_ACCOUNT
+   }
+   staging_curl() {
+       [[ ${STAGING_TOKEN_URL:-} == "$BASE_URL" &&
+          ${STAGING_TOKEN_INVOKER:-} == "$INVOKER_SERVICE_ACCOUNT" ]] || return 1
+       printf 'Authorization: Bearer %s\n' "$STAGING_TOKEN" |
            curl -q --silent --show-error --max-time 5 -H @- "$@"
    }
-   staging_curl --write-out '\n%{http_code}\n' "$BASE_URL/health" |
+   refresh_staging_token &&
+       staging_curl --write-out '\n%{http_code}\n' "$BASE_URL/health" |
        jq -s -e 'length == 2 and .[0].status == "UP" and .[1] == 200'
    ```
 
    Repeat without a token using `curl -q` (must be denied). Set
-   `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker and confirm it
+   `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker, mint its token
+   with `refresh_staging_token`, and confirm it
    can still get `/health` before testing denials.
    `staging_curl -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
    and
@@ -231,7 +248,7 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    cache fixture; verify the row and cache fixture are unchanged. Cloud Run IAM
    alone cannot pass this gate: if the routes remain accessible, block shared
    staging acceptance until a route-level authorization control is in place.
-   Switch back to the approved test identity and exercise the route/method
+   Switch back to the approved test identity, mint its token, and exercise the route/method
    matrix above with seed IDs and equivalent synthetic fixtures. Compare
    status and sanitized contracts, recording known exclusions separately.
    **Approved parity exception:** Removing `password` and sensitive personal
