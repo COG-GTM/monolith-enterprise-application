@@ -59,7 +59,10 @@ or test real service behavior.
   new pair on the broker and publishing both new secret versions. Update both
   entries in `broker_secret_versions` in one plan so the new Cloud Run revision
   uses the matching pair. Verify broker connectivity and complete the traffic
-  cutover before disabling the old versions and revoking the old credentials.
+  cutover. Keep the old secret versions and broker credentials active through
+  the revision rollback window; otherwise a rollback cannot start new instances.
+  After revocation, roll back the image by deploying it with the current pair
+  instead of routing traffic to the old revision.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
