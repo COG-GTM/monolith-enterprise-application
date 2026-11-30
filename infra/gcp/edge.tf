@@ -82,10 +82,14 @@ resource "google_compute_url_map" "app" {
 }
 
 resource "google_compute_managed_ssl_certificate" "app" {
-  name = "snowman"
+  name = "snowman-${substr(sha256(lower(var.domain)), 0, 12)}"
 
   managed {
-    domains = [var.domain]
+    domains = [lower(var.domain)]
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
