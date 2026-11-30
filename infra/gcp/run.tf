@@ -80,9 +80,10 @@ resource "google_cloud_run_v2_service" "app" {
 }
 
 resource "google_cloud_run_v2_job" "liquibase" {
-  count    = var.enable_liquibase_job ? 1 : 0
-  name     = "snowman-liquibase"
-  location = var.region
+  count               = var.enable_liquibase_job ? 1 : 0
+  name                = "snowman-liquibase"
+  location            = var.region
+  deletion_protection = false
 
   lifecycle {
     precondition {

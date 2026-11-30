@@ -71,6 +71,11 @@ run "protected_foundation" {
   }
 
   assert {
+    condition     = !google_cloud_run_v2_job.liquibase[0].deletion_protection
+    error_message = "An enabled Liquibase job must be removable when it is disabled later."
+  }
+
+  assert {
     condition = (
       length(module.ha_vpn.tunnels) == 2 &&
       module.ha_vpn.tunnels["0"].gateway_interface == 0 &&
