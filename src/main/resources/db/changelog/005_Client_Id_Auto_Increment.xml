@@ -8,9 +8,17 @@
 
     <changeSet id="1" author="snowman">
         <comment>Add AUTO_INCREMENT to client.id for Hibernate 6 GenerationType.IDENTITY</comment>
-        <addAutoIncrement tableName="client" columnName="id" columnDataType="INT"/>
+        <sql>
+            SET FOREIGN_KEY_CHECKS = 0;
+            ALTER TABLE client MODIFY COLUMN id INT NOT NULL AUTO_INCREMENT;
+            SET FOREIGN_KEY_CHECKS = 1;
+        </sql>
         <rollback>
-            <sql>ALTER TABLE client MODIFY COLUMN id INT NOT NULL</sql>
+            <sql>
+                SET FOREIGN_KEY_CHECKS = 0;
+                ALTER TABLE client MODIFY COLUMN id INT NOT NULL;
+                SET FOREIGN_KEY_CHECKS = 1;
+            </sql>
         </rollback>
     </changeSet>
 
