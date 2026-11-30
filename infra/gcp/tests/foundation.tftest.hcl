@@ -45,10 +45,11 @@ run "protected_foundation" {
     condition = (
       google_cloud_run_v2_service.app.template[0].scaling[0].min_instance_count == 1 &&
       google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 1 &&
+      google_cloud_run_v2_service.app.template[0].containers[0].ports[0].container_port == 8090 &&
       !google_cloud_run_v2_service.app.template[0].containers[0].resources[0].cpu_idle &&
       google_cloud_run_v2_job.liquibase.template[0].task_count == 1
     )
-    error_message = "The app needs one always-on instance for Quartz and the Liquibase job needs a single task."
+    error_message = "The app needs one always-on instance on port 8090 and the Liquibase job needs a single task."
   }
 
   assert {

@@ -26,6 +26,10 @@ resource "google_cloud_run_v2_service" "app" {
     containers {
       image = var.app_image
 
+      ports {
+        container_port = 8090
+      }
+
       resources {
         cpu_idle = false
       }
