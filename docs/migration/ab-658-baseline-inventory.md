@@ -121,7 +121,7 @@ state only. There is no cross-instance invalidation or durable cache state.
 
 ## Repeat the isolated baseline
 
-Use Docker, Docker BuildKit, Curl, Maven and a current JDK 8. Start from the
+Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Start from the
 repo root. The local JMS probe requires Java 8 serialization filtering:
 only classes in the application's messaging DTO package are allowed for
 object deserialization in the probe JVM.

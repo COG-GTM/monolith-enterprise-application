@@ -146,9 +146,11 @@ probe() {
                 unexpected=1
             fi ;;
         /health:200)
-            if grep -q '"UP"' "$out/response.tmp"; then echo 'Health payload: UP'
-            elif grep -q '"DOWN"' "$out/response.tmp"; then echo 'Health payload: DOWN'
-            else echo 'Unexpected health payload'; unexpected=1
+            if jq -es 'length == 1 and .[0].status == "UP"' "$out/response.tmp" >/dev/null; then
+                echo 'Health payload: UP'
+            else
+                echo 'Health payload: expected status UP'
+                unexpected=1
             fi ;;
     esac
     rm -f "$out/response.tmp"
