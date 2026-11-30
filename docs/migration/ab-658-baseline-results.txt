@@ -1,0 +1,53 @@
+Source: 49a4a5d
+openjdk version "1.8.0_514"
+OpenJDK Runtime Environment (build 1.8.0_514-8u514-b01~us1-0ubuntu1~22.04.1-b01)
+OpenJDK 64-Bit Server VM (build 25.514-b01, mixed mode)
+BUILD: shaded JAR (compatibility inputs, unchanged Java source)
+JAR SHA-256: e4411be5f4802a2ac2814417a91292a6c5a9ac738e89696c8a62acfe4ddf07c5
+Image: mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+Image: apache/activemq-classic@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c
+Image: eclipse-temurin@sha256:68e8313d6f8d85753934d883f0eee201293eb1f0b09c387bdf39f9f3c7f168f7
+LIQUIBASE: update complete
+mysql_version	8.0.46
+employee_role	32
+employee	4
+client	6
+project	5
+employee_project	5
+user	4
+app_info	1
+changesets	10
+allocated_schema_bytes_estimate	180224
+DOCKER: baseline image built
+HTTP GET    /health                   200
+Health payload: UP
+HTTP GET    /app/info                 200
+RAW JDBC: app-info seed version verified
+HTTP GET    /cache/clientFindCache/clear 200
+HTTP GET    /user/1                   500
+HTTP GET    /employee/1               500
+HTTP GET    /client/1                 500
+HTTP GET    /client/6                 500
+HTTP GET    /project/1                500
+HTTP POST   /user/create              500
+HTTP POST   /user/update              500
+HTTP DELETE /user/4/delete            200
+JdbcTemplate delete row count (fixture ID 4): 0
+HTTP POST   /employee/create          500
+HTTP POST   /employee/update          500
+HTTP DELETE /employee/1/delete        500
+HTTP POST   /client/new               500
+HTTP POST   /client/update            500
+HTTP DELETE /client/1                 500
+HTTP POST   /project/create           500
+HTTP DELETE /project/1/delete         500
+HTTP POST   /project/update%7D        500
+HTTP GET    /project/update           400
+Quartz fired at 2762 ms
+Quartz fired at 7758 ms
+Quartz fired at 12759 ms
+HIBERNATE: real ClientDao and ProjectDao read seeded IDs under explicit transaction
+JMS payroll-system-queue: ObjectMessage; correlation and pristine verified; delivery=2 priority=4 expiry=0
+JMS invoice-system-queue: ObjectMessage and correlation verified
+JMS notification-topic: TextMessage received by live isolated subscriber
+Baseline harness exit: 0
