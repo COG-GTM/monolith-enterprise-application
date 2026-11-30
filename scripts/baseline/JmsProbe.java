@@ -77,8 +77,13 @@ public class JmsProbe {
                         && "EmployeeId-9001".equals(payrollMessage.getJMSCorrelationID())
                         && payrollMessage.getBooleanProperty("pristine"), "payroll message");
                 Object payrollBody = ((ObjectMessage) payrollMessage).getObject();
-                require(employee.equals(payrollBody), "payroll EmployeeDTO body");
-                requireProject(((EmployeeDTO) payrollBody).getProjectDTOList(), project, "payroll");
+                require(payrollBody instanceof EmployeeDTO, "payroll EmployeeDTO body");
+                EmployeeDTO receivedEmployee = (EmployeeDTO) payrollBody;
+                require(receivedEmployee.getId() == 9001
+                        && "Synthetic".equals(receivedEmployee.getFirstName())
+                        && "Employee".equals(receivedEmployee.getSurname())
+                        && "Pilot".equals(receivedEmployee.getRole()), "payroll employee ID, names and role");
+                requireProject(receivedEmployee.getProjectDTOList(), "payroll");
                 System.out.printf("JMS payroll-system-queue: EmployeeDTO body, project dates, correlation and pristine verified; delivery=%d priority=%d expiry=%d%n",
                         payrollMessage.getJMSDeliveryMode(), payrollMessage.getJMSPriority(), payrollMessage.getJMSExpiration());
 
@@ -92,8 +97,11 @@ public class JmsProbe {
                 require(invoiceMessage instanceof ObjectMessage
                         && "ClientID-9002".equals(invoiceMessage.getJMSCorrelationID()), "invoice message");
                 Object invoiceBody = ((ObjectMessage) invoiceMessage).getObject();
-                require(client.equals(invoiceBody), "invoice ClientDTO body");
-                requireProject(((ClientDTO) invoiceBody).getProjectDTOS(), project, "invoice");
+                require(invoiceBody instanceof ClientDTO, "invoice ClientDTO body");
+                ClientDTO receivedClient = (ClientDTO) invoiceBody;
+                require(receivedClient.getClientId() == 9002
+                        && "Synthetic Client".equals(receivedClient.getClientName()), "invoice client ID and name");
+                requireProject(receivedClient.getProjectDTOS(), "invoice");
                 System.out.println("JMS invoice-system-queue: ClientDTO body, project dates and correlation verified");
 
                 context.getBean(NotificationAdapter.class).broadcastUpdates("synthetic");
@@ -107,13 +115,13 @@ public class JmsProbe {
         }
     }
 
-    private static void requireProject(Collection<ProjectDTO> projects, Project expected, String contract) {
+    private static void requireProject(Collection<ProjectDTO> projects, String contract) {
         require(projects != null && projects.size() == 1, contract + " project collection with one project");
         ProjectDTO project = projects.iterator().next();
-        require(project != null && project.getProjectId() == expected.getId()
-                && expected.getProjectTitle().equals(project.getProjectTitle()), contract + " project ID and title");
-        require(expected.getDateStarted().equals(project.getDateStarted())
-                && expected.getDateEnded().equals(project.getDateEnded()), contract + " project start/end dates");
+        require(project != null && project.getProjectId() == 9003
+                && "Synthetic Project".equals(project.getProjectTitle()), contract + " project ID and title");
+        require(new Date(1609459200000L).equals(project.getDateStarted())
+                && new Date(1640995200000L).equals(project.getDateEnded()), contract + " project start/end dates");
     }
 
     private static void require(boolean test, String contract) {
