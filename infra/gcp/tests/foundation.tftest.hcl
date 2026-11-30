@@ -93,6 +93,14 @@ run "monitoring_only_health_route" {
   command = plan
 
   override_resource {
+    target          = google_compute_security_policy.app["health"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/global/securityPolicies/snowman-health"
+    }
+  }
+
+  override_resource {
     target          = google_compute_backend_service.app
     override_during = plan
     values = {
@@ -119,6 +127,21 @@ run "monitoring_only_health_route" {
       one(one(google_compute_url_map.app.host_rule).hosts) == var.domain
     )
     error_message = "Only the configured hostname's exact /health path may bypass IAP."
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.health.security_policy == google_compute_security_policy.app["health"].id &&
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "throttle"]) &&
+      length([
+        for rule in google_compute_security_policy.app["health"].rule : rule
+        if rule.action == "throttle" &&
+        try(one(one(rule.match).expr).expression == "request.path == '/health'", false) &&
+        try(one(rule.rate_limit_options).enforce_on_key == "IP", false) &&
+        try(one(rule.rate_limit_options).exceed_action == "deny(429)", false)
+      ]) == 1
+    )
+    error_message = "Only the health backend must throttle exact /health requests per source IP."
   }
 
   assert {

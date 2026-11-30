@@ -19,7 +19,8 @@ resource "google_compute_region_network_endpoint_group" "health" {
 }
 
 resource "google_compute_security_policy" "app" {
-  name = "snowman"
+  for_each = toset(["app", "health"])
+  name     = each.key == "app" ? "snowman" : "snowman-health"
 
   rule {
     action      = "deny(403)"
@@ -54,14 +55,46 @@ resource "google_compute_security_policy" "app" {
     }
   }
 
+  dynamic "rule" {
+    for_each = each.key == "health" ? [local.health_path] : []
+
+    content {
+      action      = "throttle"
+      priority    = 1020
+      description = "Limit unauthenticated health requests per source IP"
+
+      match {
+        expr {
+          expression = "request.path == '${rule.value}'"
+        }
+      }
+
+      rate_limit_options {
+        conform_action = "allow"
+        exceed_action  = "deny(429)"
+        enforce_on_key = "IP"
+
+        rate_limit_threshold {
+          count        = 10
+          interval_sec = 60
+        }
+      }
+    }
+  }
+
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
+}
+
+moved {
+  from = google_compute_security_policy.app
+  to   = google_compute_security_policy.app["app"]
 }
 
 resource "google_compute_backend_service" "app" {
   name                  = "snowman"
   protocol              = "HTTP"
   load_balancing_scheme = "EXTERNAL_MANAGED"
-  security_policy       = google_compute_security_policy.app.id
+  security_policy       = google_compute_security_policy.app["app"].id
 
   backend {
     group = google_compute_region_network_endpoint_group.app.id
@@ -89,7 +122,7 @@ resource "google_compute_backend_service" "health" {
   name                  = "snowman-health"
   protocol              = "HTTP"
   load_balancing_scheme = "EXTERNAL_MANAGED"
-  security_policy       = google_compute_security_policy.app.id
+  security_policy       = google_compute_security_policy.app["health"].id
 
   backend {
     group = google_compute_region_network_endpoint_group.health.id
