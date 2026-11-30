@@ -32,3 +32,8 @@ output "vpn_tunnel_names" {
   description = "GCP tunnel names to use when verifying VPN health."
   value       = [for tunnel in module.ha_vpn.tunnels : tunnel.name]
 }
+
+output "vpn_advertised_cidrs" {
+  description = "CIDR ranges to verify that the DC learns from the HA VPN Cloud Router."
+  value       = module.ha_vpn.advertised_cidrs
+}

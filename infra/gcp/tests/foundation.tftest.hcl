@@ -145,6 +145,10 @@ run "bootstrap_dms_without_app_inputs" {
     app_image              = null
     liquibase_image        = null
     broker_secret_versions = null
+    private_services_range = {
+      address       = "10.91.0.0"
+      prefix_length = 20
+    }
   }
 
   override_resource {
@@ -162,6 +166,16 @@ run "bootstrap_dms_without_app_inputs" {
       google_compute_network_peering_routes_config.private_services.export_custom_routes
     )
     error_message = "The targeted DMS bootstrap must plan private SQL, workload subnets, and PSA route export without app inputs."
+  }
+
+  assert {
+    condition = output.vpn_tunnel_names == null || output.vpn_advertised_cidrs == null ? false : (
+      google_compute_global_address.services.address == "10.91.0.0" &&
+      google_compute_global_address.services.prefix_length == 20 &&
+      toset(output.vpn_tunnel_names) == toset(["snowman-dc-0", "snowman-dc-1"]) &&
+      contains(output.vpn_advertised_cidrs, "10.91.0.0/20")
+    )
+    error_message = "The targeted DMS bootstrap must reserve the pinned PSA range, include both HA VPN tunnels, and advertise that range from the VPN Cloud Router."
   }
 }
 
