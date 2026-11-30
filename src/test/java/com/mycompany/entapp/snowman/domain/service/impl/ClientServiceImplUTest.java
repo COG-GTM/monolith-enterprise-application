@@ -16,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Collections;
@@ -25,6 +26,8 @@ import static org.mockito.Mockito.times;
 
 @RunWith(MockitoJUnitRunner.class)
 public class ClientServiceImplUTest {
+
+    private static final String URL_TEMPLATE = "http://localhost:8080/client-system/client/{clientId}/projects";
 
     @Mock
     private RestTemplate restTemplate;
@@ -42,8 +45,8 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
-        String urlTemplate = "http://localhost:8080/client-system/client/{clientId}/projects";
-        Mockito.when(restTemplate.getForEntity(urlTemplate, String.class, clientId))
+        Mockito.when(restTemplate.getForEntity(URL_TEMPLATE, String.class, clientId))
+                .thenThrow(new ResourceAccessException("Read timed out"))
                 .thenReturn(ResponseEntity.ok("{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}"));
 
         Client actualClient = classUnderTest.getClient(clientId);
@@ -56,6 +59,18 @@ public class ClientServiceImplUTest {
         assertEquals("External project", project.getProjectTitle());
         assertTrue(client.getProjects().isEmpty());
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
+    }
+
+    @Test
+    public void returnsLocalClientAfterClientSystemRetriesAreExhausted() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(restTemplate.getForEntity(URL_TEMPLATE, String.class, client.getId()))
+                .thenThrow(new ResourceAccessException("Read timed out"));
+
+        assertSame(client, classUnderTest.getClient(client.getId()));
+        assertTrue(client.getProjects().isEmpty());
+        Mockito.verify(restTemplate, times(4)).getForEntity(URL_TEMPLATE, String.class, client.getId());
     }
 
     @Test

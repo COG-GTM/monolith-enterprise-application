@@ -22,6 +22,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
@@ -53,24 +55,17 @@ public class ClientServiceImpl implements ClientService {
         LOG.info("Retrieved client: {}", client);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
-            // call Client System REST endpoint to get its project data.
-
-            ResponseEntity<String> response = makeRequest(clientId);
-
-            // retry
-            int retryCount = 0;
-            while(response.getStatusCode() != HttpStatus.OK) {
-                if (retryCount > MAX_RETRIES) {
-                    break;
+            for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+                try {
+                    ResponseEntity<String> response = restTemplate.getForEntity(projectsUrl, String.class, clientId);
+                    if (response.getStatusCode() == HttpStatus.OK) {
+                        return processResponse(response.getBody(), client);
+                    }
+                } catch (ResourceAccessException | RestClientResponseException e) {
+                    LOG.debug("Client-system attempt {} failed for client {}", attempt + 1, clientId);
                 }
-
-                response = makeRequest(clientId);
-                retryCount++;
             }
-
-            if (response.getStatusCode() == HttpStatus.OK) {
-                return processResponse(response.getBody(), client);
-            }
+            LOG.warn("Unable to retrieve projects from client-system for client {}", clientId);
         }
 
         return client;
@@ -98,10 +93,6 @@ public class ClientServiceImpl implements ClientService {
         enrichedClient.setClientName(client.getClientName());
         enrichedClient.setProjects(projects);
         return enrichedClient;
-    }
-
-    private ResponseEntity<String> makeRequest(int clientId) {
-        return restTemplate.getForEntity(projectsUrl, String.class, clientId);
     }
 
     @Override
