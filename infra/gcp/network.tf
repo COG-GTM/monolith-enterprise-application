@@ -65,4 +65,14 @@ resource "google_service_networking_connection" "private_services" {
 
 module "ha_vpn" {
   source = "./modules/ha-vpn"
+  providers = {
+    google-beta = google-beta
+  }
+
+  network          = google_compute_network.snowman.id
+  region           = var.region
+  peer             = var.dc_vpn
+  advertised_cidrs = toset(values(var.subnet_cidrs))
+  shared_secrets   = var.dc_vpn_shared_secrets
+  secret_versions  = var.dc_vpn_secret_versions
 }

@@ -35,7 +35,7 @@ variable "iap_access_members" {
 }
 
 variable "subnet_cidrs" {
-  description = "Subnet ranges for Direct VPC egress. Choose non-overlapping ranges for future VPN connectivity."
+  description = "Subnet ranges for Direct VPC egress, which must not overlap DC routes."
   type = object({
     app       = string
     liquibase = string
@@ -43,5 +43,58 @@ variable "subnet_cidrs" {
   default = {
     app       = "10.72.0.0/24"
     liquibase = "10.72.1.0/24"
+  }
+}
+
+variable "dc_vpn" {
+  description = "Two DC gateway IPv4 addresses, paired link-local BGP /30 networks, both ASNs, and the exact DC service prefixes to accept."
+  type = object({
+    gateway_ips = tuple([string, string])
+    bgp_cidrs   = tuple([string, string])
+    peer_asn    = number
+    router_asn  = optional(number, 64514)
+    route_cidrs = set(string)
+  })
+
+  validation {
+    condition = (
+      length(distinct(var.dc_vpn.gateway_ips)) == 2 &&
+      alltrue([for ip in var.dc_vpn.gateway_ips : can(cidrnetmask("${ip}/32"))]) &&
+      length(distinct(var.dc_vpn.bgp_cidrs)) == 2 &&
+      alltrue([for cidr in var.dc_vpn.bgp_cidrs : can(regex("^169\\.254\\.[0-9]+\\.[0-9]+/30$", cidr)) && try(split("/", cidr)[0] == cidrhost(cidr, 0), false)]) &&
+      var.dc_vpn.peer_asn != var.dc_vpn.router_asn
+    )
+    error_message = "Use two distinct DC IPv4 addresses, two distinct canonical 169.254.x.y/30 BGP ranges, and a peer ASN different from the GCP Cloud Router ASN."
+  }
+
+  validation {
+    condition = length(var.dc_vpn.route_cidrs) > 0 && alltrue([
+      for cidr in var.dc_vpn.route_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0" && try(split("/", cidr)[0] == cidrhost(cidr, 0), false)
+    ])
+    error_message = "Supply explicit canonical IPv4 prefixes covering DC MySQL, ActiveMQ and client-system; the default route is not allowed."
+  }
+}
+
+variable "dc_vpn_shared_secrets" {
+  description = "IKEv2 preshared keys for tunnels 0 and 1, injected at plan/apply time and never persisted to Terraform state."
+  type        = tuple([string, string])
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "dc_vpn_secret_versions" {
+  description = "Write-only key revision for each tunnel. Increment one at a time to rotate while the other tunnel remains available."
+  type        = tuple([number, number])
+  default     = [1, 1]
+}
+
+variable "app_max_instances" {
+  description = "Maximum app instances per revision. Increase only once the shipped image uses clustered Quartz JDBC JobStore and has disabled the per-instance client cache."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.app_max_instances >= 1 && floor(var.app_max_instances) == var.app_max_instances
+    error_message = "The app instance cap must be a positive integer."
   }
 }

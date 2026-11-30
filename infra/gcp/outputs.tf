@@ -22,3 +22,13 @@ output "load_balancer_ip" {
   description = "IPv4 address to publish as the HTTPS hostname's DNS A record."
   value       = google_compute_global_address.app.address
 }
+
+output "vpn_gateway_interfaces" {
+  description = "Public GCP HA VPN interface IDs and IP addresses to configure on the DC gateway."
+  value       = module.ha_vpn.gateway_interfaces
+}
+
+output "vpn_tunnel_names" {
+  description = "GCP tunnel names to use when verifying VPN health."
+  value       = [for tunnel in module.ha_vpn.tunnels : tunnel.name]
+}

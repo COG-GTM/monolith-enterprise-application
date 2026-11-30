@@ -7,6 +7,13 @@ variables {
   liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase:fixture"
   domain             = "snowman.example.org"
   iap_access_members = ["group:snowman@example.org"]
+  dc_vpn = {
+    gateway_ips = ["192.0.2.10", "192.0.2.11"]
+    bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
+    peer_asn    = 64515
+    route_cidrs = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+  }
+  dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
 
 run "protected_foundation" {
@@ -42,6 +49,19 @@ run "protected_foundation" {
       google_cloud_run_v2_job.liquibase.template[0].task_count == 1
     )
     error_message = "The app needs one always-on instance for Quartz and the Liquibase job needs a single task."
+  }
+
+  assert {
+    condition = (
+      length(module.ha_vpn.tunnels) == 2 &&
+      module.ha_vpn.tunnels["0"].gateway_interface == 0 &&
+      module.ha_vpn.tunnels["1"].gateway_interface == 1 &&
+      module.ha_vpn.tunnels["0"].peer_interface == 0 &&
+      module.ha_vpn.tunnels["1"].peer_interface == 1 &&
+      module.ha_vpn.tunnels["0"].bgp_peer_ip == "169.254.10.2" &&
+      module.ha_vpn.tunnels["1"].bgp_peer_ip == "169.254.10.6"
+    )
+    error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
   }
 }
 
