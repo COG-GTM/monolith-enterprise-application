@@ -23,6 +23,14 @@ run "protected_foundation" {
     enable_liquibase_job = true
   }
 
+  override_resource {
+    target          = google_project_service_identity.iap
+    override_during = plan
+    values = {
+      member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+    }
+  }
+
   assert {
     condition = (
       google_sql_database_instance.snowman.region == "us-central1" &&
@@ -40,7 +48,9 @@ run "protected_foundation" {
       google_compute_backend_service.app.iap[0].enabled &&
       google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
       google_cloud_run_v2_service.app.default_uri_disabled &&
-      !google_cloud_run_v2_service.app.invoker_iam_disabled
+      !google_cloud_run_v2_service.app.invoker_iam_disabled &&
+      google_cloud_run_v2_service_iam_member.iap.role == "roles/run.invoker" &&
+      google_cloud_run_v2_service_iam_member.iap.member == "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
     )
     error_message = "The application must not expose an unauthenticated load balancer or direct Cloud Run URL."
   }
