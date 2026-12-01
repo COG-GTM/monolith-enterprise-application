@@ -173,7 +173,12 @@ Verify production-host IAP separately with a normal API caller.
 With a DC verification hostname configured, **Snowman signed-in IAP read (DC
 verification)** uses the same identity and audience to call `GET /app/info`
 on that hostname each minute. It is non-paging: failures while DC is offline
-or returns HTTP 503 `DRAINED` in maintenance are expected. Do not treat a
+or returns HTTP 503 `DRAINED` in maintenance are expected. If API
+throttling is enabled, its requests share a per-source-IP quota with
+verification readers from the same IP. Each invocation makes one API read,
+but a limit of one request per window can reject probes in windows of a
+minute or longer. Allow headroom for shared traffic and timing variation.
+Do not treat a
 passing DC verification monitor as a cutover gate. Require a successful
 direct DC verification read only after the DC app reopens with
 `MAINTENANCE_MODE=false`. Keep `dc_failback.route_api = false` until then.
@@ -353,7 +358,12 @@ DNS/TLS, app, database and Slack destination are ready:
    DC verification route and its configured probe. Record peak rates,
    headroom, thresholds and passing no-429 results
    for representative callers behind shared NATs on all applicable API
-   routes. Verify the live policies match the rehearsal before freezing
+   routes. With the configured probe running, record fresh passing results
+   spanning the configured rate-limit interval under representative
+   traffic on the serving API and the read-only DC verification route
+   when reachable. Check the probe execution status for HTTP 429 and
+   adjust and retest the threshold if legitimate reads are throttled.
+   Verify the live policies match the rehearsal before freezing
    writes. Use a designated test source IP separate from routine callers.
    Test the DC API throttle only during the routed failback rehearsal, not
    through the read-only verification hostname. Record the test source IP,
@@ -456,6 +466,11 @@ DNS/TLS, app, database and Slack destination are ready:
    transactions and DC fenced and read-only. Record the restore point,
    evidence that DC was ahead, start and end times, and proof Cloud Run
    serves normal traffic again. More than one hour blocks cutover.
+   Clear both reverse-replication attestation inputs before adopting the
+   PITR instance. Rebuild reverse replication from that instance and record
+   the new GTID boundary, zero lag and the pre-start Quartz checks before
+   reattesting for that instance. Do not fail back to DC before that
+   attestation is restored.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured

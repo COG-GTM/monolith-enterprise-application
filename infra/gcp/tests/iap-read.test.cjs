@@ -32,7 +32,7 @@ test('reads app info when the version is null', async () => {
 });
 
 test('fails on IAP redirects and denials and on backend failure', async () => {
-  for (const status of [302, 401, 403, 503]) {
+  for (const status of [302, 401, 403, 429, 503]) {
     await rejects(
       signedInRead(endpoint, audience, mockRequests(new Response(null, { status }))),
       new RegExp(`^Error: Protected API returned HTTP ${status}$`),

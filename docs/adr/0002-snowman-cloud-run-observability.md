@@ -170,6 +170,10 @@ Complete the [API rate-limit preflight](../../infra/gcp/README.md#api-rate-limit
 before attesting cutover, fencing writes or routing the API to DC. Set
 the staging threshold separately from production and include the
 read-only DC verification route and its configured probe in the test.
+With throttling enabled, verify probe results under representative load
+for the full rate-limit interval; the once-a-minute probe can share the
+same IP quota with other readers. A throttle 429 fails the read; the
+verification monitor remains non-paging.
 Record the shared-NAT traffic test showing no
 429s for representative callers, and confirm the live policies match the
 rehearsed settings. Check the DC API policy with an isolated test source
@@ -234,6 +238,10 @@ Before production cutover, demonstrate the one-hour PITR RTO with a
 restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
+Clear both attestation inputs before adopting the restored Cloud SQL
+instance. Rebuild its reverse channel and verify the new GTID boundary,
+zero lag, and Quartz before reattesting for that instance. DC failback
+stays blocked until then.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
