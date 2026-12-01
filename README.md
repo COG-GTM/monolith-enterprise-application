@@ -371,9 +371,10 @@ can still serve stale clients and their projects after writes on the
 hardened JVM, where the cache is a no-op. Block the writer handoff until
 these readers have moved.
 
-Keep unauthenticated legacy writers on the legacy DC app and drain them
-there. Do not send any unauthenticated writer to hardened DC, including
-`/user` writers. Before retiring the old listener or starting cutover,
+Keep unauthenticated legacy writers writing on the legacy DC app until
+the production freeze, then drain them there. Do not send any
+unauthenticated writer to hardened DC, including `/user` writers. Before
+starting cutover,
 verify an IAP-backed replacement for every writer and method/route in
 the inventory. Use a programmatic IAP client for noninteractive writers,
 with their intended credentials, and rehearse on the matching IAP-protected
@@ -381,19 +382,21 @@ staging API with disposable data. Verify that missing or invalid assertions
 cannot write on the protected routes and that valid calls produce the
 expected database result. Keep the production canary evidence
 requirements below. If any caller has no verified replacement, block
-retirement and cutover. Stop and drain legacy writes before permitting any
-write on a hardened instance sharing the same DC database.
+retirement and cutover. An early handoff is allowed only if every writer
+has already moved to a verified production IAP-backed path that serves its
+writes; the read-only DC verification hostname does not qualify. Verify
+reader replacements too, and stop and drain legacy writes before permitting
+any write on a hardened instance sharing the same DC database.
 
-Only then retire the old direct-Jetty listener and stop the old app on
-every host. Disable its service or supervisor from restarting it and
-verify its JVM has exited;
-the Quartz table cannot confirm that a RAMJobStore scheduler has stopped.
-Once the old instances are gone, restart the hardened instance with
-`QUARTZ_ENABLED=true` if DC is to keep running reporting before the cutover
-freeze. Run the `QRTZ_SCHEDULER_STATE` query in the failback steps below
-against DC and require exactly one fresh `snowman` instance. Confirm its
-logs show `Running reporting snapshot` after startup. A subsequent
-`reporting_snapshot_skipped` means the job fired but did not collect data.
+The legacy app remains the only Quartz scheduler until its JVMs have
+drained and exited. If all callers move early and the legacy app is
+stopped, disable automatic restart and verify its JVMs have exited before
+enabling hardened DC Quartz for pre-freeze reporting. The Quartz table
+cannot confirm that a RAMJobStore scheduler has stopped. If enabling
+hardened DC Quartz early, require exactly one fresh `snowman` instance
+in the DC `QRTZ_SCHEDULER_STATE` query below and confirm its logs show
+`Running reporting snapshot`. A subsequent `reporting_snapshot_skipped`
+means the job fired but did not collect data.
 Cloud Run must leave ownership enforcement unset or set it to `true`.
 Set its `IAP_AUDIENCE` to the exact primary Cloud Run API backend audience
 and, while the dedicated pre-DNS backend is in use, its exact audience
@@ -506,10 +509,14 @@ complete captured source GTID set to have executed on the destination and
 destination-side evidence of application through the captured source
 binlog file and position. Stop if either check cannot be verified.
 
-Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
-restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
-instances have drained, no writes are in flight, and the DC endpoint now
-rejects application writes. Before capturing the final DC GTID and binlog
+At the production freeze, pause writers, stop and drain every writable
+DC app instance and its Quartz scheduler, and disable automatic restart
+of those JVMs. Verify they have exited; do not rely on scheduler rows for
+the legacy RAMJobStore. Keep the DC endpoint listening via the hardened
+app with `MAINTENANCE_MODE=true` and Quartz off. Confirm there are no
+writes in flight and the DC endpoint now rejects application writes before
+stopping DMS replication, promoting Cloud SQL, or changing DNS.
+Before capturing the final DC GTID and binlog
 position, have the DBA revoke the recorded DC app and Liquibase write
 privileges, preserving the read access needed for health. Enable
 `super_read_only` on DC MySQL or verify an equivalent fence for operator
@@ -581,10 +588,11 @@ running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
 channel removal below.
 
-Before enabling Cloud Run Quartz, confirm the DC JVM that ran Quartz has
-exited and cannot restart with Quartz enabled. Record its Quartz
-`INSTANCE_NAME` from the DC startup logs or the scheduler table's
-`SCHED_NAME = 'snowman'` rows. After reverse replication is verified, query
+Before enabling Cloud Run Quartz, confirm every DC JVM that ran Quartz has
+exited and cannot restart with Quartz enabled. If hardened DC Quartz ran,
+record its `INSTANCE_NAME` from the DC startup logs or the scheduler table's
+`SCHED_NAME = 'snowman'` rows. The legacy RAMJobStore has no row; use
+its JVM exit and disabled restart as evidence. After reverse replication is verified, query
 the promoted primary for fresh Snowman scheduler rows:
 
 ```sql
@@ -636,9 +644,10 @@ maintenance revision still has 100%. With the tag in place, confirm at least
 one instance is running and verify that only the running Quartz-enabled
 Cloud Run instances have fresh `snowman` rows, one per instance. Match
 `INSTANCE_NAME` to the Quartz instance IDs in the Cloud Run startup logs
-and use the freshness query above. To confirm the recorded DC scheduler
-row is gone, keep `SCHED_NAME = 'snowman'` and replace only the freshness
-condition with a match on the recorded DC `INSTANCE_NAME`; require zero rows.
+and use the freshness query above. If hardened DC Quartz ran, confirm its
+recorded row is gone: keep `SCHED_NAME = 'snowman'` and replace only the
+freshness condition with a match on the recorded DC `INSTANCE_NAME`;
+require zero rows.
 On failure, clean up the tag and verifier access using #86's procedure,
 leave traffic pinned to maintenance, and do not switch DNS. On success,
 keep the private tag and revision-level minimum in place until production
@@ -824,7 +833,9 @@ writer, accept the same signed-in production checks (`GET` of its own
 row returns HTTP 200 and `POST /user/update` targeting another user's ID
 returns HTTP 403) plus the staging-only self-delete rehearsal. No live
 self-delete or successful self-update is required. An unverified caller or route
-blocks cutover sign-off. Do not reopen the legacy listener as a fallback.
+blocks cutover sign-off. Retire the legacy listener only after the writer
+switch and caller verification, and keep the DC maintenance endpoint
+available through the old DNS TTL. Do not reopen legacy writes as a fallback.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
