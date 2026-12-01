@@ -425,8 +425,9 @@ use an unencrypted cross-host hop or expose the upstream port on the network.
 Keep existing legacy routes on legacy Jetty except for the blocked
 `/user` deletes. #86's DC backends share one NEG endpoint,
 so make the change at the DC TLS listener, not by adding a second NEG
-endpoint. Keep `dc_failback.route_health`, `dc_failback.route_api`, and
-`dc_failback.enable_canary_write` off. Set `QUARTZ_ENABLED=false` in the
+endpoint. Keep `dc_failback.route_health` and `dc_failback.route_api` off.
+Do not enable the dedicated failback canary during the parallel run.
+Set `QUARTZ_ENABLED=false` in the
 hardened instance's service configuration for the entire parallel run,
 including any restarts. The old instance is the only scheduler during
 this period; its RAMJobStore does not coordinate with the hardened build's
@@ -531,10 +532,11 @@ container. Set `DC_SCHEMA` to the DC schema name and configure the
 the read-only `snowman-staging` login path for the **same** staging database
 as `STAGING_JDBC_URL`. Use a dedicated rehearsal database, with no concurrent
 Liquibase runs and synchronized MySQL and Liquibase clocks in UTC.
-Both test schemas must be reachable
-from Docker's default network. For Cloud SQL IAM authentication, use the
-socket-factory URL and leave the password unset as described in the
-[Liquibase job setup](#liquibase-job). Set `LIQUIBASE_ADC_FILE` to the
+Both test schemas must be reachable from Docker's default network. For
+Cloud SQL socket-factory URLs, Google credentials are required for the
+connector even with a MySQL password. For IAM database authentication,
+use the socket-factory URL and omit the password for that URL as described
+in the [Liquibase job setup](#liquibase-job). Set `LIQUIBASE_ADC_FILE` to the
 absolute path to an ADC file for the rehearsal migration identity (for
 example, ADC created with service-account impersonation). It must be
 readable by the release container user and usable inside the container
@@ -564,13 +566,20 @@ release_liquibase() (
   local -a auth_args=()
   shift
   shopt -s nocasematch
+  local cloud_sql_socket='[?&]socketFactory=com\.google\.cloud\.sql\.mysql\.SocketFactory(&|$)'
+  if [[ "$url" =~ $cloud_sql_socket ]]; then
+    : "${LIQUIBASE_ADC_FILE:?Set the rehearsal ADC file for the Cloud SQL connector}"
+    auth_args+=("${adc_args[@]}")
+  fi
   if [[ "$url" =~ [\?\&]enableIamAuth=true(\&|$) ]]; then
-    : "${LIQUIBASE_ADC_FILE:?Set the rehearsal ADC file for Cloud SQL IAM}"
+    if [[ ! "$url" =~ $cloud_sql_socket ]]; then
+      echo 'Cloud SQL IAM authentication requires the Cloud SQL socket factory' >&2
+      return 1
+    fi
     unset LIQUIBASE_COMMAND_PASSWORD
-    auth_args=("${adc_args[@]}")
   else
     : "${LIQUIBASE_COMMAND_PASSWORD:?Export the rehearsal database password}"
-    auth_args=(-e LIQUIBASE_COMMAND_PASSWORD)
+    auth_args+=(-e LIQUIBASE_COMMAND_PASSWORD)
   fi
   docker run --rm "${auth_args[@]}" -e "LIQUIBASE_COMMAND_URL=$url" \
     -e LIQUIBASE_COMMAND_USERNAME \
@@ -736,8 +745,12 @@ inherited grants. Read the isolated IP and distinct backend assertion
 audience from Terraform output `browser_writer_canary_endpoint`
 (`ip_address` and `iap_audience`). Verify the latter against the live backend's
 numeric `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`
-resource path. Set `browser_writer_canary_iap_audience` to that exact value
-and verify it is in the serving revision's `IAP_AUDIENCE` alongside the
+resource path. Set `browser_writer_canary_iap_audience` in Terraform and
+`BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the target GitHub Actions environment
+(or repository variables if not overridden in that environment) to that
+exact value before deploying. The deploy workflow verifies the audience
+against the live backend; setting Terraform alone does not update GitHub.
+Verify it is in the serving revision's `IAP_AUDIENCE` alongside the
 primary and configured pre-DNS audiences before opening the listener.
 If the control cannot be verified, do not start cutover.
 
@@ -784,12 +797,6 @@ sample time, applied binlog position evidence and GTID check results.
 Keep the fence in place and stop before promotion if either destination
 check fails or cannot be verified, if the source boundary changed, or
 if DMS shows errors or lacks fresh zero lag.
-With the JDBC settings targeting Cloud SQL, run
-`mvn compile liquibase:status`; the only expected entry is changeset 008,
-which Liquibase lists because it always reruns. Separately confirm that 008
-is already recorded in `DATABASECHANGELOG`; the status output alone does not
-prove that. Resolve any discrepancy before proceeding; do not apply pending
-changesets to Cloud SQL during cutover.
 
 Before promotion, inventory every Cloud Run revision that can reach the
 primary. Until reverse replication to DC is verified, every such revision
@@ -804,11 +811,35 @@ instance remains. Only then complete the migration and promote Cloud SQL.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
 application traffic, recheck the exact MySQL versions; keep writes frozen
-if Cloud SQL is newer than DC. Run `mvn compile liquibase:update` against it.
-First confirm that no unrecorded changesets are pending as above; the update
-must run only 008. Unlike `status`, the update runs 008's engine, column,
-and primary-key checks without changing the Quartz schema. Stop the cutover
-if the check fails.
+if Cloud SQL is newer than DC. Use [#86's post-promotion procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/608fc8bb5b5f902ea68cc38faa6d9e0c1bad0fec/infra/gcp/README.md#first-production-liquibase-execution)
+in the DMS destination's Terraform state. Set `register_iam_db_users = true`
+in the targeted post-promotion apply, then have the DBA apply and verify the
+runtime DML and Liquibase DDL/DML grants on the promoted database. Verify
+workload IAM login before enabling the fixed jobs with
+`enable_liquibase_job = true`. Verify both jobs target the promoted instance
+and use the reviewed baseline and approved Liquibase image digest as
+specified by #86.
+
+The scoped status operator runs `snowman-liquibase-status` with its fixed
+`status --verbose` command and no overrides. Record the execution and
+compare the promoted `DATABASECHANGELOG` with the pre-freeze manifest.
+Require only repeatable 008 in status and confirm it was already recorded
+as `EXECUTED` or `RERAN`; status does not execute the checks. Stop with
+writes frozen if status fails or any other changeset is pending.
+
+Follow [#92's publication and resume procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1cc69dcb049f7477a1a148bd08a0d5c9dcf2e402/docs/migration/cloud-run-releases.md#liquibase-publication-and-resume).
+After the status gate, approve the production publication with
+`promote_to_production`, `first_cutover` and the same-commit
+`staging_release_run`. The named operator runs
+`scripts/cloud-run-execute-liquibase.sh` against the fixed
+`snowman-liquibase` update job with the independently reviewed baseline
+and the published digest. Require the guarded execution to succeed and
+its logs to show only 008 reran and validated Quartz JobStore. Stop on
+failure; do not apply unexpected pending changesets. Record the digest,
+publication run ID/attempt and full execution resource name. Resume the
+same commit, target and mode using `liquibase_publication_run` and
+`liquibase_execution` to stage the app without shifting traffic.
+A Maven update is not acceptable release evidence.
 
 <a name="authenticated-reverse-channel"></a>
 Before switching DNS or allowing Cloud Run to take writes, establish reverse
@@ -1562,7 +1593,8 @@ these controls and the binlog audit in staging before production.
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`, `HTTP_BIND_ADDRESS=127.0.0.1`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
-   value (Cloud Run API, DC verification, and DC API, comma-separated),
+   value (Cloud Run API, DC verification, DC API, and the configured
+   temporary DC writer backend, comma-separated),
    and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
    TLS listener to `http://127.0.0.1:<replacement-port>` only after the
    replacement's health passes; keep the
@@ -1581,47 +1613,40 @@ these controls and the binlog audit in staging before production.
    `iap_programmatic_client_id` output, not a backend audience from
    `IAP_AUDIENCE`. `/app/info` is not subject to
    user ownership enforcement but returns HTTP 503 in maintenance mode.
-   These reads do not pass the write gate. Before enabling
-   `dc_failback.route_api`, require a successful canary write to the same DC
-   app through the IAP-protected verification hostname, since the main DC
-   API backend is not yet serving public API traffic.
+   Keep the verification hostname read-only. For the write-capable rehearsal
+   and production failback, prepare #86's dedicated canary before the
+   failback window: set `dc_failback.api_read_only = true` and
+   `dc_failback.write_canary_verified = false`; configure
+   `dc_writer_replacement` with a distinct hostname, `failback_canary = true`
+   and exactly one approved programmatic IAP principal in `iap_members`.
+   Use `dc_writer_replacement_endpoint` for DNS, certificate and the canary
+   assertion audience. Verify TLS, effective IAP access including inherited
+   grants, and that the running DC app accepts the updated
+   `dc_app_iap_audience`; do not add the canary audience to Cloud Run.
 
-   With `dc_failback.enable_canary_write = false`, set
+   Before moving API traffic, set
    `dc_verification_reader_iap_members = []`, remove any former reader grants
    still in `dc_verification_iap_members`, and apply the removals separately.
    Verify the live IAP policy allows only approved migration operators
    and the dedicated read probe, which remains limited to exact
    `/app/info`. Rule out inherited access for former readers.
-   Set `dc_failback.canary_write_path = "/client/new"` before enabling
-   `dc_failback.enable_canary_write`; keep `dc_failback.route_api = false`.
-   Before sending the request, generate an approved, run-specific client
-   name of at most 30 characters, record it in the failback log, and verify
-   that no row in DC MySQL has that name. Use that exact name in the request.
-   As an approved signed-in migration operator, send `POST /client/new`
-   with `Content-Type: application/json` through the verification hostname:
-
-   ```json
-   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
-   ```
-
-   Require HTTP 200, then independently verify exactly one matching
-   `client` row in DC MySQL by `client_name` and record its generated `id`
-   for cleanup. If the response is lost or either check fails, do not
-   resend the POST. Disable the canary, keep health on DC, do not move API
-   traffic, and use the DBA cleanup below. Do not use
-   `POST /project/create`: it leaves the required `project.client_id` unset.
-6. Only after the write gate passes, reconfirm public exact `/health` is
+   For the write-capable rehearsal and production failback, require a
+   signed read from the canary principal and an IAP-generated 403 for an
+   ordinary signed-in API caller on the dedicated canary host.
+6. Only after the applicable pre-switch gates pass, reconfirm public exact `/health` is
    healthy and served by DC using the listener log. Keep that health route
    in place. Enable
    `dc_failback.route_api` to move the primary and all retained API hostnames
-   to the DC API backend, and set `dc_failback.enable_canary_write = false`
-   in the same apply. Verify signed-in API traffic through that
+   to the DC API backend, keeping its priority-10 write deny in place.
+   Verify signed-in API traffic through that
    backend and the paging probe's exact `GET /app/info` on the primary host.
    Confirm the DC API 5xx alert is active while `route_api` is on, then end
    the Cloud Run API 5xx snooze. End the synthetic paging snooze after a
    fresh passing main-host probe through DC. If post-switch verification
    fails, freeze DC writes and set `dc_failback.route_api = false` while
-   keeping public health on DC and the Cloud SQL fence active. As part of
+   keeping public health on DC and the Cloud SQL fence active. Clear
+   `dc_failback.write_canary_verified` and remove the temporary canary route.
+   As part of
    that rollback, end both failback snoozes if still active, before applying
    the API route change. Confirm in Cloud Monitoring that the Cloud Run API
    backend 5xx and main signed-in IAP synthetic paging policies are both
@@ -1634,9 +1659,29 @@ these controls and the binlog audit in staging before production.
    apply and subsequent applies while DC is authoritative. Reject plans
    that restore either workload grant or add the forced API deny. Restore
    Cloud SQL access only during the separate return to Cloud Run.
-7. Once the primary API route is verified on DC, clean up as an approved
-   signed-in caller through that API host, not the POST-only verification
-   route. Check that the recorded ID still identifies the disposable client
+7. Once the primary API route is verified on DC, keep routine writers
+   paused. Require signed reads to succeed and a signed harmless write to
+   receive Cloud Armor HTTP 502 on the primary and every retained API host.
+   A read-only rehearsal stops here without running the write or lifting
+   the deny. For the write-capable rehearsal and production failback,
+   recheck IAP denial for an ordinary caller on the dedicated canary host.
+   Use only that hostname and its approved programmatic IAP principal for
+   both the write and cleanup, never the primary or read-only verification host.
+   Generate and record an approved run-specific client name of at most 30
+   characters. Verify it is absent in DC MySQL, then send one
+   `POST /client/new` with `Content-Type: application/json` and that name:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Require HTTP 200 and exactly one matching row in DC MySQL and record
+   its generated ID. If the response is lost or a check fails, do not retry
+   the POST. Roll back the API route as above, verify the canary route is
+   gone and writes have drained, and use the DBA cleanup below.
+   Do not use `POST /project/create`: it leaves the required
+   `project.client_id` unset.
+   Check that the recorded ID still identifies the disposable client
    by name and that no projects reference it; client deletion cascades to
    projects. Send `DELETE /client/{id}` for that ID, require HTTP 200,
    and verify that the row is gone in DC MySQL. If the response was lost,
@@ -1646,6 +1691,13 @@ these controls and the binlog audit in staging before production.
    verify no projects reference it and delete only that row by its
    verified ID and name. If multiple rows match, stop and reconcile them
    rather than deleting by name. Repeat the lookup and require zero rows.
+   After both the authenticated write and cleanup pass, clear
+   `dc_writer_replacement` in a separate apply with the public DC deny
+   still active. Verify the canary route and grants are gone and remove its
+   audience from the DC app and recorded configuration. Only then apply
+   `dc_failback.api_read_only = false` and
+   `dc_failback.write_canary_verified = true` separately from routing
+   changes. Verify the live policy and signed reads before resuming writers.
 
 For the separate [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/65c69bcd/infra/gcp/README.md#return-traffic-to-cloud-run),
 use `return_api_read_only = true` after verifying the pinned Cloud Run

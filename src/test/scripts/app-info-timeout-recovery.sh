@@ -109,6 +109,17 @@ for id in "${initial_ids[@]}"; do
     [[ "$id" != "$broken_id" ]] || continue
     if [[ $(api_sessions "AND p.ID = $id") == "$id" ]]; then
         mysql <<< "KILL CONNECTION $id;"
+        deadline=$((SECONDS + 15))
+        while :; do
+            session=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE ID = $id;")
+            [[ -n "$session" ]] || break
+            if (( SECONDS >= deadline )); then
+                printf 'Original API connection %s remained in the processlist after KILL\n' "$id" >&2
+                exit 1
+            fi
+            sleep .1
+        done
+        printf 'Original API connection %s is gone from the processlist after KILL\n' "$id"
     fi
 done
 for id in "${initial_ids[@]}"; do
