@@ -975,6 +975,16 @@ API backends (`snowman` and `snowman-predns` when enabled). The primary-only
 `cutover_api_read_only` setting is not sufficient for return.
 Keep it active through all post-switch checks.
 
+CI and the promotion helper look up `snowman-predns` by name even if
+the template lists only one audience. Rehearse return in a staging
+environment without that backend, using the actual scoped backend-reader
+identity (and exercise the helper with its scoped operator identity).
+Only the exact resource-not-found error for the target project's global
+`snowman-predns` backend counts as absence; a permission error, ambiguous
+failure, or malformed response stops return. Record the rehearsal before
+using this path in production. Do not grant broad list or read access to
+work around an inconclusive lookup.
+
 #86 grants the configured deployer policy read access
 (`compute.securityPolicies.get`, project scope because Cloud Armor does not
 support policy-level IAM) only while the write block is on. Terraform grants
