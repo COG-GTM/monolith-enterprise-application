@@ -448,14 +448,21 @@ equivalent access through project-level or inherited grants or groups.
 IAP access is not method-scoped, and Cloud Armor evaluates the request
 before IAP, so an email header is not a trusted way to restrict writes.
 Wait for the certificate to become `ACTIVE` and verify HTTPS hostname
-validation, the live URL map, the effective IAP policy, and both exact app
-audiences. Verify approved browser sign-in and service-token access, using
+validation, the live URL map, and the effective IAP policy. Verify the
+live revision's `IAP_AUDIENCE` contains the exact primary and pre-DNS
+backend assertion audiences from production Terraform state
+(`iap_audience` and `predns_backend_iap_audience`, the latter matching
+`predns_iap_audience`). Verify approved browser sign-in and service-token access, using
 the OAuth client ID registered on the canary backend for caller tokens.
 Using a signed-in ordinary production user who is allowed on the primary
 backend but not approved for canaries, require an **IAP HTTP 403** on the
 canary hostname's `GET /app/info`; do not follow redirects or count an
-application-level denial. Record the hostname, TLS, routing, policy and
-allow/deny evidence. Do not freeze writes until these checks pass.
+application-level denial. As an approved write-canary principal, send a
+signed-in `GET /user/{userId}` to the pre-DNS hostname. Require HTTP 503
+from the Cloud Run maintenance revision and correlate it with that
+revision's request log. This proves routing, not application acceptance
+of the IAP assertion. Record hostname, TLS, routing, audience and
+allow/deny evidence; do not freeze writes until these checks pass.
 
 Before freezing production writes, record the DC app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
@@ -647,8 +654,11 @@ database's current time in epoch milliseconds:
 SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms;
 ```
 
-Verify health and a signed-in API read through the pre-DNS hostname
-using approved write-canary principals only.
+Verify health and, now that Cloud SQL is promoted and the API revision
+is out of maintenance, require HTTP 200 on a signed-in
+`GET /user/{userId}` for an authorized row through the pre-DNS hostname.
+Use only approved write-canary principals for these reads; the 200
+proves the app accepts the pre-DNS assertion.
 Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
 Require exactly one fresh `snowman` row per serving Quartz-enabled
 instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
@@ -821,7 +831,7 @@ Before that apply, install and verify the `_Default` sink exclusion and
 equivalent exclusions on any other sinks that retain these entries.
 Apply `google_logging_project_exclusion.password_query_requests` separately
 first if needed. Verify the exclusion on both load-balancer and Cloud Run
-request entries. Match Snowman HTTP 4xx/5xx URLs with a non-empty
+request entries. Match Snowman request URLs with a non-empty
 `password` query value when the key matches case-insensitively after
 either of `PasswordQueryFilter`'s two decoding passes. In #86, extend
 `local.password_query_url_pattern`: keep the literal and single-encoded
@@ -832,8 +842,10 @@ just when the whole key is encoded. Verify mixed encodings such as
 `%2570assword` and `pass%2577ord` as well as ordinary literal and
 single-encoded keys. Keep the query-key boundaries and non-empty value
 check: bare keys, empty values, and appearances of the key text inside
-another value must not suppress logs. Do not exclude successful requests
-or entries without a status.
+another value must not suppress logs. Exclude matching entries regardless
+of HTTP status, including entries without a status. Do not proceed with
+the first backend apply if any applicable exclusion still filters by
+response status.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
