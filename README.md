@@ -389,10 +389,13 @@ WHERE TABLE_SCHEMA = DATABASE()
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, DC rejects application writes, and DMS has caught
-up through the last DC write. After promotion and before switching DNS,
+up through the last DC write. While forward replication is still active,
+run `liquibase status` against the DMS destination with a read-only account.
+Do not promote unless it shows **no pending changesets**. After promotion
+and before switching DNS, repeat the status check and record the exact image
+digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-to require **no pending changesets** from `liquibase status` on the promoted
-database and record the approved image digest. Establish and verify DC reverse
+for both checks. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
 [Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Before any routing change, verify each `iap_access_members` caller has

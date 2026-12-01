@@ -151,8 +151,13 @@ required ingress through GCP policy.
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. DMS copies those changes.
-   Require `liquibase status` on the promoted database to show **no pending
-   changesets**. If status fails or anything is pending, stop the cutover;
+   Once DC writes are frozen and DMS has caught up, run `liquibase status`
+   from the candidate image against the DMS destination using a read-only
+   account that can read the replicated `DATABASECHANGELOG`. Keep forward
+   replication active: do not promote if status fails or shows pending
+   changesets. After promotion, repeat `liquibase status` against the
+   promoted database and require **no pending changesets** again.
+   If either check fails or anything is pending, stop the cutover;
    do not run `update`. Before approving the deployment, the approver records
    the digest of the exact image that produced the clean status output in
    `APPROVED_LIQUIBASE_DIGEST`. The workflow token cannot verify which scope

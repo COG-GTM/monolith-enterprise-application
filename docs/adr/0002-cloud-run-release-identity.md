@@ -27,9 +27,12 @@ promote to production only on manual dispatch, after staging succeeds and the
 production environment approval gate is passed.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
-executing the job. For the first cutover, the approver records the digest of
-the exact image whose `liquibase status` showed no pending changesets against
-the promoted DMS database. If anything is pending, stop the cutover without
+executing the job. For the first cutover, require a read-only
+`liquibase status` against the DMS destination to show no pending changesets
+before stopping forward replication or promoting. After promotion, repeat
+the check; the approver records the digest of the exact image that showed
+no pending changesets against the promoted database. If either check fails
+or anything is pending, stop the cutover without
 running `update`.
 
 ## Alternatives considered
