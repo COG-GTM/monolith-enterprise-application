@@ -42,7 +42,11 @@ backend web service.
 
 - JDK 21 and Maven 3.6.3 or newer to build and test.
 - MySQL 8.0 and ActiveMQ Classic for local runtime; neither is needed for the Maven build.
-- Docker with Buildx, Bash, curl, jq and OpenSSL for the disposable container smoke test.
+- The disposable container smoke test requires Linux with Docker Buildx,
+  Bash, curl, jq, OpenSSL and GNU coreutils (`timeout` and GNU `date`).
+  macOS is unsupported with its stock tools. If using macOS, install GNU
+  coreutils (`gtimeout` and `gdate`) and put its `gnubin` directory ahead of
+  the system tools on `PATH` so the script finds them as `timeout` and `date`.
 
 ```bash
 mvn -B -ntp clean verify
