@@ -104,7 +104,9 @@ jobs:
           MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
           python3 scripts/dc/smoke.py --maintenance
       - name: Smoke-test the production application entrypoint
+        shell: bash
         run: |
+          set -euo pipefail
           start_release() {
             MAINTENANCE_MODE="$1" USER_OWNERSHIP_ENFORCED=true SMOKE_REVISION="${2:-}" docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
           services:

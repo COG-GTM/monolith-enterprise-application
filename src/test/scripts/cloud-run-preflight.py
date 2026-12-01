@@ -61,24 +61,27 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         curl() {
           case "${!#}" in
-            */health) printf '%s\\n' "$MOCK_HEALTH" ;;
-            */app/info) printf '%s\\n' "$MOCK_INFO" ;;
+            */health) printf '%s\\n' "$MOCK_HEALTH"; [[ "$FAIL_PROBE" != health ]] ;;
+            */app/info) printf '%s\\n' "$MOCK_INFO"; [[ "$FAIL_PROBE" != info ]] ;;
             *) return 1 ;;
           esac
         }
         python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance" ]]; }
         """
         health = {"status": "UP", "revision": "snowman-ci-release-probe"}
-        for body, info, success in (
-            (health, {"version": "1.0.0"}, True),
-            (dict(health, revision="stale"), {"version": "1.0.0"}, False),
-            ({"status": "UP"}, {"version": "1.0.0"}, False),
-            (health, {"status": "DRAINED"}, False),
+        for body, info, fail_probe, success in (
+            (health, {"version": "1.0.0"}, "", True),
+            (dict(health, revision="stale"), {"version": "1.0.0"}, "", False),
+            ({"status": "UP"}, {"version": "1.0.0"}, "", False),
+            (health, {"status": "DRAINED"}, "", False),
+            (health, {"version": "1.0.0"}, "health", False),
+            (health, {"version": "1.0.0"}, "info", False),
         ):
-            with self.subTest(body=body, info=info):
+            with self.subTest(body=body, info=info, fail_probe=fail_probe):
                 result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "MOCK_HEALTH": json.dumps(body), "MOCK_INFO": json.dumps(info)},
+                    ["bash", "-c", mock + script],
+                    env={**os.environ, "MOCK_HEALTH": json.dumps(body), "MOCK_INFO": json.dumps(info),
+                         "FAIL_PROBE": fail_probe},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(not success), result.stdout + result.stderr)
