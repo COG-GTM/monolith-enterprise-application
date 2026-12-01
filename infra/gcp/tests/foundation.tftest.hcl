@@ -903,13 +903,19 @@ run "prepare_private_return_tag_access" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "prepared"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      route_health        = true
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/client/new"
     }
   }
 
@@ -961,13 +967,19 @@ run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "prepared"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      route_health        = true
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/client/new"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
@@ -984,14 +996,20 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
   command = plan
 
   variables {
-    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access               = "private"
-    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      route_health        = true
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/client/new"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
@@ -1014,13 +1032,19 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "private"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      route_health        = true
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/client/new"
     }
   }
 
@@ -1102,15 +1126,21 @@ run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 
   variables {
-    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access               = "private"
-    return_api_read_only            = true
-    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    return_api_read_only                      = true
+    ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      route_health        = true
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/client/new"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
