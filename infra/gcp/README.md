@@ -922,6 +922,12 @@ reach the IPv4-only staging load balancer. Record the DNS results, verified
 NAT64 peer address, and successful authorized read. Do not freeze
 production writes if any required check fails or a candidate digest changes.
 
+**Cutover with browser writers is blocked.** The primary Cloud Armor
+priority-10 rule cannot distinguish browser-canary identities from other
+IAP users. Do not start the freeze until a principal-scoped control on the
+final primary hostname is implemented and passes the staging rehearsal in
+step 7. A pre-DNS write does not substitute for that evidence.
+
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
 readers have moved, then stop the old app on every host, disable automatic
@@ -1906,12 +1912,22 @@ using the operator's job-scoped permissions.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   Only after all production writer canaries on the writable pre-DNS
-   endpoint and the post-DNS checks above pass, set
-   `cutover_api_read_only = false` in a separate interactive apply with
-   routine writers and CI still paused. Verify the deny is gone and the normal WAF
-   and pre-DNS IAP isolation are unchanged. While only approved operators
-   run final primary-host checks, require each browser writer's supported operations on
+   If there are browser writers, do not clear `cutover_api_read_only` to
+   start their canaries. Before allowing a production freeze, rehearse the
+   replacement control in staging on the final hostname. With the full
+   deny in place, confirm an ordinary signed-in user's disposable write
+   receives HTTP 502 and the matching primary priority-10 deny log. Switch
+   to the scoped control without an unrestricted interval and repeat that
+   probe before and during the approved browser canaries. Require the same
+   HTTP 502, matching priority-10 deny log and no database change. Require
+   the approved browser write to succeed, with a matching backend-response
+   log and the expected disposable database change. Also verify that
+   ordinary identities cannot gain write access via canary egress, and
+   retained hostnames and default routes remain fenced. Keep the normal WAF
+   and pre-DNS IAP isolation unchanged. Neither a client-supplied identity
+   header nor an IP allowlist alone proves the writer's identity.
+
+   Under that scoped control, require each browser writer's supported operations on
    approved disposable data to pass from the same real origin and
    identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
@@ -1937,6 +1953,10 @@ using the operator's job-scoped permissions.
    Never delete or change the binding of the writer's live row.
    If any check fails, immediately restore and
    verify the primary write deny and keep routine writers and CI paused.
+   Only after all applicable production writer canaries and post-DNS
+   checks pass, set `cutover_api_read_only = false` in a separate
+   interactive apply. Verify the temporary deny is gone and the normal
+   WAF and pre-DNS IAP isolation are unchanged.
    Resume writes only through the
    verified IAP-backed replacements. Confirm each writer makes a successful
    authorized call to the primary IAP API under its production identity
