@@ -143,11 +143,22 @@ The servlet requires authenticated, role-authorized requests. See the
 [pilot access runbook](docs/migration/ab-660-access-verification.md) for caller
 roles, user response changes, and how to validate private ingress.
 
-And to rollback those particular patches:
+To roll back the most recent patch, use the same changelog used for the
+update. For shared schema updates:
 
 ```xml
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
+
+For a disposable database initialized with the local-demo changelog:
+
+```bash
+mvn liquibase:rollback -Dliquibase.rollbackCount=1 \
+  -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml
+```
+
+Do not use the shared rollback command on a demo database: it does not see
+the demo changesets and can roll back the shared app version instead.
 
 ### <a name="scalability"></a>Scalability
 
