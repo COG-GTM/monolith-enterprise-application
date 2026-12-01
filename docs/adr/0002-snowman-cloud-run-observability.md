@@ -475,15 +475,21 @@ does not substitute for an ordinary caller's primary-host IAP check.
 Before freezing writes, verify the exact `/app/info` grant and the shared
 client registration on all three IAP backends, including the DC API backend
 before it serves traffic.
+Verify each browser writer from its real application origin with the
+browser's `Sec-Fetch-Site` unchanged; a 403 blocks that writer's sign-off.
+Headerless CLI canaries verify only programmatic writers.
 
 Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate
 for that hostname while varying the HTTP Host independently. The
 verification backend stays read-only regardless of API routing.
-In staging, stop only a DC Quartz instance that is not the TLS listener's
-upstream. Require public `/health` to stay HTTP 200 with `status: UP` while
-the surviving peer clears the exact stranded fired-trigger row without
-replaying the interrupted scheduled run.
+In the write-capable staging drill, record the exact Cloud SQL fired-trigger
+row before killing its owner. Require the same row on DC before starting DC
+Quartz; rerun the drill if it is missing or differs. For the second kill,
+stop only a DC Quartz instance that is not the TLS listener's upstream.
+Require public `/health` to stay HTTP 200 with `status: UP`. Verify from the
+Quartz tables and DC row-based binlog that the surviving peer clears the
+exact stranded row without replaying the interrupted scheduled run.
 Follow the foundation's
 [reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
 the replica verifies the Cloud SQL shared CA chain and the private
@@ -493,8 +499,13 @@ only to allowlisted reverse-replication database work and its IAM
 dependencies. Before the production freeze, use the real Google provider
 in isolated staging to prove recovery from partial password rotation:
 the secret version is created, the SQL user update fails, then a fresh
-version and gated plan succeed and the replica logs in with the latest
-secret. Record version numbers and login evidence, not secret values.
+version and gated plan succeed. Use a separate gated database-only apply
+to switch to direct TLS, wait for readiness, and verify connector access
+before the replica logs in with the latest secret. Record version numbers
+and login evidence, not secret values. Before starting the channel on DC,
+require the verified seed GTID set to be a subset of DC's executed set and
+enable GTID auto-position with `SOURCE_AUTO_POSITION=1` (or
+`MASTER_AUTO_POSITION=1` on MySQL 8.0.17–8.0.22).
 The gate blocks replication credential changes while
 enforcement is relaxed. Cloud Run and routing changes stay interactive
 except for the reviewed PITR health-only saved plans,
