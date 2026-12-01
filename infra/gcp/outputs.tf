@@ -25,7 +25,7 @@ output "predns_backend_iap_audience" {
 
 
 output "maintenance_snooze_policy_names" {
-  description = "Full Cloud Monitoring policy names for the time-boxed failback snooze: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
+  description = "Full Cloud Monitoring policy names for cutover, failback, and return maintenance snoozes: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
   value = concat(
     [for policy in google_monitoring_alert_policy.slo_burn : policy.name],
     [google_monitoring_alert_policy.app_backend_5xx.name],

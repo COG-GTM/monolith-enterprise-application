@@ -44,8 +44,9 @@ end the failback snooze before applying the route rollback.
 The main signed-in read still requires HTTP 200, so the maintenance revision's
 intentional HTTP 503 `{"status":"DRAINED"}` fails that check. Those 503s still
 count against the availability SLO. Leave the policies enabled and use the
-time-boxed snooze in the failback runbook for Cloud Run API backend 5xx,
-the SLO burn-rate policies, and the main signed-in probe if configured.
+time-boxed snooze for cutover, failback, and return maintenance using
+`maintenance_snooze_policy_names`: Cloud Run API backend 5xx, the SLO
+burn-rate policies, and the main signed-in probe if configured.
 Public uptime, DC API backend 5xx, and the Cloud Run p95 alert remain
 unsnoozed. The p95-by-revision
 chart continues to cover the maintenance revision.
