@@ -407,7 +407,8 @@ only payroll and invoice fixtures, so the gate covers those two ports; it does n
 notification topic, whose third-party subscribers have no test-message agreement, and a zero count
 says nothing about the notification topic. Run the harness
 where its stdout is ingested into the rehearsal project's Cloud Logging (for example a Cloud Run
-job or a VM with the Ops Agent parsing JSON), and point the metric at those logs. Zero counts as a
+job with `--max-retries=0`, so a failed run is never retried and resent, or a VM with the Ops
+Agent parsing JSON), and point the metric at those logs. Zero counts as a
 pass only after a positive control in that same setup: one harness run with `MESSAGING_PROVIDER=both`
 and a `PUBSUB_INVOICE_TOPIC` that does not exist must raise the metric by exactly one before the
 rehearsal starts. Zero unconfirmed copies alone does not pass, since a run with
