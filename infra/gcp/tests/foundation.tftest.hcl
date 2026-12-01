@@ -583,6 +583,45 @@ run "monitor_signed_in_iap_read" {
   }
 }
 
+run "defer_signed_in_iap_paging_before_dns_cutover" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.iap_probe["read"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/12345" }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0 &&
+      contains(keys(google_monitoring_uptime_check_config.iap_probe), "read") &&
+      contains(output.maintenance_snooze_policy_names, google_monitoring_alert_policy.iap_probe["read"].name)
+    )
+    error_message = "Keep the signed-in probe running and snoozable without attaching on-call channels before DNS cutover."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in concat(
+        values(google_monitoring_alert_policy.slo_burn),
+        [google_monitoring_alert_policy.app_backend_5xx, google_monitoring_alert_policy.health_uptime, google_monitoring_alert_policy.latency],
+      ) : toset(policy.notification_channels) == toset(var.notification_channels)
+    ])
+    error_message = "Deferring signed-in probe paging must not detach other policies' notification channels."
+  }
+}
+
 run "reject_cross_project_synthetic_probe_email" {
   command = plan
 

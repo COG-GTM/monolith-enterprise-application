@@ -428,9 +428,15 @@ notification channels. This requirement is independent of probe
 configuration. Prefer creating the policies before the first maintenance
 pin while the primary serves normal traffic. If it already serves
 startup maintenance and policies are missing, provision them with empty
-`notification_channels` without detaching any live channels. Read the
-updated output, snooze every listed policy, then attach on-call channels
-and verify live delivery before freezing writes. For later upgrades
+`notification_channels` without detaching other live paging. If the
+bootstrap is targeted, apply an untargeted refresh-only plan and verify
+the output against the full set of live snooze-listed policies. Snooze
+that set, then attach on-call channels and verify live delivery before
+freezing writes. For first cutover, leave only the main signed-in probe
+policy unattached using `iap_synthetic_probe_paging_enabled = false`:
+the check rejects legacy DNS. Once DNS checks and a fresh signed-in
+monitor result pass, attach its channels while the snooze is still
+active and verify the live attachments before ending it. For later upgrades
 outside first cutover, defer creation of missing snooze-listed policies
 until the primary API serves normal traffic.
 Keep all alert policies enabled. Immediately before entering

@@ -159,7 +159,9 @@ only to operator and reader clients, not to either managed probe.
 The main probe can report this failure before cutover without sending
 credentials to the old listener.
 
-The signed-in read alert uses the existing notification channels. Compare it
+The signed-in read alert uses the existing notification channels unless
+`iap_synthetic_probe_paging_enabled = false`; the check still runs and
+the policy is still included in the snooze output. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
 After deploying or re-enabling the probe, open **Snowman signed-in IAP read**
@@ -263,7 +265,7 @@ It must exclude public `/health`, DC API backend 5xx, and all other policies.
 
 Do not enable the signed-in probe for the first time in an apply that
 starts maintenance, or while the main API is already in maintenance,
-if `notification_channels` is non-empty. The apply would create a paging
+if the new policy would attach notification channels. The apply would create a paging
 policy before it could be included in the snooze. Enable the probe while
 the main API serves normal traffic, verify a fresh passing result, then
 create the snooze from the updated output before entering maintenance.
@@ -1020,42 +1022,52 @@ Keep public uptime and DC API backend 5xx unsnoozed.
 
 Before first cutover, create the observability policies before the first
 maintenance pin while the primary still serves normal traffic, and before
-freezing writes. Read the updated output and activate the cutover snooze
+freezing writes. Set `iap_synthetic_probe_paging_enabled = false` before
+applying the policies, even if the primary serves normal legacy traffic:
+the probe rejects legacy DNS and would otherwise page before the handoff.
+Keep this setting in every first-cutover apply until the post-DNS checks
+below pass. Read the updated output and activate the cutover snooze
 before exposing maintenance on the primary.
 
 If the primary already serves startup maintenance and any required policy
 is missing, bootstrap it before the freeze with `notification_channels = []`
-and with production attestation and migration fences still off. Review
-the plan to create the missing policies with no attached channels; scope
-it to those policies and their prerequisites if needed to preserve
-existing live channel attachments. Reject any plan that removes existing
-paging or changes routes, revisions, or fences. Read the newly applied
-`maintenance_snooze_policy_names` output, activate the snooze for every
-listed policy, then apply a non-empty `notification_channels` list and
-verify live attachments and delivery as described below. Do not freeze
-writes or start promotion until those checks pass.
+and with production attestation and migration fences still off. Prefer
+a full saved plan that only adds the missing policies without channels.
+If a full plan would detach existing channels, use a saved plan targeted
+to the missing policies and their prerequisites instead. Reject any
+bootstrap plan that removes existing paging or changes routes, revisions,
+or fences. After a targeted apply, review and apply an **untargeted
+refresh-only saved plan** to update state and root outputs without
+changing live resources; investigate unexpected drift before proceeding.
+Read `terraform output -json maintenance_snooze_policy_names` and compare
+it with the full resource names of the live policies in Cloud Monitoring:
+Cloud Run API backend 5xx, all four SLO burn policies, and the main
+signed-in IAP policy if configured. If the output is absent or does not
+match that set exactly, stop and reconcile it before snoozing. Activate
+the snooze for the verified set, then apply a non-empty
+`notification_channels` list and verify live attachments and delivery
+as described below. Do not freeze writes or start promotion until those
+checks pass.
 
 For later upgrades outside first cutover, defer creating any missing
 snooze-listed policy until the primary serves normal traffic. If a probe
 is configured, verify a fresh passing result; an expected maintenance 503
 is not a pass.
 
-If the configured probe cannot pass before first cutover because the primary
-still serves startup maintenance or has not moved to the IAP load
-balancer, require its fresh passing result once normal traffic serves
-on the cutover hostname, before ending the snooze. This does not waive
-the pre-freeze policy, channel, or delivery checks.
-
 In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
 and `notificationChannels`. Require enabled policies with every approved on-call channel on
 the HTTPS health uptime policy, Cloud Run API backend 5xx, all four SLO
-burn policies, Cloud Run p95 latency, and the main signed-in read policy
-if configured. Include DC API backend 5xx if deployed. A targeted fence
+burn policies, and Cloud Run p95 latency. Include DC API backend 5xx if
+deployed. If the main signed-in read policy is configured, require it
+enabled and present in the snooze output, but verify its live channel
+list is empty before the first DNS handoff. This is the only pre-freeze
+exception to the channel attachment check; for later upgrades require
+its approved channels too. A targeted fence
 plan with non-empty inputs does not update or verify these live policies.
 Record a test notification or recent confirmed delivery on each approved
 channel and verify on-call receipt. Do not freeze writes with missing or
-disabled policies, missing channel attachments, or unproven delivery.
+disabled policies, missing required channel attachments, or unproven delivery.
 Terraform rejects cutover attestation,
 cutover, failback or return fences, and API routing to DC in production
 without channels. Staging and local plans may leave the list empty if
@@ -2024,7 +2036,9 @@ backend 5xx, all four SLO burn policies, and the main signed-in IAP paging
 policy if configured. A service following latest can serve the maintenance
 revision as soon as it is ready. Keep public uptime and DC alerts active.
 [End the snooze](#end-the-freeze-snooze) after the post-DNS signed-in checks
-pass, or immediately if cutover is abandoned.
+pass and the configured probe's paging is attached, or immediately if
+cutover is abandoned. If abandoning cutover returns DNS to the legacy
+listener, keep or restore the probe's empty channel list before reverting DNS.
 Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
@@ -2635,6 +2649,14 @@ If failback is aborted, end it before the route rollback. A later
    redirects. Require trusted TLS, an HTTP 200 with the expected authorized
    record, and a connected peer address matching one of the validated
    synthesized AAAA answers. An IPv4 or proxied success does not count.
+   If the main signed-in probe is configured, require a fresh passing
+   monitor result sampled after the DNS checks pass and normal Cloud Run
+   traffic is serving. With the cutover snooze still active, set
+   `iap_synthetic_probe_paging_enabled = true` and review and apply a saved
+   plan that only attaches the approved notification channels to the main
+   signed-in read policy. Verify those channels on the live policy and
+   retain the setting for normal operations. Do not end the cutover
+   snooze until paging is attached and the remaining cutover checks pass.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
    primary hostname. Keep routine writes paused through step 7's browser
@@ -4183,7 +4205,8 @@ make Cloud Run `/health` fail before health moves to DC.
 After successful cutover, return, or PITR, end the snooze once the required checks
 pass, including a manual signed-in main-host read against the serving API
 even without probe inputs. Require a fresh passing monitor result only when
-the signed-in monitor is configured.
+the signed-in monitor is configured. For first cutover, also verify its
+required channel attachments after the DNS handoff before ending the snooze.
 
 If return to Cloud Run is aborted after either public route moves to
 Cloud Run, keep the snooze active until both read-only DC routes are

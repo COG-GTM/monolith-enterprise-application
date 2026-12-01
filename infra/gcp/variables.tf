@@ -675,6 +675,13 @@ variable "iap_synthetic_probe_service_account_email" {
   }
 }
 
+variable "iap_synthetic_probe_paging_enabled" {
+  description = "Attach notification channels to the main signed-in IAP probe policy. Set false before first production cutover until primary DNS and the signed-in probe are verified."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "manage_app_iap_settings" {
   description = "Explicitly take full ownership of the main API backend's IAP settings when a programmatic OAuth client is configured."
   type        = bool

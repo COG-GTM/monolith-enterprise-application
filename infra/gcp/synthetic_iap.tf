@@ -220,7 +220,7 @@ resource "google_monitoring_alert_policy" "iap_probe" {
   display_name          = "Snowman signed-in IAP read failed"
   combiner              = "OR"
   enabled               = true
-  notification_channels = var.notification_channels
+  notification_channels = var.iap_synthetic_probe_paging_enabled ? var.notification_channels : []
 
   conditions {
     display_name = "Signed-in API read failed or stopped reporting"
