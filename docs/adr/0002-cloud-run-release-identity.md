@@ -31,9 +31,12 @@ executing the job. For the first cutover, require a read-only
 `liquibase status` against the DMS destination to show no pending changesets
 before stopping forward replication or promoting. After promotion, repeat
 the check; the approver records the digest of the exact image that showed
-no pending changesets against the promoted database. If either check fails
-or anything is pending, stop the cutover without
-running `update`.
+no pending changesets against the promoted database. Neither status check
+runs the Quartz validation in changeset 008. If either check fails or
+anything is pending, stop the cutover without running `update`. Otherwise,
+run `update` with the approved digest containing #89's repeatable 008.
+It must succeed against the promoted database before app rollout or
+unfreezing writes.
 
 ## Alternatives considered
 

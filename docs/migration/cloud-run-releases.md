@@ -164,8 +164,10 @@ required ingress through GCP policy.
    tables: `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK`.
    Once DC writes are frozen and DMS has caught up, use that account to run
    `liquibase status` from the candidate image against the DMS destination.
-   Keep forward replication active: do not promote if status fails or shows pending
-   changesets. After promotion, follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
+   This only checks for pending changesets; it does not run the Quartz
+   validation in changeset 008. Keep forward replication active: do not
+   promote if status fails or shows pending changesets. After promotion,
+   follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
    repeat `liquibase status` against the promoted database and require
    **no pending changesets** again.
    If either check fails or anything is pending, stop the cutover;
@@ -179,8 +181,12 @@ required ingress through GCP policy.
    cutover from a later release, so the approver must verify the value for
    every production release and update it when the approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
-   update and execution. The release updates and executes the existing Liquibase job by
-   digest, waits for it to succeed, then updates the app by digest. A release
+   update and execution. For the first cutover, use an image that includes
+   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml).
+   Even with no pending changesets, the approved digest must pass the
+   Liquibase job's `update` against the promoted database to execute 008.
+   CI waits for the job to succeed before updating the app by digest.
+   If the job fails, stop the cutover and keep writes frozen. A release
    routes all traffic to the new revision and verifies that it is serving
    before probing the load balancer. The public `/health` response must return
    HTTP 200 with JSON `"status": "UP"` and a `revision` matching the release.

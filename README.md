@@ -133,7 +133,11 @@ For every production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment.
 For the first cutover, use the digest of the image that passed
 `liquibase status` with no pending changesets against the promoted DMS database.
-Stop the cutover if anything is pending; do not run `update`.
+Stop the cutover if status fails or anything is pending; do not run `update`.
+A clean status does not validate the Quartz schema. The approved image must
+include #89's changeset 008 that runs on every `liquibase update`. After
+promotion, require the job's `update` to pass before rolling out the app
+or unfreezing writes.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
@@ -429,7 +433,8 @@ Do not promote unless it shows **no pending changesets**. After promotion
 and before switching DNS, repeat the status check and record the exact image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-for both checks. Establish and verify DC reverse
+for both pending-changeset checks and the required post-promotion
+Liquibase `update` that validates Quartz. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
 [Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Changing Cloud SQL client-certificate mode restarts the instance; pause
