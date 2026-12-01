@@ -117,6 +117,15 @@ class ReplicaLagTest(unittest.TestCase):
         self.assertEqual(replica_lag(self.target, "source"),
                          {"state": "unexpected_source", "seconds": None})
 
+    def test_lag_accepts_decimal_text_but_rejects_terminal_sequences(self):
+        channel = {"Replica_IO_Running": "Yes", "Replica_SQL_Running": "Yes"}
+        self.cursor.fetchall.return_value = [channel]
+        channel["Seconds_Behind_Source"] = "12"
+        self.assertEqual(replica_lag(self.target), {"state": "available", "seconds": 12})
+        channel["Seconds_Behind_Source"] = "\x1b[2J"
+        self.assertEqual(replica_lag(self.target),
+                         {"state": "unhealthy_or_unknown", "seconds": None})
+
 
 class LagGateTest(unittest.TestCase):
     def test_lag_from_another_replica_does_not_pass(self):

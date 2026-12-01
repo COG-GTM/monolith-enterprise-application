@@ -118,7 +118,9 @@ def replica_lag(target, source_uuid=None):
         seconds = channel.get("Seconds_Behind_Source", channel.get("Seconds_Behind_Master"))
         io = channel.get("Replica_IO_Running", channel.get("Slave_IO_Running"))
         sql = channel.get("Replica_SQL_Running", channel.get("Slave_SQL_Running"))
-        if io != "Yes" or sql != "Yes" or seconds is None:
+        if isinstance(seconds, str) and seconds.isascii() and seconds.isdecimal() and len(seconds) <= 20:
+            seconds = int(seconds)
+        if io != "Yes" or sql != "Yes" or type(seconds) is not int or seconds < 0:
             return {"state": "unhealthy_or_unknown", "seconds": None}
         lag.append(seconds)
     return {"state": "available", "seconds": max(lag)}
