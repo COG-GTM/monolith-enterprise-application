@@ -792,6 +792,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "failure", 1, True),
             ("snowman-return", tag, "moved", 1, True),
             ("snowman-return", tag, "wrong-target", 1, False),
+            ("snowman-return", tag, "wrong-verifier-identity", 1, False),
+            ("snowman-return", tag, "unpinned-verifier-image", 1, False),
+            ("snowman-return", tag, "changed-execution-identity", 1, True),
             ("snowman-return", tag, "wrong-tag", 1, False),
             ("snowman-return", tag, "wrong-service", 1, False),
             ("snowman-return", tag, "wrong-digest", 1, False),
@@ -806,7 +809,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                        {"name": "SERVICE_URL", "value": "https://snowman-other.run.app" if probe == "wrong-service"
                         else tag.replace("return-check---", "")},
                        {"name": "EXPECTED_REVISION", "value": "other" if probe == "wrong-target" else "snowman-return"}]
-                task = {"containers": [{"env": env}]}
+                verifier_identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+                task = {"serviceAccount": "unexpected@example.test" if probe == "wrong-verifier-identity" else verifier_identity,
+                        "containers": [{"env": env, "image": ("verifier:latest" if probe == "unpinned-verifier-image"
+                                                              else "verifier@" + APP_DIGEST)}]}
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
                 execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
                 job = {"name": job_name, "template": {"template": task}}
@@ -814,6 +820,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                            "taskCount": 1, "succeededCount": int(probe != "failure"), "conditions": [
                                {"type": "Completed", "state":
                                 "CONDITION_FAILED" if probe == "failure" else "CONDITION_SUCCEEDED"}]}
+                if probe == "changed-execution-identity":
+                    receipt["template"] = dict(task, serviceAccount="unexpected@example.test")
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + (deploy + "\n" if probe == "prepare" else "") + verify],
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",

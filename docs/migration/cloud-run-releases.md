@@ -1002,9 +1002,18 @@ target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
 mapping and digest. CI sends an empty body object to the v2 job run endpoint
 and polls the exact execution through v2, not the regional operation. The
-job checks authenticated `/health` and `/app/info` in the
-VPC; the runner never calls the tag. Do not modify the tag or job while
-verification is running. App info accepts a string or null `version`.
+job may issue only authenticated `GET /health` and `GET /app/info` to
+Snowman in the VPC; the runner never calls the tag. The writable tagged
+revision is reached outside Cloud Armor. Use only #86's dedicated
+`snowman-return-verifier` service account; verify its IAP subject is not in
+`IAP_ADMIN_SUBJECTS` and that neither the account nor its subject is on any
+writer allowlist, including through groups or inherited grants. Inspect
+the Terraform-supplied verifier command and approved digest before
+running it. CI checks the stored job and resulting execution use the
+dedicated account and the same single digest-pinned image; it cannot
+attest external allowlists or prove what code in the image executes.
+Do not modify the tag or job while verification is running. App info
+accepts a string or null `version`.
 
 Verify the tagged revision's digest and runtime settings, revision-scoped
 startup and Quartz initialization logs, and fresh `QRTZ_SCHEDULER_STATE`

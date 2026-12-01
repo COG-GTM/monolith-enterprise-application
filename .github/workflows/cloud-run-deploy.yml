@@ -692,6 +692,12 @@ jobs:
           job_resource="projects/$GCP_PROJECT_ID/$job_suffix"
           numeric_job="projects/$GCP_PROJECT_NUMBER/$job_suffix"
           job=$(run_api "$run_url/$job_resource")
+          verifier_identity="snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+          verifier_image=$(jq -er --arg identity "$verifier_identity" '
+            .template.template | select(.serviceAccount == $identity and (.containers | length == 1)) |
+            .containers[0].image | strings | select(test("^[^[:space:]@]+@sha256:[0-9a-f]{64}\\z"))
+          ' <<< "$job") ||
+            { echo "::error::The Terraform verifier must use the dedicated service account and a single digest-pinned container."; exit 1; }
           jq -e --arg job "$job_resource" --arg numeric "$numeric_job" '
             select(.name == $job or .name == $numeric) | .template.template.containers[0].env
           ' <<< "$job" | target_matches ||
@@ -714,7 +720,10 @@ jobs:
                 any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
               ' <<< "$receipt" > /dev/null || break
               image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
-              jq '.template.containers[0].env' <<< "$receipt" | target_matches &&
+              jq -e --arg identity "$verifier_identity" --arg image "$verifier_image" '
+                .template | select(.serviceAccount == $identity and (.containers | length == 1) and .containers[0].image == $image) |
+                .containers[0].env
+              ' <<< "$receipt" | target_matches &&
                 [[ "$(return_target)" == "$mapping" && "${image##*@}" == "$digest" ]] ||
                 { echo "::error::The execution inputs, live tag mapping, or image digest changed during verification."; exit 1; }
               printf 'In-VPC HTTP verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \
