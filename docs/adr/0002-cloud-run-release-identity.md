@@ -16,7 +16,8 @@ remains responsible for provisioning the GCP resources; ticket 0 supplies WIF.
 ## Decision
 
 We will build and test without GCP credentials, then use per-environment
-federated identities from `master` to publish the tested images by digest.
+federated identities from `master` to publish the production app and Liquibase
+images by digest. The simulated DC uses a separate test-only app image.
 We will run the existing Liquibase job before deploying the application and
 promote to production only on manual dispatch, after staging succeeds and the
 production environment approval gate is passed.
@@ -69,7 +70,10 @@ Release artifacts contain code and changelogs, not live Snowman records or
 secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
 stored in the target region under standard Google-managed encryption.
 WIF is restricted to the repository, `master` and the matching GitHub
-environment; deployer and workload identities are distinct. Database and
+environment; deployer and workload identities are distinct. The deployer needs
+`run.jobs.get`, `run.jobs.update`, and `run.jobs.run` on the Liquibase job,
+`run.executions.get` to wait for it, and `iam.serviceAccounts.actAs` on its
+runtime account. Database and
 broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

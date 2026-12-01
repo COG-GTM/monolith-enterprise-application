@@ -36,8 +36,10 @@ jobs:
       COMPOSE_PROJECT_NAME: snowman-ci
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Build application and Liquibase images
+      - name: Build simulated DC and Liquibase images
         run: docker compose build
+      - name: Build the production application image
+        run: docker build --target app --tag snowman-ci-release-app .
       - name: Start the simulated DC
         run: docker compose up --no-build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
@@ -51,10 +53,10 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
-      - name: Export the tested images
+      - name: Export the release images
         if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true'
         shell: bash
-        run: docker save snowman-ci-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
+        run: docker save snowman-ci-release-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true'
         with:

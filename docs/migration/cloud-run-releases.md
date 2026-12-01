@@ -58,11 +58,14 @@ Ticket 0 must bind `roles/iam.workloadIdentityUser` on each deployer account
 to its corresponding GitHub identity. Restrict the provider and binding to
 this repository (prefer immutable repository/owner IDs), `refs/heads/master`
 and the corresponding GitHub environment. The deployer needs Artifact Registry
-Writer on the repository, permission to read and update the existing Cloud Run
-service and job, `run.jobs.run` to execute the Liquibase job, and
-`run.executions.get` so `gcloud run jobs execute --wait` can poll it to completion.
-The deployer also needs Service Account User on the respective
-`snowman-app` and `snowman-liquibase` runtime accounts. Do not issue
+Writer on the repository and permission to read and update the existing
+Cloud Run service. For the Liquibase job it needs `run.jobs.get` to read the
+configured runtime account, `run.jobs.update` to set the image, `run.jobs.run`
+to execute the job, and `run.executions.get` so `gcloud run jobs execute --wait`
+can poll it to completion. Grant `iam.serviceAccounts.actAs` (for example,
+Service Account User) on the respective `snowman-app` and `snowman-liquibase`
+runtime accounts. Before pushing images, CI checks that the deploy identity
+can update and execute the Liquibase job and act as its runtime account. Do not issue
 service-account keys or grant permission to change IAM bindings. The workflow
 does not change ingress; enforce the required ingress through GCP policy.
 
@@ -80,7 +83,9 @@ does not change ingress; enforce the required ingress through GCP policy.
    commit has reached `master` before staging or production starts, the stale
    release stops before making cloud changes. Start a new run from current
    `master` to promote.
-3. Each release pins the digests returned by pushing the tested images.
+3. Each release pins the digests returned by pushing the `app` and `liquibase`
+   images built in CI. Only the simulated DC smoke test uses the `dc-app`
+   target; it is not part of the release artifact.
    Production must match both staging digests before making any Cloud Run
    changes. The release updates and executes the existing Liquibase job by
    digest, waits for it to succeed, then updates the app by digest. A release

@@ -80,9 +80,14 @@ To remove the local MySQL data and TLS files, run `docker compose down --volumes
 
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
-IAP routes. It verifies that seeded client 6 and a newly created client, both
-without local projects, receive distinct stub projects via their bound
-client-system paths. GitHub Actions runs the same smoke test on pull requests.
+IAP routes. Only Compose uses the test app target: the certs service generates
+an ephemeral ES256 signing key, and the app receives only its public key.
+Smoke signs assertions for the Compose-only audience and verifies that a
+disposable user can be read by its IAP subject but not by another subject or
+an unauthenticated caller. It also verifies that seeded client 6 and a newly
+created client, both without local projects, receive distinct stub projects via
+their bound client-system paths. GitHub Actions runs the same smoke test on pull
+requests.
 
 ### Cloud Run releases
 
@@ -91,7 +96,9 @@ smoke test` without Google Cloud credentials. Changes to `master` deploy to
 staging after both checks pass, once release automation is enabled. Production
 requires a manual run from `master` with **promote_to_production** selected,
 a successful staging deploy in that run, and approval on the GitHub
-`production` environment. Both stages use the images tested in that run.
+`production` environment. Both stages use the production `app` and `liquibase`
+images built in that run. The Compose-only `dc-app` image is used for smoke tests
+and is never uploaded as a release artifact.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 
 ### <a name="architecture"></a>Software Architecture

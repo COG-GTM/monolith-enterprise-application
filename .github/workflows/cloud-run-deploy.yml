@@ -66,10 +66,10 @@ jobs:
         continue-on-error: true
         with:
           name: snowman-images
-      - name: Stop if the tested images are unavailable
+      - name: Stop if the release images are unavailable
         if: steps.images.outcome == 'failure'
         run: |
-          echo "::error::Could not download the tested images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
+          echo "::error::Could not download the release images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
           exit 1
       - run: docker load --input snowman-images.tar.gz
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
@@ -98,7 +98,25 @@ jobs:
                   test("\\A/projects/[0-9]+/global/backendServices/[0-9]+\\z"))))
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with numeric IDs and no empty entries before releasing."; exit 1; }
-      - name: Push the tested images to Artifact Registry
+      - name: Check Liquibase deploy permissions
+        shell: bash
+        run: |
+          access_token=$(gcloud auth print-access-token)
+          google_api() {
+            curl --fail --silent --show-error --max-time 30 \
+              --header @- "$@" <<< "Authorization: Bearer $access_token"
+          }
+          job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          google_api --json '{"permissions":["run.jobs.update","run.jobs.run"]}' "$job_url:testIamPermissions" |
+            jq --exit-status '.permissions | index("run.jobs.update") != null and index("run.jobs.run") != null' > /dev/null ||
+            { echo "::error::Could not verify run.jobs.update and run.jobs.run on the Liquibase job for the deploy identity."; exit 1; }
+          runtime_sa=$(google_api "$job_url" | jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)') ||
+            { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
+          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
+            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$runtime_sa:testIamPermissions" |
+            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
+            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Liquibase runtime service account for the deploy identity."; exit 1; }
+      - name: Push the release images to Artifact Registry
         id: publish
         shell: bash
         env:
@@ -109,9 +127,13 @@ jobs:
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
           for image in app liquibase; do
             name="$ARTIFACT_REGISTRY_REPOSITORY/snowman"
-            if [[ "$image" == liquibase ]]; then name+="-liquibase"; fi
+            local_image=snowman-ci-release-app
+            if [[ "$image" == liquibase ]]; then
+              name+="-liquibase"
+              local_image=snowman-ci-liquibase
+            fi
             tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-            docker tag "snowman-ci-$image" "$tag"
+            docker tag "$local_image" "$tag"
             docker push "$tag" | tee push.log
             digest=$(awk '$2 == "digest:" && $4 == "size:" { print $3 }' push.log)
             if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
