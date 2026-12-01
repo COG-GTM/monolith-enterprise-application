@@ -141,9 +141,10 @@ To roll back those patches on a local or disposable database only:
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
-Never run Liquibase rollback against legacy DC production data: changeset 004’s
-rollback truncates the `user` table. On legacy DC production, use a reviewed
-forward changeset or restore from backup.
+If changeset 004 was applied last, a rollback count of 1 truncates the entire
+`user` table, including users added after seeding. Never run Liquibase rollback
+against legacy DC production data; use a reviewed forward changeset or restore
+from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset through
 CI's fixed Liquibase `update` job. For data loss, follow the applicable
