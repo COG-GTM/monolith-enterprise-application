@@ -276,6 +276,26 @@ DNS/TLS, app, database and Slack destination are ready:
    invoker is absent. Rehearse the foundation's pre-promotion DMS evidence
    gate: zero lag, no errors, and execution of the captured DC GTID set
    on Cloud SQL.
+   Rehearse the [#89 cutover write block](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
+   before moving Cloud Run traffic to the writable revision. In a separate
+   apply, set `return_api_read_only = true` and verify the primary API
+   backend has an enforced, non-preview priority-10 Cloud Armor
+   `deny(502)` for methods other than GET and HEAD. Require the isolated
+   pre-DNS canary backend and enabled primary load-balancer request
+   logging before proceeding; the canary backend must not inherit the
+   primary write block. If either prerequisite is absent, stop while
+   traffic is still pinned to maintenance.
+   After the writable revision gets traffic and before any writer canary,
+   use a signed-in ordinary user approved for the primary backend but not
+   for pre-DNS canaries. If DNS still points to DC, pin the primary HTTPS
+   hostname to the Cloud Run load-balancer IP. Confirm a signed-in read,
+   then send a valid `POST /client/new` with a unique approved disposable
+   name and no projects. Require HTTP 502 and a matching Cloud Armor
+   deny log; verify zero matching rows in Cloud SQL before and after.
+   An application 503 from the maintenance revision or an IAP denial
+   does not pass. Keep the fence active through all writer canaries and
+   post-DNS checks. Lift it in a separate apply, verify the deny is gone
+   and the normal WAF rules remain, then resume routine writes.
    Rehearse the
    [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
    After DNS and signed-in checks pass, follow the same cutover procedure to
