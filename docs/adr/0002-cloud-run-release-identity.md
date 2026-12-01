@@ -33,16 +33,13 @@ Before API DNS cutover, set production `HEALTH_HOST` to Terraform's
 `predns_hostname`; switch it to Terraform's `domain` only after verifying
 primary DNS points to the production load balancer. Do not use retained
 `additional_certificate_domains` aliases, which route `/health` to IAP.
-Before running Liquibase in normal production and first-cutover releases,
-CI checks that public
-`/health` identifies a serving Cloud Run revision, except when the sole
-serving revision uses #86's exact bootstrap image and `/health` returns its
-distinctive Cloud Run placeholder page with HTTP 200.
-First cutover also accepts HTTP 200 with exactly `{"status":"UP"}` from
-the sole serving, explicitly pinned legacy maintenance revision if the
-operator attested that exact revision, it uses a digest-pinned image with
-maintenance on and Quartz off, and the response has exactly one
-`X-Snowman-Health-Origin: cloud-run` header.
+Before running Liquibase, the normal production preflight requires public
+`/health` to identify a serving Cloud Run revision. Only the normal
+production path accepts the distinctive Cloud Run bootstrap page with HTTP
+200 when the sole serving revision uses #86's exact bootstrap image.
+First cutover always requires HTTP 200/UP naming the attested maintenance
+revision pinned at 100% and running the same-run staging-verified digest.
+A bootstrap page or status-only response does not pass first cutover.
 The `update_dc_return` dispatch keeps public health on DC and instead
 checks the live write deny, maintenance pin, and promoted database target
 before running Liquibase.

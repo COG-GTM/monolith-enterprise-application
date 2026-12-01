@@ -367,8 +367,10 @@ probes, never evidence of health.
    Before the production Liquibase job can run, HTTPS `/health` at
    `HEALTH_HOST` must identify a revision currently serving traffic on the
    Cloud Run service. Either HTTP 200/UP or HTTP 503/DOWN from that revision
-   proves routing for a normal release. First cutover requires the Ready
-   named maintenance pin at the same-run staging-verified production
+   proves routing for a normal release. Only the normal production path
+   accepts the distinctive Cloud Run bootstrap page with HTTP 200 when
+   the sole serving revision uses the exact bootstrap image. First cutover
+   requires the Ready named maintenance pin at the same-run staging-verified production
    digest and HTTP 200/UP naming that revision. The normal post-rollout
    check still requires HTTP 200/UP from
    the newly deployed revision. After a rollback to a legacy non-maintenance
@@ -2260,8 +2262,7 @@ the three literal verifier target variables and no volumes or mounts.
 The [fixed verifier script](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/verify-return-revision.py)
 requires both `status == "UP"` and `health["revision"] == EXPECTED_REVISION`.
 CI and the helper pin the exact bytes and fail closed for the old
-status-only verifier or any unapproved change. Status-only health remains allowed
-only for the attested first-cutover legacy maintenance pin.
+status-only verifier or any unapproved change.
 These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
