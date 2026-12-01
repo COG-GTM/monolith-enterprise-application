@@ -654,11 +654,13 @@ all Cloud Run services. Do not grant organization policy access to CI.
    migrated DC reader, using a signed-in `GET /user/{id}` for user rows.
    Move verified writer replacements to the primary Cloud Run IAP hostname
    at cutover. Require signed-in or approved programmatic IAP credentials
-   and any endpoint-specific authorization. The six `/client` and `/project`
-   write routes require a verified JWT for a configured `IAP_AUDIENCE`,
+   and any endpoint-specific authorization. Cloud Run requires a verified JWT
+   on every path except exact `/health`, `/health/`, and `/app/info`.
+   The assertion must match a configured `IAP_AUDIENCE`,
    including the pre-DNS backend's audience on that hostname. Missing,
    invalid, or wrong-audience assertions return HTTP 401; a valid assertion
-   does not require admin membership. Before sign-off, require each caller
+   does not require admin membership for `/client`, `/employee`, or `/project`.
+   Before sign-off, require each caller
    to verify an authorized Cloud Run IAP API call for every route it uses
    with its production identity. For an owner-only delete writer, apply the canary
    criteria below instead of deleting its production row or granting admin.
@@ -1088,9 +1090,11 @@ GitHub environment for this rehearsal or return. Clear it on an IAM change
 or after the return. The CI role lacks `run.services.getIamPolicy`, so CI
 cannot read the policy itself and refuses to tag or run the verifier without
 the operator's attestation. Direct calls to `return-check` bypass Cloud Armor;
-Cloud Run invocation credentials are not an IAP JWT. Use a build containing
-#89 `32162e0` or its equivalent before opening private tag access: that
-build rejects unsigned direct Cloud Run API requests except exact
+Cloud Run invocation credentials are not an IAP JWT. Before opening private
+tag access, verify the candidate contains #89 `b788160` or equivalent
+protection. #90 `cf3d2166` contains that build and satisfies this application
+gate: it rejects unsigned direct Cloud Run requests, including reads and
+unmapped paths, except exact
 `/health`, `/health/`, and `/app/info`. The verifier calls only `/health`
 and `/app/info`. Before enabling Cloud Run Quartz, reconfirm the
 former DC Quartz JVM is stopped and cannot restart, and require zero fresh

@@ -1,6 +1,7 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.security;
 
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.EmployeeRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,7 +13,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class UserIapInterceptor implements HandlerInterceptor {
 
     public static final String CALLER_ATTRIBUTE = "snowman.iapCaller";
-    private static final String IAP_ASSERTION = "X-Goog-IAP-JWT-Assertion";
     private static final IapIdentity.Caller LEGACY_DC_ACCESS = new IapIdentity.Caller(null, true);
 
     private final IapIdentity identity;
@@ -41,14 +41,16 @@ public class UserIapInterceptor implements HandlerInterceptor {
             return true;
         }
         Class<?> controller = method.getBeanType();
-        String assertion = request.getHeader(IAP_ASSERTION);
+        String assertion = request.getHeader(CloudRunIapFilter.ASSERTION_HEADER);
+        var verifiedCaller = CloudRunIapFilter.verifiedCaller(request);
         boolean postOrDelete = HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod());
         boolean write = postOrDelete || HttpMethod.PUT.matches(request.getMethod()) || HttpMethod.PATCH.matches(request.getMethod());
         if (UserRestEndpoint.class.isAssignableFrom(controller)) {
             boolean legacyUserWrite = !ownershipEnforced && assertion == null && postOrDelete;
             request.setAttribute(CALLER_ATTRIBUTE, legacyUserWrite
-                ? LEGACY_DC_ACCESS : identity.authenticate(assertion));
-        } else if (write && (ClientRestEndpoint.class.isAssignableFrom(controller)
+                ? LEGACY_DC_ACCESS : verifiedCaller != null ? verifiedCaller : identity.authenticate(assertion));
+        } else if (verifiedCaller == null && write && (ClientRestEndpoint.class.isAssignableFrom(controller)
+                || EmployeeRestEndpoint.class.isAssignableFrom(controller)
                 || ProjectRestEndpoint.class.isAssignableFrom(controller))) {
             identity.authenticate(assertion);
         }

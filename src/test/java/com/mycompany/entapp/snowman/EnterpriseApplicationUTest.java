@@ -229,10 +229,11 @@ public class EnterpriseApplicationUTest {
                     assertMaintenanceResponse(client, port, "GET", path,
                         healthy ? 200 : 503, healthy ? "{\"status\":\"UP\"}" : "{\"status\":\"DOWN\"}");
                 }
-                assertMaintenanceResponse(client, port, "POST", "/user/update", 503, "{\"status\":\"DRAINED\"}");
-                assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 503, "{\"status\":\"DRAINED\"}");
-                assertMaintenanceResponse(client, port, "DELETE", "/client/1", 503, "{\"status\":\"DRAINED\"}");
-                assertMaintenanceResponse(client, port, "GET", "/client/1", 503, "{\"status\":\"DRAINED\"}");
+                assertMaintenanceResponse(client, port, "POST", "/user/update", 401, "");
+                assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 401, "");
+                assertMaintenanceResponse(client, port, "DELETE", "/client/1", 401, "");
+                assertMaintenanceResponse(client, port, "GET", "/client/1", 401, "");
+                assertMaintenanceResponse(client, port, "GET", "/app/info", 503, "{\"status\":\"DRAINED\"}");
             } finally {
                 process.destroy();
                 if (!process.waitFor(10, TimeUnit.SECONDS)) {

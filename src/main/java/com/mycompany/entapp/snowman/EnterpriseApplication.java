@@ -6,6 +6,7 @@
 package com.mycompany.entapp.snowman;
 
 import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.CloudRunIapFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.PasswordQueryFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserOwnership;
 import jakarta.servlet.DispatcherType;
@@ -84,6 +85,7 @@ public class EnterpriseApplication {
     static Handler maintenanceHandler(ServletContextHandler context) {
         var dispatchers = EnumSet.of(DispatcherType.REQUEST);
         context.addFilter(new FilterHolder(new PasswordQueryFilter()), "/*", dispatchers);
+        context.addFilter(new FilterHolder(new CloudRunIapFilter()), "/*", dispatchers);
         Filter maintenance = (request, response, chain) -> {
             String path = ((HttpServletRequest) request).getServletPath();
             if ("/health".equals(path) || "/health/".equals(path)) {

@@ -168,8 +168,10 @@ allows only those approved canary principals; its IAP denial check gates the fre
 and writer canaries. Unauthenticated writers, including `/user` writers,
 drain on the legacy DC app. Verify an IAP-backed replacement per writer
 and method/route before retiring the legacy listener or starting cutover.
-The six `/client` and `/project` write routes require a valid IAP JWT for a
-configured audience in every mode; they do not require a new role.
+Writes to `/client`, `/employee`, and `/project` require a valid IAP JWT for a
+configured audience in every mode; they do not require a new role. Cloud Run
+also requires a verified assertion on every path except exact `/health`,
+`/health/`, and `/app/info`, including reads and unmapped paths.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

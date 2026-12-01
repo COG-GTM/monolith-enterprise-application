@@ -100,9 +100,10 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline. All `/client` and `/project` writes require
-a verified IAP assertion, even in the default local mode with user ownership
-enforcement off. The default mode also tests legacy direct `/user` writes;
+current HTTP endpoint baseline. Writes to `/client`, `/employee`, and
+`/project` require a verified IAP assertion even with user ownership
+enforcement off. Compose runs in DC mode, so reads on these routes do not
+require an assertion as they do on Cloud Run. The default mode also tests legacy direct `/user` writes;
 it does not model hardened DC, which requires `USER_OWNERSHIP_ENFORCED=true`.
 Only Compose uses the test app target: the certs service generates an ES256
 signing key in local volumes, and the app receives only its public key.
@@ -384,7 +385,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before route and method matching; DC matches first. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
@@ -527,10 +528,12 @@ directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers o
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively, through IAP. Hardened
-`/client` and `/project` writes require a verified IAP JWT for a configured
+`/client`, `/employee`, and `/project` writes require a verified IAP JWT for a configured
 audience in every mode; missing, invalid, or wrong-audience assertions
 return HTTP 401. A valid non-admin assertion is sufficient. Reads on
-these two resources are unchanged. Follow the [parallel DC rollout in
+these resources are unchanged in DC mode. On Cloud Run, every path except
+exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
+including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
 run the hardened build behind the verification hostname alongside the
 old listener. Use the exact production foundation `dc_app_iap_audience`
