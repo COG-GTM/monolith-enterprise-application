@@ -336,6 +336,12 @@ jobs:
               [[ "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$maintenance_revision" ]] ||
                 { echo "::error::Complete the operator revision drain before promotion, then set CLOUD_RUN_CUTOVER_DRAIN_VERIFIED to the exact maintenance revision in the protected production environment." >&2; exit 1; }
             fi
+          elif [[ "$TARGET" == staging && "$PREPARE_DC_RETURN" != true ]]; then
+            jq --exit-status '
+              [.spec.template.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+              length == 1 and .[0].value == "false" and .[0].valueFrom == null
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::Set MAINTENANCE_MODE=false explicitly in the staging service template through Terraform before releasing." >&2; exit 1; }
           else
             jq --exit-status '
               all(.spec.template.spec.containers[0].env[]?;
@@ -368,7 +374,7 @@ jobs:
               --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
               { echo "::error::Cannot inspect serving Cloud Run revision $revision (requires run.revisions.get)." >&2; exit 1; }
             jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" --arg cutover "$FIRST_CUTOVER" \
-              --arg update "${UPDATE_DC_RETURN:-}" \
+              --arg update "${UPDATE_DC_RETURN:-}" --arg target "$TARGET" \
               --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg bootstrap_image "${BOOTSTRAP_IMAGE:-}" \
               --arg app_prefix "${ARTIFACT_REGISTRY_REPOSITORY:-}/snowman@sha256:" '
               def safe_maintenance:
@@ -383,6 +389,9 @@ jobs:
                     ltrimstr($app_prefix) | test("^[0-9a-f]{64}\\z")))
               elif $prepare == "true" or $cutover == "true" or $update == "true" then
                 safe_maintenance
+              elif $target == "staging" then
+                [.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+                length == 1 and .[0].value == "false" and .[0].valueFrom == null
               else
                 all(.spec.containers[0].env[]?; .name != "MAINTENANCE_MODE" or .value == "false")
               end)

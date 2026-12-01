@@ -472,8 +472,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         if serving_modes is None:
             serving_modes = {"snowman-active": "false"}
         revisions = {
-            name: {"metadata": {"name": name}, "spec": {"containers": [{"env": [
-                {"name": "MAINTENANCE_MODE", "value": mode},
+            name: {"metadata": {"name": name}, "spec": {"containers": [{"env": (
+                [{"name": "MAINTENANCE_MODE", "value": mode}] if mode is not None else []
+            ) + [
                 {"name": "QUARTZ_ENABLED", "value": serving_quartz},
             ] + database_env(serving_instance)}]}}
             for name, mode in serving_modes.items()
@@ -776,6 +777,21 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
                 self.assertIn(error, result.stdout)
+
+    def test_normal_staging_preflight_requires_explicit_maintenance_off(self):
+        for template, serving, error in (
+            ("false", "false", ""),
+            (None, "false", "in the staging service template"),
+            ("true", "false", "in the staging service template"),
+            ("false", None, "Serving revision snowman-active does not match"),
+            ("false", "true", "Serving revision snowman-active does not match"),
+        ):
+            with self.subTest(template=template, serving=serving):
+                result = self.run_preflight("ssl://mq.example.test:61617", target="staging",
+                                            maintenance=template, serving_modes={"snowman-active": serving})
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                if error:
+                    self.assertIn(error, result.stderr)
 
     def test_staging_bootstrap_requires_the_placeholder_and_safe_template(self):
         for image, quartz, maintenance, success in (

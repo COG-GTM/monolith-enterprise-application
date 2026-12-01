@@ -299,7 +299,9 @@ probes, never evidence of health.
    after the bootstrap Liquibase update and staging cutover rehearsal, apply
    the normal-mode settings through Terraform, then dispatch from `master`
    without bootstrap, production promotion, first cutover, or return inputs.
-   CI routes to the release revision and reads its live environment. It must
+   Before Liquibase or traffic changes, CI requires an explicit
+   `MAINTENANCE_MODE=false` in both the service template and all serving
+   revisions. CI then routes to the release revision and reads its live environment. It must
    explicitly set `MAINTENANCE_MODE=false` before the staging health smoke can
    run. Do not run the live signed-read smoke until this check passes.
    If a newer commit has reached `master` before staging or production
