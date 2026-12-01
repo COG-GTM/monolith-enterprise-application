@@ -99,7 +99,12 @@ public class EnterpriseApplicationUTest {
             assertEquals(200, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
             healthStatus.set(503);
             assertEquals(503, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
-            assertEquals(2, healthCalls.get());
+            var trailingSlashProbe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health/"))
+                .timeout(Duration.ofSeconds(3)).build();
+            assertEquals(503, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            healthStatus.set(200);
+            assertEquals(200, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(4, healthCalls.get());
         } finally {
             server.stop();
         }

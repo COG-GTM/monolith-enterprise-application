@@ -86,7 +86,8 @@ public class EnterpriseApplication {
         return new Handler.Wrapper(healthHandler) {
             @Override
             public boolean handle(Request request, Response response, Callback callback) throws Exception {
-                if ("/health".equals(request.getHttpURI().getCanonicalPath())) {
+                String path = request.getHttpURI().getCanonicalPath();
+                if ("/health".equals(path) || "/health/".equals(path)) {
                     return super.handle(request, response, callback);
                 }
                 response.setStatus(503);
