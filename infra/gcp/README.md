@@ -75,10 +75,10 @@ are not counted. The 30-day rolling availability SLO is 99.5% non-5xx, and the
 30-day rolling latency SLO is 95% of requests within
 `request_latency_threshold_ms` (provisional default 1,000 ms; confirm with the
 service owner). The target must be below one hour, the Cloud Run maximum
-request timeout. This keeps it below the load-balancer histogram ceiling:
-if a burn-alert quantile falls in the overflow bucket, PromQL returns the
-highest finite boundary. Backend latency runs from the proxy sending the request until
-it receives the final response byte. Each SLO has two burn alerts: fast when both the
+request timeout. That cap does not establish the load-balancer histogram
+ceiling; verify the actual bucket bounds in the staging drill. Backend
+latency runs from the proxy sending the request until it receives the
+final response byte. Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
 rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the
 two windows don't open separate incidents. The burn queries look back from
@@ -560,7 +560,26 @@ DNS/TLS, app, database and Slack destination are ready:
    denied write never reaches the backend, so it does not enter either
    part of the availability ratio, the burn alerts, or the API backend
    dashboard series. Do not exclude the cutover window from the SLOs.
-4. Generate slow authenticated requests separately. The p95 latency alert
+4. With representative authenticated traffic reaching the staging Cloud Run
+   API backend, inspect the bucket labels in Cloud Monitoring using PromQL.
+   Replace `STAGING_PROJECT_ID` with the staging project ID:
+
+   ```promql
+   count by (le) (
+     {"loadbalancing.googleapis.com/https/backend_latencies_bucket",
+      monitored_resource="https_lb_rule", project_id="STAGING_PROJECT_ID",
+      backend_target_name="snowman"} offset 4m
+   )
+   ```
+
+   Confirm the `+Inf` bucket exists and record the largest finite numeric
+   `le` (in milliseconds) and the configured `request_latency_threshold_ms`.
+   Require that the recorded boundary is strictly above the target: PromQL
+   returns that boundary when the burn quantile lands in the overflow bucket,
+   and the alert compares it to the target with `>`. If the buckets are
+   missing or the target is at or above that boundary, resolve the issue
+   before relying on the latency burn alerts.
+   Generate slow authenticated requests separately. The p95 latency alert
    requires Cloud Run container request p95 to exceed
    `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
    The fast latency burn alert separately requires more than 72% of requests

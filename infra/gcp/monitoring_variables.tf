@@ -10,6 +10,6 @@ variable "request_latency_threshold_ms" {
 
   validation {
     condition     = var.request_latency_threshold_ms < 3600000
-    error_message = "The request latency threshold must be below 3,600,000 ms (one hour) so it stays below the latency histogram ceiling used for burn alerts."
+    error_message = "The request latency threshold must be below the Cloud Run maximum request timeout of 3,600,000 ms (one hour)."
   }
 }
