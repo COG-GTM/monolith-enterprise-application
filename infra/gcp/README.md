@@ -1251,6 +1251,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    coordinate ownership before importing any existing project policy.
    Wait for propagation and verify both the effective policy and the live
    Snowman service ingress before allowing CI to deploy.
+   To hand ownership back without deleting the live policy, coordinate
+   with the receiving policy owner and pause applies. In the correct
+   workspace, have the authorized state operator run
+   `terraform state rm 'google_org_policy_policy.cloud_run_ingress[0]'`
+   before setting `manage_cloud_run_ingress_policy = false`. The
+   `prevent_destroy` guard otherwise blocks the planned deletion.
+   Verify the next plan does not change the policy, and recheck the
+   effective policy before resuming CI. Do not apply between removing
+   the state entry and turning off management.
 
    In #92's release workflow, fail closed before any deploy and again after
    operation polling if the live Cloud Run v2 service response no longer
