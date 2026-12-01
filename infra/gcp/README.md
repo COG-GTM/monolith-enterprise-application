@@ -781,17 +781,20 @@ not that backend JWT audience. Prove an unapproved caller is denied by
 IAP and that the hardened app rejects writes without a valid IAP JWT in
 staging before allowing any use of the optional route.
 
-For write canaries and programmatic writer calls, do not send
-`Sec-Fetch-Site`: the hardened app rejects signed writes with
+For browser writers, run the canary from the writer's real application
+origin, targeting the approved IAP endpoint. Leave the browser-generated
+`Sec-Fetch-Site` unchanged. The hardened app rejects signed writes with
 `Sec-Fetch-Site: cross-site` or `Sec-Fetch-Site: same-site` with HTTP 403
-before the write handler.
+before the write handler. A 403 or a canary that needs a different origin
+or a modified header blocks that writer's verification. Headerless CLI
+canaries (omit `Sec-Fetch-Site`) cover only programmatic writers.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
 `/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
 caller and route verify a replacement that actually serves it. Every
-writer must have a verified programmatic IAP client that authenticates as
-its production identity and is authorized for each supported write route.
+writer must authenticate to IAP as its production identity and verify
+each supported write route using its actual browser or programmatic client.
 Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
@@ -1528,7 +1531,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    canaries on the writable Cloud Run API. Each writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
-   an authorized call for each supported method and route it uses. Use
+   an authorized call for each supported method and route it uses. Apply
+   the browser-origin and programmatic canary rules above. Use
    approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
