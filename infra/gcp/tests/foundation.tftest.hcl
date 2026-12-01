@@ -864,11 +864,11 @@ run "verify_return_revision_while_blocking_api_writes" {
 
   assert {
     condition = (
-      one(google_cloud_run_v2_job_iam_member.return_verification).role == "roles/run.invoker" &&
+      one(google_cloud_run_v2_job_iam_member.return_verification).role == one(google_project_iam_custom_role.ci_return_verification).name &&
       one(google_cloud_run_v2_job_iam_member.return_verification).name == one(google_cloud_run_v2_job.return_verification).name &&
       one(google_cloud_run_v2_job_iam_member.return_verification).member == var.return_verification_target.invoker_member
     )
-    error_message = "Grant only job-scoped Invoker, which excludes run.jobs.runWithOverrides, to the designated verifier operator."
+    error_message = "Grant the designated operator the same job-scoped execution and execution-read permissions as CI, without overrides."
   }
 
   assert {

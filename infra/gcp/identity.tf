@@ -162,15 +162,15 @@ resource "google_cloud_run_v2_job_iam_member" "return_verification" {
   count    = var.return_verification_target == null ? 0 : 1
   location = google_cloud_run_v2_job.return_verification[0].location
   name     = google_cloud_run_v2_job.return_verification[0].name
-  role     = "roles/run.invoker"
+  role     = one(google_project_iam_custom_role.ci_return_verification).name
   member   = var.return_verification_target.invoker_member
 }
 
 resource "google_project_iam_custom_role" "ci_return_verification" {
-  count   = local.grant_ci_deploy_access ? 1 : 0
+  count   = var.return_verification_image != null || local.grant_ci_deploy_access ? 1 : 0
   project = var.project_id
   role_id = "snowmanCiReturnVerification"
-  title   = "Snowman CI return verification"
+  title   = "Snowman return verification"
   permissions = [
     "run.jobs.get",
     "run.jobs.run",

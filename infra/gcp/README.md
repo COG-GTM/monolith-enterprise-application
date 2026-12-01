@@ -1436,7 +1436,8 @@ with CA certificates. The temporary `snowman-return-verification` job
 uses the app's Direct VPC egress subnet and Private Google Access. Its
 dedicated service account gets Invoker only on the Snowman service and
 only during verification; Cloud Run does not scope service IAM to tags.
-The designated job operator gets Invoker on the verifier job only.
+The designated job operator gets the same job-scoped execution and
+execution-read permissions as the configured CI deploy account.
 Do not grant that operator job updates, execution overrides, or act-as
 access to the verifier service account; check for equivalent inherited
 grants before using the job.
@@ -1570,19 +1571,41 @@ terraform apply \
 ```
 
 After IAM propagation and the pre-execution tag check, the designated
-operator or configured CI deploy account runs the stored job, without
-overrides:
+operator or configured CI deploy account runs the stored job without
+overrides via the Cloud Run v2 API. Use the execution named in the response,
+not a project-scoped CLI list or a wait on the regional long-running
+operation. Start one execution only:
 
 ```sh
-gcloud run jobs execute snowman-return-verification --async \
-  --project=PROJECT_ID --region=REGION
+run_api() {
+  local token
+  token=$(gcloud auth print-access-token) || return
+  curl --fail --silent --show-error --max-time 30 --header @- "$@" \
+    <<< "Authorization: Bearer $token"
+}
+RUN_API=https://run.googleapis.com/v2
+JOB_RESOURCE=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification" |
+  jq -er '.name | select(type == "string" and length > 0)')
+EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
+  jq -er --arg prefix "$JOB_RESOURCE/executions/" '
+    select(.error == null) | (.response.name // .metadata.name) |
+    select(type == "string" and startswith($prefix) and
+      (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) ')
 ```
 
-Only the verifier job grants CI job execution and execution get/list;
-there is no execution override, cancel, or job update grant. CI can use
-`gcloud run jobs executions list --job=snowman-return-verification` and
-`gcloud run jobs executions describe EXECUTION` for that execution. Use
-an approved observer with existing logs access to check the probe logs.
+Stop and investigate if either command fails or the execution name is
+missing; do not substitute a previous execution. Poll the exact execution
+with `run_api "$RUN_API/$EXECUTION"`, allowing for initial propagation.
+Require the named execution's `completionTime`, `taskCount = 1`,
+`succeededCount = 1`, and a `Completed` condition with
+`state = CONDITION_SUCCEEDED`. A failed execution or no successful
+terminal status by the verification deadline blocks the return.
+The v2 execution GET checks `run.executions.get` on the execution, which
+inherits the job grant. The v2 job's `/executions` LIST checks
+`run.executions.list` on its parent job; that is not the project-scoped
+list used by the CLI. No override, cancel, job update, or operations
+polling permission is granted. An observer with existing logs access can
+inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
