@@ -10,7 +10,8 @@ resource "google_service_account" "run" {
 }
 
 locals {
-  grant_ci_liquibase_access = var.enable_liquibase_job && var.ci_deploy_service_account_email != null
+  grant_ci_app_access       = var.ci_deploy_service_account_email != null
+  grant_ci_liquibase_access = var.enable_liquibase_job && local.grant_ci_app_access
 
   sql_roles = {
     app_connect       = { workload = "app", role = "roles/cloudsql.client" }
@@ -23,6 +24,22 @@ locals {
     JMS_USERNAME = "snowman-jms-username"
     JMS_PASSWORD = "snowman-jms-password"
   }
+}
+
+resource "google_cloud_run_v2_service_iam_member" "app_ci" {
+  count    = local.grant_ci_app_access ? 1 : 0
+  project  = var.project_id
+  location = google_cloud_run_v2_service.app.location
+  name     = google_cloud_run_v2_service.app.name
+  role     = "roles/run.developer"
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
+resource "google_service_account_iam_member" "app_ci" {
+  count              = local.grant_ci_app_access ? 1 : 0
+  service_account_id = google_service_account.run["app"].name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
 resource "google_cloud_run_v2_job_iam_member" "liquibase_ci" {

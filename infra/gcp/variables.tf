@@ -473,7 +473,7 @@ variable "enable_liquibase_job" {
 }
 
 variable "ci_deploy_service_account_email" {
-  description = "Existing ticket 0 CI deploy service account email. When set, grant it access to the enabled Liquibase job and its runtime identity."
+  description = "Existing ticket 0 CI deploy service account email. Grants access to the Snowman service and its runtime identity, plus the Liquibase job and its runtime identity when enabled."
   type        = string
   default     = null
 

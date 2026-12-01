@@ -315,9 +315,12 @@ before starting DMS. Do not run a full apply during migration.
 
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
-`GCP_DEPLOY_SERVICE_ACCOUNT`). With `enable_liquibase_job = true`, Terraform
-grants Cloud Run Developer on the job for update, run, and execution reads,
-and Service Account User on the Liquibase runtime account for `actAs`.
+`GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Cloud Run Developer on the
+Snowman service for service reads and updates, and Service Account User on
+the app runtime account for `actAs`, regardless of whether Liquibase is
+enabled. With `enable_liquibase_job = true`, it also grants Cloud Run Developer
+on the job for update, run, and execution reads, and Service Account User
+on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -358,8 +361,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
-   account email. Keep this first apply targeted: the job and its deployer
-   grants are provisioned by the full apply in step 3. Plan and apply only
+   account email. Keep this first apply targeted: the job and the app and job
+   deployer grants are provisioned by the full apply in step 3. Plan and apply only
    the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
@@ -399,12 +402,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Follow the IAP audience setup above. Review the full
-   plan for both `liquibase_ci` IAM grants, then apply without targets.
-   Before CI runs, verify that both policies list the exact ticket 0 account
-   as `serviceAccount:CI_DEPLOY_EMAIL`, with `roles/run.developer` on the job
-   and `roles/iam.serviceAccountUser` on the Liquibase runtime account:
+   plan for both `app_ci` and both `liquibase_ci` IAM grants, then apply
+   without targets. Before CI runs, verify all four policies list the exact
+   ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
+   `roles/run.developer` on the service and job and
+   `roles/iam.serviceAccountUser` on each runtime account:
 
    ```sh
+   gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
+   gcloud iam service-accounts get-iam-policy \
+     snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    gcloud run jobs get-iam-policy "$(terraform output -raw liquibase_job)" \
      --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
@@ -412,7 +419,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```
 
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
-   and job name. Stop if either grant is missing. Leave traffic off the service until CI deploys the real
+   and job name. Stop if any grant is missing. Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
 4. Run the CI release to publish both images, update and execute the Liquibase
