@@ -121,6 +121,11 @@ resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
   web_backend_service = google_compute_backend_service.dc_verification[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = "serviceAccount:${var.iap_synthetic_probe_service_account_email}"
+
+  condition {
+    title      = "snowman-synthetic-probe-read-path"
+    expression = local.synthetic_probe_iap_path
+  }
 }
 
 resource "google_iap_settings" "dc_programmatic_access" {

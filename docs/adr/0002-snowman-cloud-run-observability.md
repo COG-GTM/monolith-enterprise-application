@@ -26,8 +26,9 @@ function mints a Google-signed OIDC ID token from the metadata server using its
 dedicated same-project runtime identity supplied through the foundation's
 `iap_synthetic_probe_service_account_email` input, and the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
-identity access to the main IAP backend and the optional DC verification
-backend. The monitor continues to target the main API hostname.
+identity access only to exact `/app/info` on the main IAP backend and on the
+optional DC verification backend, where Cloud Armor allows only GET on that
+path. The monitor continues to target the main API hostname.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
@@ -120,18 +121,24 @@ channel IDs and review the resulting policy-only plan.
 During health-only failback the public probe reports DC readiness, while the
 IAP-protected API still goes to the Quartz-off Cloud Run revision. Public
 uptime paging stays enabled during drain and DC startup: `/health` still
-uses Cloud Run until the DC app passes its direct health, canary write and
-IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
+uses Cloud Run until DC passes its Quartz recovery, direct health, canary
+write, and IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
 confirm older revisions and in-flight Quartz jobs have drained before
 starting DC. The IAP synthetic read checks Cloud Run at the main hostname until
-API cutback. The DC verification hostname redirects `/app/info` to the main
-hostname, so the pre-handoff DC IAP check is the foundation runbook's
+API cutback. The optional DC `GET /app/info` route does not retarget the
+monitor. The pre-handoff DC IAP check is the foundation runbook's
 authenticated `GET /user/USER_ID`, not the synthetic read. API burn alerts and
 the Cloud Run p95 alert stay active. A green public probe
 does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
 to the same on-call channels. It depends on API traffic, not on the probe, and
 defaults to alerting when the 5xx rate exceeds 5% for five minutes; both values
 are configurable.
+
+If post-switch verification fails, return `/health` to Cloud Run immediately.
+When returning traffic to Cloud Run, restore and verify public uptime and any
+shifted API routes on the healthy Quartz-off revision before stopping DC.
+Confirm the DC app and its Quartz reporting job have stopped before
+re-enabling Cloud Run Quartz; then verify health and IAP again.
 
 ## Policy exceptions requested
 

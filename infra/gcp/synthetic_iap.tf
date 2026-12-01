@@ -1,7 +1,6 @@
 locals {
-  iap_probe           = var.iap_programmatic_client_id == null || var.iap_synthetic_probe_service_account_email == null ? toset([]) : toset(["read"])
-  iap_probe_read_path = "/app/info"
-  iap_probe_name      = "snowman-iap-probe"
+  iap_probe      = var.iap_programmatic_client_id == null || var.iap_synthetic_probe_service_account_email == null ? toset([]) : toset(["read"])
+  iap_probe_name = "snowman-iap-probe"
 }
 
 resource "google_project_service" "iap_probe" {
@@ -101,7 +100,7 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     timeout_seconds       = 20
     environment_variables = {
       IAP_AUDIENCE = var.iap_programmatic_client_id
-      IAP_READ_URL = "https://${lower(var.domain)}${local.iap_probe_read_path}"
+      IAP_READ_URL = "https://${lower(var.domain)}${local.synthetic_probe_path}"
     }
   }
 
@@ -161,6 +160,6 @@ resource "google_monitoring_alert_policy" "iap_probe" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "The signed-in GET ${local.iap_probe_read_path} through the HTTPS load balancer failed or stopped reporting. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant; for 5xx, check the Cloud Run API backend and Cloud SQL. Do not share tokens or response bodies."
+    content   = "The signed-in GET ${local.synthetic_probe_path} through the main HTTPS hostname failed or stopped reporting. This probe does not target the DC verification hostname. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant for this exact path; for 5xx, check the backend serving the main API and its database. Do not share tokens or response bodies."
   }
 }

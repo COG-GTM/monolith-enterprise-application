@@ -33,8 +33,10 @@ remains behind IAP. The health alert opens when two or more checker locations fa
 for two minutes. During health-only failback the probe follows the same URL to
 the DC while the Quartz-off Cloud Run revision still serves protected traffic.
 During drain and DC startup, `/health` stays on Cloud Run. Move it only after
-DC passes its direct health, canary write, and IAP checks, without pausing
-uptime paging. A green DC probe does not prove that the Cloud Run API is
+DC passes its Quartz recovery, direct health, canary write, and IAP checks,
+without pausing uptime paging. If post-switch verification fails, restore
+`/health` to the healthy Quartz-off Cloud Run revision and confirm public
+uptime before retrying. A green DC probe does not prove that the Cloud Run API is
 healthy. The signed-in read, API burn alerts, and Cloud Run p95 alert remain
 active during the health route move; the p95-by-revision chart
 includes the Quartz-off revision without configuration changes. An
@@ -73,8 +75,8 @@ ID token from the metadata server with the same OAuth client ID exported by
 the foundation. It sends the token on HTTPS `GET /app/info` through the main
 IAP-protected backend and checks for a 200 application-info response without
 following redirects. The runtime account must belong to `project_id`.
-The foundation grants it IAP access on the main API backend and, when
-enabled, the separate DC verification backend. Do not add it to either
+The foundation grants it IAP access only to exact `/app/info` on the main API
+backend and, when enabled, the separate DC verification backend. Do not add it to either
 `iap_access_members` or `dc_verification_iap_members`. There is no service
 account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
@@ -104,8 +106,9 @@ alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;
 the absence of a Cloud Run API burn alert is not evidence of DC health. Until
 API cutback, the signed-in monitor checks Cloud Run at the main hostname. The
-optional DC grant does not retarget it: the DC verification hostname redirects
-`/app/info` to the main hostname. Before moving `/health`, verify DC IAP using
+optional DC grant does not retarget it: the DC verification hostname can serve
+`GET /app/info` when the account is configured, but the monitor does not use
+that hostname. Before moving `/health`, verify DC IAP using
 the failback runbook's authenticated `GET /user/USER_ID` on the verification
 hostname, not the signed-in monitor. The health-only switch does not require
 any change to the probe's IAP grants.
@@ -322,6 +325,10 @@ DNS/TLS, app, database and Slack destination are ready:
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has
   the required permissions. This checks the credentials, not the new revision.
+  Before applying, verify that 100% of service traffic follows the latest
+  ready revision rather than a pinned revision. If pinned, use
+  `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`
+  only after verifying the latest ready revision is the one intended to serve.
   Treat the apply as a live cutover: update both entries in
   `broker_secret_versions` together during a maintenance window. Cloud Run
   routes live traffic to the new revision as soon as it is ready. The default
@@ -329,7 +336,7 @@ DNS/TLS, app, database and Slack destination are ready:
   revision tag, so this foundation has no isolated pre-cutover revision URL.
   If isolated pre-cutover testing is required, defer the apply until an
   authenticated test route is available; do not relax ingress restrictions.
-  After applying, verify that the new revision handles a broker-dependent
+  After applying, verify that the new revision receives 100% of traffic and handles a broker-dependent
   operation and check its logs for broker errors; `/health` alone is not a
   broker check. If verification fails, restore both previous secret version
   numbers and apply again. Keep the old secret versions and broker credentials
@@ -386,8 +393,10 @@ DNS/TLS, app, database and Slack destination are ready:
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
-  backend. The monitor still calls the main API hostname. Do not add the probe
-  account to either backend's caller list.
+  backend. Both grants are restricted to exact `/app/info`. IAP matches the
+  path, not the method. The app's endpoint is read-only, and the DC verification
+  Cloud Armor rule admits only GET on that path. The monitor still calls the
+  main API hostname. Do not add the probe account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
@@ -418,7 +427,8 @@ DNS/TLS, app, database and Slack destination are ready:
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   Load-balancer API request logging stays disabled. The project excludes
-  load-balancer and Cloud Run request entries from the `_Default` sink only
+  request entries for the Snowman URL map and Cloud Run service from the
+  `_Default` sink only
   when the response is HTTP 4xx and the URL on any path contains a `password`
   query key, including mixed-case or percent-encoded names and empty values.
   A caller can suppress a matching failed request log, but cannot hide a
@@ -612,6 +622,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 ### Verify DC failback before shifting API traffic
 
+**Production prerequisite:** rehearse failback in staging with a stranded
+Quartz trigger in the staging database. Record that every older Cloud Run
+revision stopped before DC started, and that the DC scheduler removed the old
+fired-trigger row and returned the trigger to `WAITING` as described below.
+Do not run production failback until that rehearsal passes.
+
 Prepare DNS and TLS **before the failback window**; do not wait for the API
 traffic switch to provision the verification hostname.
 
@@ -633,8 +649,10 @@ traffic switch to provision the verification hostname.
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
    the literal path of the agreed canary POST on the DC app. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
-   when enabled it can reach only `GET /user/{numeric userId}` and that exact
+   when enabled it can reach only `GET /user/{numeric userId}`,
+   `GET /app/info` if the synthetic probe account is configured, and that exact
    POST on the separate IAP-protected DC backend when explicitly enabled.
+   The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals and explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant
@@ -698,15 +716,20 @@ traffic switch to provision the verification hostname.
    startup. In Terraform
    set `quartz_enabled = false` and apply with `route_health` still false.
    This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
-   CI-owned image. Verify that setting on the new ready revision, then send
-   100% of Cloud Run traffic to it. Record and remove old revision tags so
+   CI-owned image. Verify that the latest ready revision has that setting,
+   then send 100% of Cloud Run traffic to it and keep traffic following the
+   latest revision. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
 
    ```sh
-   gcloud run services update-traffic snowman --clear-tags \
-     --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
+   gcloud run services update-traffic snowman --to-latest --clear-tags \
+     --project=PROJECT_ID --region=REGION
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestReadyRevisionName,status.traffic)'
    ```
 
+   Confirm a single 100% traffic target following the latest ready revision
+   (`latestRevision: true`) and that it is the revision with Quartz disabled.
    Keep the main API and public `/health` on the Cloud Run revision with
    `QUARTZ_ENABLED=false`. **Do not start the DC app** until both checks pass:
 
@@ -774,7 +797,10 @@ traffic switch to provision the verification hostname.
    time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
-   only if both pass. If either fails, stop the traffic switch.
+   only if both pass. If any post-switch verification fails, immediately set
+   `dc_failback.route_health = false` and apply to restore public `/health`
+   to Cloud Run. Confirm the public uptime probe reaches Cloud Run and passes.
+   Stop the cutover and investigate before retrying.
 6. **Do not shift API traffic** until the browser and service-caller DC checks,
    the canary write, and the public uptime probe have passed.
    To reuse the verified backend ID for the separate API switch, replace
@@ -786,19 +812,29 @@ traffic switch to provision the verification hostname.
 ### Return traffic to Cloud Run
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Verify Cloud Run is configured for the intended database and is healthy with
+`QUARTZ_ENABLED=false`. Set `dc_failback.route_health = false` and apply to
+restore public `/health` to Cloud Run. If the main API routes moved to DC,
+restore them to Cloud Run as well. Confirm the public uptime probe reaches
+Cloud Run and passes; if the API routes moved, confirm IAP and a signed-in
+read through the restored routes before stopping the DC app.
+
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Verify Cloud Run is configured for the intended database, set
+enabled. Set
 `quartz_enabled = true` in Terraform, and apply to deploy a revision with
-`QUARTZ_ENABLED=true`. When it is ready, move all Cloud Run traffic to it:
+`QUARTZ_ENABLED=true`. Verify it is the latest ready revision, then restore
+traffic following the latest revision:
 
 ```sh
-gcloud run services update-traffic snowman \
-  --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
+gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestReadyRevisionName,status.traffic)'
 ```
 
-Once the Cloud Run app itself passes its health check, restore the public
-`/health` route to Cloud Run (`dc_failback.route_health = false`) and verify
-the public uptime probe. Verify Cloud Run IAP and restore the main API route.
-Resume writes and CI only after the checks pass. Restore any needed revision
+Confirm a single 100% traffic target following the latest ready revision
+(`latestRevision: true`), now the revision with Quartz enabled. This also
+lets later revisions, such as broker credential rotation, receive traffic.
+Verify Cloud Run health and IAP again on the new revision. Resume writes and
+CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.

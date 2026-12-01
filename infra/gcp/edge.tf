@@ -1,3 +1,8 @@
+locals {
+  synthetic_probe_path     = "/app/info"
+  synthetic_probe_iap_path = "request.path == ${jsonencode(local.synthetic_probe_path)}"
+}
+
 resource "google_compute_region_network_endpoint_group" "app" {
   name                  = "snowman"
   region                = var.region
@@ -72,6 +77,22 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
+    for_each = each.key == "dc-verification" && var.iap_synthetic_probe_service_account_email != null ? [local.synthetic_probe_path] : []
+
+    content {
+      action      = "allow"
+      priority    = 1030
+      description = "Allow the synthetic read on the DC verification backend"
+
+      match {
+        expr {
+          expression = "request.method == 'GET' && request.path == '${rule.value}'"
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
     for_each = each.key == "health" ? [local.health_path] : []
 
     content {
@@ -139,6 +160,11 @@ resource "google_iap_web_backend_service_iam_member" "synthetic_probe" {
   web_backend_service = google_compute_backend_service.app.name
   role                = "roles/iap.httpsResourceAccessor"
   member              = "serviceAccount:${var.iap_synthetic_probe_service_account_email}"
+
+  condition {
+    title      = "snowman-synthetic-probe-read-path"
+    expression = local.synthetic_probe_iap_path
+  }
 }
 
 data "google_project" "iap_programmatic_access" {
@@ -195,7 +221,7 @@ locals {
 }
 
 resource "google_compute_url_map" "app" {
-  name            = "snowman"
+  name            = local.snowman_name
   default_service = google_compute_backend_service.app.id
 
   host_rule {
@@ -234,7 +260,7 @@ resource "google_compute_url_map" "app" {
       }
 
       path_rule {
-        paths   = ["/user/*", local.dc_canary_write_path]
+        paths   = concat(["/user/*", local.dc_canary_write_path], var.iap_synthetic_probe_service_account_email == null ? [] : [local.synthetic_probe_path])
         service = google_compute_backend_service.dc_verification[0].id
       }
     }

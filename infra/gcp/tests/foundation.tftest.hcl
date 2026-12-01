@@ -42,15 +42,15 @@ run "exclude_request_logs_with_password_query" {
       google_logging_project_exclusion.password_query_requests.project == var.project_id &&
       !google_logging_project_exclusion.password_query_requests.disabled &&
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
-        (resource.type="http_load_balancer" OR
-         (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
+         (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND httpRequest.status >= 400
         AND httpRequest.status < 500
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude only matching 4xx load-balancer and Cloud Run request logs from the project's default sink."
+    error_message = "Exclude only matching 4xx request logs from the Snowman URL map and Cloud Run service."
   }
 
   assert {
@@ -138,6 +138,7 @@ run "allow_programmatic_iap_on_the_api_backend" {
       one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
+      one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
     )
     error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
@@ -168,7 +169,7 @@ run "reject_duplicate_dc_synthetic_probe_grant" {
     dc_verification_iap_members               = ["group:snowman-migration@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
 
-  expect_failures = [var.iap_synthetic_probe_service_account_email]
+  expect_failures = [var.dc_verification_iap_members]
 }
 
 run "reject_invalid_synthetic_probe_email" {
@@ -252,9 +253,10 @@ run "monitor_signed_in_iap_read" {
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:${var.iap_synthetic_probe_service_account_email}" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
-      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor"
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
+      one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\""
     )
-    error_message = "Use the foundation OAuth audience and grant the probe account access to the protected API backend."
+    error_message = "Use the foundation OAuth audience and keep the signed-in read within the probe account's exact-path IAP grant."
   }
 
   assert {
@@ -1376,9 +1378,10 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       google_monitoring_alert_policy.uptime.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false to restore the route to Quartz-off Cloud Run") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     )
-    error_message = "Keep the public uptime and signed-in API alerts enabled during Quartz-off drain and DC startup."
+    error_message = "Keep both alerts enabled during Quartz-off drain and DC startup, and document how to restore the health route."
   }
 }
 
@@ -1622,17 +1625,20 @@ run "configure_signed_in_dc_verification" {
     condition = (
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-verification"]) == "verify.snowman.example.org" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "dc-verification"]) == google_compute_backend_service.dc_verification[0].id &&
-      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create"]) &&
+      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create", "/app/info"]) &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(one(matcher.path_rule).paths) if matcher.name == "snowman"]) == "/health" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.default_url_redirect).host_redirect if matcher.name == "dc-verification"]) == var.domain &&
       contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
-      one([
+      toset([
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
-      ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')"
+        ]) == toset([
+        "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')",
+        "request.method == 'GET' && request.path == '/app/info'",
+      ])
     )
-    error_message = "Only signed-in user lookups and the exact POST canary path may reach the DC verification service; the public health route must remain exact."
+    error_message = "Only the signed-in reads and exact POST canary may reach the DC verification service; the public health route must remain exact."
   }
 
   assert {
@@ -1679,6 +1685,7 @@ run "configure_signed_in_dc_verification" {
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).web_backend_service == google_compute_backend_service.dc_verification[0].name &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
+      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member)
     )
     error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
@@ -1866,6 +1873,22 @@ run "reject_wildcard_dc_canary_path" {
       zone                = "us-central1-a"
       verification_domain = "verify.snowman.example.org"
       canary_write_path   = "/project/*"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
+run "reject_canary_on_synthetic_probe_read_path" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/app/info"
     }
   }
 
