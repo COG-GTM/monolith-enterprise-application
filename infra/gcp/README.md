@@ -4451,12 +4451,12 @@ After the gate passes:
 ```sh
 set -o pipefail
 EXECUTION=$(run_api --json "${RUN_BODY:?Read and verify the current job first}" "$RUN_API/$JOB_RESOURCE:run" |
-  jq -er --arg prefix "$JOB_RESOURCE/executions/" '
-    select(.error == null) | (.response.name // .metadata.name) |
-    select(type == "string" and startswith($prefix) and
-      (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) ')
+  jq -er --arg project_id "$PROJECT_ID" --arg project_number "$PROJECT_NUMBER" +    --arg region "$REGION" -f return-verification-execution.jq)
 ```
 
+Use the live numeric `PROJECT_NUMBER` verified above. The response may name
+the execution with either the project ID or that project number; preserve
+the returned resource name and require the same region and job.
 On an etag conflict, repeat the read and gate; never retry without the
 checked etag. Stop and investigate if the run command fails or the execution name is
 missing; do not substitute a previous execution. Poll the exact execution

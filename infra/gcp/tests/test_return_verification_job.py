@@ -35,6 +35,39 @@ class ReturnVerificationJobTest(unittest.TestCase):
         self.check_gate(False, etag="")
         self.check_gate(False, etag=42)
 
+    def test_run_response_names_only_the_expected_job_execution(self):
+        parser = Path(__file__).resolve().parents[1] / "return-verification-execution.jq"
+        suffix = "/locations/us-central1/jobs/snowman-return-verification/executions/snowman-01234"
+        project_id = "snowman-test"
+        project_number = "123456789012"
+        named = f"projects/{project_id}{suffix}"
+        numeric = f"projects/{project_number}{suffix}"
+        cases = (
+            ({"response": {"name": named}}, named),
+            ({"metadata": {"name": numeric}}, numeric),
+            ({"response": {"name": numeric}, "metadata": {"name": named}}, numeric),
+            ({"metadata": {"name": f"projects/987654321000{suffix}"}}, None),
+            ({"response": {"name": numeric.replace("us-central1", "us-east1")}}, None),
+            ({"response": {"name": numeric.replace("snowman-return-verification", "other-job")}}, None),
+            ({"metadata": {"name": numeric + "/tasks/0"}}, None),
+            ({"error": {"code": 9}, "metadata": {"name": numeric}}, None),
+            ({}, None),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                result = subprocess.run(
+                    ["jq", "-er", "--arg", "project_id", project_id,
+                     "--arg", "project_number", project_number, "--arg", "region", "us-central1",
+                     "-f", str(parser)],
+                    input=json.dumps(body), text=True, capture_output=True, check=False,
+                )
+                if expected is None:
+                    self.assertEqual(result.returncode, 4, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+
     def test_stored_revision_must_match_intended_tagged_revision(self):
         self.check_gate(True)
         self.check_gate(False, EXPECTED_REVISION="snowman-00002-stale")
