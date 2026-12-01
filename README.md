@@ -283,8 +283,21 @@ rejects application writes. Wait for DMS to catch up through the last DC
 write. With the JDBC settings targeting Cloud SQL, run
 `mvn compile liquibase:status`; it must report **no pending changesets**.
 Resolve any discrepancy before proceeding; do not apply pending changesets to
-Cloud SQL during cutover. Only then complete the migration, promote Cloud SQL,
-and switch DNS.
+Cloud SQL during cutover. Only then complete the migration and promote Cloud
+SQL.
+
+Before switching DNS or allowing Cloud Run to take writes, establish reverse
+replication: configure DC MySQL as an external replica of the promoted Cloud
+SQL instance. Verify binary logging is enabled on Cloud SQL and that the
+dedicated replication user can connect from DC over TLS. Start the DC
+channel at the Cloud SQL GTID or binlog position that matches the final
+cutover state; do not skip or reapply writes. On DC, use `SHOW SLAVE STATUS`
+on MySQL 8.0.17–8.0.21 or `SHOW REPLICA STATUS` on 8.0.22 and later (specify
+the Cloud SQL channel if named). Verify the I/O and SQL threads are both
+running, there are no replication errors, and DC has reached the recorded
+Cloud SQL position. Keep this channel running until the failback catch-up and
+channel removal below. Only then switch DNS and allow Cloud Run writes.
+
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
