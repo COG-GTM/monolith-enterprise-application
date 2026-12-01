@@ -61,6 +61,34 @@ public class EnterpriseApplicationUTest {
     }
 
     @Test
+    public void rejectsDisabledOwnershipOnCloudRunAndInvalidOwnershipAtStartup() throws Exception {
+        for (String value : new String[]{"false", "off"}) {
+            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            var command = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
+                EnterpriseApplication.class.getName()).redirectErrorStream(true);
+            command.environment().put("PORT", INVALID_PORT);
+            command.environment().put("MAINTENANCE_MODE", "true");
+            command.environment().put("USER_OWNERSHIP_ENFORCED", value);
+            if ("false".equals(value)) {
+                command.environment().put("K_SERVICE", "snowman");
+            } else {
+                command.environment().remove("K_SERVICE");
+            }
+            var process = command.start();
+            try {
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+                assertTrue(process.exitValue() != 0);
+                String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(output, output.contains("false".equals(value)
+                    ? "USER_OWNERSHIP_ENFORCED must be true on Cloud Run"
+                    : "USER_OWNERSHIP_ENFORCED must be true or false"));
+            } finally {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    @Test
     public void envPortTakesPriority() {
         assertEquals(8888, EnterpriseApplication.resolvePort("08888", "010000"));
     }

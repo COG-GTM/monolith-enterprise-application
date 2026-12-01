@@ -265,7 +265,10 @@ stay within Cloud Run's 10-second shutdown window.
 Before deploying the hardened build on DC, apply the Liquibase changesets on
 DC MySQL, including Quartz (006) and `user.iap_subject` (007). Backfill
 `user.iap_subject` for verified owner mappings as described below before
-deploying that build. DMS copies the schema, Liquibase changelog, and backfilled
+deploying that build. Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
+pre-cutover DC deploy so existing callers can still reach `/user` directly
+on DC Jetty. Cloud Run must leave the flag unset or set it to `true`.
+DMS copies the schema, Liquibase changelog, and backfilled
 rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
 DC schema is ready with this read-only check. It must return one row:
 
@@ -308,7 +311,8 @@ application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
 Do not run the separate Liquibase job as part of starting the drained app.
 Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values are invalid.
 
-All `/user` operations require a verified Google-signed IAP assertion before JSON
+With `USER_OWNERSHIP_ENFORCED=true` (the default), all `/user` operations
+require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
@@ -453,6 +457,7 @@ keep them paused through the traffic shift.
    channels, use `FOR CHANNEL 'channel_name'` on both statements to remove only
    the Cloud SQL channel. Confirm the channel is gone, then restart the DC app
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to both the Cloud Run and DC API backend audiences
    (comma-separated), and `QUARTZ_ENABLED=true` to start the DC scheduler.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.

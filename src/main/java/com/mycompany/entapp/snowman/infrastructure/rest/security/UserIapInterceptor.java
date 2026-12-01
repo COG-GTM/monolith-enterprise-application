@@ -10,17 +10,29 @@ public class UserIapInterceptor implements HandlerInterceptor {
 
     public static final String CALLER_ATTRIBUTE = "snowman.iapCaller";
     private static final String IAP_ASSERTION = "X-Goog-IAP-JWT-Assertion";
+    private static final IapIdentity.Caller LEGACY_DC_ACCESS = new IapIdentity.Caller(null, true);
 
     private final IapIdentity identity;
+    private final boolean ownershipEnforced;
 
     public UserIapInterceptor(IapIdentity identity) {
+        this(identity, true);
+    }
+
+    UserIapInterceptor(IapIdentity identity, boolean ownershipEnforced) {
         this.identity = identity;
+        this.ownershipEnforced = ownershipEnforced;
+    }
+
+    public static UserIapInterceptor fromEnvironment(IapIdentity identity) {
+        return new UserIapInterceptor(identity, UserOwnership.fromEnvironment());
     }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (handler instanceof HandlerMethod method && UserRestEndpoint.class.isAssignableFrom(method.getBeanType())) {
-            request.setAttribute(CALLER_ATTRIBUTE, identity.authenticate(request.getHeader(IAP_ASSERTION)));
+            request.setAttribute(CALLER_ATTRIBUTE, ownershipEnforced
+                ? identity.authenticate(request.getHeader(IAP_ASSERTION)) : LEGACY_DC_ACCESS);
         }
         return true;
     }

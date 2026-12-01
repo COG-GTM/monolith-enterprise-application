@@ -79,12 +79,41 @@ public class UserHttpUTest {
     }
 
     private MockMvc userMvc(String audiences) {
+        return userMvc(audiences, UserOwnership.resolve(null, null));
+    }
+
+    private MockMvc userMvc(String audiences, boolean enforced) {
         IapIdentity identity = new IapIdentity(audiences, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
             .addFilters(new PasswordQueryFilter())
-            .addInterceptors(new UserIapInterceptor(identity))
+            .addInterceptors(new UserIapInterceptor(identity, enforced))
             .setControllerAdvice(new UserRequestBodyLimit()).build();
+    }
+
+    @Test
+    public void defaultAndExplicitEnforcementRequireIap() throws Exception {
+        mvc.perform(get("/user/1")).andExpect(status().isUnauthorized());
+        userMvc(AUDIENCE, UserOwnership.resolve("true", "cloud-service"))
+            .perform(get("/user/1")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    public void legacyDcAllowsDirectUserAccessButKeepsPasswordAndCacheProtections() throws Exception {
+        var dc = userMvc("", UserOwnership.resolve("false", null));
+        String body = dc.perform(get("/user/1")).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+        assertFalse(body.contains("password"));
+        assertFalse(body.contains("never-serialize-this"));
+        dc.perform(post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .content("userId=1&firstName=Direct&password=body-only"))
+            .andExpect(status().isOk());
+        verify(service).updateUser(org.mockito.ArgumentMatchers.argThat(user ->
+            OWNER_SUBJECT.equals(user.getIapSubject()) && "body-only".equals(user.getPassword())));
+        when(service.deleteUser(1)).thenReturn(true);
+        dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+        dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
+        dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
     }
 
     @Test
