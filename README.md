@@ -555,20 +555,21 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
   --format='yaml(status.traffic)'
 ```
 
-Confirm the tag is gone and the same revision still has 100%. Only then
-record the promoted database's current time in epoch milliseconds:
+Finish #86's cleanup of direct tag access, then confirm the tag is gone
+and the same revision still has 100%. Only then record the promoted
+database's current time in epoch milliseconds:
 
 ```sql
 SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms;
 ```
 
-Finish #86's cleanup of direct tag access and verify health and signed-in
-API access through the Cloud Run IAP backend. Rerun the freshness query
-and require the serving instance's fresh `snowman` row to have
-`LAST_CHECKIN_TIME > handoff_ms`, using the recorded value, not the
-current time. Match its Quartz ID in the logs for `API_REVISION`. If
-scaled out, verify one qualifying row per serving instance and no
-unexpected fresh rows. If the checks fail, pin traffic back to the
+Verify health and signed-in API access through the production Cloud Run
+IAP backend. Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
+Require exactly one fresh `snowman` row per serving Quartz-enabled
+instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
+not the current time. Match the instance IDs in the `API_REVISION`
+startup logs and require no unexpected fresh rows. If the checks fail,
+pin traffic back to the
 named maintenance revision, leave DNS unchanged and keep routine writes
 frozen. Complete the writer canary gate below before moving DNS. Keep
 routine writes paused and retain the maintenance revision until the
