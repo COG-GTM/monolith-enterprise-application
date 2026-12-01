@@ -2335,7 +2335,7 @@ run "route_primary_api_and_health_to_dc" {
     predns_hostname                           = "Preflight.snowman.example.org"
     predns_iap_access_members                 = ["user:snowman-canary@example.org", "serviceAccount:snowman-canary@snowman-test.iam.gserviceaccount.com"]
     predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
-    return_api_read_only                      = true
+    cutover_api_read_only                     = true
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -3444,6 +3444,33 @@ run "reject_predns_hostname_collision" {
   }
 
   expect_failures = [var.predns_hostname]
+}
+
+run "fence_predns_and_primary_for_return" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+    return_api_read_only      = true
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["app", "predns"] :
+      length([for rule in google_compute_security_policy.app[key].rule : rule
+        if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview &&
+      one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"]) == 1
+    ])
+    error_message = "Both Cloud Run API policies must deny writes during return, including after the primary route moves off DC."
+  }
 }
 
 run "reject_public_predns_access" {

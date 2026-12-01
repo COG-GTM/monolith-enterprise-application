@@ -527,8 +527,9 @@ certificate, maps only this hostname's API to the dedicated
 `snowman-predns` IAP backend, and leaves exact `/health` on the same health
 backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
-with the same baseline WAF rules. Only the primary policy gets the
-temporary `return_api_read_only` method deny.
+with the same baseline WAF rules. The temporary `cutover_api_read_only`
+deny applies only to the primary policy so pre-DNS writer canaries can
+run. The `return_api_read_only` deny applies to both policies.
 After the apply, compare `predns_iap_audience` with
 `terraform output -raw predns_backend_iap_audience`.
 Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
@@ -1017,7 +1018,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 5. After Quartz preflight succeeds and before switching production DNS,
    confirm the exact verified API revision is still ready, with
    `MAINTENANCE_MODE=false`. Before moving traffic, set
-   `return_api_read_only = true` in a separate interactive apply. Verify the
+   `cutover_api_read_only = true` in a separate interactive apply. Verify the
    primary `snowman` policy has a non-preview priority-10 `deny(502)` for
    every method except GET and HEAD and the pre-DNS policy does not.
    Confirm the primary backend logs all requests for the deny probe.
@@ -1167,7 +1168,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    requests drain, delete it, and confirm it is absent and no longer
    running. Keep routine writes and CI paused until these checks pass.
    Keep the primary write deny in place until every writer canary and
-   post-DNS check passes. Then set `return_api_read_only = false` in a
+   post-DNS check passes. Then set `cutover_api_read_only = false` in a
    separate interactive apply. Verify the deny is gone and the normal WAF
    and pre-DNS IAP isolation are unchanged before resuming writes and CI.
 
@@ -2012,7 +2013,9 @@ Verify the Cloud Run maintenance revision targets the intended database
 and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
 DC routes in place. Enable `return_api_read_only = true`
 with an interactive apply. Verify the priority-10 Cloud Run API rule is
-live: non-GET/HEAD requests receive HTTP 502. On a forced return this
+live on the primary Cloud Run policy and on the pre-DNS policy if
+configured: non-GET/HEAD requests receive HTTP 502. Keep both rules live
+even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.

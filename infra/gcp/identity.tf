@@ -14,7 +14,7 @@ locals {
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
   verifier_operator_is_ci                = local.grant_ci_return_verification_access ? try(lower(var.return_verification_target.invoker_member) == "serviceaccount:${var.ci_deploy_service_account_email}", false) : false
-  grant_ci_return_security_policy_access = var.return_api_read_only && local.grant_ci_deploy_access
+  grant_ci_return_security_policy_access = (var.return_api_read_only || var.cutover_api_read_only) && local.grant_ci_deploy_access
 
   sql_roles = {
     app_connect       = { workload = "app", role = "roles/cloudsql.client" }
