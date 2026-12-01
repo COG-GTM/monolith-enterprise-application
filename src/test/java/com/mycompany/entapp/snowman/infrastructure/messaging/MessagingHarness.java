@@ -5,13 +5,15 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.springframework.context.ApplicationContext;
 
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
  * Sends one fixture through each of the payroll and invoice ports, as the migration plan's
- * consumer checks require. Returns the correlation IDs the consumers must confirm they consumed.
+ * consumer checks require. Project collections use the ArrayList and HashSet the production converters send. Returns the correlation IDs the consumers must confirm they consumed.
  */
 final class MessagingHarness {
 
@@ -30,8 +32,8 @@ final class MessagingHarness {
         employee.setFirstName("Grace");
         employee.setSurname("Hopper");
         employee.setRole("Engineer");
-        employee.setProjectDTOList(List.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null)));
+        employee.setProjectDTOList(new ArrayList<>(List.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
+            project(12, "UNIVAC", 1_720_000_000_789L, null))));
         return employee;
     }
 
@@ -39,8 +41,8 @@ final class MessagingHarness {
         ClientDTO client = new ClientDTO();
         client.setClientId(id);
         client.setClientName("Acme");
-        client.setProjectDTOS(Set.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null)));
+        client.setProjectDTOS(new HashSet<>(Set.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
+            project(12, "UNIVAC", 1_720_000_000_789L, null))));
         return client;
     }
 
