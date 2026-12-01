@@ -201,7 +201,9 @@
                 <version>3.6.1</version>
                 <configuration>
                     <createDependencyReducedPom>false</createDependencyReducedPom>
-                    <outputFile>${project.build.directory}/Snowman-jar-with-dependencies.jar</outputFile>
+                    <finalName>Snowman-jar-with-dependencies</finalName>
+                    <shadedArtifactAttached>true</shadedArtifactAttached>
+                    <shadedClassifierName>jar-with-dependencies</shadedClassifierName>
                     <filters>
                         <filter>
                             <artifact>*:*</artifact>
