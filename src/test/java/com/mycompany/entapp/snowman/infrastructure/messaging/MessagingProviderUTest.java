@@ -57,7 +57,7 @@ public class MessagingProviderUTest {
     public void wiresJmsAdaptersWhenNoInitializerRuns() {
         try (GenericXmlApplicationContext context = new GenericXmlApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(
-                new org.springframework.core.env.MapPropertySource("test", Map.of("JMS_USERNAME", "", "JMS_PASSWORD", "")));
+                new org.springframework.core.env.MapPropertySource("test", Map.of("JMS_BROKER_URL", "tcp://localhost:61616", "JMS_USERNAME", "", "JMS_PASSWORD", "")));
             context.load("classpath:messaging-wiring-context.xml");
             context.refresh();
             assertTrue(context.getBean(PayrollSystemPort.class) instanceof PayrollSystemAdapter);
