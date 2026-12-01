@@ -14,5 +14,6 @@
     <include file="changelog/005_Client_Id_Auto_Increment.xml" relativeToChangelogFile="true" />
     <include file="changelog/006_Quartz_JobStore.sql" relativeToChangelogFile="true" />
     <include file="changelog/007_User_Iap_Subject.sql" relativeToChangelogFile="true" />
+    <include file="changelog/008_Validate_Quartz_JobStore.xml" relativeToChangelogFile="true" />
 
 </databaseChangeLog>
