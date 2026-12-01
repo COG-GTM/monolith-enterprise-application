@@ -159,8 +159,10 @@ SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result from the paging monitor
-against the primary hostname now served by DC. End the snooze only after those checks
-pass on the serving API, on cutover or rollback, unless it has expired. Public
+against the primary hostname now served by DC. After rollback, each
+production API caller must pass a direct signed-in read and, if the monitor
+is configured, the main-host monitor must also pass. End the snooze only
+after the applicable checks pass on the serving API, unless it has expired. Public
 uptime and both independent API backend 5xx policies remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
 the availability SLO and can fire the backend 5xx policy. IAP grants for

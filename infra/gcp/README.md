@@ -232,6 +232,14 @@ DNS/TLS, app, database and Slack destination are ready:
    threshold; earlier healthy traffic can dilute
    the hour-long window. An edge-only failure doesn't count toward the SLO.
    Verify both incidents and Slack delivery after metric ingestion.
+   With `dc_failback.route_api = true` after the staged API switch,
+   also generate controlled, authenticated 5xx responses on protected API
+   paths served by DC through the primary hostname. Sustain the configured
+   5xx ratio for the configured duration and verify that **Snowman DC API
+   backend 5xx** opens its own incident, delivers to the configured on-call
+   channel, and recovers when the errors stop. Revoking the probe's IAP grant
+   tests the signed-in alert, not this backend policy. Keep the DC 5xx policy
+   enabled and outside the freeze snooze.
 4. Generate slow authenticated requests separately. The p95 latency alert
    requires Cloud Run container request p95 to exceed
    `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
@@ -723,10 +731,10 @@ maintenance, activate a time-boxed snooze for that paging policy and the four
 SLO burn policies only; keep public `/health` and backend 5xx paging unsnoozed.
 After API cutover, require a fresh passing result from the same paging
 monitor on the primary hostname now served by DC, plus a successful signed-in read
-by an ordinary caller on the primary hostname. After rollback, require a
-fresh passing result on the main hostname once the Cloud Run API is serving
-again, plus a successful direct signed-in main-host read. End the snooze once
-the applicable checks pass, unless it has already expired.
+by an ordinary caller on the primary hostname. After rollback, follow the
+[return checks](#return-traffic-to-cloud-run), including manual production
+IAP reads and a fresh passing main-host monitor result if configured. End
+the snooze once the applicable checks pass, unless it has already expired.
 
 1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
@@ -1182,10 +1190,9 @@ traffic switch to provision the verification hostname.
 ### End the freeze snooze
 
 After successful cutover or rollback, end the snooze once the required checks
-pass. When the signed-in monitor is configured, those include a direct
-signed-in main-host read and a fresh passing monitor result against the
-serving API. For a health-only rollback without the monitor, use the direct
-health and public uptime checks instead. If the snooze is
+pass, including a manual signed-in main-host read against the serving API
+even without probe inputs. Require a fresh passing monitor result only when
+the signed-in monitor is configured. If the snooze is
 still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
@@ -1227,11 +1234,14 @@ Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
 Verify Cloud Run health and a fresh passing public uptime result after
-restoring the new revision. If the signed-in monitor is configured, also
-verify IAP with a direct signed-in `GET /app/info` that returns HTTP 200 and
-valid app-info JSON, and require a fresh passing main monitor result. For a
-health-only handoff without probe inputs, use the health and uptime results
-and do not wait for a signed-in monitor. [End the freeze
+restoring the new revision. As with the pre-DNS cutover check, require each
+production API caller to make a manual signed-in `GET /app/info` read
+through production IAP on the primary hostname: browser sign-in for people
+and a Google-signed OIDC ID token for services. Require HTTP 200 without
+following redirects and valid app-info JSON. This check also applies to a
+health-only rollback without probe inputs. If the signed-in monitor is
+configured, require a fresh passing main monitor result as well. Do not
+resume writes if any required check fails. [End the freeze
 snooze](#end-the-freeze-snooze) if it is still active.
 Resume client writes and CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.
