@@ -15,7 +15,8 @@ def is_workload_grant($project; $target):
   .change.after.condition[0].expression == instance_scope($project; $target);
 
 def without_instance_scope:
-  del(.id, .etag, .condition[0].expression);
+  del(.id, .etag, .condition[0].expression) |
+  walk(if type == "object" then with_entries(select(.value != null and .value != "")) else . end);
 
 .variables as $inputs |
 $inputs.project_id.value as $project |

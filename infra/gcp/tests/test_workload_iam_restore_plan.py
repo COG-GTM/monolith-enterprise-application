@@ -68,6 +68,14 @@ class WorkloadIamRestorePlanTest(unittest.TestCase):
         fixture["variables"]["forced_failback_fence"]["value"] = False
         self.check_gate(fixture, True)
 
+    def test_treats_empty_and_unset_optional_fields_equally(self):
+        fixture = plan()
+        for resource in fixture["resource_changes"]:
+            resource["change"]["before"]["condition"][0]["description"] = ""
+            resource["change"]["after"]["condition"][0]["description"] = None
+        fixture["resource_changes"][0]["change"]["after"]["condition"][0].pop("description")
+        self.check_gate(fixture, True)
+
     def test_rejects_replacements_without_maintenance_and_forced_deny(self):
         for key in ("forced_failback_fence", "restore_workload_iam_under_forced_deny",
                     "maintenance_mode", "quartz_enabled"):
