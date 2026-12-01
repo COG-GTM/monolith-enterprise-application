@@ -2217,8 +2217,9 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR during the rollback window, first clear
-`cutover_reverse_replication_verified` and set
+For PITR during the rollback window, set the recovery Terraform inputs
+`maintenance_mode = true` and `quartz_enabled = false` before clearing
+`cutover_reverse_replication_verified` and setting
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
 off the restored instance until it passes the
@@ -2643,6 +2644,12 @@ if provisioned, pre-DNS Cloud Run policies. Keep it in place while
 preparing the maintenance pin. Do not assume there is a verified pin
 from before the outage.
 
+As part of preparing the maintenance revision, set `maintenance_mode =
+true` and `quartz_enabled = false` in the environment's Terraform inputs
+before running the refreshed preflight plan. The live rollout below does
+not change these inputs. Keep the failback fences and both DC routes in
+place; do not apply unrelated changes.
+
 For either return path, reuse an existing verified maintenance pin only
 if it and the live template already use the approved digest. Otherwise,
 before the freeze, have the authorized Cloud Run release operator stage
@@ -2734,8 +2741,12 @@ or the DC boundary has changed, keep writes frozen and do not proceed.
 
 #### Adopt and verify the return target
 
-Before adopting the fresh destination, clear both reverse-replication
-attestation inputs. Pause concurrent Terraform runs and
+Before adopting the fresh destination, confirm the Terraform inputs
+still set `maintenance_mode = true` and `quartz_enabled = false`, then set
+`cutover_reverse_replication_verified = false` and
+`cutover_reverse_replication_instance_name = null`. Clearing the
+attestation while keeping the former normal-mode inputs would fail
+Terraform validation. Pause concurrent Terraform runs and
 back up state via the approved backend workflow. Detach the former instance
 from state without deleting it. Reconcile its instance-scoped SQL user
 state too: do not let Terraform delete users from the fenced former
