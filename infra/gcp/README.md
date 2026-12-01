@@ -169,7 +169,9 @@ The signed-in read alert does not attach notification channels by default.
 Set `iap_synthetic_probe_paging_enabled = true` only after production DNS
 handoff and a fresh passing probe. In staging, enable it for the approved
 maintenance paging drill, turn it off afterward, and enable it for normal
-staging paging once a fresh probe passes against the normal serving API.
+staging paging only after the [staging checklist's normal-mode
+checks](#first-staging-rollout-after-arb-approval) and a fresh passing
+probe against the normal serving API.
 Without channels, the check still runs and
 the policy is still included in the snooze output. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
@@ -476,8 +478,9 @@ DNS/TLS, app, database and Slack destination are ready:
    changeset 008 are `bigint` on both DC MySQL and Cloud SQL, as required
    by the cutover procedure. Liquibase status alone is not enough.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
-   Verify the required sink exclusions cover non-empty password query
-   values in `httpRequest.requestUrl` for all methods and in
+   Verify the required sink exclusions cover non-empty `password`,
+   `password1`, `password2`, and `password3` query values in
+   `httpRequest.requestUrl` for all methods and in
    `httpRequest.referer` for GET and HEAD before the first apply that
    enables primary request logging.
    Apply `cutover_api_read_only = true` before
@@ -1091,10 +1094,19 @@ is missing, bootstrap the missing policies before freezing writes:
    the missing snooze-listed policies: `app-backend-5xx`,
    `availability-fast`, `availability-slow`, `latency-fast`, `latency-slow`,
    and `iap-probe` if configured and missing. Review a full saved plan
-   before applying. It must create the missing policies and their
-   prerequisites without modifying any existing alert policy or changing
-   routes, revisions, or fences. The new policies retain their configured
-   channels, except the pre-handoff probe policy.
+   before applying. From `infra/gcp`, check that existing alert policies
+   can only receive in-place updates to documentation, display name, or
+   user labels, with channels and enabled state unchanged:
+
+   ```bash
+   set -o pipefail
+   terraform show -json startup-maintenance.tfplan | jq -e --arg mode startup-maintenance -f iap-probe-bootstrap-plan.jq
+   ```
+
+   Review the rest of the plan: it must only create the missing policies
+   and their prerequisites, apart from those metadata updates. Reject
+   changes to routes, revisions, or fences. The new policies retain their
+   configured channels, except the pre-handoff probe policy.
 2. Compare `terraform output -json maintenance_snooze_policy_names` with
    the full resource names of **all** live snooze-listed policies,
    including those just created. Stop if any are missing or unexpected.
@@ -3081,8 +3093,10 @@ using the operator's job-scoped permissions.
    enable normal mode or Quartz, or run the post-migration smoke, against
    the reserved DMS destination during bootstrap.
    For normal observability paging, wait until after the staging migration
-   and the [normal-mode smoke](#reverse-replication-to-dc). This does not
-   defer the [Ticket 8 maintenance paging drill](#staging-verification-after-arb-approval).
+   and the [normal-mode smoke](#reverse-replication-to-dc). Enable signed-in
+   probe paging for the [Ticket 8 maintenance paging drill](#staging-verification-after-arb-approval),
+   then turn it off until the normal-mode checks and a fresh signed-in
+   probe against the normal serving API pass.
    After the real app returns HTTP 200 with `{"status":"UP"}` at public HTTPS
    `/health` and the uptime monitor has a fresh passing result, populate
    `notification_channels` and apply to enable paging. If the signed-in probe
@@ -3664,8 +3678,8 @@ backend and stop if anyone other than the canary principal has access.
    Armor policies attached: the DC API backend uses the production WAF,
    with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
    read-only method and path limits.
-   The Cloud Run API backend's 5xx alert is always enabled, including during
-   failback, and its policy does not change when routing switches. While
+   The Cloud Run API backend's 5xx alert stays enabled during failback,
+   and its policy does not change when routing switches. While
    `route_api` is on, a separate policy covers the DC API backend. Each
    divides 5xx responses by all requests to its backend
    in one-minute windows and fires when the ratio stays above 5% for five minutes

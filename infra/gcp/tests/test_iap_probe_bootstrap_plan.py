@@ -18,9 +18,9 @@ def change(address, *actions):
 
 
 class IapProbeBootstrapPlanTest(unittest.TestCase):
-    def run_gate(self, plan):
+    def run_gate(self, plan, *args):
         return subprocess.run(
-            ["jq", "-e", "-f", str(GATE)],
+            ["jq", "-e", *args, "-f", str(GATE)],
             input=json.dumps(plan), text=True, capture_output=True,
         )
 
@@ -74,4 +74,12 @@ class IapProbeBootstrapPlanTest(unittest.TestCase):
                     "variables": {"iap_synthetic_probe_bootstrap": {"value": True}},
                     "resource_changes": [change(PROBE, "create"), health],
                 })
+                self.assertEqual(result.returncode, 0 if expected else 5, result.stderr)
+                result = self.run_gate({
+                    "variables": {
+                        "deployment_environment": {"value": "production"},
+                        "maintenance_mode": {"value": True},
+                    },
+                    "resource_changes": [change(OTHER_POLICY, "create"), health],
+                }, "--arg", "mode", "startup-maintenance")
                 self.assertEqual(result.returncode, 0 if expected else 5, result.stderr)

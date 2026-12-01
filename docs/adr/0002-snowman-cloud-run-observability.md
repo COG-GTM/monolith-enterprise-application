@@ -405,7 +405,7 @@ adopting the instance, gate and apply the workload IAM restore plan
 first, then apply the dependent connector and revision changes. Verify
 the new maintenance pin and both workloads' login access to the adopted
 instance only before changing the edge policy. Before removing the forced
-deny, verify the live GET/HEAD-only policy alongside it. After removing
+deny, verify the live priority-10 write deny alongside it. After removing
 the forced deny, require a `return_api_read_only` Cloud Armor 502 for a
 signed write canary and HTTP 200 for a signed GET in staging and
 production once the verified non-maintenance revision is serving. For
@@ -447,7 +447,9 @@ configuration. Prefer creating the policies before the first maintenance
 pin while the primary serves normal traffic. If it already serves
 startup maintenance and policies are missing, stage only missing
 snooze-listed policies disabled with their configured channels (except
-the pre-handoff probe). Compare the output to the full live policy set,
+the pre-handoff probe). Allow only in-place documentation, display name,
+or user label changes to existing policies; preserve channels and enabled
+state. Compare the output to the full live policy set,
 activate the snooze for that set, and only then enable the staged policies.
 Set non-empty on-call `notification_channels` before the first production plan,
 including targeted DMS and probe bootstrap, and keep them configured
