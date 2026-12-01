@@ -276,6 +276,16 @@ run "monitor_signed_in_iap_read" {
     )
     error_message = "Alert through the existing channels on probe failure or missing results, with IAP triage guidance."
   }
+
+  assert {
+    condition = (
+      one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE" &&
+      one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_MIN" &&
+      toset(one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).group_by_fields) == toset(["metric.label.check_id"]) &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).comparison == "COMPARISON_LT"
+    )
+    error_message = "Evaluate one series per check, not per revision, and preserve failures from any reporting revision."
+  }
 }
 
 run "reject_cross_project_synthetic_probe_email" {
