@@ -147,10 +147,12 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
-Announce the first-cutover read outage to affected DC verification readers
-before the freeze. End it only when their signed-in reads pass on the
-primary Cloud Run API after DNS moves. The DC verification synthetic
-can fail in that window without paging, and its backend is outside the
+Before the freeze, announce the first-cutover read outage to affected DC
+verification readers and prepare the production DNS change. Submit it as
+soon as all required post-promotion gates and writer canaries pass. End the
+outage only when their signed-in reads pass on the primary Cloud Run API
+after DNS moves. The DC verification synthetic can fail in that window
+without paging, and its backend is outside the
 Cloud Run API SLOs. This does not change alerting for the primary API
 or public uptime.
 
