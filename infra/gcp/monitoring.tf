@@ -15,6 +15,8 @@ locals {
   }
 }
 
+data "google_monitoring_uptime_check_ips" "public" {}
+
 resource "google_monitoring_uptime_check_config" "health" {
   display_name = "Snowman HTTPS health"
   timeout      = "10s"

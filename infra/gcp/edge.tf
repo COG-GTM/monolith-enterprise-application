@@ -2,6 +2,11 @@ locals {
   synthetic_probe_path       = "/app/info"
   synthetic_probe_iap_path   = "request.path == ${jsonencode(local.synthetic_probe_path)}"
   dc_verification_armor_host = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(local.dc_verification_domain)}"
+  health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
+  uptime_check_ip_batches = chunklist(distinct(sort([
+    for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
+    "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
+  ])), 10)
 }
 
 resource "google_compute_region_network_endpoint_group" "app" {
@@ -173,16 +178,49 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "health" ? [local.health_path] : []
+    for_each = each.key == "health" ? [1] : []
+
+    content {
+      action      = "deny(403)"
+      priority    = 1011
+      description = "Allow only GET and HEAD on the exact health path"
+
+      match {
+        expr {
+          expression = "!(${local.health_read})"
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "health" ? local.uptime_check_ip_batches : []
+
+    content {
+      action      = "allow"
+      priority    = 1012 + rule.key
+      description = "Reserve health access for public Cloud Monitoring uptime checkers"
+
+      match {
+        versioned_expr = "SRC_IPS_V1"
+        config {
+          src_ip_ranges = rule.value
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "health" ? [1] : []
 
     content {
       action      = "throttle"
-      priority    = 1020
+      priority    = 2000
       description = "Limit aggregate unauthenticated health requests"
 
       match {
         expr {
-          expression = "request.path == '${rule.value}' && (request.method == 'GET' || request.method == 'HEAD')"
+          expression = local.health_read
         }
       }
 

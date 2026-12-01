@@ -285,10 +285,16 @@ or test real service behavior.
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the primary or configured
   pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
-  backends, Cloud Armor allows only GET and HEAD on exact `/health`, with
-  an aggregate throttle of 60 requests per minute per backend instead of
-  a separate quota per source IP. Excess requests receive HTTP 429;
-  other paths or methods receive HTTP 403. Verify the uptime check and
+  backends, Cloud Armor allows only GET and HEAD on exact `/health`. After
+  the WAF and method/path checks, the published Cloud Monitoring public uptime
+  checker IPs bypass the aggregate throttle. Other sources share a quota of
+  60 requests per minute per backend; excess requests receive HTTP 429.
+  Other paths or methods receive HTTP 403. The checker IPs are shared, not
+  per-project identities; review changes to the published list and reapply
+  the policy when it changes. Enable `monitoring.googleapis.com` in the
+  project before the first full plan if it is not already enabled, using
+  `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
+  Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on
   its first apply. Before that apply, verify that

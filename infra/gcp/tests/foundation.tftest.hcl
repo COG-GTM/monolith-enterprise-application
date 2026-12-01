@@ -9,6 +9,25 @@ mock_provider "google" {
     defaults        = { policy_data = "{\"bindings\":[]}" }
   }
 
+  mock_data "google_monitoring_uptime_check_ips" {
+    override_during = plan
+    defaults = {
+      uptime_check_ips = [
+        { ip_address = "192.0.2.1" },
+        { ip_address = "192.0.2.2" },
+        { ip_address = "192.0.2.3" },
+        { ip_address = "192.0.2.4" },
+        { ip_address = "192.0.2.5" },
+        { ip_address = "192.0.2.6" },
+        { ip_address = "192.0.2.7" },
+        { ip_address = "192.0.2.8" },
+        { ip_address = "192.0.2.9" },
+        { ip_address = "192.0.2.10" },
+        { ip_address = "2001:db8::17" },
+      ]
+    }
+  }
+
   mock_resource "google_compute_backend_service" {
     override_during = plan
     defaults        = { generated_id = 987654321 }
@@ -2050,15 +2069,25 @@ run "monitoring_only_health_route" {
       alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "throttle"]) &&
       length([
         for rule in google_compute_security_policy.app["health"].rule : rule
+        if rule.priority == 1011 && rule.action == "deny(403)" &&
+        try(one(one(rule.match).expr).expression == "!(request.path == '/health' && (request.method == 'GET' || request.method == 'HEAD'))", false)
+      ]) == 1 &&
+      length([
+        for rule in google_compute_security_policy.app["health"].rule : rule
         if rule.priority == 2147483647 &&
         rule.action == "deny(403)" &&
         try(one(rule.match).versioned_expr == "SRC_IPS_V1" && toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"]), false)
       ]) == 1 &&
-      alltrue([for rule in google_compute_security_policy.app["health"].rule : rule.action == "deny(403)" || rule.action == "throttle"]) &&
+      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "allow"]) == 2 &&
+      toset(flatten([
+        for rule in google_compute_security_policy.app["health"].rule : one(one(rule.match).config).src_ip_ranges
+        if rule.action == "allow" && rule.priority > 1011 && rule.priority < 2000 &&
+        try(one(rule.match).versioned_expr == "SRC_IPS_V1" && length(one(one(rule.match).config).src_ip_ranges) <= 10, false)
+      ])) == toset(concat([for host in range(10) : "192.0.2.${host + 1}/32"], ["2001:db8::17/128"])) &&
       length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "throttle"]) == 1 &&
       length([
         for rule in google_compute_security_policy.app["health"].rule : rule
-        if rule.action == "throttle" &&
+        if rule.action == "throttle" && rule.priority == 2000 &&
         try(one(one(rule.match).expr).expression == "request.path == '/health' && (request.method == 'GET' || request.method == 'HEAD')", false) &&
         try(one(rule.rate_limit_options).conform_action == "allow", false) &&
         try(one(rule.rate_limit_options).enforce_on_key == "ALL", false) &&
@@ -2067,7 +2096,7 @@ run "monitoring_only_health_route" {
         try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ]) == 1
     )
-    error_message = "The health policy must deny by default and only permit rate-limited GET and HEAD requests to exact /health."
+    error_message = "The health policy must only permit GET and HEAD on exact /health and apply the aggregate throttle after allowing the published uptime checker IPs."
   }
 
   assert {
