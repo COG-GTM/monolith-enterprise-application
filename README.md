@@ -135,11 +135,15 @@ Running update patches:
 mvn liquibase:update
 ```
 
-To roll back those patches on a local or legacy DC database only:
+To roll back those patches on a local or disposable database only:
 
 ```xml
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
+
+Never run `liquibase:rollback` on legacy DC production data: changeset 004's
+rollback truncates the `user` table. Use a reviewed forward changeset or
+restore from backup instead.
 
 For Cloud SQL, use a reviewed forward changeset through CI's fixed Liquibase
 `update` job. If data was lost, use

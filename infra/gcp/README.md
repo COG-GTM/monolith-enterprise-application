@@ -428,7 +428,9 @@ DNS/TLS, app, database and Slack destination are ready:
    that job, or PITR if data was lost: use the
    [rollback-window procedure](#outage-forced-failback-fence) or the
    [post-retirement procedure](#recover-with-pitr-after-dc-retirement).
-   Use `liquibase:rollback` only on local or legacy DC databases.
+   Use `liquibase:rollback` only on local or disposable databases. For
+   legacy DC production, use a reviewed forward changeset or restore
+   from backup; changeset 004's rollback truncates the `user` table.
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.
@@ -472,11 +474,13 @@ DNS/TLS, app, database and Slack destination are ready:
    gates and programmatic writer canaries pass. Rehearse the production
    DNS handoff below, including removal of legacy AAAA records and
    authoritative and client-side A/AAAA checks before sending IAP credentials
-   to the DNS-resolved hostname. From an IPv6-only DNS64/NAT64 network,
-   verify a signed-in read on the staging primary and record the connected
-   peer matching a validated synthesized AAAA and the authorized response.
-   End the window only after the
-   readers' signed-in reads pass on the primary Cloud Run API after DNS moves.
+   to the DNS-resolved hostname. If any client uses DNS64, use a
+   representative IPv6-only DNS64/NAT64 network to rehearse those DNS
+   checks and a signed-in read on the staging primary. Record the DNS
+   results, connected peer matching a validated synthesized AAAA, and
+   authorized response. Otherwise record "no DNS64 clients." End the
+   window only after readers' signed-in reads pass on the primary Cloud
+   Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
    It does not page, and traffic to that
    backend is outside the Cloud Run API SLOs and burn-rate alerts.
@@ -1179,7 +1183,9 @@ respectively; never use those values to bypass the production gate.
   through CI's fixed Liquibase `update` job. If data was lost, follow the
   [rollback-window PITR](#outage-forced-failback-fence) or
   [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
-  `liquibase:rollback` is for local and legacy DC databases only.
+  `liquibase:rollback` is for local or disposable databases only. Never run it
+  on legacy DC production data: changeset 004's rollback truncates the
+  `user` table. Use a reviewed forward changeset or restore from backup instead.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
   credentials. For the app and Liquibase, do not put userinfo or `user`,
@@ -1600,6 +1606,10 @@ schema, and grant neither the app nor Liquibase access. Include the probe
 schema in the DMS initial load and CDC and in later application-data
 seeds. Do not add it to the source binlog or reverse-channel exclusions.
 
+The following Liquibase rollback procedure is for local or disposable
+databases only. For legacy DC production schema recovery, use a reviewed
+forward changeset or restore from backup; do not run Liquibase rollback.
+
 If rolling back changeset 007, freeze changes to IAP bindings and record
 `SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
 Stop the upgraded build or replace it with a schema-compatible build
@@ -1745,12 +1755,15 @@ for the approved Liquibase digest, and pass the
 [production paging preflight](#production-paging-preflight). Create the
 required observability policies before the first maintenance pin if the
 primary still serves normal traffic; otherwise finish the preflight's
-bootstrap before the freeze. In the staging
-cutover rehearsal, run the step 6 post-DNS signed-in probe on the staging
-primary hostname from an IPv6-only network that uses DNS64 and requires
-NAT64 to reach the IPv4-only staging load balancer. Record the verified
-NAT64 peer address and successful authorized read. Do not freeze production
-writes if any check fails or a candidate digest changes.
+bootstrap before the freeze. Before the freeze, identify which client
+networks use DNS64 and record the NAT64 prefix for each of their DNS64
+resolvers. If none uses DNS64, record "no DNS64 clients"
+instead of running the NAT64 rehearsal. Otherwise, rehearse the step 6 DNS
+checks and post-DNS signed-in probe on the staging primary hostname from
+a representative IPv6-only network that uses DNS64 and requires NAT64 to
+reach the IPv4-only staging load balancer. Record the DNS results, verified
+NAT64 peer address, and successful authorized read. Do not freeze
+production writes if any required check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -2602,8 +2615,9 @@ If failback is aborted, end it before the route rollback. A later
    and managed probe resolver must return no AAAA answers. An operator's
    or reader's client resolver may return no AAAA answers or only
    DNS64-synthesized AAAA answers that encode exactly the
-   load balancer's IPv4 according to RFC 6052 using that resolver's NAT64
-   prefix (the well-known `64:ff9b::/96` if used, or its documented prefix).
+   load balancer's IPv4 according to RFC 6052 using the NAT64 prefix
+   recorded for that resolver before the freeze (the well-known
+   `64:ff9b::/96` if used, or its documented prefix).
    Any other AAAA answer fails the check. Wait out cached legacy answers
    and recheck; do not send IAP credentials or end the read outage until
    all checks pass.

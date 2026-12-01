@@ -186,8 +186,10 @@ reserve to total strictly less than 1,500 seconds. Reserve 320 seconds for
 normal releases or staging bootstrap, and 90 seconds for `first_cutover`
 or `update_dc_return`.
 To roll back a Cloud SQL schema change, use a reviewed forward changeset
-via the fixed update job, or the applicable PITR procedure if data was lost. Reserve
-`liquibase:rollback` for local and legacy DC databases.
+via the fixed update job, or the applicable PITR procedure if data was lost.
+Reserve `liquibase:rollback` for local or disposable databases. For legacy
+DC production, use a reviewed forward changeset or restore from backup;
+changeset 004's rollback truncates the `user` table.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
 Before freezing writes, verify that both DC MySQL and Cloud SQL have all
@@ -232,10 +234,13 @@ the DNS-resolved hostname, verify that authoritative DNS and client
 resolvers return only the load balancer's IPv4 in A answers. Authoritative
 DNS and the managed probes' resolver must return no AAAA answers. Operator
 and reader clients may accept only DNS64-synthesized AAAA answers that
-encode the same IPv4 under their resolver's NAT64 prefix per RFC 6052.
+encode the same IPv4 per RFC 6052 under the NAT64 prefix recorded for
+that resolver before the freeze.
 Wait out cached legacy answers and recheck.
-In staging, verify a signed-in read on the primary from an IPv6-only
-DNS64/NAT64 network. In production, require the expected authorized
+Before the freeze, identify DNS64 client networks and record each DNS64
+resolver's NAT64 prefix. Rehearse the DNS checks and a signed-in read on the
+staging primary from a representative IPv6-only DNS64/NAT64 network, or
+record "no DNS64 clients." In production, require the expected authorized
 response over NAT64 from each affected DNS64 client network. In both
 cases verify that the connected peer is one of the validated synthesized
 AAAA addresses; an IPv4 or proxied response does not qualify.
