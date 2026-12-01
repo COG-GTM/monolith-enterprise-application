@@ -425,8 +425,11 @@ the verified revision takes 100% of traffic, require fresh public uptime,
 a direct signed-in read from each production API caller, and a fresh main-host
 probe pass if configured. Keep the temporary API write deny until the
 serving DC JVM exits and reverse replication has applied both marker
-transactions. Retire that replica before permanent DC shutdown. End the snooze only
-after the applicable checks pass on the serving API, unless it has expired. Public
+transactions. Retire that replica before permanent DC shutdown. On success,
+end the snooze after the applicable checks pass on the serving API. On a
+post-`LATEST` abort, end it as soon as the read-only DC routes propagate;
+if both routes still serve DC, end it immediately. Do not wait for passing
+signed-in reads on abort. If a read fails, page on-call and escalate. Public
 uptime and DC API backend 5xx remain unsnoozed.
 
 After the rollback window closes and DC failback resources and migration
