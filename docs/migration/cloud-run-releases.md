@@ -170,7 +170,12 @@ required ingress through GCP policy.
    proves routing. If the sole serving revision uses #86's exact digest-pinned
    bootstrap image, require HTTP 200 and its distinctive Cloud Run
    placeholder page, not a DC health response. The post-rollout check still requires HTTP 200/UP from
-   the newly deployed revision.
+   the newly deployed revision. After a rollback to a legacy non-maintenance
+   image that does not report a revision, normal production CI stays blocked.
+   Use the manual rollback procedure below to restore a known-good,
+   schema-compatible, revision-aware app image (or route to its existing
+   verified revision). Confirm public `/health` reports that serving
+   revision before running a normal release. Do not disable the preflight.
    Production must match both staging digests before making any Cloud Run
    changes. For the first production cutover, run the checks below.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
@@ -446,7 +451,11 @@ on master with both `promote_to_production` and `prepare_dc_return` selected.
 After a normal staging release passes and production reviewers approve, CI checks the
 maintenance pin and Terraform template, deploys the staged app digest with
 `--no-traffic --tag return-check`, and checks that the exact new revision
-is Ready and the maintenance pin remains at 100%. The production prepare
+is Ready and the maintenance pin remains at 100%. If the legacy maintenance
+image returns valid UP/DOWN health without a revision field, this mode
+accepts it only after rechecking the validated, exact maintenance pin in
+the live Cloud Run service. That response alone does not prove routing;
+verify the restored routes as directed by #86. The prepare
 step does not run Liquibase, write runtime settings, or move traffic.
 Do not use this return procedure to roll out a schema change.
 

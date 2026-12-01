@@ -241,9 +241,19 @@ jobs:
       - name: Check the release health route reaches Cloud Run
         if: inputs.target == 'production' || inputs.prepare_dc_return
         shell: bash
+        env:
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            jq --slurp --exit-status --arg revision "$MAINTENANCE_REVISION" '
+              length == 1 and ($revision | length > 0) and
+              ([.[0].status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true)
+            ' <<< "$traffic" > /dev/null ||
+              { echo "::error::The maintenance revision checked by preflight is no longer pinned at 100%." >&2; exit 1; }
+          fi
           health=$(mktemp)
           trap 'rm -f "$health"' EXIT
           http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
@@ -255,12 +265,18 @@ jobs:
               exit 1
               ;;
           esac
-          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
+          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" \
+            --arg prepare "$PREPARE_DC_RETURN" '
               length == 1 and (.[0] | .revision as $revision |
                 (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
-                ($revision | type == "string" and length > 0) and
-                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision))
+                ((($revision | type == "string" and length > 0) and
+                  any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)) or
+                ($prepare == "true" and (has("revision") | not))))
             ' "$health" > /dev/null; then
+            if [[ "$PREPARE_DC_RETURN" == true ]]; then
+              echo "::error::HEALTH_HOST must return an UP or DOWN response from the pinned maintenance setup before preparing the return." >&2
+              exit 1
+            fi
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
             bootstrap_image=us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
             if serving_revision=$(jq --exit-status --raw-output '
@@ -283,6 +299,9 @@ jobs:
             fi
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
+          fi
+          if [[ "$PREPARE_DC_RETURN" == true ]] && jq --exit-status 'has("revision") | not' "$health" > /dev/null; then
+            echo "::notice::HEALTH_HOST did not report a revision. The legacy maintenance exception uses the verified live pin, not the response as routing proof."
           fi
       - name: Push the release images to Artifact Registry
         id: publish

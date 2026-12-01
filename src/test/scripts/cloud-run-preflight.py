@@ -183,11 +183,12 @@ class CloudRunPreflightTest(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                         "PREPARE_DC_RETURN": "false",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_BODY": json.dumps(body), "MOCK_HTTP_STATUS": http_status},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn("before Liquibase runs", result.stderr)
                 if http_status in ("302", "401", "403"):
@@ -209,6 +210,41 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             serving_modes={"snowman-maintenance": mode}, prepare=True,
                                             event=event, target=target)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_only_return_with_verified_maintenance_pin_accepts_health_without_revision(self):
+        script = self.workflow_script("Check the release health route reaches Cloud Run")
+        mock = """gcloud() {
+          [[ "$1 $2 $3" == 'run services describe' ]] || return 1
+          printf '%s\\n' "$MOCK_SERVICE"
+        }
+        curl() {
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s\\n' "$MOCK_BODY" > "$2"
+          printf '%s' "$MOCK_HTTP_STATUS"
+        }
+        """
+        pin = {"revisionName": "maintenance", "percent": 100}
+        for prepare, traffic, body, status, expected in (
+            (True, pin, {"status": "UP"}, 200, 0),
+            (True, pin, {"status": "DOWN"}, 503, 0),
+            (True, pin, {"status": "UP", "revision": "wrong"}, 200, 1),
+            (True, pin, {"status": "UP", "revision": "maintenance"}, 200, 0),
+            (True, dict(pin, revisionName="other"), {"status": "UP"}, 200, 1),
+            (True, dict(pin, latestRevision=True), {"status": "UP"}, 200, 1),
+            (False, pin, {"status": "UP"}, 200, 1),
+        ):
+            with self.subTest(prepare=prepare, traffic=traffic, body=body, status=status):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "PREPARE_DC_RETURN": str(prepare).lower(),
+                         "MAINTENANCE_REVISION": "maintenance",
+                         "MOCK_SERVICE": json.dumps({"status": {"traffic": [traffic]}}),
+                         "MOCK_BODY": json.dumps(body), "MOCK_HTTP_STATUS": str(status)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 0 and "revision" not in body:
+                    self.assertIn("legacy maintenance exception uses the verified live pin", result.stdout)
 
     def test_bootstrap_exception_requires_the_exact_image_on_the_sole_serving_revision(self):
         bootstrap = ("us-docker.pkg.dev/cloudrun/container/hello@"
@@ -244,7 +280,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(image=image, status=status, http_status=http_status, body=body):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "MOCK_IMAGE": image, "MOCK_HTTP_STATUS": http_status, "MOCK_BODY": body,
+                    env={**os.environ, "PREPARE_DC_RETURN": "false", "MOCK_IMAGE": image,
+                         "MOCK_HTTP_STATUS": http_status, "MOCK_BODY": body,
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}})},
                     capture_output=True, text=True,
                 )
