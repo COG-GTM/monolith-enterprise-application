@@ -299,7 +299,7 @@ never use those values to bypass the production gate.
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
   To roll back a Cloud SQL schema change, ship a reviewed forward changeset
-  through CI's fixed Liquibase `update` job. If data was lost, follow the
+  through the guarded Liquibase `update` job. If data was lost, follow the
   [rollback-window PITR](#outage-forced-failback-fence) or
   [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
   `liquibase:rollback` is for local or disposable databases only. Never run it
@@ -1425,9 +1425,9 @@ only `compute.backendServices.get`, on the main Snowman load-balancer
 backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
-on the job for reads, updates, execution and polling, including
-`run.executions.list` so CI can check for unfinished executions. It grants
-Service Account User on the Liquibase runtime account for `actAs`.
+on the update job for reads, image updates and update-operation polling only.
+It grants Service Account User on the Liquibase runtime account for
+`actAs` when updating the job. CI cannot execute either Liquibase job.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1457,14 +1457,22 @@ baseline, outside the CI writer's control. Reapprove the baseline after
 any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
-Before enabling Liquibase releases, require #92 to wire the
-[`liquibase-job.jq`](liquibase-job.jq) check into the workflow, replacing
-its empty-command expectation. Before the image update, run the check
-against the reviewed baseline and live v2 job JSON with `image=""`.
-Update with `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
-and no other configuration flags. Immediately before execution, read
-the live v2 job again and run the same check with the full reviewed
-image reference:
+Before enabling Liquibase releases, require #92 to separate publishing
+from execution and replace its empty-command expectation with the
+[`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
+
+1. The executor checks for unfinished executions before publishing begins.
+   Keep other deploys, executions and Terraform changes paused through
+   the run.
+2. CI checks the reviewed baseline and live v2 job JSON with `image=""`,
+   then publishes the reviewed digest with
+   `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST` and no
+   other configuration flags. CI hands off the digest, not a job
+   configuration, and cannot start the job.
+3. As `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`,
+   read fresh stored v2 job JSON immediately before executing. Check it
+   against the independently reviewed baseline and the full reviewed
+   image reference:
 
 ```sh
 jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
@@ -1476,11 +1484,21 @@ are blocking: on a failed read, command or args mismatch, or any non-image
 configuration drift, do not execute the job. Server and CLI bookkeeping
 fields are not configuration, including the `client.knative.dev/nonce`
 execution-template label added by gcloud on the update job. All other
-labels must match. Keep other deploys, executions and Terraform
-changes paused. Bind the run to the checked job version by passing its
+labels must match. Bind the run to the checked job version by passing its
 nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
 reverify rather than retry unconditionally. Wait for the exact execution
-to succeed before continuing.
+to succeed before continuing or resuming the app release.
+
+Set `liquibase_executor_impersonators` only to named users or service
+accounts that operate the guarded execution flow outside CI's control.
+The default is empty. The executor can read, run and poll only the two
+Liquibase jobs, without overrides or updates. Running the stored job
+without overrides does not require `actAs` on its runtime account.
+IAM does not enforce the jq guard. Before enabling releases, verify
+effective IAM, including inherited and group grants: CI and principals
+it controls must not be able to execute either job, directly or through
+impersonation. Keep the guard, baseline, and executor access outside CI's
+control; do not make executor credentials available to the CI publish step.
 
 Apply the same check before running the status job, using
 `--arg job snowman-liquibase-status` and the Terraform-managed status image
@@ -1507,7 +1525,7 @@ using the operator's job-scoped permissions.
    target differs. Verify the live status job uses the approved digest and
    the pinned command and args `["status", "--verbose"]`. Verify the update job uses the
    pinned command and args `["update"]`; CI sets its image to the same approved digest
-   before executing it. Do not approve production CI before the status gate.
+   before the executor runs it. Do not approve production CI before the status gate.
    From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
 
@@ -1542,9 +1560,9 @@ using the operator's job-scoped permissions.
    maintenance with Quartz disabled. Record the tested digest as production's
    `APPROVED_LIQUIBASE_DIGEST` and approve #92's `first_cutover` workflow
    from the same dispatch that produced the staging evidence. Keep writes
-   frozen and pause other deploys, executions and Terraform changes. Only CI runs
+   frozen and pause other deploys, executions and Terraform changes. Only the executor runs
    `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
-   passes. Require the CI execution
+   passes. Require the guarded execution
    to succeed and verify in its logs that repeatable 008 ran and validated
    Quartz JobStore. CI stages the approved app image without shifting traffic;
    do not enable Quartz or deploy the normal-mode candidate until these
@@ -1951,7 +1969,7 @@ using the operator's job-scoped permissions.
    administrator. Retrieve the admin password from Secret Manager or set a
    one-off password with `gcloud sql users set-password`. As that administrator,
    run `CREATE DATABASE` and apply and verify the MySQL grants described above
-   for both registered users before CI can run Liquibase.
+   for both registered users before the executor can run Liquibase.
    Rotate the admin password afterward or
    remove the temporary dedicated administrator.
    IAM login does not grant MySQL admin privileges. To verify IAM login,
@@ -1960,7 +1978,9 @@ using the operator's job-scoped permissions.
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
-   image inputs unset. Follow the IAP audience setup above. Review the full
+   image inputs unset. Set staging `liquibase_executor_impersonators` to
+   the approved guarded release principals. Follow the IAP audience setup
+   above. Review the full
    plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
@@ -1973,8 +1993,9 @@ using the operator's job-scoped permissions.
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
    update the service (including traffic). Verify the Liquibase role can
-   read, update and run the job and read its executions and operations.
-   Neither role grants delete, policy changes, or execution overrides:
+   read and update the job and poll the update operation, but cannot run the job.
+   Neither role grants delete, policy changes, or execution overrides.
+   Verify the executor grant on both jobs:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
@@ -1982,11 +2003,15 @@ using the operator's job-scoped permissions.
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
    gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanLiquibaseExecutor --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    gcloud run jobs get-iam-policy "$(terraform output -raw liquibase_job)" \
      --project=PROJECT_ID --region=REGION
+   gcloud run jobs get-iam-policy snowman-liquibase-status --project=PROJECT_ID --region=REGION
+   gcloud iam service-accounts get-iam-policy \
+     snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    gcloud iam service-accounts get-iam-policy \
      snowman-liquibase@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    ```
@@ -2049,13 +2074,13 @@ using the operator's job-scoped permissions.
    `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
    and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
    The dispatcher selects staging; `target` is an internal reusable-workflow input.
-   Run this staging CI release authenticated by WIF as the configured
-   CI deploy service account, without broader Cloud Run roles or an operator
-   completing any release step. From the workflow logs, verify that identity
-   publishes both images, lists the Liquibase job's executions, updates and
-   executes the job, polls it
-   to success, and deploys the app and polls its update to completion. Confirm
-   it can read the resulting revision and verify traffic. Save the workflow
+   Run the staging release with the CI publishing step authenticated by
+   WIF as the configured CI deploy service account, without broader Cloud
+   Run roles. Verify from workflow and audit logs that CI publishes both
+   images and updates only the Liquibase image, and that the separate
+   executor follows the drift gate and polls its execution to success.
+   Verify that CI then deploys the app, polls its update to completion,
+   reads the resulting revision and verifies traffic. Save the workflow
    run link as evidence. If deploy or polling is denied, stop production
    rollout and investigate the denied permission and scope; an IAM policy
    read or mocked plan alone is not a pass. Verify VPN, DNS, HTTPS and IAP.

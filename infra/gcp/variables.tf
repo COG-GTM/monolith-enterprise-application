@@ -1179,6 +1179,29 @@ variable "liquibase_terraform_deployer_email" {
   }
 }
 
+variable "liquibase_executor_impersonators" {
+  description = "Named users or service accounts allowed to impersonate the guarded Liquibase executor. Do not grant access to CI or to identities it can control."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.liquibase_executor_impersonators) == 0 || (
+      var.enable_liquibase_job && alltrue([
+        for member in var.liquibase_executor_impersonators : try(
+          can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", member)) &&
+          !contains([
+            lower(coalesce(var.ci_deploy_service_account_email, "-")),
+            "snowman-app@${lower(var.project_id)}.iam.gserviceaccount.com",
+            "snowman-liquibase@${lower(var.project_id)}.iam.gserviceaccount.com",
+          ], lower(split(":", member)[1])), false
+        )
+      ])
+    )
+    error_message = "Use named users or service accounts to impersonate the executor only when Liquibase is enabled; CI and the app and Liquibase runtime accounts are not allowed."
+  }
+}
+
 variable "liquibase_status_operator_member" {
   description = "Optional named user or service account allowed to run the fixed Liquibase status job without overrides."
   type        = string
@@ -1219,6 +1242,11 @@ variable "ci_deploy_service_account_email" {
   validation {
     condition     = var.ci_deploy_service_account_email == null ? true : lower(var.ci_deploy_service_account_email) != local.return_verifier_email
     error_message = "Do not reuse the dedicated return verifier as the CI deployer."
+  }
+
+  validation {
+    condition     = var.ci_deploy_service_account_email != "${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com"
+    error_message = "Do not reuse the dedicated Liquibase executor as the CI deployer."
   }
 }
 

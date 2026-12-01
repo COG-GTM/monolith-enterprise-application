@@ -2324,6 +2324,10 @@ run "empty_dms_destination" {
     condition = (
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
+      length(google_service_account.liquibase_executor) == 0 &&
+      length(google_project_iam_custom_role.liquibase_executor) == 0 &&
+      length(google_cloud_run_v2_job_iam_member.liquibase_executor) == 0 &&
+      length(google_service_account_iam_member.liquibase_executor_impersonator) == 0 &&
       length(google_logging_metric.liquibase_job_changes) == 0 &&
       length(google_monitoring_alert_policy.liquibase_job_changes) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
@@ -2558,7 +2562,7 @@ run "grant_ci_access_to_liquibase" {
   assert {
     condition = (
       one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
-        "run.executions.get", "run.executions.list", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
+        "run.jobs.get", "run.jobs.update", "run.operations.get"
       ]) &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
@@ -2569,8 +2573,101 @@ run "grant_ci_access_to_liquibase" {
       one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
       one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
-    error_message = "The existing deploy identity must receive job-scoped permissions and actAs on only the Liquibase runtime identity."
+    error_message = "CI must have only the job read, update, and polling permissions and runtime actAs needed to publish the Liquibase digest."
   }
+
+  assert {
+    condition = (
+      one(google_service_account.liquibase_executor).account_id == "snowman-liquibase-executor" &&
+      length(google_service_account_iam_member.liquibase_executor_impersonator) == 0
+    )
+    error_message = "The Liquibase executor must be separate and have no impersonators by default."
+  }
+}
+
+run "grant_guarded_liquibase_execution" {
+  command = plan
+
+  variables {
+    enable_liquibase_job             = true
+    liquibase_executor_impersonators = ["user:release-operator@example.com", "serviceAccount:guarded-release@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  override_resource {
+    target          = google_service_account.liquibase_executor[0]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.liquibase_executor[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanLiquibaseExecutor" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.liquibase_executor).permissions == toset([
+        "run.executions.get", "run.executions.list", "run.jobs.get", "run.jobs.run", "run.operations.get"
+      ]) &&
+      toset([for grant in google_cloud_run_v2_job_iam_member.liquibase_executor : grant.name]) == toset(["snowman-liquibase", "snowman-liquibase-status"]) &&
+      alltrue([
+        for grant in google_cloud_run_v2_job_iam_member.liquibase_executor :
+        grant.project == var.project_id && grant.location == var.region &&
+        grant.role == one(google_project_iam_custom_role.liquibase_executor).name &&
+        grant.member == one(google_service_account.liquibase_executor).member
+      ])
+    )
+    error_message = "The executor must receive only guarded execution and read/polling grants on the two Liquibase jobs."
+  }
+
+  assert {
+    condition = (
+      toset([for grant in google_service_account_iam_member.liquibase_executor_impersonator : grant.member]) == var.liquibase_executor_impersonators &&
+      alltrue([
+        for grant in google_service_account_iam_member.liquibase_executor_impersonator :
+        grant.service_account_id == one(google_service_account.liquibase_executor).name && grant.role == "roles/iam.serviceAccountTokenCreator"
+      ])
+    )
+    error_message = "Only the configured members must be allowed to impersonate the executor."
+  }
+}
+
+run "reject_ci_as_liquibase_executor_impersonator" {
+  command = plan
+
+  variables {
+    enable_liquibase_job             = true
+    ci_deploy_service_account_email  = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    liquibase_executor_impersonators = ["serviceAccount:GITHUB-DEPLOY@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.liquibase_executor_impersonators]
+}
+
+run "reject_ci_controlled_runtime_as_liquibase_executor_impersonator" {
+  command = plan
+
+  variables {
+    enable_liquibase_job             = true
+    liquibase_executor_impersonators = ["serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.liquibase_executor_impersonators]
+}
+
+run "reject_liquibase_executor_as_ci_deployer" {
+  command = plan
+
+  variables {
+    enable_liquibase_job            = true
+    ci_deploy_service_account_email = "snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.ci_deploy_service_account_email]
 }
 
 run "reject_invalid_ci_deploy_service_account_email" {
