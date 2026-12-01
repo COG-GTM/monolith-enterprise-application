@@ -130,8 +130,9 @@ replace the in-VPC exact-revision check on the production tag.
   start the real app without a separate Terraform rollout.
   Never apply a saved Terraform plan that can change Cloud Run or routing:
   Cloud Run updates can send the whole template and overwrite an image CI
-  deployed after planning. The only saved-plan exception is the targeted
-  reverse-replication database workflow below. For Cloud Run or routing, pause CI
+  deployed after planning. The only exceptions for applying a saved plan
+  are the targeted reverse-replication database workflow and outage-forced
+  API fence below. For Cloud Run or routing, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
@@ -892,8 +893,8 @@ recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
 network or API provisioning separately. Do not include Cloud Run, routing,
-or other resources in these database plans. The only other saved-plan
-procedure is the targeted outage-forced API fence below. Do not use
+or other resources in these database plans. The only other procedure that
+applies a saved plan is the targeted outage-forced API fence below. Do not use
 `-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
@@ -2314,7 +2315,44 @@ Keep the old target fenced.
 
 Before pausing production writes, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
-for the approved return app image.
+for the approved return app image. Set `APPROVED_RETURN_IMAGE` to the
+production registry's full image reference by that digest. Pause CI and
+other Cloud Run changes. Verify the **live service template** already
+references that exact image, not just an older revision serving traffic.
+Setting `app_image` alone does not update an existing service because
+Terraform ignores changes to its image.
+
+If the template differs, have the authorized Cloud Run release operator
+stage the approved image before the freeze. Keep both public routes on DC
+and the existing API fence in force. Pin Cloud Run traffic to the verified
+maintenance revision by name and clear old tags. Stage only a maintenance
+revision, with no traffic shift and Quartz disabled:
+
+```sh
+gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
+  --update-env-vars=MAINTENANCE_MODE=true,QUARTZ_ENABLED=false \
+  --project="$PROJECT_ID" --region="$REGION"
+```
+
+Verify the new revision is Ready with the approved resolved digest, and
+that the maintenance pin, both DC routes and the write fence are unchanged.
+Even if no staging update was needed, check the refreshed Terraform plan
+for the approved image before freezing writes. In the production workspace
+with the current environment inputs and fences still in place, run:
+
+```sh
+set -o pipefail
+terraform plan -out=return-image-check.tfplan &&
+  terraform show -json return-image-check.tfplan | jq -e --arg image "$APPROVED_RETURN_IMAGE" '
+    [.planned_values.root_module.resources[]? |
+      select(.address == "google_cloud_run_v2_service.app") |
+      .values.template[0].containers[0].image] == [$image]'
+```
+
+Keep the plan secure; it is evidence only. Do not apply it or save its
+raw JSON. If the image is unknown or different, or the check fails, do
+not freeze writes. Repeat the preflight if the digest or live template
+changes.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a
@@ -2519,7 +2557,9 @@ not a target following latest. Only after the rebuilt reverse channel has
 passed the GTID and zero-lag checks and the pre-start Quartz checks above
 pass, set `cutover_reverse_replication_verified = true` for the promoted
 return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
-and `return_tag_access = "private"` in the same interactive apply. Keep
+and `return_tag_access = "private"`. Repeat the saved-plan image check
+above with these candidate inputs, then use a fresh interactive apply
+without a plan file. Keep
 the return API write deny and both DC routes in place. This temporarily enables
 `run.app` without changing internal-and-load-balancer ingress or
 restoring the public invoker. Reject a plan that changes traffic allocation.
