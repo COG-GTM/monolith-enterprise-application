@@ -1091,15 +1091,20 @@ these controls and the binlog audit in staging before production.
    These statements assume a single replication channel. If DC uses named
    channels, use `FOR CHANNEL 'channel_name'` when stopping and when
    resetting, to affect only the Cloud SQL channel. Confirm the channel
-   is gone. Recheck the source GTID set and workload sessions immediately
-   before lifting the DC write fence; stop if either has changed. Keep
-   the Cloud SQL fence in place while DC is authoritative. Once DC MySQL
-   is writable, keep DC API routing and the verification write canary off
-   while the DBA restores the recorded DC app and Liquibase write grants
-   to the same accounts at their original scopes. Compare `SHOW GRANTS`
-   for both accounts with the cutover record. Stop before starting Quartz
-   or enabling the write canary if any grant is missing or broader than
-   recorded. Keep Liquibase execution paused. Keep the
+   is gone. Keep the Cloud SQL fence in place while DC is authoritative.
+   With DC API routing and the verification write canary off, keep
+   `read_only = ON` and all non-DBA writers blocked and drained. MySQL
+   rejects `GRANT` under `super_read_only`; turn it off temporarily only for
+   the DBA to restore the recorded DC app and Liquibase grants to the same
+   accounts at their original scopes, then turn it back on. Do not change
+   the replication account or its grants. Compare `SHOW GRANTS` for both
+   accounts with the cutover record and stop if any grant is missing or
+   broader than recorded. Before reopening DC writes, confirm the Cloud
+   SQL fence still holds, the source GTID set and workload sessions
+   remain unchanged, and the DC reverse channel is stopped and reset.
+   Only then set both `super_read_only` and `read_only` to OFF and verify
+   both global values are 0 before starting Quartz or enabling the write
+   canary. Keep Liquibase execution paused. Keep the
    Quartz-disabled DC instance serving public health while starting the
    replacement on a separate upstream port. Start the replacement
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
@@ -1195,10 +1200,26 @@ maintenance revision and before restoring public routes to Cloud Run.
 Verify that both the primary and, if configured, pre-DNS Cloud Run API
 backends deny non-GET/HEAD requests with HTTP 502. It is not the primary-only
 `cutover_api_read_only` fence used for initial cutover. Keep both return
-denies active through the route shift and post-switch verification. If
-verification fails, keep the denies active and follow #86's rollback
-steps. Clear `return_api_read_only` only after the return checks and DC
-app drain pass, and verify the lift before resuming writes.
+denies active through the route shift and post-switch verification.
+
+If returning within the rollback window, keep DC fenced against local
+writes and rebuild its reverse replication from Cloud SQL before starting
+Cloud Run Quartz or permitting Cloud Run writes. Recreate the dedicated
+Cloud SQL replication account and secret, reconcile the databases, and
+record the Cloud SQL GTID set for the consistent application-data seed.
+Use DC data verified against that seed and GTID boundary, not the old
+cutover set. Reuse the version-specific channel setup, GTID
+auto-positioning, and verified TLS above. Start the channel and verify
+it applies through the return boundary.
+
+If any return check fails, keep the denies active and follow #86's
+rollback steps. Before clearing `return_api_read_only`, recheck within
+the rollback window that DC reverse replication is running with zero lag
+and no replication errors. If rebuilding or verification fails, keep
+the denies active and routine writes frozen. After all checks pass,
+clear `return_api_read_only`, verify the lift on both configured Cloud Run
+API backends, then drain and stop the DC app and confirm its JVM has
+exited before resuming writes and CI.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
