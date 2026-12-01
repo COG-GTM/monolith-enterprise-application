@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -19,7 +20,8 @@ public class PubSubTopicPublisherUTest {
             publisher.publish(Map.of("id", 1), Map.of());
             fail("publish to a closed port should time out");
         } catch (PubSubPublishException expected) {
-            // the client keeps retrying in the background for its 10s budget
+            // a timeout, not a terminal failure, leaves the client retrying in the background for its 10s budget
+            assertTrue("expected a timeout, got " + expected.getCause(), expected.getCause() instanceof TimeoutException);
         }
         long start = System.nanoTime();
         publisher.destroy();
