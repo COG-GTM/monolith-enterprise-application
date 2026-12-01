@@ -49,8 +49,8 @@ backend web service.
  
  
 1. Start MySQL and create the application database if it does not exist.
-2. Run `mvn liquibase:update` against that database (see [Database Migration](#database-migration)).
-3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+3. Run `mvn liquibase:update` against that database (see [Database Migration](#database-migration)).
 4. Start the app with `./run.sh`.
 
 ### Simulate the data center locally
@@ -59,7 +59,7 @@ With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
 ActiveMQ Classic, and a stub for the legacy client-system:
 
 ```sh
-docker compose up --build -d
+docker compose up --build --force-recreate -d
 python3 scripts/dc/smoke.py
 docker compose down
 ```
@@ -74,14 +74,15 @@ Jolokia are disabled. Only Snowman is published to the host, at
 `http://127.0.0.1:8090`. The database credentials and seeded records are for
 this disposable local setup only. On stack startup, the certs service renews
 the certificates and Java truststore if any certificate expires within 24
-hours, without removing MySQL data. To remove the local MySQL data and TLS
-files, run `docker compose down --volumes`.
+hours. Use `--force-recreate` when bringing up an existing stack so MySQL,
+the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
+To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
-IAP routes. It verifies that seeded client 6 (which has no local projects)
-receives the stub's project via the bound client-system path. GitHub Actions
-runs the same smoke test on pull requests.
+IAP routes. It verifies that seeded client 6 and a newly created client, both
+without local projects, receive distinct stub projects via their bound
+client-system paths. GitHub Actions runs the same smoke test on pull requests.
 
 ### Cloud Run releases
 
@@ -170,20 +171,19 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
 to execute them in order to 'patch' up the database.
 
-To run, execute the maven liquibase plugin by...
+Compile first so the Maven Liquibase plugin can load the project's TLS-checking
+JDBC driver. On a fresh checkout, both steps can be run together:
 
-Running update patches:
-
-```xml
-mvn liquibase:update
+```bash
+mvn compile liquibase:update
 ```
 
 The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
 Explicit `-Dliquibase.*` connection settings still take precedence.
-Use the same MySQL TLS settings below for Liquibase: Maven passes the URL
-through to Connector/J and does not enforce the application's startup check.
+Liquibase and the app enforce the same MySQL TLS settings below, before
+attempting a database connection.
 
 And to rollback those particular patches:
 
@@ -216,9 +216,9 @@ environment variables with these local development defaults:
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set
-`sslMode=VERIFY_IDENTITY` (recommended; verifies the CA and hostname) or
-`sslMode=VERIFY_CA` (verifies the CA). Configure Connector/J to trust the
-database CA. `REQUIRED` encrypts but does not verify the server certificate.
+`sslMode=VERIFY_IDENTITY`, which verifies both the CA and the hostname.
+Configure Connector/J to trust the database CA. `VERIFY_CA` does not verify
+the hostname, and `REQUIRED` does not verify the server certificate.
 The local loopback default is unchanged. URLs using
 `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
 the Cloud SQL connector handles encryption and server authentication.

@@ -417,6 +417,7 @@
                 <version>4.29.2</version>
                 <configuration>
                     <propertyFile>src/main/resources/db/liquibase.properties</propertyFile>
+                    <driver>com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDriver</driver>
                 </configuration>
             </plugin>
 

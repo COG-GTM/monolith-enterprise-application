@@ -36,7 +36,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -74,7 +73,7 @@ public class ClientServiceImpl implements ClientService {
         UriComponents template;
         try {
             template = UriComponentsBuilder.fromUriString(projectsUrl).build();
-            uri = template.expand(Map.of("clientId", 1)).encode().toUri();
+            uri = projectUri(projectsUrl, 1);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(error);
         }
@@ -127,7 +126,7 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private static URI projectUri(String projectsUrl, int clientId) {
-        return UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(Map.of("clientId", clientId)).encode().toUri();
+        return URI.create(projectsUrl.replace("{clientId}", Integer.toString(clientId)));
     }
 
     private String fetchProjects(int clientId, long deadline) {

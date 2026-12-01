@@ -44,8 +44,7 @@ Terraform supplies the Cloud SQL connector URL for both the app and
 Liquibase. That URL is exempt from the direct MySQL TLS startup rule because
 the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
-(recommended) or `sslMode=VERIFY_CA` and configure Connector/J to trust the
-database CA.
+and configure Connector/J to trust the database CA.
 
 Ticket 0 must bind `roles/iam.workloadIdentityUser` on each deployer account
 to its corresponding GitHub identity. Restrict the provider and binding to
