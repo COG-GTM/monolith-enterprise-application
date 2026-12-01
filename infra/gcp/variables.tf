@@ -816,6 +816,8 @@ variable "dc_failback" {
     zone                    = string
     route_health            = optional(bool, false)
     route_api               = optional(bool, false)
+    api_read_only           = optional(bool, false)
+    write_canary_verified   = optional(bool, false)
     verification_domain     = optional(string)
     configured_iap_audience = optional(string)
   })
@@ -831,6 +833,13 @@ variable "dc_failback" {
   validation {
     condition     = !try(var.dc_failback.route_api, false) || try(var.dc_failback.verification_domain, null) != null
     error_message = "Set a verification domain for authenticated backend TLS before routing API traffic to DC."
+  }
+
+  validation {
+    condition = try(var.dc_failback.route_api, false) ? (
+      var.dc_failback.api_read_only != var.dc_failback.write_canary_verified
+    ) : !try(var.dc_failback.write_canary_verified, false)
+    error_message = "Route the DC API read-only until the write canary and cleanup pass. Set write_canary_verified only when lifting the DC write deny."
   }
 
   validation {
@@ -868,10 +877,11 @@ variable "dc_failback" {
 }
 
 variable "dc_writer_replacement" {
-  description = "Temporary pre-cutover DC IAP hostname and explicit writer principals from the caller inventory. Leave null once legacy writes are frozen."
+  description = "Temporary DC IAP hostname for pre-cutover writer replacements or a single failback write canary."
   type = object({
-    hostname    = string
-    iap_members = set(string)
+    hostname        = string
+    iap_members     = set(string)
+    failback_canary = optional(bool, false)
   })
   default = null
 
@@ -903,15 +913,25 @@ variable "dc_writer_replacement" {
   }
 
   validation {
+    condition = !try(var.dc_writer_replacement.failback_canary, false) || try(
+      length(var.dc_writer_replacement.iap_members) == 1 && var.dc_failback.api_read_only &&
+      var.rollback_window_open && !var.reverse_replica_retired && !var.pitr_cloud_run_only, false
+    )
+    error_message = "Use a single dedicated IAP principal for the DC failback canary and keep the DC API read-only."
+  }
+
+  validation {
     condition = var.dc_writer_replacement == null ? true : try(
       var.dc_failback.verification_domain != null && var.iap_programmatic_client_id != null &&
-      var.manage_dc_iap_settings && var.maintenance_mode && !var.pitr_cloud_run_only &&
-      !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
-      !var.cutover_api_read_only &&
-      !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
-      !var.dc_failback.route_api && !var.dc_failback.route_health, false
+      var.manage_dc_iap_settings && (var.dc_writer_replacement.failback_canary || (
+        var.maintenance_mode && !var.pitr_cloud_run_only &&
+        !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
+        !var.cutover_api_read_only &&
+        !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
+        !var.dc_failback.route_api && !var.dc_failback.route_health
+      )), false
     )
-    error_message = "Use the DC writer replacement only during pre-cutover Cloud Run maintenance with DC verification and programmatic IAP configured. Remove it before cutover or failback."
+    error_message = "Configure DC verification and programmatic IAP. Outside the failback canary, use the DC writer replacement only during pre-cutover Cloud Run maintenance."
   }
 }
 
