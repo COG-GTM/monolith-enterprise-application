@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcTransportChannel;
+import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.FixedTransportChannelProvider;
 import com.google.cloud.pubsub.v1.Publisher;
 import com.google.protobuf.ByteString;
@@ -29,6 +30,8 @@ public class PubSubTopicPublisher implements DisposableBean {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
+    private static final Duration MIN_RETRY_BUDGET = Duration.ofSeconds(10);
+
     private final TopicName topicName;
     private final Publisher publisher;
     private final ManagedChannel emulatorChannel;
@@ -45,11 +48,17 @@ public class PubSubTopicPublisher implements DisposableBean {
         this.topicName = TopicName.of(projectId.trim(), topicId.trim());
         this.publishTimeoutMs = publishTimeoutMs;
         Duration publishTimeout = Duration.ofMillis(publishTimeoutMs);
+        // The client library rejects retry budgets under 10s
+        Duration retryBudget = publishTimeout.compareTo(MIN_RETRY_BUDGET) < 0 ? MIN_RETRY_BUDGET : publishTimeout;
         Publisher.Builder builder = Publisher.newBuilder(topicName)
-            .setRetrySettings(Publisher.Builder.DEFAULT_RETRY_SETTINGS.toBuilder()
+            .setRetrySettings(RetrySettings.newBuilder()
+                .setInitialRetryDelayDuration(Duration.ofMillis(100))
+                .setRetryDelayMultiplier(4.0)
+                .setMaxRetryDelayDuration(publishTimeout)
                 .setInitialRpcTimeoutDuration(publishTimeout)
+                .setRpcTimeoutMultiplier(1.0)
                 .setMaxRpcTimeoutDuration(publishTimeout)
-                .setTotalTimeoutDuration(publishTimeout)
+                .setTotalTimeoutDuration(retryBudget)
                 .build());
         if (emulatorHost != null && !emulatorHost.isBlank()) {
             emulatorChannel = ManagedChannelBuilder.forTarget(emulatorHost.trim()).usePlaintext().build();
