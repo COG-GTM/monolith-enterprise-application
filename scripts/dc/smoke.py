@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 from base64 import urlsafe_b64encode
 from contextlib import contextmanager
 import json
+import re
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 BASE_URL = "http://127.0.0.1:8090"
 DIRECT_OPENER = build_opener(ProxyHandler({}))
+USER_PASSWORD_FIXTURE = "smoke-password-value"
 
 
 def request(method, path, *, payload=None, form=None, assertion=None):
@@ -39,6 +41,9 @@ def check(condition, message):
 
 def expect(method, path, expected, *, retry_after=None, **kwargs):
     status, body, headers = request(method, path, **kwargs)
+    if path.startswith("/user/"):
+        check(not re.search(rb'"password"\s*:', body) and USER_PASSWORD_FIXTURE.encode() not in body,
+              f"{method} {path}: user response exposed a password")
     check(status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}")
     if retry_after is not None:
         check(headers.get("Retry-After") == retry_after, f"{method} {path}: expected Retry-After: {retry_after}")
@@ -128,15 +133,40 @@ def sign_iap_assertion(subject):
     return (message + b"." + encode(signature)).decode()
 
 
-def check_user_ownership():
+@contextmanager
+def user_fixture():
     fixture = uuid4()
     user_id = 1_000_000_000 + fixture.int % 1_000_000_000
     subject = f"smoke-owner:{fixture.hex}"
     email = "smoke@example.test"
-    path = f"/user/{user_id}"
     with clean_up_row("user", f"iap_subject = '{subject}'"):
-        sql("INSERT INTO user (id, username, email, iap_subject) "
-            f"VALUES ({user_id}, 'smoke-user', '{email}', '{subject}')")
+        sql("INSERT INTO user (id, username, email, iap_subject, password) "
+            f"VALUES ({user_id}, 'smoke-user', '{email}', '{subject}', '{USER_PASSWORD_FIXTURE}')")
+        yield user_id, subject, email
+
+
+def check_legacy_user_access():
+    with user_fixture() as (user_id, _, email):
+        path = f"/user/{user_id}"
+        user = json.loads(expect("GET", path, 200))
+        check(user["userId"] == user_id and user["email"] == email, "Expected direct DC user access")
+        update = {"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"}
+        expect("POST", "/user/create", 500, payload=update)
+        expect("POST", "/user/update", 500, payload=update)
+        expect("DELETE", f"{path}/delete", 200)
+        expect("GET", path, 404)
+    print("Pre-cutover DC user smoke passed without IAP (read/delete 200, password omitted)", flush=True)
+
+
+def check_user_ownership():
+    wait_for_snowman()
+    user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
+    expect("GET", "/user/1", 401)
+    expect("POST", "/user/create", 401, payload=user)
+    expect("POST", "/user/update", 401, payload=user)
+    expect("DELETE", "/user/1/delete", 401)
+    with user_fixture() as (user_id, subject, email):
+        path = f"/user/{user_id}"
         expect("GET", path, 401)
         owner_assertion = sign_iap_assertion(subject)
         owner = json.loads(expect("GET", path, 200, assertion=owner_assertion))
@@ -144,7 +174,7 @@ def check_user_ownership():
               "Expected the seeded owner account")
         check("password" not in owner and "iapSubject" not in owner,
               "Owner response exposed private fields")
-        non_owner = sign_iap_assertion(f"smoke-non-owner:{fixture.hex}")
+        non_owner = sign_iap_assertion(f"smoke-non-owner:{uuid4().hex}")
         expect("GET", path, 403, assertion=non_owner)
         update = {"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"}
         expect("POST", "/user/update", 500, assertion=owner_assertion, payload=update)
@@ -181,6 +211,10 @@ def check_maintenance():
 def main():
     wait_for_snowman()
     check_health()
+    migrations = sql("SELECT COUNT(*), COUNT(CASE WHEN ID = '008-validate-quartz-jobstore' "
+                     "AND EXECTYPE = 'EXECUTED' THEN 1 END) FROM DATABASECHANGELOG")
+    check(migrations.split() == ["14", "1"], f"Expected 14 Liquibase changesets including executed 008; got {migrations!r}")
+    print("Liquibase applied 14 changesets, including Quartz validation (008)", flush=True)
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
     cache_path = "/cache/clientFindCache/clear"
@@ -235,19 +269,19 @@ def main():
         expect("DELETE", delete_path, 200)
         expect_deleted("project", project_id)
 
-    user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
-    expect("GET", "/user/1", 401)
-    expect("POST", "/user/create", 401, payload=user)
-    expect("POST", "/user/update", 401, payload=user)
-    expect("DELETE", "/user/1/delete", 401)
-    check_user_ownership()
+    check_legacy_user_access()
     print("Simulated DC smoke test passed (19 endpoints)")
 
 
 if __name__ == "__main__":
     parser = ArgumentParser()
-    parser.add_argument("--maintenance", action="store_true", help="Check a stack started in maintenance mode")
-    if parser.parse_args().maintenance:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--maintenance", action="store_true", help="Check a stack started in maintenance mode")
+    mode.add_argument("--user-ownership", action="store_true", help="Check a stack with user ownership enforced")
+    args = parser.parse_args()
+    if args.maintenance:
         check_maintenance()
+    elif args.user_ownership:
+        check_user_ownership()
     else:
         main()

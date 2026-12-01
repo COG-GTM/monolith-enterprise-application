@@ -99,9 +99,10 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline, including existing failures and fail-closed
-IAP routes. Only Compose uses the test app target: the certs service generates
-an ES256 signing key in local volumes, and the app receives only its public key.
+current HTTP endpoint baseline, including direct user access with ownership
+enforcement off, as on the pre-cutover DC. Only Compose uses the test app
+target: the certs service generates an ES256 signing key in local volumes,
+and the app receives only its public key.
 The key is reused across restarts. To rotate or recover it, bring down the
 stack without `--volumes` so Compose removes the containers but preserves MySQL
 data. Then remove only the two IAP volumes for the current Compose project and
@@ -114,12 +115,11 @@ docker volume rm "${project}_iap-private" "${project}_iap-public"
 docker compose up --build --force-recreate -d
 ```
 
-Smoke signs assertions for the Compose-only audience and verifies that a
-disposable user can be read by its IAP subject but not by another subject or
-an unauthenticated caller. It also verifies that seeded client 6 and a newly
-created client, both without local projects, receive distinct stub projects via
-their bound client-system paths. GitHub Actions runs the same smoke test on pull
-requests.
+GitHub Actions also recreates just the app with `USER_OWNERSHIP_ENFORCED=true`
+and runs `python3 scripts/dc/smoke.py --user-ownership` to check signed owner
+access and non-owner denial. The full smoke verifies that seeded client 6 and a
+newly created client, both without local projects, receive distinct stub projects
+via their bound client-system paths.
 
 ### <a name="architecture"></a>Software Architecture
 
