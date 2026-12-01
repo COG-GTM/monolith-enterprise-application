@@ -87,9 +87,16 @@ DNS/TLS, app, database and Slack destination are ready:
    over both the last 5 minutes and the last hour. Keep sending failing requests
    until both windows exceed that threshold; earlier healthy traffic can dilute
    the hour-long window. An edge-only failure doesn't count toward the SLO.
-   Generate slow authenticated requests separately to exercise the latency
-   alerts. Verify incidents and Slack delivery after metric ingestion.
-   Exercise an ActiveMQ transport interruption with an adapter invocation and
+   Verify both incidents and Slack delivery after metric ingestion.
+4. Generate slow authenticated requests separately. The p95 latency alert
+   requires Cloud Run container request p95 to exceed
+   `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
+   The fast latency burn alert separately requires more than 72% of Cloud Run
+   requests to exceed that threshold in both the 5-minute and 1-hour windows.
+   Keep latency above the threshold for enough requests to meet the criteria
+   for both alerts, then verify both incidents and Slack delivery after metric
+   ingestion.
+5. Exercise an ActiveMQ transport interruption with an adapter invocation and
    verify the interruption counter. Confirm broker recovery with a successful
    adapter invocation, not the resumed counter alone. Induce a retryable
    client-system failure and verify the REST retry counter.
