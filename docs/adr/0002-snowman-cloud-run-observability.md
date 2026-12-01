@@ -147,8 +147,10 @@ database access is revoked; do not snooze it. For planned failback, move
 public `/health` to the verified read-only DC app before revoking that
 access. For forced failback, keep public `/health` on Cloud Run until DC
 passes Quartz recovery, direct health, canary write, and the runbook's
-signed-in checks. In both paths, match a public health request to the DC
-listener log before moving the API. A green public probe alone proves neither
+signed-in checks. Both paths require the write canary before moving the
+API, but only forced failback waits for it before moving health. In both
+paths, match a public health request to the DC listener log before moving
+the API. A green public probe alone proves neither
 the backend nor API readiness.
 
 Before the freeze, verify the paging probe already has the exact `/app/info`
