@@ -2267,7 +2267,11 @@ After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
 place, verify the restored workload IAM and MySQL grants and establish
 the live `return_api_read_only` deny before replacing any unconditional
-Cloud Armor deny. Adapt the [return candidate checks](#return-traffic-to-cloud-run)
+Cloud Armor deny. If `forced_failback_fence` was set, verify the
+method-specific rule is live before clearing the forced deny; do not
+open writes in that apply. Keep public health on the verified read-only
+DC listener during private tag verification. Adapt the
+[return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
 Verify the exact revision, database target and Quartz startup through the
@@ -2847,8 +2851,8 @@ IAP assertion. The app's shared `API_UNSIGNED_MAX_CONCURRENT_READS`
 limit (default 4) covers unsigned `/project` and `/app/info` reads.
 Excess reads return HTTP 503 with `Retry-After: 1`; signed reads and
 `/health` are exempt. Run one verifier execution at a time. The pinned
-job does not retry internally: a 503 fails the execution. Leave both
-public routes on DC, let competing unsigned reads drain, and, within the
+job does not retry internally: a 503 fails the execution. Leave public
+routing and write fences unchanged, let competing unsigned reads drain, and, within the
 verification deadline, run the same fixed job again without overrides.
 Require a new, successful execution against the same candidate.
 
