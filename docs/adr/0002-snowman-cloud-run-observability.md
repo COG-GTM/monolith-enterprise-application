@@ -227,8 +227,10 @@ reader's signed `GET /employee/{id}` on the primary IAP hostname pinned to
 the load balancer IP. Require unsigned `GET /client/{id}` on the hardened
 DC app to return 401 without expanding the verification route's allowlist.
 At the DNS handoff, replace stale A records with the load balancer A
-record and remove legacy AAAA records. After caches expire, verify that
-only the load balancer IPv4 address resolves before relying on the probe.
+record and remove legacy AAAA records. Before sending IAP credentials to
+the DNS-resolved hostname, verify that authoritative DNS and the resolvers
+used by the probe and migrated readers return only the load balancer IPv4
+address and no AAAA answers. Wait out cached legacy answers and recheck.
 End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the
@@ -312,7 +314,10 @@ and reconciling. Stage the Quartz-on recovery revision only after that
 drain is verified, even with no traffic: a tagged revision can start a
 minimum instance with CPU allocated and run its scheduler.
 
-On the healthy-DC path only, keep public health on DC until return tag access
+On the healthy-DC path, stop the reused adoption procedure once the new
+maintenance pin and both workload logins are verified. Use the PITR-specific
+edge handoff order below instead of completing the adoption handoff.
+Keep public health on DC on this path only until return tag access
 is disabled and the public Cloud Run invoker is restored. Verify the DC reverse
 channel is stopped and idle before capturing its executed GTIDs. Reconcile
 both the DC and former-primary deltas against the final post-drain source
@@ -353,6 +358,12 @@ and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
 For return and PITR, use the foundation's
 [saved-plan API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
+Do not use it in production without passing Cloud Run-only staging
+evidence with the forced deny on and reverse-replication attestation
+cleared. Record the live non-preview priority-10 `deny(502)` with
+`request.method != 'GET' && request.method != 'HEAD'` on both the primary
+and pre-DNS API policies before removing priority 0 and verify it is
+unchanged after removal.
 Terraform permits restoring workload IAM under the forced deny only in
 maintenance with Quartz off and the SQL-only fence cleared. After
 adopting the instance, gate and apply the workload IAM restore plan

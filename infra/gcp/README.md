@@ -468,7 +468,8 @@ DNS/TLS, app, database and Slack destination are ready:
    as that check and all other required post-promotion
    gates and programmatic writer canaries pass. Rehearse the production
    DNS handoff below, including removal of legacy AAAA records and
-   verification of both A and AAAA answers. End the window only after the
+   authoritative and client-side A/AAAA checks before sending IAP credentials
+   to the DNS-resolved hostname. End the window only after the
    readers' signed-in reads pass on the primary Cloud Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
    It does not page, and traffic to that
@@ -592,7 +593,8 @@ DNS/TLS, app, database and Slack destination are ready:
    Verify the maintenance pin and workload logins on the restored instance.
    Terraform permits IAM restoration under an active forced deny only
    in maintenance with Quartz off and the SQL-only fence cleared.
-   On the healthy-DC path, install and verify the priority-10 write deny
+   Stop the reused adoption procedure there; do not run its final edge
+   handoff steps together. Install and verify the priority-10 write deny
    on the primary and any configured pre-DNS API policy before rebuilding
    reverse replication (handoff step 2). Keep the priority-0 forced deny
    and snooze active through the rebuild and re-attestation. Verify the
@@ -639,8 +641,13 @@ DNS/TLS, app, database and Slack destination are ready:
    recovery revision with maintenance off and Quartz on. Before removing
    the forced deny, verify the 100% named pin and
    live template and revision against the approved digest, restored connector
-   and environment. Reject any Cloud Run change in the saved plan and leave
-   the method-specific write deny in place. Run the primary-host recovery
+   and environment. For the production handoff gate, rehearse with the
+   forced deny on and reverse-replication attestation cleared. Record the
+   live non-preview priority-10 `deny(502)` with
+   `request.method != 'GET' && request.method != 'HEAD'` on both the primary
+   and pre-DNS API policies before removing priority 0 and verify it is
+   unchanged after removal. Reject any Cloud Run change in the saved plan
+   that removes priority 0. Run the primary-host recovery
    canaries and follow the same snooze success or abort steps. Leave DC failback
    unavailable until DC is repaired and reverse replication is rebuilt
    and re-attested against the current Cloud SQL instance; this later work
@@ -2543,14 +2550,17 @@ If failback is aborted, end it before the route rollback. A later
 
    Submit the prepared production DNS change as soon as all required
    post-promotion gates and programmatic writer canaries pass. Do not schedule
-   unrelated work between sign-off and DNS submission. Replace stale A
-   records with only the A record for `load_balancer_ip` and remove
-   legacy AAAA records. Before relying on the signed-in probe, allow
-   cached answers to expire and check both A and AAAA using the
-   authoritative DNS servers and recursive resolvers. Require the A
-   answer to contain only `load_balancer_ip` and the AAAA answer to
-   contain no addresses. After DNS moves, direct migrated readers to the **primary
-   IAP-protected API hostname backed by Cloud Run**. Verify a signed-in
+   unrelated work between sign-off and DNS submission. In that DNS change,
+   replace the primary A record with the load balancer's `load_balancer_ip`
+   IPv4 address and remove all legacy AAAA records for the primary hostname.
+   Before sending credentials on the DNS-resolved hostname, check A and
+   AAAA answers from the authoritative servers and from the resolvers used
+   by the signed-in probe and migrated readers. Require the load balancer's
+   IPv4 to be the only A answer and require no AAAA answers. Wait out any
+   cached legacy answers and recheck; do not send IAP credentials or end
+   the read outage while an old address still resolves.
+   Then direct migrated readers to the **primary IAP-protected API hostname
+   backed by Cloud Run**. Verify a signed-in
    `GET /user/{id}` on the primary hostname returns the expected
    authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
@@ -3526,7 +3536,13 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. Before applying the unconditional deny, verify an active
+the API to DC. For healthy-DC PITR, stop the linked adoption procedure
+after verifying the new maintenance pin and both workload logins. Do not
+follow its final instruction to complete fence handoff steps 2 and 3;
+follow the PITR-specific order below and keep priority 0 live until
+after reverse replication is re-attested.
+
+Before applying the unconditional deny, verify an active
 [maintenance snooze](#create-a-maintenance-snooze) covering every policy
 in `maintenance_snooze_policy_names`; the expected 502 fails the signed-in
 probe. If the deny is already live, verify or start the snooze before
@@ -4448,6 +4464,17 @@ pinned. Verify both workloads can connect and log in to the adopted
 instance, then complete steps 2 and 3 of the API fence handoff below.
 
 #### Hand off the Cloud Run API fence
+
+Before using this handoff in production, rehearse it on both the primary
+and pre-DNS Cloud Run API policies in staging. In the Cloud Run-only PITR
+rehearsal, enter step 2 with `forced_failback_fence = true`,
+`cutover_reverse_replication_verified = false`, and
+`cutover_reverse_replication_instance_name = null`. Record live policy
+evidence from both policies after step 2 and again after step 3: each must
+show a non-preview priority-10 `deny(502)` with the exact expression
+`request.method != 'GET' && request.method != 'HEAD'`. Confirm priority 0
+is present in the first check and absent in the second, with priority 10
+unchanged. Do not proceed in production without passing staging evidence.
 
 Keep maintenance on, Quartz off, both routes unchanged,
 and routine Liquibase runs, client writes and CI paused. For each step,
