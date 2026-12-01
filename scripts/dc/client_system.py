@@ -1,17 +1,20 @@
 import json
+import re
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class ClientSystem(BaseHTTPRequestHandler):
     def do_GET(self):
-        # Client 6 is the Liquibase seed client with no local projects.
-        if self.path != "/client-system/client/6/projects":
+        match = re.fullmatch(r"/client-system/client/([1-9][0-9]*)/projects", self.path)
+        if match is None:
             self.send_error(404)
             return
+        client_id = int(match[1])
         body = json.dumps({
             "project": [
-                {"projectId": 6001, "title": "DC demo project", "dateStarted": "2020-01-01"},
+                {"projectId": client_id * 1000 + 1, "title": f"DC demo project for client {client_id}",
+                 "dateStarted": "2020-01-01"},
             ],
         }).encode()
         self.send_response(200)

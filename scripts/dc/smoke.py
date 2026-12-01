@@ -66,6 +66,14 @@ def expect_deleted(table, row_id):
     check(remaining == "0", f"{table} row {row_id} still exists after DELETE")
 
 
+def expect_stub_project(client, client_id):
+    check(client["clientId"] == client_id, f"Expected client {client_id}")
+    projects = [(p["projectId"], p["title"]) for p in client["projects"]]
+    expected = [(client_id * 1000 + 1, f"DC demo project for client {client_id}")]
+    check(projects == expected, f"Unexpected stub projects for client {client_id}: {projects!r}")
+    print(f"Client-system received bound client ID {client_id}; Snowman attached the stub project", flush=True)
+
+
 @contextmanager
 def clean_up_row(table, predicate):
     try:
@@ -87,11 +95,7 @@ def main():
     check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
           "Client 1 did not include its seeded project")
     client = json.loads(expect("GET", "/client/6", 200))
-    check(client["clientId"] == 6, "Expected client 6")
-    # This project is returned only for the exact /client-system/client/6/projects path.
-    projects = [(p["projectId"], p["title"]) for p in client["projects"]]
-    check(projects == [(6001, "DC demo project")], f"Unexpected projects for client 6: {projects!r}")
-    print("Client-system received bound client ID 6; Snowman attached the stub project", flush=True)
+    expect_stub_project(client, 6)
 
     client_name = f"smoke-{uuid4().hex[:12]}"
     updated_name = client_name + "-updated"
@@ -102,6 +106,7 @@ def main():
                payload={"clientId": client_id, "clientName": updated_name, "projects": []})
         updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
+        expect_stub_project(updated_client, client_id)
         expect("DELETE", f"/client/{client_id}", 200)
         expect_deleted("client", client_id)
 
