@@ -34,4 +34,16 @@ public class PubSubTopicPublisherUTest {
         String json = new String(PubSubTopicPublisher.toJson(Instant.parse("2026-12-01T05:00:00Z")), StandardCharsets.UTF_8);
         assertEquals("\"2026-12-01T05:00:00Z\"", json);
     }
+
+    @Test
+    public void grpcFrameHeadersStayUnloggedWhenLogLevelIsDebug() throws Exception {
+        ch.qos.logback.classic.LoggerContext context = new ch.qos.logback.classic.LoggerContext();
+        context.putProperty("LOG_LEVEL", "TRACE");
+        ch.qos.logback.classic.joran.JoranConfigurator configurator = new ch.qos.logback.classic.joran.JoranConfigurator();
+        configurator.setContext(context);
+        configurator.doConfigure(getClass().getResource("/logback.xml"));
+        org.junit.Assert.assertTrue(context.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME).isTraceEnabled());
+        org.junit.Assert.assertFalse(context.getLogger(io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler.class.getName()).isDebugEnabled());
+        context.stop();
+    }
 }
