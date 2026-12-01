@@ -11,7 +11,7 @@ db="$prefix-db"
 mq="$prefix-mq"
 app="$prefix-app"
 unmigrated="$prefix-unmigrated"
-password="smoke-$(openssl rand -hex 12)"
+password="smoke-$(openssl rand -hex 12)"'${x}'
 env_args=(
     -e 'JDBC_URL=jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=2000&socketTimeout=3000'
     -e JDBC_USERNAME=smoke -e "JDBC_PASSWORD=$password"

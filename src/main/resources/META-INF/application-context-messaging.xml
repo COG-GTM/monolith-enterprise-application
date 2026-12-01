@@ -4,11 +4,7 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean id="amqConnectionFactory" class="org.apache.activemq.ActiveMQConnectionFactory">
-        <constructor-arg index="0" value="${jms.brokerUrl}"/>
-        <property name="userName" value="${jms.username}"/>
-        <property name="password" value="${jms.password}"/>
-    </bean>
+    <bean id="amqConnectionFactory" factory-bean="snowmanSettings" factory-method="brokerConnectionFactory"/>
 
     <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">
         <constructor-arg ref="amqConnectionFactory"/>

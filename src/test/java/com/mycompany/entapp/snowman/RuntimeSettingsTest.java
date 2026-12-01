@@ -52,4 +52,18 @@ public class RuntimeSettingsTest {
         assertEquals("http://client-system:8080/client-system", properties.get("client.system.url"));
         assertEquals(false, properties.get("scheduler.enabled"));
     }
+
+    @Test
+    public void credentialsArePassedLiterallyToConnectionFactories() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("JDBC_USERNAME", "db-${x}");
+        env.put("JDBC_PASSWORD", "db-password-${x}");
+        env.put("JMS_USERNAME", "broker-${x}");
+        env.put("JMS_PASSWORD", "broker-password-${x}");
+        var settings = RuntimeSettings.load(env, null);
+        assertEquals("db-${x}", settings.dataSource().getUsername());
+        assertEquals("db-password-${x}", settings.dataSource().getPassword());
+        assertEquals("broker-${x}", settings.brokerConnectionFactory().getUserName());
+        assertEquals("broker-password-${x}", settings.brokerConnectionFactory().getPassword());
+    }
 }

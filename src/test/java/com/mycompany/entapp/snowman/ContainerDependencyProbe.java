@@ -8,24 +8,18 @@ import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.context.support.GenericXmlApplicationContext;
-import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 public class ContainerDependencyProbe {
     public static void main(String[] args) throws Exception {
         try (var context = new GenericXmlApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("probe",
-                    RuntimeSettings.load(System.getenv(), null).properties()));
+            RuntimeSettings.load(System.getenv(), null).configure(context);
             context.load("classpath:META-INF/application-context-db.xml",
                     "classpath:META-INF/application-context-messaging.xml");
             var scanner = new ClassPathBeanDefinitionScanner(context);
             scanner.scan("com.mycompany.entapp.snowman.infrastructure.db.dao.impl",
                     "com.mycompany.entapp.snowman.infrastructure.messaging.adapter");
-            var placeholders = new PropertySourcesPlaceholderConfigurer();
-            placeholders.setEnvironment(context.getEnvironment());
-            context.addBeanFactoryPostProcessor(placeholders);
             context.refresh();
 
             var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));

@@ -1,10 +1,15 @@
 package com.mycompany.entapp.snowman;
 
+import org.apache.activemq.ActiveMQConnectionFactory;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;
 
-record RuntimeSettings(int port, Map<String, Object> properties) {
+public record RuntimeSettings(int port, Database database, Broker broker, Map<String, Object> properties) {
 
     private static final int DEFAULT_PORT = 8090;
 
@@ -12,19 +17,30 @@ record RuntimeSettings(int port, Map<String, Object> properties) {
         int port = port(env.getOrDefault("PORT", localPort));
         Map<String, Object> properties = new HashMap<>();
         Database database = database(env);
-        properties.put("jdbc.url", database.url());
-        properties.put("jdbc.username", database.username());
-        properties.put("jdbc.password", database.password());
-        properties.put("jms.brokerUrl", brokerUrl(env));
-        properties.put("jms.username", env.getOrDefault("JMS_USERNAME", ""));
-        properties.put("jms.password", env.getOrDefault("JMS_PASSWORD", ""));
+        Broker broker = new Broker(brokerUrl(env), env.getOrDefault("JMS_USERNAME", ""),
+                env.getOrDefault("JMS_PASSWORD", ""));
         properties.put("client.system.url", clientUrl(env));
         String scheduler = env.getOrDefault("SNOWMAN_SCHEDULER_ENABLED", "true");
         if (!"true".equalsIgnoreCase(scheduler) && !"false".equalsIgnoreCase(scheduler)) {
             throw new InvalidSetting("SNOWMAN_SCHEDULER_ENABLED must be true or false");
         }
         properties.put("scheduler.enabled", Boolean.parseBoolean(scheduler));
-        return new RuntimeSettings(port, Map.copyOf(properties));
+        return new RuntimeSettings(port, database, broker, Map.copyOf(properties));
+    }
+
+    void configure(ConfigurableApplicationContext context) {
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("snowmanRuntime", properties));
+        context.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("snowmanSettings", this));
+    }
+
+    public DriverManagerDataSource dataSource() {
+        var dataSource = new DriverManagerDataSource(database.url(), database.username(), database.password());
+        dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return dataSource;
+    }
+
+    public ActiveMQConnectionFactory brokerConnectionFactory() {
+        return new ActiveMQConnectionFactory(broker.username(), broker.password(), broker.url());
     }
 
     static Database database(Map<String, String> env) {
@@ -85,6 +101,9 @@ record RuntimeSettings(int port, Map<String, Object> properties) {
     }
 
     record Database(String url, String username, String password) {
+    }
+
+    record Broker(String url, String username, String password) {
     }
 
     static final class InvalidSetting extends IllegalArgumentException {

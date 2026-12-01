@@ -10,7 +10,6 @@ import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 
@@ -46,8 +45,7 @@ public class EnterpriseApplication {
 
         XmlWebApplicationContext spring = new XmlWebApplicationContext();
         spring.setConfigLocation("classpath:/META-INF/application-context.xml");
-        spring.getEnvironment().getPropertySources()
-                .addFirst(new MapPropertySource("snowmanRuntime", settings.properties()));
+        settings.configure(spring);
 
         ServletContextHandler web = new ServletContextHandler();
         web.setContextPath("/");
