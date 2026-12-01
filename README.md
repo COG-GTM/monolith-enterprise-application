@@ -222,8 +222,11 @@ passes verification and routes switch. Remove the tag and disable the private
 `run.app` URL before restoring the
 public health and API routes. The promotion helper requires the live Cloud
 Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
-`return_api_read_only` enabled until post-switch
-checks pass; normal releases refuse while maintenance serves traffic.
+`return_api_read_only` enabled until post-switch checks pass. Within the
+rollback window, [rebuild and verify DC reverse replication](docs/migration/cloud-run-releases.md#dc-failback)
+from the consistent return seed before starting Cloud Run Quartz or
+allowing Cloud Run writes; recheck zero lag and no errors before lifting
+either deny. Normal releases refuse while maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -535,22 +538,33 @@ groups containing only those principals. Do not add read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-The placeholder can prove IAP routing only. Prove that Snowman accepts both
+Verify the live revision's `IAP_AUDIENCE` against the exact primary
+and pre-DNS assertion audiences (`iap_audience` and the
+`predns_backend_iap_audience` output, which matches `predns_iap_audience`).
+If production serves Snowman in maintenance, require a signed-in
+`GET /user/{userId}` from an approved canary principal to return HTTP 503 and
+match the revision's request log. That is routing evidence, not app JWT
+acceptance. The placeholder can also prove IAP routing only. Prove that Snowman accepts both
 JWT audiences in staging before the production freeze if the placeholder
 still serves production; repeat the check on the first production Snowman
 API revision before writer canaries or DNS cutover.
 
 Before freezing production writes, record the DC app and Liquibase accounts,
 hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
-revokes and DMS boundary checks in staging as described in the
+revokes, captured source GTID execution, and applied source binlog file
+and position in staging as described in the
 [release runbook](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
 At the freeze, restart the DC app with `MAINTENANCE_MODE=true`, drain
 writable instances, revoke the recorded write grants while preserving
-health reads, and verify `super_read_only` before recording the GTID/binlog
+health reads, verify `super_read_only`, and drain non-replication sessions
+before recording the GTID/binlog
 boundary. Before promotion require fresh zero DMS lag and no errors,
 destination-side evidence that DMS applied through the fenced position,
 and proof that unpromoted Cloud SQL executed the captured DC GTID set.
-Verify the DC source GTID set remains unchanged.
+On Cloud SQL require `GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`.
+The replication read position or lag alone does not prove application.
+Verify the DC source GTID set remains unchanged using `GTID_SUBSET` in
+both directions and record the DMS job, sample time, and applied-position evidence.
 Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase
@@ -624,8 +638,9 @@ write block by leaving `return_api_read_only` off during cutover.
 Stop with Cloud Run pinned to maintenance if the two
 backends cannot be fenced independently.
 Before moving production DNS, route 100% of Cloud Run traffic to the exact
-verified API revision. Before DNS, verify signed-in reads on
-`predns_hostname` only from approved write-canary principals. After DNS,
+verified API revision. Before DNS, require HTTP 200 for an authorized
+`GET /user/{userId}` on `predns_hostname` from approved write-canary
+principals only; this verifies app acceptance of the assertion. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the legacy writers to the primary Cloud Run IAP hostname:
@@ -724,13 +739,22 @@ Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.
 
+<a name="password-query-log-exclusion"></a>
 #86 enables primary load-balancer request logging on its first apply.
 Before that apply, install and verify the `_Default` sink exclusion and
 equivalent exclusions on any other sinks retaining these entries. If
 needed, apply `google_logging_project_exclusion.password_query_requests`
-first. Exclude Snowman 4xx/5xx requests with a non-empty `password` query
-value, including case and encoded variants. Keep logs for bare or empty
-keys, successful requests, and entries without a status.
+first. Verify exclusions for both load-balancer and Cloud Run request
+entries regardless of response status, including entries without a status.
+Before first apply, #86 must extend `local.password_query_url_pattern` to
+match non-empty `password` query values case-insensitively after either of
+`PasswordQueryFilter`'s two decoding passes. Preserve literal and
+single-encoded alternatives; include mixed and second-pass encodings per
+byte, including the existing UTF-8 long-s alternative (for example
+`%2570assword`, `%25%37%30assword`, and `pass%2577ord`). Keep bare and
+empty keys and key text inside other parameter values in the logs.
+Do not proceed with the first backend apply while an applicable exclusion
+still filters by HTTP status or misses a supported encoding.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
@@ -878,9 +902,14 @@ leave public uptime and DC alerts active.
    while revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
    fence and binlog audit](docs/migration/cloud-run-releases.md#dc-failback)
    before removing the reverse-replication channel or allowing DC writes.
-   Restore the app and Liquibase write grants revoked on DC at cutover
-   and compare both accounts' `SHOW GRANTS` with the original scopes
-   before starting Quartz or enabling the canary.
+   With `read_only = ON`, all non-DBA writers still blocked, and API
+   routing and the canary off, briefly set `super_read_only = OFF` only
+   to restore the app and Liquibase grants; MySQL rejects `GRANT` while it
+   is on. Restore `super_read_only = ON` and compare both accounts'
+   `SHOW GRANTS` to the original scopes. Leave the replication account
+   unchanged. Reconfirm the Cloud SQL fence, unchanged GTIDs and sessions,
+   and the stopped and reset DC channel. Only then clear both DC read-only
+   flags, verify their global values are 0, and start Quartz or the canary.
    Keep the Quartz-disabled DC listener serving health while starting a
    replacement on a separate upstream port against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,

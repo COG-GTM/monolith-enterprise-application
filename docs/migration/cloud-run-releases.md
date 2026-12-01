@@ -95,9 +95,11 @@ its audience from the template through Terraform.
 
 Before the foundation's first apply enables full primary LB request
 logging, install the password-query exclusions on every sink that may
-retain these entries. Follow [#86's logging setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/README.md);
-the exclusion only suppresses rejected requests with non-empty password
-values. Rejections with bare or empty password keys remain logged.
+retain these entries. The confirmed #86 version filters rejected requests
+only; before first apply, require the [README's updated logging gate](../../README.md#password-query-log-exclusion)
+for both load-balancer and Cloud Run request entries, including no-status
+entries and keys decoded by either application decoding pass. Bare or
+empty password keys remain logged.
 
 Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -346,6 +348,10 @@ all Cloud Run services. Do not grant organization policy access to CI.
    identities reach its distinctive page through IAP (use its root path,
    not `/app/info`). An IAP denial must still come from IAP. A placeholder
    response proves edge access only, not Snowman's JWT verification.
+   If production instead serves a Snowman maintenance revision, send a
+   signed-in `GET /user/{userId}` as an approved canary principal. Require
+   HTTP 503 from that revision and correlate the request log. This proves
+   routing only; the separate HTTP 200 JWT proof still applies.
 
    Before freezing production writes, prove dual-audience JWT verification
    on a serving Snowman revision with the exact main and pre-DNS audiences
@@ -824,11 +830,16 @@ binlog interval and final Cloud SQL state before removing the channel or
 letting DC accept writes. Stop if the fence, catch-up or audit cannot be
 verified. The separate return-to-Cloud-Run path below still uses its own
 write block.
-After the audit and channel removal, make DC MySQL writable with API
-traffic and the write canary still disabled. Have the DBA restore the
-exact DC app and Liquibase write grants recorded at cutover. Compare
-`SHOW GRANTS` on both accounts against the original scopes; stop before
-starting Quartz or the canary if any grant is missing or broader.
+After the audit and channel removal, keep API routing and the canary off,
+`read_only = ON`, and all non-DBA writers blocked and drained. Temporarily
+turn `super_read_only` off only for the DBA to restore the exact DC app
+and Liquibase write grants, then turn it back on. Do not alter the
+replication account. Compare both accounts' `SHOW GRANTS` against the
+original scopes; stop if any grant is missing or broader. Reconfirm that
+the Cloud SQL fence holds, the source GTIDs and workload sessions are
+unchanged, and the reverse channel is stopped and reset. Only then clear
+both DC read-only flags and verify both global values are 0 before starting
+Quartz or the canary.
 Start the Quartz-enabled DC app on a separate upstream with
 `MAINTENANCE_MODE=false` and `USER_OWNERSHIP_ENFORCED=true`. Keep the
 Quartz-off instance serving health until the new upstream is healthy, then
@@ -962,7 +973,15 @@ database. Drain only the old JVM, confirm it exited with no DC Quartz run in
 flight, and leave the replacement serving. After confirming the former DC
 Quartz JVM cannot restart, require zero fresh rows on the Cloud Run database
 using the [22.5-second freshness query](#quartz-freshness-query). Do not delete
-stale DC rows manually. Apply `maintenance_mode = false`, `quartz_enabled = true` and
+stale DC rows manually. If returning within the rollback window, keep DC
+fenced against local writes and rebuild reverse replication before enabling
+Cloud Run Quartz or allowing Cloud Run writes. Recreate the dedicated
+Cloud SQL replication account and secret, reconcile the databases, and
+capture the Cloud SQL GTID set of the consistent application-data seed.
+Use DC data verified against that seed and boundary, not the old cutover
+GTIDs. Use the [version-specific channel setup](../../README.md#mysql-replication-commands-by-version),
+GTID auto-positioning, and verified TLS; verify that the channel applies
+through the return boundary. Apply `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Keep the candidate behind the temporary
@@ -1084,8 +1103,12 @@ Keep CI and Terraform changes paused. If the helper refuses, keep the traffic
 pin and the write block until the operator verifies the new revision.
 After successful restoration, drain and stop the DC app. Delete the drained
 maintenance revision using the command the helper prints and verify it is
-absent with zero running instances. Then set `return_api_read_only = false`
-in an interactive apply and resume client writes and normal CI.
+absent with zero running instances. Within the rollback window, before
+clearing the deny, recheck that DC reverse replication is running with zero
+lag and no replication errors. If verification fails, keep both denies
+active and writes frozen. Then set `return_api_read_only = false` in an
+interactive apply, verify the lift on both configured API backends, and
+resume client writes and normal CI.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,

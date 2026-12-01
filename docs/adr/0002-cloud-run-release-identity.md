@@ -246,8 +246,10 @@ and verify DC replication catches up.
 Then fence Cloud SQL workload access, drain sessions, verify the final
 replication boundary, and audit the binlog as described in the runbook.
 Only after the audit passes, remove the reverse-replication channel and
-restore and verify both DC workload accounts' original write grants before
-starting Quartz or enabling the write canary. Reopen the DC app with
+restore and verify both DC workload accounts' original write grants with
+`read_only` still on. Briefly lift `super_read_only` for the DBA's grant
+change only, then restore it and recheck the fences and boundary before
+reopening DC writes, starting Quartz, or enabling the canary. Reopen the DC app with
 `USER_OWNERSHIP_ENFORCED=true`. Require the
 signed-in write canary before setting `dc_failback.route_api = true`.
 Follow the linked failback guidance for
@@ -293,7 +295,10 @@ successful job execution directly from the Cloud Run v2 API, live image
 digest, and the `return_api_read_only` Cloud Armor non-GET/HEAD deny on
 both configured Cloud Run API backends before
 the shift. Keep the deny and client write pause through the post-switch
-health, IAP, deny, and fresh serving Quartz check-in checks. Re-pin
+health, IAP, deny, and fresh serving Quartz check-in checks. Within the
+rollback window, rebuild DC reverse replication from the consistent return
+seed before enabling Cloud Run Quartz or writes, and verify zero lag and
+no errors again before lifting the deny. Re-pin
 maintenance if a check fails. Only operators can delete the maintenance
 revision, after the post-tag handoff checks and verified restoration to
 100% latest routing.
