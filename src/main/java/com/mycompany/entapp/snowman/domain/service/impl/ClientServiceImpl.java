@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.service.impl;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
@@ -53,7 +54,8 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
+        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     private String projectsUrl = "http://localhost:8080/client-system/client/{clientId}/projects";
 
@@ -329,14 +331,14 @@ public class ClientServiceImpl implements ClientService {
         Set<Project> projects = new HashSet<>();
         try {
             if (body != null && !body.isBlank()) {
-                JsonNode projectData = OBJECT_MAPPER.readTree(body).path("project");
+                JsonNode projectData = UPSTREAM_PROJECT_MAPPER.readTree(body).path("project");
                 Iterable<JsonNode> entries = projectData.isObject()
                     ? Collections.singleton(projectData) : projectData;
                 for (JsonNode entry : entries) {
                     if (entry.isNull()) {
                         continue;
                     }
-                    ProjectResource resource = OBJECT_MAPPER.treeToValue(entry, ProjectResource.class);
+                    ProjectResource resource = UPSTREAM_PROJECT_MAPPER.treeToValue(entry, ProjectResource.class);
                     projects.add(ProjectResourceMapper.mapToProject(resource));
                 }
             }

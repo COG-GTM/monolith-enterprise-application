@@ -39,9 +39,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -140,6 +142,20 @@ public class ClientServiceImplUTest {
         assertEquals("External project", project.getProjectTitle());
         assertTrue(client.getProjects().isEmpty());
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
+    }
+
+    @Test
+    public void retainsProjectsWhenTheUpstreamAddsFields() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenAnswer(invocation -> response(200, """
+                    {"project":[{"projectId":42,"title":"First project"},
+                                {"projectId":43,"title":"Second project","newField":{"value":true}}]}
+                    """));
+
+        assertEquals(Set.of(42, 43), classUnderTest.getClient(client.getId()).getProjects().stream()
+            .map(Project::getId).collect(Collectors.toSet()));
     }
 
     @Test
