@@ -1139,9 +1139,9 @@ the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User writes accept JSON request bodies; `POST /user/update` also
 accepts legacy URL-encoded form bodies with the same ownership check. Send passwords
-only in the request body. Every app route rejects non-empty `password`,
-`password1`, `password2`, and `password3` query values with HTTP 400
-before routing, including case and percent-encoded variants.
+only in the request body. Every app route rejects `password`, `password1`,
+`password2`, and `password3` query keys with HTTP 400 before routing, even
+when the value is empty or omitted and regardless of case or percent encoding.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.
