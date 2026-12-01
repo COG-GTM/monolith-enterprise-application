@@ -126,6 +126,16 @@ def source_position(source):
     return (status[0], status[1]) if status else None
 
 
+def source_commits_visible(source):
+    try:
+        with source.cursor() as cursor:
+            cursor.execute("SELECT @@GLOBAL.gtid_mode = 'ON', @@GLOBAL.gtid_owned = ''")
+            gtid_enabled, no_owned_gtids = cursor.fetchone()
+    except Error:
+        return None
+    return bool(no_owned_gtids) if gtid_enabled else None
+
+
 def binlog_file(name):
     if not name:
         return None
@@ -278,6 +288,7 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
         target.rollback()
         confirmation = wait_for_position(target, source_id[0], position, catch_up_timeout, standalone)
         if confirmation == "applied":
+            commits_visible = source_commits_visible(source)
             start_snapshot(source)
             start_snapshot(target)
             retry_position = source_position(source)
@@ -289,6 +300,10 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
                     confirmation = "position_unavailable"
                 elif retry_position != position:
                     confirmation = "source_advanced"
+                elif commits_visible is None:
+                    confirmation = "commit_visibility_unavailable"
+                elif not commits_visible:
+                    confirmation = "source_commit_in_flight"
         for entry in results:
             if entry["status"] == "MISMATCH":
                 if entry["table"] not in mismatched:

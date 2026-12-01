@@ -119,7 +119,8 @@ class LagGateTest(unittest.TestCase):
 
 
 class DriftConfirmationTest(unittest.TestCase):
-    def compare_replica(self, applied, retry=None, positions=None, source_uuid="left"):
+    def compare_replica(self, applied, retry=None, positions=None, source_uuid="left",
+                        commits_visible=True):
         source, target = MagicMock(), MagicMock()
         initial = {"rows": 1, "checksum": "left", "columns": ["id"]}
         changed = {**initial, "checksum": "right"}
@@ -136,6 +137,7 @@ class DriftConfirmationTest(unittest.TestCase):
         with (
             patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
             patch("mysql_parity.source_position", side_effect=positions or [("binlog.000001", 100)] * 2),
+            patch("mysql_parity.source_commits_visible", return_value=commits_visible),
             patch("mysql_parity.tables", return_value={"example"}),
             patch("mysql_parity.table_summary", side_effect=counts) as summarize_table,
             patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
@@ -173,6 +175,17 @@ class DriftConfirmationTest(unittest.TestCase):
         report = self.compare_replica(applied=100, source_uuid="different")
         self.assertEqual(report["status"], "LAG_FAILED")
         self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
+
+    def test_in_flight_commit_does_not_confirm_drift_at_unchanged_binlog_position(self):
+        report = self.compare_replica(applied=100, retry="drift", commits_visible=False)
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["tables"][0]["status"], "UNCONFIRMED")
+        self.assertEqual(report["drift_confirmation"]["state"], "source_commit_in_flight")
+
+    def test_source_without_gtids_cannot_confirm_drift(self):
+        report = self.compare_replica(applied=100, retry="drift", commits_visible=None)
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["drift_confirmation"]["state"], "commit_visibility_unavailable")
 
     def test_new_source_writes_make_persistent_mismatch_inconclusive(self):
         report = self.compare_replica(applied=100, retry="drift",

@@ -187,6 +187,10 @@ Set `--catch-up-timeout-seconds`
 to change the 30-second wait (0 checks immediately without waiting). If a repeated
 mismatch cannot be attributed to the captured position because the source advanced
 before the fresh snapshots aligned, the report marks it `UNCONFIRMED`, not drift.
+The source must have `gtid_mode=ON` to confirm drift during replication. A binlog
+position can advance before a commit becomes visible to a source snapshot. If
+the checker cannot verify that no GTIDs are still owned before the recheck, a
+remaining mismatch is `UNCONFIRMED` even when the binlog position did not change.
 A positively identified standalone target is compared without this wait.
 
 Exit codes are **0** for match (including any lag gate), **1** for confirmed drift,
