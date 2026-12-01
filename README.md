@@ -658,8 +658,10 @@ Before deploying the Cloud Run maintenance revision, pass the
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
-   and DC replication has caught up through the last Cloud Run write. Remove
+4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
+   writes drain, Cloud Run Quartz stops, and DC replication catches up through
+   the last Cloud Run write. The DC app stays out of maintenance mode so it
+   can serve the verification reads, with Quartz off. Remove
    the reverse-replication channel as directed by #95 before allowing DC
    writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
