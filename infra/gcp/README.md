@@ -2196,16 +2196,21 @@ backend and stop if anyone other than the canary principal has access.
 
    **Staging only:** After the first recovery succeeds, run two clustered
    DC Quartz instances against the same staging MySQL JobStore with distinct
-   scheduler instance IDs. Keep routine writers paused. Wait until one
-   instance is executing a reporting job, record its instance ID, fired
-   entry ID and scheduled fire time from `QRTZ_FIRED_TRIGGERS`
+   scheduler instance IDs. Keep routine writers paused. Verify the TLS
+   listener routes to the healthy peer that will survive; do not kill its
+   upstream instance. Poll the primary hostname's public `GET /health`
+   through the listener before the kill, during recovery, and after the peer
+   clears the row. Require HTTP 200 with `status: UP` throughout and record
+   the probe results. Wait until the non-upstream instance is executing a
+   reporting job, record its instance ID, fired entry ID and scheduled fire
+   time from `QRTZ_FIRED_TRIGGERS`
    (`SCHED_NAME = 'snowman'`), then kill that instance mid-execution.
    Keep it stopped and verify its fired row was stranded. Require the
    surviving peer to clear that exact row. Use the peer's execution
    evidence to verify it did not replay the interrupted scheduled run;
    distinguish that fire time from a later normal scheduled fire. Record
-   the row and execution evidence, and stop the rehearsal if either
-   recovery check fails.
+   the row and execution evidence, and stop the rehearsal if health or
+   either recovery check fails.
 
    Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
