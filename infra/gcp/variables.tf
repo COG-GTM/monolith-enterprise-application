@@ -65,6 +65,13 @@ variable "require_cloud_sql_connector" {
   }
 }
 
+variable "forced_failback_fence" {
+  description = "Block Cloud Run API traffic and remove Cloud SQL access for the app and Liquibase service accounts during outage-forced failback."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "reverse_replication_grants_verified" {
   description = "DBA attestation after revoking cloudsqlsuperuser and verifying replication-only grants. Clear after closing the direct replication window or before changing the account."
   type = object({

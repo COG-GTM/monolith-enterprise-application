@@ -630,6 +630,73 @@ run "reject_mysql_84_during_rollback_window" {
   expect_failures = [var.cloud_sql_database_version]
 }
 
+run "forced_failback_fences_cloud_run_and_preserves_replication" {
+  command = plan
+
+  variables {
+    forced_failback_fence                     = true
+    enable_liquibase_job                      = true
+    require_cloud_sql_connector               = false
+    reverse_replication_host                  = "10.80.0.15"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    reverse_replication_grants_verified = {
+      host             = "10.80.0.15"
+      password_version = 1
+    }
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition = (
+      one([for rule in google_compute_security_policy.app["app"].rule : rule.action if rule.priority == 0]) == "deny(502)" &&
+      one([for rule in google_compute_security_policy.app["app"].rule : one(rule.match).versioned_expr if rule.priority == 0]) == "SRC_IPS_V1" &&
+      one([for rule in google_compute_security_policy.app["app"].rule : toset(one(one(rule.match).config).src_ip_ranges) if rule.priority == 0]) == toset(["*"]) &&
+      alltrue([for key, policy in google_compute_security_policy.app : alltrue([for rule in policy.rule : rule.action != "deny(502)"]) if key != "app"])
+    )
+    error_message = "Only the Cloud Run API must have an unconditional highest-priority 502 deny."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 0 &&
+      toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"]) &&
+      one(google_sql_user.reverse_replication).name == "snowman_reverse_replica" &&
+      one(google_sql_user.reverse_replication).host == var.reverse_replication_host &&
+      one(google_sql_user.reverse_replication).password_wo_version == var.reverse_replication_password_version &&
+      one(google_secret_manager_secret.reverse_replication).secret_id == "snowman-reverse-replication-password" &&
+      one(google_secret_manager_secret_version.reverse_replication).secret_data_wo_version == var.reverse_replication_password_version
+    )
+    error_message = "The fence must remove workload IAM roles without removing either database user or changing the reverse-replication account or secret."
+  }
+}
+
+run "forced_failback_fence_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition = (
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "deny(502)"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      })
+    )
+    error_message = "Normal operation must keep API access and both Cloud SQL IAM grants for each workload."
+  }
+}
+
 run "reject_mysql_84_with_dc_failback_configured" {
   command = plan
 

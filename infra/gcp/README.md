@@ -742,6 +742,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    sign in or use approved programmatic IAP credentials before sending
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
+   A legacy writer that deleted arbitrary users needs its verified IAP
+   `sub` in `IAP_ADMIN_SUBJECTS` on the Cloud Run app. Before resuming
+   regular writes, require each migrated writer to make one allowed write
+   on Cloud Run under its real IAP identity and receive HTTP 200. Use an
+   approved canary record and verify the expected result. The live writer
+   canary has not been exercised.
 
 ### First staging rollout after ARB approval
 
@@ -1006,10 +1012,15 @@ traffic switch to provision the verification hostname.
    it serves the Cloud Run maintenance revision, which returns HTTP 503 on
    `/app/info`. On each host require HTTP 200 and
    app-info JSON with an integer `id` and string `version`, without following
-   redirects. If any preflight check fails, stop before entering Cloud Run
-   maintenance or freezing writes.
-4. Pause CI deployments and use a Snowman image built from PR #89 commit
-   `6149715` or later that retains the maintenance and Quartz switches.
+   redirects. For a planned failback, stop before maintenance if any preflight
+   check fails. In an outage that prevents Cloud Run from rolling a
+   maintenance revision, a failed Cloud Run-side probe does not replace
+   any of the DC checks; all DC checks must still pass.
+4. If Cloud Run cannot roll a maintenance revision, use the
+   [outage-forced fence](#outage-forced-failback-fence) below, then continue
+   at step 5. Otherwise pause CI deployments and use a Snowman image built
+   from PR #89 commit `6149715` or later that retains the maintenance and
+   Quartz switches.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    then apply with `dc_failback.route_health = false` and the DC canary still
    disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
@@ -1050,8 +1061,8 @@ traffic switch to provision the verification hostname.
 5. Pause all Liquibase runs against Cloud SQL, including CI and manual job
    runs, and verify any in-flight executions have finished before recording
    Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
-   With Cloud Run drained, confirm there are no other writers to Cloud SQL
-   and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
+   With Cloud Run drained or fenced, confirm there are no other writers to
+   Cloud SQL and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
    set. After reverse replication catches up, run `STOP REPLICA;` then
    `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
    channel. Do not allow DC writes until the channel is removed. Leave
@@ -1092,20 +1103,23 @@ traffic switch to provision the verification hostname.
    with `dc_failback.route_api = false`. At the approval
    prompt, require both the URL map's top-level default service and the
    primary and retained API matchers' default services to remain unchanged. Reject
-   the plan if it changes either API default or any other API routing; this
-   apply moves only exact `/health` to the IAP-disabled DC hybrid NEG backend
-   with the same Cloud Armor rate limit. Make a public `GET /health` to the
+   the plan if it changes Cloud Run, either API default, or any other API
+   routing. This apply moves only exact `/health` to the IAP-disabled DC
+   hybrid NEG backend with the same Cloud Armor rate limit. Make a public `GET /health` to the
    primary hostname using a unique, non-secret User-Agent that the DC
    listener records. Require HTTP 200 and `{"status":"UP"}`, and match the
    same User-Agent, primary Host and exact path in a fresh DC listener access
    log entry. Do not move API traffic without that proof: the uptime check
    would also pass on a healthy Cloud Run backend.
-   Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
+   For a planned failback, keep `maintenance_mode = true` and
+   `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
+   Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Then set `dc_failback.route_api = true`, disable the verification canary
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
-   Confirm the plan moves the primary and retained hostnames' API defaults
-   and URL-map tests to the DC API backend, keeps exact `/health` unauthenticated
-   only on the primary hostname, and disables the verification canary POST. Leave
+   Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
+   hostnames' API defaults and URL-map tests to the DC API backend, keeps
+   exact `/health` unauthenticated only on the primary hostname, and disables
+   the verification canary POST. Leave
    the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on the DC API backend
@@ -1146,20 +1160,94 @@ traffic switch to provision the verification hostname.
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
    Apply to restore public `/health` and any moved API traffic to Cloud Run.
-   Confirm the public uptime probe passes on Cloud Run
-   and that a restored main API route
-   returns the Cloud Run maintenance response. Do not reopen Cloud Run
-   writes until the return procedure below is complete.
+   For a planned failback, confirm the public uptime probe passes on Cloud
+   Run and the restored API returns the maintenance response. For a forced
+   failback, leave the fence in place: the restored API returns HTTP 502
+   and Cloud Run health may be down without database access. Do not reopen
+   Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
    database-only apply described under reverse replication. The SSL mode
    change restarts Cloud SQL; keep both DC routes in place. Wait for Cloud SQL
-   to recover and verify IAM connector access, then use the separate cleanup
-   plan to remove the reverse-replication user and secret and clear the
-   attestation. Keep Cloud Run in maintenance and Cloud SQL Liquibase runs
-   paused while DC is authoritative.
+   to recover and verify IAM connector access using an authorized operator
+   identity, not a fenced workload. Then use the separate cleanup plan to
+   remove the reverse-replication user and secret and clear the attestation.
+   Keep Cloud Run in maintenance or fenced, and Cloud SQL Liquibase runs
+   paused, while DC is authoritative.
+
+### Outage-forced failback fence
+
+Rehearse this path and its return in staging. Use it only if Cloud Run
+cannot roll a maintenance revision. The database fence, not Cloud Run
+readiness or instance counts, is the evidence that Cloud Run cannot write.
+Keep DC MySQL read-only and reverse replication running until this gate
+passes. Pause CI deployments and all Cloud SQL Liquibase executions
+before applying the fence. Stop if the Cloud Armor or Cloud SQL control
+needed to prove the fence is unavailable.
+
+1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
+   With the routes unchanged, run this interactive apply first:
+
+   ```sh
+   terraform apply -target='google_compute_security_policy.app["app"]'
+   ```
+
+   Approve only the Cloud Run API policy change. Verify the live policy has
+   a priority-0, non-preview `deny(502)` for all sources. A permitted IAP
+   caller through each API hostname must receive HTTP **502**, with **no
+   `Retry-After` header**, rather than the normal maintenance response. The
+   separate health and DC backend policies do not change.
+2. With the same input value, apply the workload IAM revocations separately:
+
+   ```sh
+   terraform apply -target=google_project_iam_member.cloud_sql
+   ```
+
+   Approve only removal of `roles/cloudsql.client` and
+   `roles/cloudsql.instanceUser` for the app and Liquibase service accounts.
+   Do not change the runtime database accounts, replication user or secret,
+   connector enforcement, or routes. Wait for IAM propagation and confirm
+   neither workload retains equivalent access through other grants,
+   including inherited grants or group memberships.
+3. As DBA on Cloud SQL, identify the two exact MySQL accounts and record
+   their `SHOW GRANTS` output securely for restoration. Revoke the app IAM
+   database user's write privileges and the Liquibase IAM database user's
+   write and schema-change privileges, using `REVOKE` at the exact scopes
+   shown in their grants. For example, for schema-level app DML, use
+   `REVOKE INSERT, UPDATE, DELETE ON snowman.* FROM 'APP_MYSQL_USER'@'ACCOUNT_HOST';`
+   with the actual account and privileges. For Liquibase, include the
+   recorded DDL grants and permissions to write changelog tables. Remove
+   any role memberships that give either account write access.
+   Verify neither account retains a direct or inherited way to write.
+   Do not change privileges or sessions for the reverse-replication user.
+
+   Inspect all sessions, including sleeping ones:
+
+   ```sql
+   SELECT ID, USER, HOST, DB, COMMAND
+   FROM information_schema.PROCESSLIST
+   WHERE USER IN ('APP_MYSQL_USER', 'LIQUIBASE_MYSQL_USER');
+   ```
+
+   Use a DBA account that can see and terminate other users' sessions
+   (`PROCESS` and `CONNECTION_ADMIN` privileges). Substitute the actual
+   MySQL usernames from Cloud SQL, not the full service account emails.
+   Run `KILL CONNECTION <ID>;` for each matching session after verifying
+   its identity. Wait for rollback of in-flight transactions and repeat
+   the query; require zero app and
+   Liquibase connections and no reconnections. Record any stranded Cloud Run
+   Quartz trigger owners and keys as in the planned path. A still-running
+   Cloud Run instance does not count as drained, and the fence does not
+   stop any in-flight non-database work; verify no conflicting external
+   work remains before starting the DC scheduler.
+4. Confirm no other writers, record `SELECT @@GLOBAL.gtid_executed;` on
+   Cloud SQL, and confirm the source set stays unchanged. Wait for DC to
+   contain that final set (require `GTID_SUBSET('<FINAL_CLOUD_SQL_GTID_SET>',
+   @@GLOBAL.gtid_executed) = 1` on DC). If the source set changes or DC cannot
+   catch up, do not promote DC. Continue at step 5 only after this gate
+   passes, keeping the fence active while DC is authoritative.
 
 ### Upgrade to MySQL 8.4 LTS after the rollback window
 
@@ -1237,11 +1325,27 @@ the revision still has its minimum instance configured. Keep traffic pinned
 until the rehearsal passes.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+If the forced fence is active, keep DC routes and the API deny in place
+while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
+and `quartz_enabled = false`. Review the interactive plan and reject unrelated
+changes. Pin all Cloud Run traffic to that revision, clear older tags, and verify
+older revisions and Quartz work have drained as in the planned failback.
+Stop if Cloud Run still cannot roll maintenance. With DC writes frozen and
+the databases reconciled, have the DBA restore the recorded workload
+MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
+Then set `forced_failback_fence = false` and use an interactive
+`terraform apply -target=google_project_iam_member.cloud_sql` to restore only
+the four workload IAM grants; the edge deny stays in place. Wait for IAM
+propagation. Keep Liquibase runs and client writes paused. Do not run an
+unrestricted apply until the maintenance revision has been verified.
+
 Verify Cloud Run is configured for the intended database and is healthy with
 `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
 `dc_failback.route_health = false` and `dc_failback.route_api = false` and
 apply to restore public `/health` and the primary and retained API routes
-to Cloud Run. Caller grants can remain on the DC API backend for future failback. Confirm
+to Cloud Run. On a forced return, this apply also removes the edge deny;
+the selected Cloud Run revision must still be in maintenance. Caller
+grants can remain on the DC API backend for future failback. Confirm
 the public uptime probe reaches Cloud Run and passes. If the API routes moved,
 verify a signed-in request through the restored routes returns the Cloud Run
 maintenance response before stopping the DC app.
