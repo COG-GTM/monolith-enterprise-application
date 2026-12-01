@@ -339,10 +339,11 @@ Before switching a queue's last JMS consumer, require both conditions in order:
    immediately before switching; if any appear, repeat the drain and recheck.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
-to the time it stopped reading JMS, or earlier if any bridge published to
-the topic before that time. Seek no later than the earliest first publish
-of any bridge to that topic so unread bridged messages are not acknowledged
-by the seek. Consumers must tolerate duplicates.
+to the earliest of the time it stopped reading JMS, the first direct
+publish by any publisher that switched to Pub/Sub, and the first publish
+by any bridge to that topic. Omit a publish time only if that type of
+publish never occurred. This prevents the seek from acknowledging unread
+direct or bridged messages. Consumers must tolerate duplicates.
 
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
@@ -4408,9 +4409,13 @@ Before rebuilding DC reverse replication, complete step 2 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
 the priority-10 write deny on the primary and any configured pre-DNS
 Cloud Run API policies. Set `pitr_healthy_dc = true` in the same plan
-that installs `return_api_read_only`; keep it set even when lifting that
-deny for the canary so an abort can restore it. Do not use this input for a return
-from DC. Neither rollback-window PITR path requires a completed probe DNS
+that installs `return_api_read_only`. Keep the priority-10 deny in place
+for ordinary writers throughout the canary; only approved users on the
+[closed-by-default isolated listener](#verify-pitr-recovery-on-the-primary-hostname)
+may write. Close the listener and complete the verification below before
+lifting the public deny. Keep `pitr_healthy_dc = true` through that apply
+so an abort can restore the deny. Do not use this input for a return from
+DC. Neither rollback-window PITR path requires a completed probe DNS
 handoff to install the write deny. Keep the DC API route off and keep the
 priority-0 deny live through the healthy-DC rebuild and re-attestation.
 

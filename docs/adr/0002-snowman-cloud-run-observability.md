@@ -819,10 +819,11 @@ on every serving broker or its backlog has been bridged to the topic.
 Bridging the backlog does not satisfy the first condition. Before switching,
 recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its
-subscription to the time it stopped reading JMS, or earlier if a bridge
-published to the topic before then. Seek no later than the earliest first
-publish of any bridge to the topic to preserve unread bridged messages.
-Consumers must tolerate duplicates.
+subscription to the earliest of the time it stopped reading JMS, the
+first direct publish by any publisher that switched to Pub/Sub, and
+the first publish by any bridge to that topic. Omit a publish time only
+if that type of publish never occurred. This preserves unread direct and
+bridged messages. Consumers must tolerate duplicates.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message
