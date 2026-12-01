@@ -48,6 +48,7 @@ jobs:
       GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       ARTIFACT_REGISTRY_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+      CLOUD_SQL_INSTANCE_NAME: ${{ vars.CLOUD_SQL_INSTANCE_NAME }}
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       RETURN_VERIFICATION_JOB: snowman-return-verification
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
@@ -144,7 +145,6 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: inputs.verify_dc_return_digest != ''
         with:
           persist-credentials: false
       - name: Check rollout configuration
@@ -221,6 +221,13 @@ jobs:
           service=$(google_api "$service_url")
           jq -e '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null ||
             { echo "::error::Cloud Run ingress must be internal-and-cloud-load-balancing before deployment."; exit 1; }
+          [[ "${CLOUD_SQL_INSTANCE_NAME:-}" =~ ^[a-z][a-z0-9-]{0,97}$ ]] ||
+            { echo "::error::Set CLOUD_SQL_INSTANCE_NAME from the Terraform output."; exit 1; }
+          connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
+          jq -e '.template.containers[0]' <<< "$service" |
+            jq -e --arg connection "$connection" --arg url JDBC_URL --arg user JDBC_USERNAME \
+              --arg account snowman-app -f scripts/cloud-run-check-database.jq > /dev/null ||
+            { echo "::error::The Cloud Run app connector and IAM database user must match the active Cloud SQL instance."; exit 1; }
           app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
@@ -253,7 +260,12 @@ jobs:
             jq --exit-status '(.permissions // []) as $granted |
               (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"] - $granted | length) == 0' > /dev/null ||
             { echo "::error::Could not verify snowmanCiLiquibaseDeployer grants on the Liquibase job."; exit 1; }
-          runtime_sa=$(google_api "$job_url" | jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)') ||
+          job=$(google_api "$job_url")
+          jq -e '.template.template.containers[0]' <<< "$job" |
+            jq -e --arg connection "$connection" --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
+              --arg account snowman-liquibase -f scripts/cloud-run-check-database.jq > /dev/null ||
+            { echo "::error::The Liquibase connector and IAM database user must match the active Cloud SQL instance."; exit 1; }
+          runtime_sa=$(jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)' <<< "$job") ||
             { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
             "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$runtime_sa:testIamPermissions" |
@@ -332,6 +344,13 @@ jobs:
               end)
             ' <<< "$serving_revision" > /dev/null ||
               { echo "::error::Serving revision $revision does not match the requested release mode. Complete the operator-led return before a normal release." >&2; exit 1; }
+            if [[ "$PREPARE_DC_RETURN" == true ]]; then
+              jq -e '.spec.containers[0]' <<< "$serving_revision" |
+                jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:${CLOUD_SQL_INSTANCE_NAME:-}" \
+                  --arg url JDBC_URL --arg user JDBC_USERNAME --arg account snowman-app \
+                  -f scripts/cloud-run-check-database.jq > /dev/null ||
+                { echo "::error::Redeploy and pin a maintenance revision against the promoted Cloud SQL instance."; exit 1; }
+            fi
           done <<< "$serving_revisions"
           if [[ "$PREPARE_DC_RETURN" == true || "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
             printf 'maintenance_revision=%s\n' "$serving_revisions" >> "$GITHUB_OUTPUT"

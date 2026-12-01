@@ -63,7 +63,7 @@ maintenance=$2
 revision=$3
 digest=$4
 receipt=$5
-: "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}" "${APPROVED_RETURN_VERIFIER_DIGEST:?}"
+: "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}" "${APPROVED_RETURN_VERIFIER_DIGEST:?}" "${CLOUD_SQL_INSTANCE_NAME:?}"
 [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
 target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
@@ -92,6 +92,22 @@ jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintena
       length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
   ' <<< "$service" > /dev/null || { echo "Require the exact Ready return-check revision at zero traffic behind the maintenance pin." >&2; exit 1; }
 
+script_dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
+check_database() {
+  gcloud run revisions describe "$1" "${target[@]}" --format=json |
+    jq -e --arg maintenance "$2" '
+      .spec.containers[0] |
+      select([.env[]? | select(.name == "MAINTENANCE_MODE") | .value] == [$maintenance] and
+        [.env[]? | select(.name == "QUARTZ_ENABLED") | .value] ==
+        [if $maintenance == "true" then "false" else "true" end])
+    ' |
+    jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
+      --arg url JDBC_URL --arg user JDBC_USERNAME --arg account snowman-app \
+      -f "$script_dir/cloud-run-check-database.jq" > /dev/null
+}
+check_database "$maintenance" true && check_database "$revision" false ||
+  { echo "Require a redeployed maintenance pin and the return revision to target the promoted Cloud SQL instance." >&2; exit 1; }
+
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
 service_url="https://${tag_url#https://return-check---}"
@@ -110,9 +126,8 @@ jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" 
     any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
     matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
   ' <<< "$receipt" > /dev/null || { echo "Require a live successful verifier execution for the exact revision and URLs." >&2; exit 1; }
-verifier_check="$(dirname -- "${BASH_SOURCE[0]:-$0}")/cloud-run-check-verifier.sh"
 jq -e '.template' <<< "$receipt" |
-  bash "$verifier_check" "$APPROVED_RETURN_VERIFIER_DIGEST" "snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com" > /dev/null ||
+  bash "$script_dir/cloud-run-check-verifier.sh" "$APPROVED_RETURN_VERIFIER_DIGEST" "snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com" > /dev/null ||
   { echo "Require the verifier execution to use the dedicated account, approved image digest and fixed command." >&2; exit 1; }
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')

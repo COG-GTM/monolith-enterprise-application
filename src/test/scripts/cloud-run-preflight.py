@@ -11,6 +11,15 @@ from unittest.mock import Mock, patch
 
 APP_DIGEST = "sha256:" + "a" * 64
 VERIFIER_DIGEST = "sha256:" + "c" * 64
+SQL_INSTANCE = "snowman-promoted"
+
+
+def database_env(instance=SQL_INSTANCE, *, liquibase=False):
+    url, user = ("LIQUIBASE_COMMAND_URL", "LIQUIBASE_COMMAND_USERNAME") if liquibase else ("JDBC_URL", "JDBC_USERNAME")
+    return [{"name": url, "value": f"jdbc:mysql:///snowman?cloudSqlInstance=snowman-test:us-central1:{instance}"},
+            {"name": user, "value": "snowman-liquibase" if liquibase else "snowman-app"}]
+
+
 VERIFIER_HASH_MOCK = """
 sha256sum() {
   [[ "$(cat)" == "fixed verifier fixture" ]] || return 1
@@ -327,7 +336,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             name: {"metadata": {"name": name}, "spec": {"containers": [{"env": [
                 {"name": "MAINTENANCE_MODE", "value": mode},
                 {"name": "QUARTZ_ENABLED", "value": serving_quartz},
-            ]}]}}
+            ] + database_env()}]}}
             for name, mode in serving_modes.items()
         }
         for revision in revisions.values():
@@ -369,7 +378,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             return subprocess.run(
                 ["bash", "-eo", "pipefail", "-c", mock + script],
-                env={**os.environ, "GCP_PROJECT_ID": project, "GITHUB_OUTPUT": str(Path(temp) / "output"),
+                env={**os.environ, "GCP_PROJECT_ID": project, "GCP_REGION": "us-central1",
+                     "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
@@ -1011,6 +1021,9 @@ class CloudRunPreflightTest(unittest.TestCase):
               printf '%s\\n' '{"permissions":["iam.serviceAccounts.actAs"]}' ;;
             */jobs/snowman-return-verification:testIamPermissions)
               printf '%s\\n' "$MOCK_PERMISSIONS" ;;
+            */jobs/snowman-liquibase:testIamPermissions)
+              printf '%s\\n' '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' ;;
+            */jobs/snowman-liquibase) printf '%s\\n' "$MOCK_JOB" ;;
             https://us-central1-docker.pkg.dev/v2/snowman-test/snowman/snowman/manifests/sha256:*)
               [[ "$*" == *'--head'* && "$MOCK_REGISTRY_ACCESS" == true ]] ;;
             *) return 1 ;;
@@ -1026,6 +1039,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, False, False, True, granted, "CI policy-read grant"),
             (target, True, True, True, granted, "Prepare private tag access"),
             (target, False, True, False, granted, "before deployment"),
+            (target, False, True, False, granted, "app connector"),
+            (target, False, True, False, granted, "Liquibase connector"),
             ("", False, True, False, [], "no public invoker"),
             ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
             (target, False, True, True, granted, "approved app digest"),
@@ -1038,13 +1053,18 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
                          "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
                          "MOCK_REGISTRY_ACCESS": str(expected != "approved app digest").lower(),
-                         "PREPARE_DC_RETURN": "false" if expected == "before deployment" else "true",
+                         "PREPARE_DC_RETURN": "false" if expected in ("before deployment", "Liquibase connector") else "true",
+                         "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "LIQUIBASE_JOB": "snowman-liquibase",
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
                          "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_ALL" if expected == "before deployment"
                                                      else "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
                                                      "defaultUriDisabled": disabled,
-                                                     "template": {"serviceAccount": "app@example.test"}}),
+                                                     "template": {"serviceAccount": "app@example.test", "containers": [
+                                                         {"env": database_env("old-instance" if expected == "app connector"
+                                                                              else SQL_INSTANCE)}]}}),
+                         "MOCK_JOB": json.dumps({"template": {"template": {"containers": [
+                             {"env": database_env("old-instance", liquibase=True)}]}}}),
                          "MOCK_PERMISSIONS": json.dumps({"permissions": permissions})},
                     capture_output=True, text=True,
                 )
@@ -1159,7 +1179,11 @@ class CloudRunPreflightTest(unittest.TestCase):
               elif [[ -f "$MOCK_SHIFTED" ]]; then
                 jq '.status.traffic = [{"revisionName":"snowman-return","percent":100,"tag":"return-check"}]' <<< "$MOCK_SERVICE"
               else printf '%s\\n' "$MOCK_SERVICE"; fi ;;
-            "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
+            "run revisions describe")
+              if [[ "${!#}" == --format=json ]]; then
+                if [[ "$4" == snowman-maintenance ]]; then printf '%s\\n' "$MOCK_MAINTENANCE_DB"
+                else printf '%s\\n' "$MOCK_RETURN_DB"; fi
+              else printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST"; fi ;;
             "compute backend-services describe")
               if [[ "$4" != snowman-predns ]]; then printf '%s\\n' "$MOCK_BACKEND"
               elif [[ "$MOCK_PREDNS_STATUS" == present ]]; then printf '%s\\n' "$MOCK_PREDNS_BACKEND"
@@ -1237,6 +1261,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_job": "other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_digest": APP_DIGEST}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_args": ["-c", "different"]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db": "old-instance"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"unavailable": True}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"numeric": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"digest": "sha256:" + "b" * 64}),
@@ -1277,6 +1302,13 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "APPROVED_RETURN_VERIFIER_DIGEST": VERIFIER_DIGEST,
+                         "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE,
+                         "MOCK_MAINTENANCE_DB": json.dumps({"spec": {"containers": [{"env": [
+                             {"name": "MAINTENANCE_MODE", "value": "true"}, {"name": "QUARTZ_ENABLED", "value": "false"},
+                         ] + database_env(overrides.get("maintenance_db", SQL_INSTANCE))}]}}),
+                         "MOCK_RETURN_DB": json.dumps({"spec": {"containers": [{"env": [
+                             {"name": "MAINTENANCE_MODE", "value": "false"}, {"name": "QUARTZ_ENABLED", "value": "true"},
+                         ] + database_env()}]}}),
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
                                                      "status": status, "spec": spec}),

@@ -25,6 +25,7 @@ projects and deployer identities so staging cannot release to production.
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
+| `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and Liquibase connector targets and workload IAM database usernames. |
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
@@ -341,6 +342,12 @@ all Cloud Run services. Do not grant organization policy access to CI.
    <a id="pre-dns-iap-isolation"></a>
 
    Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   If using the optional pre-created primary-host certificate, follow
+   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/840cdb694a9f69a90e3618563a752e63348f3506/infra/gcp/README.md)
+   and set `primary_cutover_certificate_name`. Terraform checks the exact
+   primary-host SAN; still prove trusted TLS against the new load balancer
+   before moving DNS. Remove any opt-in IAP `dc_writer_replacement` before
+   cutover; Terraform rejects keeping it enabled during cutover.
    Require `predns_hostname` to use the dedicated IAP-enabled
    `snowman-predns` backend and its own serverless NEG to the same Cloud
    Run service. A separate hostname on the main backend is not isolation.
@@ -989,9 +996,16 @@ Keep the DC fence in place through the final app drain.
 After promotion, recheck the MySQL versions before configuring reverse
 replication. Confirm Terraform, app and Liquibase connector URLs, and
 workload IAM users target the promoted instance before restoring access.
+Update the protected environment's `CLOUD_SQL_INSTANCE_NAME` from the
+new Terraform output.
 
-Verify the Cloud Run maintenance revision targets the intended
-database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
+Deploy a **new** Cloud Run maintenance revision with
+`maintenance_mode=true` and `quartz_enabled=false`. The previous pin
+still points to the former database after the state import. Require the
+new revision to be Ready, check its live JDBC URL against the promoted
+`cloud_sql_connection_name`, set `MAINTENANCE_REVISION` to its name, pin
+100% to it (not `LATEST`), clear old tags, and verify older revisions and
+Quartz work have drained. Stop if any check fails.
 Keep both routes on the live, read-only DC app through verification and until
 the routes switch. Keep client writes and normal releases paused.
 Have the DBA restore the recorded workload MySQL grants and verify them
@@ -1150,6 +1164,7 @@ Restore both load-balancer routes to Cloud Run
 with the write block still active.
 
 Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, `HEALTH_HOST`,
+`CLOUD_SQL_INSTANCE_NAME` (the promoted instance from Terraform),
 and `APPROVED_RETURN_VERIFIER_DIGEST` (the independently approved verifier digest)
 for the target. Use an operator identity that can read the backend and policy
 (`compute.backendServices.get`, `compute.securityPolicies.get`), read the
@@ -1186,8 +1201,9 @@ The Cloud Run health backend throttles aggregate `/health` traffic at
 60 requests per minute. CI backs off 10 seconds on HTTP 429, with at most
 six pre-Liquibase attempts and twelve post-rollout attempts. A throttled
 response never proves health. The promotion helper also spaces its retry
-loop 10 seconds apart. These probes share the quota with monitoring and
-other callers; avoid running them in parallel or retrying faster.
+loop 10 seconds apart. #86 exempts Cloud Monitoring uptime-check source
+ranges; GitHub release probes are not exempt and share the quota with
+other non-exempt callers. Avoid running them in parallel or retrying faster.
 After successful restoration, drain and stop the DC app and verify its JVM
 has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is

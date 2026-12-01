@@ -184,7 +184,8 @@ and `google_service_account_iam_member.liquibase_ci`.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.
-Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
+Set `LIQUIBASE_JOB` and `CLOUD_SQL_INSTANCE_NAME` from #86's
+`liquibase_job` and `cloud_sql_instance_name` outputs. Ticket 0 still owns the
 deploy account and its WIF binding. The preflight reads the live project
 number from the Cloud Run service's `metadata.namespace`.
 [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/identity.tf)
