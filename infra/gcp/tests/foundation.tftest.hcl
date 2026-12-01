@@ -55,10 +55,13 @@ run "protected_foundation" {
 
   assert {
     condition = (
-      one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_PASSWORD"]) == "" &&
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value == "" && length(env.value_source) == 0 if env.name == "JDBC_PASSWORD"
+      ]) == true &&
       !contains([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.name], "LIQUIBASE_COMMAND_PASSWORD")
     )
-    error_message = "The app must override its demo JDBC password with an empty string, and Liquibase must leave its password unset."
+    error_message = "The app must set a literal empty JDBC password without a value source, and Liquibase must leave its password unset."
   }
 
   assert {
