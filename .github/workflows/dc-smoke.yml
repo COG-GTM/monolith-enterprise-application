@@ -26,7 +26,7 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
-      - run: mvn --batch-mode --no-transfer-progress verify
+      - run: mvn --batch-mode --no-transfer-progress -Dliquibase.should.run=false verify
 
   smoke:
     name: Container build and simulated DC smoke test

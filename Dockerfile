@@ -2,7 +2,7 @@ FROM maven:3.9.11-eclipse-temurin-17 AS build
 WORKDIR /build
 COPY pom.xml ./
 COPY src/main/ src/main/
-RUN mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
+RUN mvn --batch-mode --no-transfer-progress -Dliquibase.should.run=false -Dmaven.test.skip=true package
 
 FROM build AS liquibase-tls-driver
 RUN cd target/classes \
@@ -13,7 +13,7 @@ RUN cd target/classes \
 
 FROM build AS cloud-sql-jdbc
 RUN connector=/root/.m2/repository/com/google/cloud/sql/mysql-socket-factory-connector-j-8 \
-    && mvn --batch-mode --no-transfer-progress \
+    && mvn --batch-mode --no-transfer-progress -Dliquibase.should.run=false \
         --file "$connector"/*/mysql-socket-factory-connector-j-8-*.pom \
         org.apache.maven.plugins:maven-dependency-plugin:3.10.0:copy-dependencies \
         -DincludeScope=runtime -DexcludeArtifactIds=slf4j-api -DoutputDirectory=/jdbc \
