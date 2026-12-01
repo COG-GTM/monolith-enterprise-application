@@ -167,11 +167,14 @@ Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
 `GET /app/info` on the main API host only before the write freeze and on the
 DC verification host only after reopening DC, before moving public `/health`.
 Before moving API routes, match a public `GET /health` to a fresh entry in
-the DC listener access log. #86 pre-provisions normal IAP callers' DC access
-for the primary hostname only; this grant neither moves API routes nor
+the DC listener access log. #86 pre-provisions normal IAP callers' access
+on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
-Use Terraform's `dc_failback.route_api` to move only the primary API route
-after that proof. On return or failed verification, restore both routes via
+After that proof, Terraform's `dc_failback.route_api` moves the primary and
+all retained API hostnames together to the DC API backend. While it is on,
+verify the paging probe's exact `GET /app/info` on the primary host; #86's
+5xx alert also watches the DC API backend. On return or failed verification,
+restore public health and any moved API routes via
 `dc_failback.route_api = false` and `dc_failback.route_health = false`.
 
 ### <a name="architecture"></a>Software Architecture
@@ -423,10 +426,10 @@ digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 for both checks. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Before any routing change, verify each `iap_access_members` caller has
-access on both production backends and completes a read through production
-main IAP before switching DNS.
+access on the production main and DC API IAP backends (not DC verification)
+and completes a read through production main IAP before switching DNS.
 Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
@@ -447,13 +450,14 @@ input, not from a GitHub environment variable. The app accepts one or more
 comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
-at startup. Each assertion must match a configured audience exactly. Use a single
-path for Cloud Run until Terraform also accepts lists. For failback, set the
-DC app's `IAP_AUDIENCE` from Terraform's `dc_app_iap_audience` output. Follow the
+at startup. Each assertion must match a configured audience exactly. Use only the
+Cloud Run API audience on Cloud Run. For failback, set the DC app's
+`IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
+Cloud Run API, DC verification, and DC API audiences in that order. Follow the
 [release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)
 before starting the DC app. Verify a signed-in `GET /user/{userId}` through the
-IAP-protected DC API backend before shifting API traffic. The same verified
-subject owns the same user row through either backend.
+IAP-protected DC verification backend before shifting API traffic. The same
+verified subject owns the same user row regardless of backend.
 Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
@@ -587,7 +591,7 @@ keep them paused through the traffic shift.
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
-   IAP-protected DC API backend and the signed-in canary before shifting
+   IAP-protected DC verification backend and run the signed-in canary before shifting
    traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
    for the DC access-log proof and primary-host IAP grants before moving
    API routes. Leave Cloud Run in maintenance during and after the shift.

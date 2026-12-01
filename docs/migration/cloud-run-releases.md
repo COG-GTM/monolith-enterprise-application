@@ -183,10 +183,10 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
-   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
    verify that every production `iap_access_members` caller has access on
-   both the production main and DC IAP backends, and require one successful
-   read per caller through the production main IAP backend before switching DNS.
+   the production main and DC API IAP backends (not DC verification), and
+   require one successful read per caller through production main IAP before switching DNS.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in
@@ -213,15 +213,15 @@ apply, confirm the new revision receives 100% of traffic.
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
-cutover, and after rollback. #86 remains the source for Terraform inputs and
-resource names.
+cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+for the backend layout, routing, Terraform inputs, and resource names.
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Before freezing writes, verify the probe has access and the shared client is
-registered on both IAP backends, as described by #86. Require the authenticated
-synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
+registered on the Cloud Run API and DC verification backends, as described
+by #86. Require the authenticated synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
 app-info JSON without redirects before freezing writes.
 Pause all Liquibase job runs against Cloud SQL during failback: pause CI
 deployments, ensure queued or in-flight deploy jobs cannot make changes, and
@@ -260,15 +260,20 @@ After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`,
 restore `require_cloud_sql_connector = true`,
 and clear `reverse_replication_host` to remove the user and its secret now
-that the channel is gone. #86 pre-provisions the `iap_access_members` grants
-on the DC backend for requests to the primary hostname only; those grants do
-not move API routes or grant access through the verification hostname.
+that the channel is gone. #86 pre-provisions `iap_access_members` grants on
+the DC API backend for the primary and retained hostnames. The separate DC
+verification backend uses `dc_verification_iap_members` for operator grants.
+These grants do not move API routes.
 The first Terraform apply must not change API routing. Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then set
-`dc_failback.route_api = true` and apply through Terraform to move only the
-primary API route; follow #95 for disabling the verification canary.
+`dc_failback.route_api = true` and apply through Terraform to move the primary
+and all retained API hostnames' API traffic together to the DC API backend,
+leaving public `/health` on its own route. Disable the verification canary as
+described in the failback procedure. Confirm the paging probe can call exact
+`GET /app/info` on the primary host now serving DC. While `route_api` is on,
+the 5xx alert watches DC API traffic as well as Cloud Run API traffic.
 If post-switch verification fails, freeze DC writes and immediately apply
 `dc_failback.route_health = false` and `dc_failback.route_api = false`
 to restore both routes to Cloud Run. Verify
@@ -290,7 +295,7 @@ revision is the latest ready revision and restore
 checks pass.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
-output (`terraform output -raw dc_app_iap_audience`): the Cloud Run API backend
-audience followed by the DC API backend audience, separated by a comma. Record
+output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
+DC verification, and DC API audiences, comma-separated in that order. Record
 that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
 `iap_audience` unchanged.
