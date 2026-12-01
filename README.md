@@ -134,8 +134,10 @@ distinct stub projects via their bound client-system paths.
 ### Cloud Run releases
 
 Pull requests run `Maven verify` (JDK 17) and `Container build and simulated DC
-smoke test` without Google Cloud credentials. After staging bootstrap and
-with release automation enabled, changes to `master` deploy to staging
+smoke test` without Google Cloud credentials. Staging bootstrap ends at
+Liquibase and health checks. Run normal-mode smoke only after staging data
+migration and the reverse-replication zero-lag canary. With release
+automation enabled, changes to `master` deploy to staging
 after both checks pass. Normal production releases require a manual run
 from `master` with **promote_to_production** selected, a successful staging
 deploy in that run, and approval on the GitHub `production` environment.
@@ -803,7 +805,8 @@ verified API revision. Before DNS, require HTTP 200 for an authorized
 principals only; this verifies app acceptance of the assertion. Also
 require every production employee reader to use its own IAP credential
 for a signed `GET /employee/{id}` through the primary hostname pinned to
-the new load balancer IP, with TLS verification intact. Missing HTTP 200
+the new load balancer IP, with TLS verification intact. Keep DNS
+unchanged and the primary write deny active for these probes. Missing HTTP 200
 with the expected record blocks DNS; keep those readers out of the
 canary allowlist. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in

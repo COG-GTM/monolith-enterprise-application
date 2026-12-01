@@ -293,7 +293,7 @@ probes, never evidence of health.
    selected, not a push. Leave `promote_to_production` and `first_cutover`
    unchecked, and leave the DC return inputs unset. The dispatch has no
    `target` input; the workflow selects staging from these inputs, as in
-   [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
+   [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/5b72a2b696615a5f9bdd39fb24e37a80d646f8a0/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
    The staging template must have maintenance on
    and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
@@ -302,17 +302,23 @@ probes, never evidence of health.
    CI also accepts a sole serving revision pinned to a Snowman digest in
    the staging repository with maintenance on and Quartz off, as long as
    the service template still has both settings and no traffic tags exist.
-   Bootstrap does not count as the staging release required for production.
-   Signed protected reads return HTTP 503 while the bootstrap revision is
-   in maintenance. Follow [#85 at `aac48da`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aac48da/docs/migration/gcp-migration-plan.md):
-   after the bootstrap Liquibase update and staging cutover rehearsal, apply
-   the normal-mode settings through Terraform, then dispatch from `master`
-   without bootstrap, production promotion, first cutover, or return inputs.
+   Bootstrap ends at the Liquibase update and exact-revision health checks
+   (including restoring latest routing after health passes). It does not
+   count as the staging release required for production. Signed protected
+   reads return HTTP 503 while the bootstrap revision is in maintenance.
+   Do not enable normal mode or Quartz on the reserved DMS destination
+   during bootstrap. After the staging data migration completes, require
+   reverse replication to be configured and its zero-lag canary to pass.
+   Then apply normal mode and enable Quartz through Terraform, and
+   dispatch from `master` without bootstrap, production promotion, first
+   cutover, or return inputs.
    Before Liquibase or traffic changes, CI requires an explicit
    `MAINTENANCE_MODE=false` in both the service template and all serving
    revisions. CI then routes to the release revision and reads its live environment. It must
    explicitly set `MAINTENANCE_MODE=false` before the staging health smoke can
-   run. Do not run the live signed-read smoke until this check passes.
+   run. Do not run the live staging smoke until this check passes: verify
+   health and signed API reads, and check for fresh Quartz rows from the
+   serving revision.
    If a newer commit has reached `master` before staging or production
    starts, the stale release stops before making cloud changes. Start a
    new run from current `master` to promote.
@@ -368,7 +374,13 @@ probes, never evidence of health.
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
-   window. DMS copies those changes. Follow [#89's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
+   window. Before freezing writes, query `information_schema.COLUMNS`
+   on both DC MySQL and Cloud SQL. Require all 13 exact Quartz
+   table/column pairs listed in [changeset 008 at #89 `3d3aebf`](https://github.com/COG-GTM/monolith-enterprise-application/blob/3d3aebf/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml)
+   to have `DATA_TYPE = 'bigint'` and a `COLUMN_TYPE` without `unsigned`.
+   A missing, undersized, or unsigned column blocks the freeze. Do not
+   treat a successful Liquibase status as proof of the column types.
+   DMS copies those changes. Follow [#89's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
    deploy the hardened build behind the verification hostname alongside the
    old listener, using the exact production foundation `dc_app_iap_audience`
    output. Keep `QUARTZ_ENABLED=false` on hardened DC throughout cutover,
@@ -678,8 +690,8 @@ probes, never evidence of health.
    approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
    update and execution. For the first cutover, use an image that includes
-   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
-   which requires the #90 head carrying #89 `45938be`. The approved digest must pass the
+   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/3d3aebf/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
+   including the signed `BIGINT` check. The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
    CI waits for the job to succeed before updating the app by digest.
    If the job fails, stop the cutover and keep writes frozen. In first-cutover
@@ -841,12 +853,23 @@ probes, never evidence of health.
    including the pre-DNS backend's audience on that hostname. Missing,
    invalid, or wrong-audience assertions return HTTP 401; a valid assertion
    does not require admin membership for `/client`, `/employee`, or `/project`.
-   Before submitting DNS, require each production employee reader to use
-   its own production IAP credential for `GET /employee/{id}` on the
-   primary hostname, pinned to the new load balancer IP with TLS/SNI
-   intact (`curl --noproxy '*'` with `--resolve`). Require HTTP 200 and the
-   expected employee record. Missing or failed checks block DNS; do not
-   add readers to the separate writer-canary allowlist.
+   Keep DNS unchanged and the primary `cutover_api_read_only` write deny
+   active. Require each production employee reader to use its own
+   production IAP credential for `GET /employee/{id}` through the primary
+   IAP backend on the new load balancer. With `PRIMARY_HOST` set to
+   Terraform's `domain`, reuse the new `LB_IP` from the probe above:
+
+   ```sh
+   curl --silent --show-error --noproxy '*' \
+     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
+     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```
+
+   Require trusted TLS, HTTP 200 without redirects, and the expected
+   authorized employee record. Missing or failed checks block DNS. Do not
+   use the pre-DNS or DC verification hostname for these checks or add the
+   readers to the separate writer-canary allowlist.
    Do not send `Sec-Fetch-Site` in programmatic writes or canary commands.
    The hardened build with #89 `5479dc1` returns HTTP 403 for signed writes
    with `cross-site` or `same-site` before the write handler. Signed
@@ -1106,8 +1129,9 @@ uses its own write block.
 ### PITR during the rollback window
 
 HA failover preserves the instance and connection name. For PITR, follow
-[#86's recovery procedure at `ba245d1`](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/README.md#outage-forced-failback-fence).
-Before adopting the fresh restore, set
+[#86's recovery procedure at `5b72a2b`](https://github.com/COG-GTM/monolith-enterprise-application/blob/5b72a2b696615a5f9bdd39fb24e37a80d646f8a0/infra/gcp/README.md#outage-forced-failback-fence).
+Before adopting the fresh restore, set the recovery Terraform inputs
+`maintenance_mode = true` and `quartz_enabled = false`, then set
 `cutover_reverse_replication_verified = false` and
 `cutover_reverse_replication_instance_name = null`. Keep writers paused,
 DC read-only, and the API off DC. Import the restored instance as the
@@ -1121,8 +1145,11 @@ Verify and pin a maintenance revision with Quartz off
 before serving from the restored instance; do not run the DMS promotion
 or DC routing steps.
 
-Before any reseed or channel reset, capture the executed GTID sets on
-fenced DC and restored Cloud SQL. Record
+Before any reseed or channel reset, stop the DC reverse-replication
+channel and confirm it is idle: both replication threads are stopped, no
+queued relay work remains, and channel status shows no active apply.
+Only then capture the executed GTID sets on fenced DC and restored Cloud
+SQL. Record
 `GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and verify a
 backup preserving the DC data and available binlogs for that difference.
 With the DBA and data owner, reconcile or reapply the newer DC commits
@@ -1156,13 +1183,51 @@ target, and Quartz startup through the private tag and pinned verifier.
 Pin 100% of Cloud Run traffic to the verified recovery revision by name,
 remove the temporary tag and verifier access, and restore public health
 to Cloud Run. Do not route API traffic to DC. With the write deny still
-live, require public health UP for the pinned revision, successful signed
-reads with the expected data, and fresh Quartz check-ins only from that
-revision. Then remove the write deny in a reviewed apply, verify that
-writes are permitted, and run the signed disposable writer canaries and
-cleanup from the cutover checklist. Resume routine writers and CI only if
-all checks pass. On failure, restore the write deny and verified
-maintenance pin; keep routine writers paused and DC fenced.
+live, require public health UP for the pinned revision and fresh Quartz
+check-ins only from that revision. Run PITR canaries through the **primary
+IAP API hostname only**, not the pre-DNS or DC verification hostname.
+Keep routine writers and CI paused throughout:
+
+1. With the deny in place, require a signed `GET /user/{id}` to return
+   HTTP 200 with the expected authorized record. Choose a uniquely named
+   disposable client (at most 30 characters) and verify it is absent
+   from restored Cloud SQL. With an approved IAP identity authorized to
+   create and delete clients, send a signed JSON `POST /client/new`
+   with `clientId: 0`, that `clientName`, and `projects: []`, without
+   `Sec-Fetch-Site`. Require HTTP 502 from the primary Cloud Armor write
+   deny (correlate the load-balancer log) and verify the row is still absent.
+2. Keep the recovery revision pinned. Remove the recovery write denies
+   in a reviewed apply, verify they are gone, and repeat the signed read.
+   Require HTTP 200 and the same expected record.
+   Reconfirm the row is absent, then send the same signed write once.
+   Require HTTP 200 and exactly one matching row in restored Cloud SQL.
+   Record its generated ID, verify it still matches the exact recorded
+   name and no projects reference it, then send signed
+   `DELETE /client/{id}`. Require HTTP 200 and verify the row is gone.
+3. After canaries and cleanup pass, require that both latest-created and
+   latest-ready still name the verified recovery revision. Using the
+   affected environment's service, project and region, run:
+
+   ```sh
+   gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
+     --project "$GCP_PROJECT_ID" --region "$GCP_REGION"
+   ```
+
+   Describe the service and confirm that 100% `LATEST` traffic
+   resolves to that same revision. Repeat the exact-revision health and
+   signed read checks through the primary hostname, and confirm Quartz
+   check-ins are still fresh and only from that revision. If the handoff
+   or these rechecks fail, restore the write deny and the exact verified
+   recovery pin, verify both live, and stop.
+
+If any earlier check fails, restore the write deny and verified
+maintenance pin; keep routine writers and CI paused and DC fenced. Never
+retry a POST whose outcome is unknown. If the response was lost or API
+cleanup is unavailable, have the DBA delete only the exact verified ID
+and name on restored Cloud SQL after confirming a unique match with no
+referencing projects. If the identity or uniqueness is uncertain, stop
+without deleting anything. Resume routine writers and CI only after the
+canaries, cleanup, and `LATEST` rechecks pass.
 
 Before production cutover, rehearse this in staging using a restore point
 behind transactions already applied on DC. Time from the simulated outage
@@ -1326,6 +1391,11 @@ Keep it in force, along with the former database fence and both DC routes.
 Inspect the live throttle settings without lifting the forced deny or
 trying to obtain new 429 evidence through it.
 
+Set the environment's Terraform inputs to `maintenance_mode = true`
+and `quartz_enabled = false` before running the refreshed preflight
+plan; staging the live revision does not change those inputs. Keep both
+DC routes and the failback fences in place; do not apply unrelated changes.
+
 Verify the maintenance revision is Ready at the approved resolved digest
 and that maintenance is on and Quartz off. Record its exact name as
 `MAINTENANCE_REVISION`, pin 100% of Cloud Run traffic to that name (not
@@ -1359,8 +1429,10 @@ does not prove application through that position. Record both checks and
 recheck that the DC boundary has not moved. If either check fails or
 cannot be verified, or the boundary changed, keep writes frozen and stop.
 Keep the DC fence in place through the final app drain.
-Before adopting the promoted target, clear both reverse-replication
-attestation inputs (`false` and `null`).
+Before adopting the promoted target, confirm the Terraform inputs still
+set `maintenance_mode = true` and `quartz_enabled = false`, then clear
+both reverse-replication attestation inputs (`false` and `null`). Clearing
+the attestation with the old normal-mode inputs fails Terraform validation.
 After promotion, recheck the MySQL versions before configuring reverse
 replication. Confirm Terraform, app and Liquibase connector URLs, and
 workload IAM users target the promoted instance before restoring access.
@@ -1575,15 +1647,15 @@ These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
 accepts a string or null `version`.
-The fixed job sends one `/app/info` read with no IAP assertion. That is
-within the default four-request unsigned-read budget shared by
-`/app/info` and `/project` in DC mode; the tagged Cloud Run
-`/app/info` endpoint, signed reads and `/health` are exempt from that
-DC budget in #89 `f301969`. Run only one verifier execution at a time.
+The fixed job sends one unsigned `/app/info` read to the tagged Cloud
+Run revision. #89 `3d3aebf` uses `K_SERVICE` to skip the unsigned-read
+budget on Cloud Run. The four-request budget applies to unsigned DC
+`/app/info` and `/project` reads, not to the Cloud Run verifier request.
+Run only one verifier execution at a time.
 HTTP 503 fails the execution; the pinned verifier does not retry the
 request. If logs confirm a 503, leave the tag, public routes and write
-fences unchanged, confirm the execution has finished, and let competing
-unsigned reads drain. Within the verification deadline, redispatch the
+fences unchanged, confirm the execution has finished, and investigate
+the 503. Within the verification deadline, redispatch the
 same verify-only inputs to start a fresh execution of the same fixed job
 without overrides. Require its new successful receipt for the same
 candidate. Do not retry indefinitely or reuse the failed receipt.
