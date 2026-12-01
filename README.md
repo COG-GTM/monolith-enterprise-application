@@ -170,13 +170,18 @@ Enabling the DC verification hostname requires both Terraform inputs:
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
 `GET /app/info` on the main API host only before the write freeze and on the
 DC verification host only after reopening DC, before moving public `/health`.
+Before enabling either DC route, verify the private HTTPS listener and its
+trusted certificate for Terraform's required `dc_failback.verification_domain`.
 Before moving API routes, match a public `GET /health` to a fresh entry in
 the DC listener access log. #86 pre-provisions normal IAP callers' access
 on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
 After that proof, follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-for the API switch and acceptance checks. While `dc_failback.route_api` is on,
-#86's separate DC 5xx policy watches the DC API backend. On return or failed verification,
+for the API switch and acceptance checks. Only after both routes are on DC
+and those checks pass, restore connector enforcement in a separate
+database-only apply and verify IAM connector access. While
+`dc_failback.route_api` is on, #86's separate DC 5xx policy watches the DC
+API backend. On return or failed verification,
 restore public health and any moved API routes via
 `dc_failback.route_api = false` and `dc_failback.route_health = false`.
 
@@ -394,9 +399,10 @@ Both values must be `ON`. If either is not, complete the MySQL GTID
 transition and verify DMS is healthy before scheduling cutover. For the
 reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
 and binary logging enabled, with retention long enough for DC to catch up.
-Verify DC can reach Cloud SQL over TLS using the replication account, that
-the DC replica trusts the Cloud SQL server CA and verifies the server
-identity, and that the servers have distinct replication identities. Before using GTID
+Verify DC can reach Cloud SQL over TLS using the replication account and the
+instance's private `*.sql-psa.goog` name. The replica must trust the shared
+Google-managed Cloud SQL CA and use `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+Verify the servers have distinct replication identities. Before using GTID
 auto-positioning for DC, verify that its executed GTID set matches the
 cutover baseline and that Cloud SQL retains any transactions DC needs.
 Resolve any mismatch before allowing Cloud Run writes.
@@ -436,7 +442,7 @@ follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-
 for both pending-changeset checks and the required post-promotion
 Liquibase `update` that validates Quartz. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
@@ -596,9 +602,7 @@ keep them paused through the traffic shift.
 4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
    and DC replication has caught up through the last Cloud Run write. Remove
    the reverse-replication channel as directed by #95 before allowing DC
-   writes. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for the separate Cloud SQL restart apply and connectivity check before
-   reopening DC. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
    value (Cloud Run API, DC verification, and DC API, comma-separated),
@@ -613,7 +617,9 @@ keep them paused through the traffic shift.
    IAP-protected DC verification backend and run the signed-in canary before shifting
    traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
    for the verification probe, the DC access-log proof, and the API switch
-   acceptance checks. Leave Cloud Run in maintenance during and after the shift.
+   acceptance checks. The canary POST stays off while `route_api` is on.
+   Leave Cloud Run in maintenance during and after the shift. Follow the
+   runbook for the separate Cloud SQL restart apply after the checks pass.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL

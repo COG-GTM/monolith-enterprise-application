@@ -154,17 +154,20 @@ confirm the authenticated synthetic probe's
 Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
 route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
 drain and DC replication catches up, drop the Cloud SQL replication channel
-from DC. Restore connector enforcement with the runbook's separate
-database-only apply, wait for Cloud SQL to restart, and verify the
-IAM-authenticated connector connection before reopening the DC app with
-`USER_OWNERSHIP_ENFORCED=true` for
+from DC before reopening the DC app with `USER_OWNERSHIP_ENFORCED=true` for
 direct health, the signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host only. After these checks pass, set `dc_failback.route_health = true`
-and leave `dc_failback.route_api = false`. Require a matching DC listener
+host only. Before either DC route moves, verify the private HTTPS listener
+and its trusted certificate for `dc_failback.verification_domain`, which
+Terraform requires for either route. After these checks pass, set
+`dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
+Require a matching DC listener
 access log entry for the public `GET /health` before setting
 `dc_failback.route_api = true`. Follow the linked failback guidance for
-route scope and acceptance checks. While that flag is on, a separate 5xx
-alert policy watches DC API traffic.
+route scope and acceptance checks. While that flag is on, the canary POST
+stays off and a separate 5xx alert policy watches DC API traffic. Restore
+connector enforcement only once both routes are on DC and post-switch checks
+pass. Use a separate database-only apply and verify IAM connector access
+after Cloud SQL restarts.
 #86 pre-provisions `iap_access_members` access on the production main and DC
 API backends before routing changes, not on the separate DC verification
 backend. Each caller must complete one read through production main IAP
