@@ -3125,12 +3125,13 @@ not a project-scoped CLI list or a wait on the regional long-running
 operation. Start one execution only:
 
 ```sh
-run_api() {
+run_api() (
+  { set +x; } 2>/dev/null
   local token
   token=$(gcloud auth print-access-token) || return
   curl --fail --silent --show-error --max-time 30 --header @- "$@" \
     <<< "Authorization: Bearer $token"
-}
+)
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
   jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
