@@ -425,7 +425,10 @@ run "grant_ci_access_to_liquibase" {
   override_resource {
     target          = google_service_account.run["liquibase"]
     override_during = plan
-    values          = { name = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+    }
   }
 
   assert {
