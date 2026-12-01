@@ -11,6 +11,7 @@ db="$prefix-db"
 mq="$prefix-mq"
 app="$prefix-app"
 unmigrated="$prefix-unmigrated"
+slow_response=
 password="smoke-$(openssl rand -hex 12)"'${x}'
 env_args=(
     -e 'JDBC_URL=jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=2000&socketTimeout=3000'
@@ -30,6 +31,7 @@ cleanup() {
         docker rm -fv "$container" >/dev/null 2>&1 || true
     done
     docker network rm "$network" >/dev/null 2>&1 || true
+    if [[ -n "$slow_response" ]]; then rm -f -- "$slow_response"; fi
 }
 trap cleanup EXIT
 
@@ -167,7 +169,20 @@ echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
+
+slow_response=$(mktemp)
+curl -fsS --max-time 12 -H 'Authorization: Bearer local.synthetic.slow-operator' \
+    -w ' %{http_code}' "$base/health" >"$slow_response" &
+slow_pid=$!
+in_flight() {
+    [[ "$(docker logs --tail 20 "$app" 2>&1)" == *'Smoke: in-flight request entered verifier'* ]]
+}
+retry 5 in_flight
+kill -0 "$slow_pid"
 stop_app
+wait "$slow_pid"
+[[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
+echo 'SIGTERM drain: in-flight authenticated request completed with HTTP 200'
 
 run_app 8090 fixture
 retry 45 probe_up
