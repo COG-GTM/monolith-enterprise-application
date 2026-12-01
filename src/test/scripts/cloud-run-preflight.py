@@ -356,7 +356,7 @@ class CloudRunPreflightTest(unittest.TestCase):
              "Cannot audit variables", [repo_call]),
         ]
         for name in ("APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
-                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED"):
+                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED", "CLOUD_RUN_BOOTSTRAP_IMAGE"):
             first_page = {"total_count": 31, "variables": [{"name": f"UNRELATED_{i}"} for i in range(30)]}
             last_page = {"total_count": 31, "variables": [{"name": name.lower(), "value": "do-not-log"}]}
             pages = [first_page, last_page]
@@ -411,6 +411,26 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
                 self.assertIn(error, result.stdout)
                 self.assertEqual(call_log.read_text().splitlines(), expected_calls)
+
+        custom_image = "example.test/cloud-run/placeholder@" + APP_DIGEST
+        for configured, expected in (("", BOOTSTRAP_IMAGE), (custom_image, custom_image), ("image:latest", None)):
+            with self.subTest(configured=configured), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "environment"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "staging", "GH_TOKEN": "mock-token",
+                         "GITHUB_REPOSITORY": "test/snowman", "STAGING_BOOTSTRAP": "true",
+                         "REPO_VARIABLES": json.dumps(empty), "ORG_VARIABLES": json.dumps(empty),
+                         "CALLS": str(Path(temp) / "calls"), "GITHUB_ENV": str(output),
+                         "CLOUD_RUN_BOOTSTRAP_IMAGE": configured},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(expected is None), result.stdout + result.stderr)
+                if expected is None:
+                    self.assertIn("must be a digest-pinned image", result.stdout)
+                    self.assertNotIn("BOOTSTRAP_IMAGE=", output.read_text())
+                else:
+                    self.assertIn(f"BOOTSTRAP_IMAGE={expected}\n", output.read_text())
 
     def test_approval_values_come_from_the_environment_api(self):
         script = self.workflow_script("Audit release approval variable scopes")
@@ -475,7 +495,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
-                      serving_digest=APP_DIGEST, serving_ready="True"):
+                      serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -552,7 +572,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "UPDATE_DC_RETURN": str(update).lower(),
                      "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
-                     "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
+                     "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": bootstrap_image,
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                      "MOCK_PREDNS": json.dumps({"id": predns_id, "iap": {"enabled": predns_iap}}) if predns_id else "",
                      "MOCK_PREDNS_FENCE": str(predns_fence).lower(),
@@ -834,6 +854,18 @@ class CloudRunPreflightTest(unittest.TestCase):
                 result = self.run_preflight(
                     "ssl://mq.example.test:61617", target="staging", staging_bootstrap=True,
                     maintenance=maintenance, quartz=quartz, serving_image=image, drain_verified="",
+                    traffic=[{"revisionName": "snowman-active", "percent": 100, "latestRevision": True}],
+                )
+                self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_staging_bootstrap_accepts_only_the_configured_placeholder(self):
+        custom = "example.test/cloud-run/placeholder@" + APP_DIGEST
+        for image, success in ((custom, True), (BOOTSTRAP_IMAGE, False)):
+            with self.subTest(image=image):
+                result = self.run_preflight(
+                    "ssl://mq.example.test:61617", target="staging", staging_bootstrap=True,
+                    maintenance="true", quartz="false", serving_image=image, drain_verified="",
+                    bootstrap_image=custom,
                     traffic=[{"revisionName": "snowman-active", "percent": 100, "latestRevision": True}],
                 )
                 self.assertEqual(result.returncode, int(not success), result.stderr)

@@ -57,6 +57,13 @@ rotate each environment's secret before expiry and revoke the old token.
 The standard workflow token cannot request the Variables permission.
 Update existing audit tokens to include Environments read before releasing.
 
+When Terraform overrides `cloud_run_bootstrap_image`, set
+`CLOUD_RUN_BOOTSTRAP_IMAGE` to that exact digest-pinned image in the
+corresponding protected GitHub environment. Leave it unset for #86's
+default. CI checks this optional setting's format and rejects it at
+repository or organization scope. The production placeholder health
+exception still requires the expected Cloud Run bootstrap page.
+
 Before authenticating to GCP, both environments list all pages of the repository
 variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
 GitHub documents repository **Variables: read** for both repository
@@ -66,7 +73,8 @@ names means they are absent at that scope. A collision, missing token, or
 incomplete response blocks the deployment. Neither list documents HTTP 404 as
 an empty scope, and GitHub can return 404 when a token lacks access, so
 an HTTP 404 also blocks the deployment. The audit
-then lists the target environment's variables and fetches protected values
+then, except for staging bootstrap, lists the target environment's
+variables and fetches protected approval values
 individually from that environment's API, rather than using queued
 workflow values. Missing required values, or unreadable values listed
 in the environment, block deployment. Optional values can be absent
