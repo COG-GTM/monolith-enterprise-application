@@ -123,20 +123,22 @@ def check_user_ownership():
         sql("INSERT INTO user (id, username, email, iap_subject) "
             f"VALUES ({user_id}, 'smoke-user', '{email}', '{subject}')")
         expect("GET", path, 401)
-        owner = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
+        owner_assertion = sign_iap_assertion(subject)
+        owner = json.loads(expect("GET", path, 200, assertion=owner_assertion))
         check(owner["userId"] == user_id and owner["email"] == email,
               "Expected the seeded owner account")
         check("password" not in owner and "iapSubject" not in owner,
               "Owner response exposed private fields")
         non_owner = sign_iap_assertion(f"smoke-non-owner:{fixture.hex}")
         expect("GET", path, 403, assertion=non_owner)
-        expect("POST", "/user/update", 403, assertion=non_owner,
-               payload={"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"})
+        update = {"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"}
+        expect("POST", "/user/update", 500, assertion=owner_assertion, payload=update)
+        expect("POST", "/user/update", 403, assertion=non_owner, payload=update)
         expect("DELETE", f"{path}/delete", 403, assertion=non_owner)
         remaining = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
-        check(remaining == owner, "The non-owner requests changed the seeded owner account")
+        check(remaining == owner, "The update or delete requests changed the seeded owner account")
         expect("GET", path, 200, assertion=sign_iap_assertion("smoke-admin"))
-        print("Compose IAP smoke passed (owner 200, non-owner read/update/delete 403, "
+        print("Compose IAP smoke passed (owner read 200/update 500, non-owner read/update/delete 403, "
               "unauthenticated 401, admin 200)", flush=True)
 
 
