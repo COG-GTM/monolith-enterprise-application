@@ -7,6 +7,7 @@ import com.mycompany.entapp.snowman.application.healthcheck.HealthStatus;
 import org.junit.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -18,6 +19,15 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 public class HealthCheckRestEndpointUTest {
+
+    @Test
+    public void ignoresJvmPropertiesForCloudRunMetadata() throws Exception {
+        MockHttpServletResponse response = requestHealth(HealthStatus.UP, Map.of(),
+            Map.of("K_SERVICE", "snowman", "K_REVISION", "property-only"));
+
+        assertEquals(200, response.getStatus());
+        assertEquals(json("{\"status\":\"UP\"}"), json(response.getContentAsString()));
+    }
 
     @Test
     public void reportsCloudRunRevisionForHealthyService() throws Exception {
@@ -55,11 +65,22 @@ public class HealthCheckRestEndpointUTest {
     }
 
     private MockHttpServletResponse requestHealth(HealthStatus status, Map<String, Object> environment) throws Exception {
+        return requestHealth(status, environment, Map.of());
+    }
+
+    private MockHttpServletResponse requestHealth(HealthStatus status, Map<String, Object> environment,
+                                                   Map<String, Object> properties) throws Exception {
         HealthCheck healthCheck = mock(HealthCheck.class);
         when(healthCheck.getHealthStatus()).thenReturn(status);
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().remove("systemEnvironment");
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("testEnvironment", environment));
+            context.setEnvironment(new StandardEnvironment() {
+                @Override
+                public Map<String, Object> getSystemEnvironment() {
+                    return environment;
+                }
+            });
+            context.getEnvironment().getPropertySources().replace("systemProperties",
+                new MapPropertySource("systemProperties", properties));
             context.getBeanFactory().registerSingleton("healthCheck", healthCheck);
             context.register(HealthCheckRestEndpoint.class);
             context.refresh();

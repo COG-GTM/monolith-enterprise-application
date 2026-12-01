@@ -22,8 +22,8 @@ public class HealthCheckRestEndpoint {
     private final HealthCheck healthCheck;
     private final String revision;
 
-    public HealthCheckRestEndpoint(HealthCheck healthCheck, @Value("${K_SERVICE:}") String service,
-                                   @Value("${K_REVISION:}") String revision) {
+    public HealthCheckRestEndpoint(HealthCheck healthCheck, @Value("#{systemEnvironment['K_SERVICE'] ?: ''}") String service,
+                                   @Value("#{systemEnvironment['K_REVISION'] ?: ''}") String revision) {
         this.healthCheck = healthCheck;
         this.revision = service.isBlank() ? "" : revision;
     }
