@@ -226,6 +226,9 @@ including HTTP 200 with the expected record for each production employee
 reader's signed `GET /employee/{id}` on the primary IAP hostname pinned to
 the load balancer IP. Require unsigned `GET /client/{id}` on the hardened
 DC app to return 401 without expanding the verification route's allowlist.
+At the DNS handoff, replace stale A records with the load balancer A
+record and remove legacy AAAA records. After caches expire, verify that
+only the load balancer IPv4 address resolves before relying on the probe.
 End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the
@@ -315,11 +318,14 @@ channel is stopped and idle before capturing its executed GTIDs. Reconcile
 both the DC and former-primary deltas against the final post-drain source
 boundary before reseeding. Unreadable transactions count as unknown loss
 and require explicit, recorded data-owner approval. Stop with DC untouched
-if either delta is unaccounted for. Verify the
-rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
+if either delta is unaccounted for. Before rebuilding reverse replication,
+install and verify the priority-10 write deny on the primary and any
+configured pre-DNS Cloud Run API policies. Keep the priority-0 forced
+deny and the maintenance snooze active through rebuild and re-attestation.
+Verify the rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
 DC, and Quartz before reattesting for that instance. DC failback stays
-blocked until then. Follow the foundation recovery checks to replace the
-forced deny with the verified write-only fence before normal-mode health,
+blocked until then. After re-attestation, remove only the priority-0
+deny, leaving the verified write deny in place for normal-mode health,
 signed-in reads, and Quartz checks; lift the write deny and pass writer
 canaries and their cleanup through the primary IAP hostname while still
 pinned. Then verify that following latest still serves the verified

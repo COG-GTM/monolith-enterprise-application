@@ -151,7 +151,9 @@ uptime-check OIDC cannot set this custom audience.
 Both signed-in probes require their hostname to resolve exclusively to
 the IAP load balancer's IPv4 address before obtaining a token. The request
 connects to that address while retaining the hostname for TLS and HTTP.
-The main probe can report a DNS mismatch before cutover without sending
+On a DNS mismatch, check both A and AAAA answers. A stray legacy AAAA
+record fails the probe even when the A record points at the load balancer.
+The main probe can report this failure before cutover without sending
 credentials to the old listener.
 
 The signed-in read alert uses the existing notification channels. Compare it
@@ -464,8 +466,10 @@ DNS/TLS, app, database and Slack destination are ready:
    stdin with `--header @-`, never as a process argument.
    Keep the primary write deny active for that check. Submit DNS as soon
    as that check and all other required post-promotion
-   gates and programmatic writer canaries pass. End the window only after the readers'
-   signed-in reads pass on the primary Cloud Run API after DNS moves.
+   gates and programmatic writer canaries pass. Rehearse the production
+   DNS handoff below, including removal of legacy AAAA records and
+   verification of both A and AAAA answers. End the window only after the
+   readers' signed-in reads pass on the primary Cloud Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
    It does not page, and traffic to that
    backend is outside the Cloud Run API SLOs and burn-rate alerts.
@@ -576,10 +580,7 @@ DNS/TLS, app, database and Slack destination are ready:
    and primary-only deltas, and verify the exact marker identifier and
    contents on the restored instance before reseeding. Loss approval is
    for actual PITR, not the synthetic marker. Stop
-   with DC untouched if any difference is unaccounted for. Verify the
-   rebuilt channel at zero lag, both executed
-   marker GTIDs on DC and the pre-start Quartz checks before reattesting
-   for the restored instance.
+   with DC untouched if any difference is unaccounted for.
    Keep the API on Cloud Run and DC read-only. Rehearse the
    [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence) at the
    points specified by the PITR procedure: run the workload IAM plan gate
@@ -588,15 +589,19 @@ DNS/TLS, app, database and Slack destination are ready:
    existing bindings to be replaced only for a change of instance in the
    IAM condition, with maintenance on, Quartz off, and the forced deny
    live. Do not use the reverse-replication gate for these replacements.
-   Verify the maintenance pin and workload logins on the
-   restored instance, then complete the edge handoff after reattestation.
+   Verify the maintenance pin and workload logins on the restored instance.
    Terraform permits IAM restoration under an active forced deny only
    in maintenance with Quartz off and the SQL-only fence cleared.
-   Verify the live GET/HEAD-only policy on the primary and any configured
-   pre-DNS API policy while the forced deny is still active. After removing
-   only the forced deny, keep the maintenance pin and check that a signed
-   `GET /user/{id}` on the primary hostname returns HTTP 503, `Retry-After: 60`, and
-   `{"status":"DRAINED"}`.
+   On the healthy-DC path, install and verify the priority-10 write deny
+   on the primary and any configured pre-DNS API policy before rebuilding
+   reverse replication (handoff step 2). Keep the priority-0 forced deny
+   and snooze active through the rebuild and re-attestation. Verify the
+   rebuilt channel at zero lag, both marker GTIDs executed on DC, and the
+   pre-start Quartz checks before re-attesting for the restored instance.
+   Only after re-attestation, remove the priority-0 deny (handoff step 3)
+   while leaving the priority-10 deny live. Keep the maintenance pin and
+   check that a signed `GET /user/{id}` on the primary hostname returns
+   HTTP 503, `Retry-After: 60`, and `{"status":"DRAINED"}`.
    Separate saved-plan reviews and live checks enforce the order;
    Terraform does not.
 
@@ -2538,8 +2543,13 @@ If failback is aborted, end it before the route rollback. A later
 
    Submit the prepared production DNS change as soon as all required
    post-promotion gates and programmatic writer canaries pass. Do not schedule
-   unrelated work between sign-off and DNS submission. At the production
-   DNS move, direct migrated readers to the **primary
+   unrelated work between sign-off and DNS submission. Replace stale A
+   records with only the A record for `load_balancer_ip` and remove
+   legacy AAAA records. Before relying on the signed-in probe, allow
+   cached answers to expire and check both A and AAAA using the
+   authoritative DNS servers and recursive resolvers. Require the A
+   answer to contain only `load_balancer_ip` and the AAAA answer to
+   contain no addresses. After DNS moves, direct migrated readers to the **primary
    IAP-protected API hostname backed by Cloud Run**. Verify a signed-in
    `GET /user/{id}` on the primary hostname returns the expected
    authorized record. Do not use the DC verification
@@ -3581,6 +3591,12 @@ Record the affected GTIDs and obtain explicit, recorded data-owner
 approval of that unknown loss before reseeding or continuing recovery.
 If either delta is unaccounted for, stop and preserve DC untouched.
 
+Before rebuilding DC reverse replication, complete step 2 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
+the priority-10 write deny on the primary and any configured pre-DNS
+Cloud Run API policies. Keep the priority-0 deny live through the rebuild
+and re-attestation.
+
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
 reconciled Cloud SQL instance. Do not reuse the former primary's channel
@@ -3600,7 +3616,7 @@ to DC before this fresh attestation. Keep fences in place if any check fails.
 
 After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
-place, complete steps 2 and 3 of the
+place, complete step 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
@@ -3772,8 +3788,10 @@ with the rollback window open:
 
 - **Healthy DC:** Use a restore point behind the DC replica's already-applied
   transactions and keep DC MySQL read-only and fenced. Record evidence
-  that DC was ahead. Preserve and reconcile the DC delta, rebuild reverse
-  replication, and verify and re-attest it before restoring normal traffic.
+  that DC was ahead. Preserve and reconcile the DC delta. Before rebuilding
+  reverse replication, install and verify the priority-10 write deny on
+  the primary and any configured pre-DNS API policies. Keep the priority-0
+  forced deny live through the rebuild and re-attestation.
 - **[Cloud Run-only](#recover-when-dc-cannot-serve-health):** Start with
   public `/health` routed to the read-only DC listener, then make that
   listener unavailable. Include the separate health-only saved-plan
