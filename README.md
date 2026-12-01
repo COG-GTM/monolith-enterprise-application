@@ -1194,7 +1194,7 @@ these controls and the binlog audit in staging before production.
    verified ID and name. If multiple rows match, stop and reconcile them
    rather than deleting by name. Repeat the lookup and require zero rows.
 
-For the separate [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/README.md#return-traffic-to-cloud-run),
+For the separate [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/65c69bcd/infra/gcp/README.md#return-traffic-to-cloud-run),
 use `return_api_read_only = true` after verifying the pinned Cloud Run
 maintenance revision and before restoring public routes to Cloud Run.
 Verify that both the primary and, if configured, pre-DNS Cloud Run API
@@ -1208,14 +1208,31 @@ writes with `read_only = ON` and `super_read_only = ON`. Confirm the
 global settings, drain in-flight writes and transactions, and verify
 DC Quartz has drained and is off. Keep only a verified read-only DC
 app serving health and reads while the DC routes are still in use.
-After the fence and drain are verified, capture DC's final executed
-GTID set and binlog file and position. Keep the DC write fence in place
-through the return, including the final app drain.
+After the fence and drain are verified, capture the complete
+`@@GLOBAL.gtid_executed` set and current binlog file and position on DC.
+Keep the DC write fence in place through the return, including the final
+app drain.
+
+Before taking the Cloud SQL seed, rebuilding DC reverse replication, or
+returning traffic, reconcile DC's final writes to Cloud SQL and prove
+both of the following against that recorded DC boundary:
+
+- On Cloud SQL, run
+  `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
+  and require 1. Additional Cloud SQL GTIDs are allowed.
+- Require Cloud SQL destination-side evidence of application through
+  the captured DC binlog file and position. A source position, a read
+  position, zero lag, or GTID containment alone is not proof of application
+  through those coordinates.
+
+Record both results and recheck that the DC boundary has not moved
+before using the Cloud SQL seed. If either check fails, the evidence
+is unavailable, or the DC boundary changed, keep writes frozen and do
+not proceed.
 
 If returning within the rollback window, rebuild DC reverse replication
-from Cloud SQL before starting
-Cloud Run Quartz or permitting Cloud Run writes. Recreate the dedicated
-Cloud SQL replication account and secret, reconcile the databases, and
+from Cloud SQL before starting Cloud Run Quartz or permitting Cloud Run
+writes. Recreate the dedicated Cloud SQL replication account and secret and
 record the Cloud SQL GTID set for the consistent application-data seed.
 Use DC data verified against that seed and GTID boundary, not the old
 cutover set. Reuse the version-specific channel setup, GTID
@@ -1229,8 +1246,9 @@ and no replication errors. If rebuilding or verification fails, keep
 the denies active and routine writes frozen. After the routes are on
 Cloud Run, drain and stop the DC app, confirm its JVM has exited and
 verify that DC MySQL is still write-fenced. Require the recorded final
-DC GTID boundary before clearing `return_api_read_only`. Verify the lift
-on both configured Cloud Run API backends before resuming writes and CI.
+DC boundary and both Cloud SQL application checks before clearing
+`return_api_read_only`. Verify the lift on both configured Cloud Run API
+backends before resuming writes and CI.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
