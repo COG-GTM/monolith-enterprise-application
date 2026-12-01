@@ -1597,9 +1597,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    denied update checks authorization before persistence; a self-update
    is not a pass criterion because `UserDaoImpl.saveUser` is unimplemented
    in both builds. Never delete the writer's live row. Rehearse self-delete
-   only in isolated Cloud Run staging, using the writer's own IAP identity
-   and an approved disposable row bound to it. Require HTTP 200 and confirm
-   deletion without granting admin access.
+   only in isolated Cloud Run staging, using a non-admin IAP subject
+   bound only to an approved disposable row in staging. For browser
+   writers, use a dedicated browser canary identity from the staging
+   application's real origin without changing `Sec-Fetch-Site`.
+   Require HTTP 200 and confirm deletion without granting admin access.
 
    If any writer check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
@@ -1697,7 +1699,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    approved disposable data to pass from the same real origin and
    identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
-   unauthorized operations. If any check fails, immediately restore and
+   unauthorized operations. For an owner-only browser writer of
+   `DELETE /user/{id}/delete`, do not attempt a production self-delete:
+   its IAP subject cannot be bound to a second row while it owns a live row.
+   Require a signed authorized GET of its live row (HTTP 200), then a
+   signed DELETE of a different, approved disposable row (application
+   HTTP 403) and confirm the disposable row remains. Together with the
+   successful staging self-delete, these checks satisfy this route's gate.
+   Never delete or change the binding of the writer's live row.
+   If any check fails, immediately restore and
    verify the primary write deny and keep routine writers and CI paused.
    Resume writes only through the
    verified IAP-backed replacements. Confirm each writer makes a successful
