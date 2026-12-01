@@ -3,10 +3,10 @@ package com.mycompany.entapp.snowman.infrastructure.messaging;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
-import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
-import org.apache.activemq.transport.DefaultTransportListener;
+import org.apache.activemq.broker.BrokerService;
 import org.apache.activemq.transport.TransportFactory;
 import org.apache.activemq.transport.failover.FailoverTransport;
 import org.apache.activemq.transport.tcp.SslTransportFactory;
@@ -14,8 +14,6 @@ import org.junit.Test;
 import org.slf4j.LoggerFactory;
 
 import java.net.URI;
-import java.net.InetSocketAddress;
-import java.nio.channels.SocketChannel;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -27,71 +25,88 @@ import static org.junit.Assert.assertTrue;
 
 public class BrokerConnectionFactoryUTest {
 
-    @Test
-    public void nativeFailoverRetryWarningMatchesTheTerraformFilter() throws Exception {
+    @Test(timeout = 20000)
+    public void deliversTransportEventsAndNativeRetryWarningWhenBrokerStopsAndRestarts() throws Exception {
         var encoder = new CloudLoggingJsonEncoder();
         encoder.setWithFormattedMessage(true);
-        var encoded = new CompletableFuture<byte[]>();
-        var logger = (Logger) LoggerFactory.getLogger(FailoverTransport.class);
+        var interrupted = new CompletableFuture<byte[]>();
+        var resumed = new CompletableFuture<byte[]>();
+        var retry = new CompletableFuture<byte[]>();
+        var factoryLogger = (Logger) LoggerFactory.getLogger(BrokerConnectionFactory.class);
+        var failoverLogger = (Logger) LoggerFactory.getLogger(FailoverTransport.class);
         var appender = new AppenderBase<ILoggingEvent>() {
             @Override
             protected void append(ILoggingEvent event) {
-                if (event.getFormattedMessage().contains("continuing to retry.")) {
-                    encoded.complete(encoder.encode(event));
+                String message = event.getFormattedMessage();
+                if ("activemq_transport_interrupted".equals(message)) {
+                    interrupted.complete(encoder.encode(event));
+                } else if ("activemq_transport_resumed".equals(message) && interrupted.isDone()) {
+                    resumed.complete(encoder.encode(event));
+                } else if (message.contains("continuing to retry.")) {
+                    retry.complete(encoder.encode(event));
                 }
             }
         };
-        appender.start();
-        logger.addAppender(appender);
-        try (SocketChannel reserved = SocketChannel.open()) {
-            reserved.bind(new InetSocketAddress("127.0.0.1", 0));
-            int port = ((InetSocketAddress) reserved.getLocalAddress()).getPort();
-            var transport = TransportFactory.connect(URI.create("failover:(tcp://127.0.0.1:" + port
-                + ")?startupMaxReconnectAttempts=2&initialReconnectDelay=10&warnAfterReconnectAttempts=1"));
-            try {
-                transport.setTransportListener(new DefaultTransportListener());
-                transport.start();
-                var json = new ObjectMapper().readTree(encoded.get(5, TimeUnit.SECONDS));
+
+        var broker = testBroker("before-interruption");
+        var replacement = testBroker("after-interruption");
+        try {
+            var connector = broker.addConnector("tcp://127.0.0.1:0");
+            broker.start();
+            String endpoint = connector.getPublishableConnectString();
+            var factory = BrokerConnectionFactory.create("failover:(" + endpoint
+                + ")?initialReconnectDelay=50&maxReconnectDelay=100&warnAfterReconnectAttempts=1",
+                "example-user", "example-pass");
+            factory.setConnectResponseTimeout(3000);
+            factory.setCloseTimeout(1000);
+            try (var connection = factory.createConnection()) {
+                connection.start();
+                appender.start();
+                factoryLogger.addAppender(appender);
+                failoverLogger.addAppender(appender);
+                broker.stop();
+                broker.waitUntilStopped();
+
+                assertTransportEvent(interrupted, "activemq_transport_interrupted", "WARNING");
+                var json = new ObjectMapper().readTree(retry.get(5, TimeUnit.SECONDS));
                 assertEquals("org.apache.activemq.transport.failover.FailoverTransport", json.path("loggerName").asText());
                 assertTrue(json.path("formattedMessage").asText().contains("continuing to retry."));
                 assertEquals("WARNING", json.path("severity").asText());
-            } finally {
-                transport.stop();
+
+                replacement.addConnector(endpoint);
+                replacement.start();
+                assertTransportEvent(resumed, "activemq_transport_resumed", "INFO");
             }
         } finally {
-            logger.detachAppender(appender);
+            factoryLogger.detachAppender(appender);
+            failoverLogger.detachAppender(appender);
             appender.stop();
+            try {
+                replacement.stop();
+            } finally {
+                broker.stop();
+            }
         }
     }
 
-    @Test
-    public void emitsOneCredentialFreeJsonEventPerTransportTransition() throws Exception {
-        var factory = BrokerConnectionFactory.create("tcp://localhost:61616", "example-user", "example-pass");
-        var logger = (Logger) LoggerFactory.getLogger(BrokerConnectionFactory.class);
-        var appender = new ListAppender<ILoggingEvent>();
-        appender.start();
-        logger.addAppender(appender);
-        try {
-            factory.getTransportListener().transportInterupted();
-            factory.getTransportListener().transportResumed();
-        } finally {
-            logger.detachAppender(appender);
-            appender.stop();
-        }
-        var encoder = new CloudLoggingJsonEncoder();
-        encoder.setWithFormattedMessage(true);
-        var mapper = new ObjectMapper();
-        assertEquals(List.of("activemq_transport_interrupted", "activemq_transport_resumed"),
-            appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList());
-        for (int i = 0; i < appender.list.size(); i++) {
-            var json = mapper.readTree(encoder.encode(appender.list.get(i)));
-            assertEquals(BrokerConnectionFactory.class.getName(), json.path("loggerName").asText());
-            assertEquals(appender.list.get(i).getFormattedMessage(), json.path("formattedMessage").asText());
-            assertEquals(i == 0 ? "WARNING" : "INFO", json.path("severity").asText());
-            assertFalse(json.toString().contains("example-pass"));
-            assertFalse(json.toString().contains("example-user"));
-            assertFalse(json.toString().contains("tcp://"));
-        }
+    private static BrokerService testBroker(String name) {
+        var broker = new BrokerService();
+        broker.setBrokerName(name);
+        broker.setPersistent(false);
+        broker.setUseJmx(false);
+        broker.setUseShutdownHook(false);
+        return broker;
+    }
+
+    private static void assertTransportEvent(CompletableFuture<byte[]> event, String message, String severity)
+            throws Exception {
+        JsonNode json = new ObjectMapper().readTree(event.get(5, TimeUnit.SECONDS));
+        assertEquals(BrokerConnectionFactory.class.getName(), json.path("loggerName").asText());
+        assertEquals(message, json.path("formattedMessage").asText());
+        assertEquals(severity, json.path("severity").asText());
+        assertFalse(json.toString().contains("example-pass"));
+        assertFalse(json.toString().contains("example-user"));
+        assertFalse(json.path("formattedMessage").asText().contains("tcp://"));
     }
 
     @Test
