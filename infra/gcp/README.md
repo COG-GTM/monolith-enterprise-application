@@ -229,6 +229,10 @@ or test real service behavior.
   client or replacing the backend; review any intentional removal or
   replacement separately before lifting that guard.
   Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
+  When the DC verification backend exists, Terraform also grants these
+  production API principals access there, restricted to the primary hostname.
+  It does not give them access through the DC verification hostname or move
+  API traffic to DC.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
@@ -271,13 +275,15 @@ or test real service behavior.
   Load-balancer API request logging stays disabled. The project excludes
   request entries for the Snowman URL map and Cloud Run service from the
   `_Default` sink only
-  when the response is HTTP 4xx and the URL on any path contains a `password`
+  when the response is HTTP 4xx or 5xx and the URL on any path contains a `password`
   query key, including mixed-case or percent-encoded names and empty values.
   A caller can suppress a matching failed request log, but cannot hide a
   successful request this way. The exclusion relies on deploying the app
   from #89 with rejection of the password query key on every route, so those
-  requests return 4xx before the app acts. Non-4xx entries and entries without
-  a status are not excluded by this rule. These request logs are not routed by the immutable
+  requests are rejected before the app acts. HTTP 2xx and 3xx entries and
+  entries without a status are not excluded by this rule. The 5xx alert uses
+  load-balancer request count metrics, not request logs, so the exclusion does
+  not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
   sinks that could retain these requests before enabling request logging or
   admitting traffic. The exclusion does not remove logs already stored.
@@ -454,6 +460,21 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    drift. Reconcile the discrepancy and rerun status. Do not run
    `liquibase update` or backfill `user.iap_subject` on Cloud SQL at cutover.
 
+4. Before switching production DNS, provision the production DC failback backend
+   using the preparation steps below. Apply the production `iap_access_members`
+   allowlist and verify that every existing human and service caller has
+   `roles/iap.httpsResourceAccessor` on both the production main API backend
+   and the DC failback backend. The DC grant is restricted to the primary
+   hostname; keep the primary API route pointing at Cloud Run. Staging grants
+   and test results do not carry over.
+5. Before switching production DNS, require each caller to make one successful
+   read-only call through the **production main IAP backend**: browser sign-in
+   for people and a Google-signed OIDC ID token for services, with the OAuth
+   client ID registered on that production backend as its audience. Use an
+   approved pre-cutover HTTPS endpoint that routes to that same production
+   backend and presents a valid certificate without changing live DNS.
+   Stop if the endpoint is not ready or any caller has not passed.
+
 ### First staging rollout after ARB approval
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
@@ -573,8 +594,9 @@ traffic switch to provision the verification hostname.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals and explicitly include any separate failback test caller as
-   `serviceAccount:EMAIL`; the application IAP allowlist does not grant
-   access here. Terraform requires both `iap_synthetic_probe_service_account_email`
+   `serviceAccount:EMAIL`; the primary-hostname-only grant for
+   `iap_access_members` does not grant access through this verification
+   hostname. Terraform requires both `iap_synthetic_probe_service_account_email`
    (the dedicated same-project probe account) and `iap_programmatic_client_id`
    (the shared OAuth client) when the verification hostname is enabled.
    The probe receives its own grants and does not replace the migration-operator
@@ -601,8 +623,7 @@ traffic switch to provision the verification hostname.
    backend-specific operator list; move them to the intended individual
    backends before proceeding. Terraform does not inspect these policies.
 
-   Leave `dc_failback.serve_api = false` and
-   `dc_failback.enable_canary_write = false` during preparation.
+   Leave `dc_failback.enable_canary_write = false` during preparation.
    Do not publish verification
    DNS yet. Apply to provision the backend and read `terraform output -raw
    dc_app_iap_audience`. The output contains the Cloud Run audience followed
@@ -734,7 +755,7 @@ traffic switch to provision the verification hostname.
    `version`. If this check fails, stop and leave public `/health` on Cloud Run.
 
 6. **Only after all the above gates pass**, set
-   `dc_failback.route_health = true` and `dc_failback.serve_api = true`, restore
+   `dc_failback.route_health = true`, restore
    connector enforcement and clear the replication host as described above
    now that the reverse channel is gone, and run an interactive Terraform apply
    **before** moving API routes using the ticket 9 runbook. At the approval
@@ -752,9 +773,8 @@ traffic switch to provision the verification hostname.
    reconcile the Terraform configuration or restore the API routes first.
    Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
    Use the Terraform-managed DC backend for the primary API route.
-   `dc_failback.serve_api` grants `iap_access_members` on that backend only
-   for requests to the primary hostname; it does not broaden verification
-   host access. Replace the backend's verification-only Cloud Armor policy
+   The pre-provisioned `iap_access_members` grants on that backend apply only
+   to the primary hostname. Replace the backend's verification-only Cloud Armor policy
    with the API policy as part of the ticket 9 rollout.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
@@ -782,8 +802,7 @@ traffic switch to provision the verification hostname.
    it points at the maintenance revision.
    If any post-switch verification fails, freeze DC writes and, if the API
    routes moved, restore them to the Cloud Run maintenance revision using
-   ticket 9. Immediately set `dc_failback.route_health = false` and
-   `dc_failback.serve_api = false` and apply
+   ticket 9. Immediately set `dc_failback.route_health = false` and apply
    to restore public `/health`, again requiring no API route changes at
    the approval prompt. Confirm the public uptime probe passes on Cloud Run
    and that a restored main API route
@@ -797,9 +816,9 @@ Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with
 `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If the main API routes
 moved to DC, restore them to Cloud Run using ticket 9. Set
-`dc_failback.route_health = false` and `dc_failback.serve_api = false`
-and apply to restore public `/health` to
-Cloud Run, requiring no API route changes at the approval prompt. Confirm
+`dc_failback.route_health = false` and apply to restore public `/health` to
+Cloud Run, requiring no API route changes at the approval prompt. The
+primary-hostname grants can remain on the DC backend for future failback. Confirm
 the public uptime probe reaches Cloud Run and passes. If the API routes moved,
 verify a signed-in request through the restored routes returns the Cloud Run
 maintenance response before stopping the DC app.

@@ -46,12 +46,12 @@ run "exclude_request_logs_with_password_query" {
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND httpRequest.status >= 400
-        AND httpRequest.status < 500
+        AND httpRequest.status < 600
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude only matching 4xx request logs from the Snowman URL map and Cloud Run service."
+    error_message = "Exclude matching Snowman 4xx and 5xx request logs, but keep 2xx and 3xx logs."
   }
 
   assert {
@@ -1187,6 +1187,7 @@ run "failback_prepares_dc_without_switching_health" {
       length(google_compute_backend_service.dc_verification) == 0 &&
       length(google_network_security_backend_authentication_config.dc_verification) == 0 &&
       length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
+      length(google_iap_web_backend_service_iam_member.dc_api) == 0 &&
       output.dc_app_iap_audience == null &&
       output.dc_verification_endpoint == null &&
       length(google_compute_url_map.app.host_rule) == 1 &&
@@ -1405,11 +1406,6 @@ run "configure_signed_in_dc_verification" {
   }
 
   assert {
-    condition     = length(google_iap_web_backend_service_iam_member.dc_api) == 0
-    error_message = "During verification, do not grant ordinary API callers access to DC."
-  }
-
-  assert {
     condition = (
       google_network_security_backend_authentication_config.dc_verification[0].well_known_roots == "PUBLIC_ROOTS" &&
       google_network_security_backend_authentication_config.dc_verification[0].location == "global" &&
@@ -1613,14 +1609,26 @@ run "grant_primary_api_callers_access_to_dc" {
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members = [
+      "user:snowman-caller@example.org",
+      "serviceAccount:snowman-api-caller@snowman-test.iam.gserviceaccount.com",
+    ]
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
       canary_write_path       = "/project/create"
-      serve_api               = true
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values = {
+      id           = "projects/snowman-test/global/backendServices/snowman"
+      generated_id = 987654321
     }
   }
 
@@ -1632,31 +1640,18 @@ run "grant_primary_api_callers_access_to_dc" {
 
   assert {
     condition = (
+      toset([for grant in google_iap_web_backend_service_iam_member.access : grant.member]) == var.iap_access_members &&
       toset([for grant in google_iap_web_backend_service_iam_member.dc_api : grant.member]) == var.iap_access_members &&
       alltrue([for grant in google_iap_web_backend_service_iam_member.dc_api :
         grant.web_backend_service == google_compute_backend_service.dc_verification[0].name &&
         grant.role == "roles/iap.httpsResourceAccessor" &&
         one(grant.condition).expression == "request.host == \"snowman.example.org\""
       ]) &&
-      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id
     )
-    error_message = "Grant ordinary callers access on the primary hostname only and preserve the DC operator grants."
+    error_message = "Pre-provision both backends' caller grants without routing the primary hostname to DC or changing the DC operator grants."
   }
-}
-
-run "reject_dc_api_access_without_verification_backend" {
-  command = plan
-
-  variables {
-    dc_failback = {
-      ip_address = "10.80.2.25"
-      port       = 8090
-      zone       = "us-central1-a"
-      serve_api  = true
-    }
-  }
-
-  expect_failures = [var.dc_failback]
 }
 
 run "reject_dc_verification_without_migration_operators" {

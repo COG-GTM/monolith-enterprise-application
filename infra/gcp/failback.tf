@@ -153,7 +153,7 @@ resource "google_iap_web_backend_service_iam_member" "dc_verification" {
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_api" {
-  for_each            = try(var.dc_failback.serve_api, false) && local.dc_verification_domain != null ? var.iap_access_members : toset([])
+  for_each            = local.dc_verification_domain == null ? toset([]) : var.iap_access_members
   web_backend_service = google_compute_backend_service.dc_verification[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value

@@ -426,7 +426,6 @@ variable "dc_failback" {
     tls_port                = optional(number, 443)
     zone                    = string
     route_health            = optional(bool, false)
-    serve_api               = optional(bool, false)
     verification_domain     = optional(string)
     canary_write_path       = optional(string)
     enable_canary_write     = optional(bool, false)
@@ -453,11 +452,6 @@ variable "dc_failback" {
       lower(var.dc_failback.verification_domain) != lower(var.domain)
     )
     error_message = "The DC verification domain must be a DNS hostname distinct from the main application domain."
-  }
-
-  validation {
-    condition     = !try(var.dc_failback.serve_api, false) || try(var.dc_failback.verification_domain, null) != null
-    error_message = "Enable the DC verification backend before granting main API callers access on DC."
   }
 
   validation {
