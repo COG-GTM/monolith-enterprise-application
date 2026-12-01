@@ -722,7 +722,7 @@ variable "iap_admin_subjects" {
 }
 
 variable "iap_access_members" {
-  description = "Google Workspace users or groups and service accounts allowed to access Snowman through IAP."
+  description = "Approved Google Workspace users or groups and service accounts, including production writer identities, allowed on the primary Snowman IAP backend and the DC API backend when configured."
   type        = set(string)
 
   validation {

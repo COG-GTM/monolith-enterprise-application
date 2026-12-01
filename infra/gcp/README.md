@@ -895,7 +895,27 @@ caller and route verify a replacement that actually serves it. Every
 writer must authenticate to IAP as its production identity and verify
 each supported write route using its actual browser or programmatic client.
 Verify each writer's IAP-backed replacement in staging before the freeze;
-an unverified replacement blocks the freeze. Run separate production
+an unverified replacement blocks the freeze. Before the production freeze,
+include each approved writer's production identity in `iap_access_members`
+and apply the primary backend's IAP grants. Do not copy the primary list
+to pre-DNS or grant application admin permissions for this check.
+Enable `cutover_api_read_only = true` on the new load balancer before
+sign-off and verify its enforced priority-10 write deny. Keep the
+isolated browser listener closed.
+
+Have every writer sign in to IAP with its own production identity and
+send an authorized GET on the primary hostname pinned to the production
+load-balancer IP, before the freeze and before DNS changes. For a CLI
+probe use `curl --noproxy '*' --resolve "${PRIMARY_HOST}:443:${LB_IP}"`
+with the writer's approved IAP credentials; for a browser, pin the
+hostname locally and verify the remote IP and trusted TLS. Require a
+matching log on the primary IAP backend and the expected signed response.
+If the backend is in maintenance, require the IAP allow and matching
+backend HTTP 503 instead; this proves IAP access, not a successful read.
+Never disable maintenance for this check. Confirm a disposable write
+probe gets HTTP 502 with the matching priority-10 Cloud Armor deny log.
+Record every writer's result. Pre-DNS access does not count and missing
+primary access blocks the freeze. Run separate production
 writer canaries only once the writable Cloud Run API is serving after
 promotion, through the isolated pre-DNS hostname before moving DNS.
 Do not send writes to the read-only DC verification hostname.
@@ -1226,8 +1246,8 @@ and the Cloud Run revision inventory and check the retired revisions'
 instance counts (`run.googleapis.com/container/instance_count`). Block
 promotion until all unsafe revisions are gone and none are still running.
 Keep the safe settings until the DC reverse-replication check below passes.
-In a separate reviewed apply before promotion, set
-`cutover_api_read_only = true`. Verify the primary `snowman` policy has
+Keep `cutover_api_read_only = true` from the pre-freeze writer sign-off.
+Before promotion, verify the primary `snowman` policy still has
 the non-preview priority-10 `deny(502)` for non-GET/HEAD requests and the
 legacy project-delete path on any method. Verify the pre-DNS policy has
 no cutover deny and its IAP grants are still canary-only.

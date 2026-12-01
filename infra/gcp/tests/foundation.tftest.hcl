@@ -1642,11 +1642,24 @@ run "allow_production_cutover_fence_with_paging_channels" {
     api_rate_limit         = { count = 1200, interval_sec = 60 }
     cutover_api_read_only  = true
     notification_channels  = ["projects/snowman-test/notificationChannels/123"]
+    iap_access_members     = ["user:writer@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
   }
 
   assert {
     condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_iap_web_backend_service_iam_member.access)) == var.iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.access :
+        grant.web_backend_service == google_compute_backend_service.app.name &&
+        grant.role == "roles/iap.httpsResourceAccessor"
+      ]) &&
+      length(google_iap_web_backend_service_iam_member.predns) == 0
+    )
+    error_message = "Configured writers must have primary backend IAP access without needing pre-DNS grants to sign off."
   }
 
   assert {
