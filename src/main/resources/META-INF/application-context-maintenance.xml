@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:mvc="http://www.springframework.org/schema/mvc"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+           http://www.springframework.org/schema/mvc http://www.springframework.org/schema/mvc/spring-mvc.xsd
+           http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd">
+    <import resource="application-context-datasource.xml" />
+    <context:property-placeholder location="classpath:application.properties" />
+    <context:annotation-config />
+    <mvc:annotation-driven />
+
+    <bean id="dataSource" parent="dataSourceConfig">
+        <property name="initializationFailTimeout" value="-1" />
+    </bean>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.db.health.DBHealthCheck">
+        <constructor-arg ref="dataSource" />
+    </bean>
+    <bean class="com.mycompany.entapp.snowman.application.healthcheck.HealthCheck" />
+    <bean class="com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint" />
+</beans>

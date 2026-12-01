@@ -5,6 +5,7 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
        http://www.springframework.org/schema/tx http://www.springframework.org/schema/tx/spring-tx.xsd">
 
+    <import resource="application-context-datasource.xml" />
 
     <!-- for ORM (JPA: Hibernate)-->
     <bean id="entityManagerFactory"
@@ -22,15 +23,7 @@
         </property>
     </bean>
 
-    <bean id="dataSource"
-          class="com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDataSource" destroy-method="close">
-        <constructor-arg value="${jdbc.url}" />
-        <constructor-arg value="${jdbc.username}" />
-        <constructor-arg value="${jdbc.password}" />
-        <property name="driverClassName" value="${jdbc.driverClassName}" />
-        <property name="maximumPoolSize" value="${jdbc.maximumPoolSize:10}" />
-        <property name="connectionTimeout" value="${jdbc.connectionTimeoutMs:3000}" />
-    </bean>
+    <bean id="dataSource" parent="dataSourceConfig" />
 
     <bean id="transactionManager"
           class="org.springframework.orm.jpa.JpaTransactionManager">
