@@ -258,7 +258,7 @@ For a new staging bootstrap with no notification channels, provision the
 probe without paging and follow the first-pass gate before adding channels.
 For production cutover when the primary hostname already serves maintenance,
 follow the [production paging preflight](#production-paging-preflight)
-to snooze the existing policy before attaching channels.
+to snooze every listed policy before attaching channels.
 
 ```sh
 POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
@@ -501,8 +501,10 @@ DNS/TLS, app, database and Slack destination are ready:
    decision and has no runbook procedure.
    Before production cutover, run both timed staging PITR rehearsals from the
    [outage-forced failback procedure](#outage-forced-failback-fence).
-   For each, record the restore point and the last committed write before
-   reconciliation. Time from the simulated outage until the primary canaries
+   For each, measure RPO from the restore point to the former primary's
+   post-drain final committed write, before reconciliation. If relying on
+   DC, prove its executed GTIDs cover that source boundary. Time from the
+   simulated outage until the primary canaries
    and `LATEST` handoff pass and Cloud Run serves normal traffic. An RPO
    over five minutes, an RTO over one hour, or missing evidence blocks cutover.
    In the rehearsal with a healthy DC listener, before changing maintenance
@@ -917,13 +919,15 @@ Use `deployment_environment = "production"` (the default) in production.
 Before the production write freeze, configure a non-empty
 `notification_channels` list with the on-call Cloud Monitoring channel
 resource names. If the primary hostname already serves the maintenance
-revision and the signed-in probe is configured, activate the
+revision, activate the
 [cutover snooze](#create-a-maintenance-snooze) **before applying** the
-channel list. Verify that the active snooze covers every policy in
-`maintenance_snooze_policy_names`, including the signed-in probe policy,
-through the approved cutover window. Keep public uptime unsnoozed.
-If the probe policy does not yet exist, provision it first in a separate
-apply with channels still empty, or defer first-time probe setup until the
+channel list, even if the signed-in probe is off. Verify that the active
+snooze covers every policy in `maintenance_snooze_policy_names` through
+the approved cutover window: Cloud Run API backend 5xx, all four SLO
+burn-rate policies, and the signed-in probe if configured. Keep public
+uptime and DC API backend 5xx unsnoozed.
+If the probe is planned but its policy does not yet exist, provision it
+first in a separate apply with channels still empty, or defer setup until the
 primary API serves normal traffic. Do not create an unsnoozed paging probe
 against the maintenance revision. Require the first passing signed-in
 result once the primary API serves normal traffic, not while it returns
@@ -3425,12 +3429,19 @@ For each rehearsal, record the recovery time (RTO): start at the
 simulated outage and stop only after the primary-host canaries and
 `LATEST` handoff pass and Cloud Run serves normal traffic. Record the
 start and end times and the route, revision, and fence evidence.
-Also record the restore-point timestamp and the last committed write
-timestamp on the relevant DC replica or former Cloud SQL primary before
-recovery. Measure the recovery point gap (RPO) from the restore point to
-that write, before any reconciliation. Missing evidence, an RPO over
-five minutes, or an RTO over one hour on either path blocks production
-cutover.
+After verifying the former-primary drain, confirm no other writers can
+still commit there. Before reconciliation, record the restore-point
+timestamp and the former Cloud SQL primary's final executed GTID set or
+committed binlog position and corresponding last committed write timestamp.
+Use preserved logs if they establish that boundary. Measure the recovery
+point gap (RPO) from the restore point to that final source write. If
+using DC as recovery evidence, require
+`GTID_SUBSET('<FORMER_PRIMARY_FINAL_GTID_SET>', '<DC_EXECUTED_GTID_SET>') = 1`
+using DC's executed set before any reseed. A healthy listener or DC's last applied write
+alone does not establish the source boundary or prove DC reached it.
+Missing evidence, an RPO over five minutes, or an RTO over one hour on
+either path blocks production cutover. Recorded data-owner approval for
+loss during actual recovery does not establish the rehearsal RPO.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
