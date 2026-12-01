@@ -123,9 +123,11 @@ Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One
 ### <a name="uber-jar"></a>Uber Jar
 
 As part of the deployment process, Application is packaged up in a "uber" runnable executable jar.
-This jar contains all dependencies copied in. And can be easily run from a command line with:
+This jar contains all runtime dependencies. Before running it directly, export
+`JDBC_URL`, `JDBC_USERNAME`, and `JDBC_PASSWORD` as shown in the
+[local quickstart](#prerequisites), or use `./run.sh` for local defaults.
 
-```java
+```bash
 java -jar target/Snowman.jar
 ```
 
@@ -418,10 +420,11 @@ Use `POST /cache/clientFindCache/clear` through IAP; only a verified subject in
 
 This option is limited kind of a way. You can opt to run this application in a higher spec 
 machine. Alternatively, you can give more memory to the JVM by tuning the min and max 
-parameters like the following:
+parameters like the following, after exporting the
+[required JDBC settings](#prerequisites):
 
-```java
-java -jar -Xms256m -Xmx2048m target/Snowman.jar
+```bash
+java -Xms256m -Xmx2048m -jar target/Snowman.jar
 ```
 
 ### <a name="clustering"></a>Clustering
