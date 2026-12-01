@@ -242,8 +242,9 @@ resolver's NAT64 prefix. Rehearse the DNS checks and a signed-in read on the
 staging primary from a representative IPv6-only DNS64/NAT64 network, or
 record "no DNS64 clients." In production, require the expected authorized
 response over NAT64 from each affected DNS64 client network. In both
-cases verify that the connected peer is one of the validated synthesized
-AAAA addresses; an IPv4 or proxied response does not qualify.
+cases record HTTP 200 and the connected peer address, which must be one
+of the validated synthesized AAAA addresses; an IPv4 or proxied response
+does not qualify.
 End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the

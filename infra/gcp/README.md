@@ -479,8 +479,9 @@ DNS/TLS, app, database and Slack destination are ready:
    to the DNS-resolved hostname. If any client uses DNS64, use a
    representative IPv6-only DNS64/NAT64 network to rehearse those DNS
    checks and a signed-in read on the staging primary. Record the DNS
-   results, connected peer matching a validated synthesized AAAA, and
-   authorized response. Otherwise record "no DNS64 clients." End the
+   results, HTTP 200 with the expected authorized response, and the
+   connected peer matching a validated synthesized AAAA. Otherwise record
+   "no DNS64 clients." End the
    window only after readers' signed-in reads pass on the primary Cloud
    Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
@@ -1601,8 +1602,8 @@ column set from changeset 008, require 13 matching rows on each database,
 and stop if any column is missing, signed with the wrong type, or has a
 different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
-Backfill `user.iap_subject` on DC MySQL using each
-caller's verified IAP subject. Never run these changes during the full dump.
+Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
+using their verified IAP subjects. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
@@ -2644,11 +2645,12 @@ If failback is aborted, end it before the route rollback. A later
    primary hostname after DNS moves, not through the pre-DNS hostname.
    For DNS64 clients, a matching AAAA answer is not enough: make that
    signed-in probe from each affected client network over NAT64. Use
-   `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'` with the
-   signed request on the primary hostname, without `--resolve` or
-   redirects. Require trusted TLS, an HTTP 200 with the expected authorized
-   record, and a connected peer address matching one of the validated
-   synthesized AAAA answers. An IPv4 or proxied success does not count.
+   `curl --ipv6 --noproxy '*'` with the signed request on the primary
+   hostname, without `--resolve` or redirects. Use a single
+   `--write-out '\nHTTP status: %{http_code}\nRemote IP: %{remote_ip}\n'`.
+   Require trusted TLS, `HTTP status: 200` with the expected authorized
+   record, and a `Remote IP` matching one of the validated synthesized
+   AAAA answers. An IPv4 or proxied success does not count.
    If the main signed-in probe is configured, require a fresh passing
    monitor result sampled after the DNS checks pass and normal Cloud Run
    traffic is serving. With the cutover snooze still active, set
