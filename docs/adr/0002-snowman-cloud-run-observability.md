@@ -184,12 +184,15 @@ staging digest to the production registry if separate, without retagging.
 Verify the same digest resolves in production. Stage that production
 reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
-DNS still points to DC. Verify the primary write deny before promotion
-and keep it through the pre-DNS programmatic writer canaries. After
-promotion and once the API serves normal traffic, run only programmatic
-writer canaries on the isolated, writable pre-DNS hostname. Browser writers
-canary only on the final hostname, from their real origin with unmodified
-`Sec-Fetch-Site`.
+DNS still points to DC. Verify the primary write deny before promotion.
+The pre-DNS priority-10 write deny is permanent and independent of
+promotion and fence flags. Pre-DNS IAP grants match only the pre-DNS
+host and the exact read paths in `predns_read_probe_paths`. Before DNS,
+run only the approved programmatic reads there; after promotion repeat
+them against the normal revision. Browser writers canary after DNS on
+the isolated final hostname, from their real origin with unmodified
+`Sec-Fetch-Site`. Programmatic write canaries require a separately
+approved and rehearsed fail-closed path, never pre-DNS.
 Before changing DNS, require each production employee reader to use
 their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
@@ -335,7 +338,10 @@ Public uptime pages when more than one checker location fails for 60 seconds
 and stays enabled during failback. Production requires on-call
 `notification_channels` for attestation, fences and API routing to DC, with
 live policy channel attachments and on-call delivery verified before the
-write freeze in the [production paging preflight](../../infra/gcp/README.md#production-paging-preflight).
+write freeze in the [production paging preflight](../../infra/gcp/README.md#production-paging-preflight),
+after verifying the approved maintenance revision serves 100% of Cloud
+Run traffic. Probe isolation evidence is required only if the probe
+identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
 revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
@@ -421,6 +427,9 @@ if either delta is unaccounted for. Before rebuilding reverse replication,
 install and verify the priority-10 write deny on the primary and any
 configured pre-DNS Cloud Run API policies. Keep the priority-0 forced
 deny and the maintenance snooze active through rebuild and re-attestation.
+At rehearsal, promotion and return, verify reverse replication uses the
+exact Cloud SQL certificate hostname and the approved CA PEM's absolute
+path and SHA-256, with `SSL_VERIFY_SERVER_CERTIFICATE` enabled.
 Verify the rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
 DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. After re-attestation, remove only the priority-0
@@ -765,7 +774,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `805574a`](https://github.com/COG-GTM/monolith-enterprise-application/commit/805574a)
+[#96 at `a8968b9`](https://github.com/COG-GTM/monolith-enterprise-application/commit/a8968b9)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -775,7 +784,8 @@ on-call alert fires on any unconfirmed count and stays outside maintenance
 snoozes; confirmed copies do not page.
 The deployed app does not call these messaging ports. Run
 `MessagingHarnessITest` where its JVM's structured stdout reaches the
-rehearsal project's Cloud Logging, and set
+rehearsal project's Cloud Logging. Run the Cloud Run harness job with
+`--max-retries=0` so retries cannot resend fixtures. Set
 `dual_publish_harness_resource_type` to match those entries. Supply the
 exact `dual_publish_harness_job_name` for `cloud_run_job` or numeric
 `dual_publish_harness_instance_id` for `gce_instance`. Also set
@@ -810,8 +820,8 @@ Set subscription `--message-retention-duration` to at least the gap from
 the first bridge or direct publish to the last consumer switch, plus the
 longest cutover slip. Set `--retain-acked-messages` if harness fixtures,
 bridged-message checks, or anything else acknowledges messages before the
-switch. Subscription retention caps at 7 days; longer gaps also require
-topic retention (up to 31 days).
+switch. Subscription retention defaults to 7 days and can be set up to
+31 days. If the planned gap could exceed 31 days, move the switch earlier.
 Check each printed topic against the corresponding subscription; a swapped
 pair does not count. Exclude emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end
@@ -846,8 +856,10 @@ subscription no later than the earliest of the time it stopped reading JMS, the
 first direct publish by any publisher that switched to Pub/Sub, and
 the first publish by any bridge to that topic. Omit a publish time only
 if that type of publish never occurred. This preserves unread direct and
-bridged messages. If the seek time falls outside the retained window, do
-not switch. Consumers must tolerate duplicates.
+bridged messages. Before seeking, use `gcloud pubsub subscriptions describe`
+to verify retention reaches back past the seek time and that
+`retainAckedMessages` is true where required. If the seek time falls outside
+the retained window, do not switch. Consumers must tolerate duplicates.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message

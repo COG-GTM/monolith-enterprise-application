@@ -105,14 +105,13 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = ((each.key == "app" && var.cutover_api_read_only) ||
-    (contains(["app", "predns"], each.key) && var.return_api_read_only)) ? [1] : []
+    for_each = (each.key == "predns" || (each.key == "app" && (var.cutover_api_read_only || var.return_api_read_only))) ? [1] : []
 
     content {
       action      = "deny(502)"
       priority    = 10
       preview     = false
-      description = "Keep the Cloud Run API read-only during traffic verification"
+      description = "Keep pre-DNS permanently and the primary API temporarily read-only"
 
       match {
         expr {
@@ -483,6 +482,11 @@ resource "google_iap_web_backend_service_iam_member" "predns" {
   web_backend_service = google_compute_backend_service.predns[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
+
+  condition {
+    title      = "snowman-predns-read-probes"
+    expression = "request.host == ${jsonencode(lower(var.predns_hostname))} && (${join(" || ", [for path in var.predns_read_probe_paths : "request.path == ${jsonencode(path)}"])})"
+  }
 }
 
 resource "google_iap_web_backend_service_iam_member" "synthetic_probe" {

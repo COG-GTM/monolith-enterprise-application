@@ -680,7 +680,7 @@ variable "predns_hostname" {
 }
 
 variable "predns_iap_access_members" {
-  description = "Approved pre-DNS write-canary principals only; never include read-only testers or inherit iap_access_members."
+  description = "Approved programmatic pre-DNS read-probe principals only; never include ordinary readers or inherit iap_access_members."
   type        = set(string)
   default     = []
   nullable    = false
@@ -690,12 +690,27 @@ variable "predns_iap_access_members" {
       (var.predns_hostname == null ? length(var.predns_iap_access_members) == 0 : length(var.predns_iap_access_members) > 0) &&
       alltrue([for member in var.predns_iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     )
-    error_message = "Set explicit user:, group:, or serviceAccount: canary principals only when the pre-DNS hostname is enabled."
+    error_message = "Set explicit user:, group:, or serviceAccount: read-probe principals only when the pre-DNS hostname is enabled."
   }
 
   validation {
     condition     = !contains([for member in var.predns_iap_access_members : lower(member)], local.return_verifier_member)
-    error_message = "Do not grant the dedicated return verifier pre-DNS write-canary access."
+    error_message = "Do not grant the dedicated return verifier pre-DNS access."
+  }
+}
+
+variable "predns_read_probe_paths" {
+  description = "Exact /client/{id} and /user/{id} fixture paths permitted by pre-DNS IAP."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = (
+      (var.predns_hostname == null || length(var.predns_read_probe_paths) > 0) &&
+      alltrue([for path in var.predns_read_probe_paths : can(regex("^/(client|user)/[0-9]+$", path))])
+    )
+    error_message = "An enabled pre-DNS hostname requires exact numeric /client/{id} or /user/{id} probe paths."
   }
 }
 
