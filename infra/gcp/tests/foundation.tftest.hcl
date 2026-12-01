@@ -138,6 +138,17 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = {
+      for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+      env.name => env.value if contains(["LIQUIBASE_COMMAND_CHANGELOG_FILE", "LIQUIBASE_SEARCH_PATH"], env.name)
+      } == {
+      LIQUIBASE_COMMAND_CHANGELOG_FILE = "src/main/resources/db/liquibase-changelog-schema.xml"
+      LIQUIBASE_SEARCH_PATH            = "/liquibase/changelog"
+    }
+    error_message = "The Liquibase job must resolve changelogs from the image search root using the Maven changelog path."
+  }
+
+  assert {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
       google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&

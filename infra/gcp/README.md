@@ -65,8 +65,12 @@ or test real service behavior.
   backend name. DMS and staging bootstrap plans that omit the app do not
   need this input.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
-  The Liquibase image's entrypoint must support the `update` command with bundled
-  changelogs.
+  The Liquibase image's entrypoint must support `update` and `status --verbose`.
+  Bundle the changelogs under `/liquibase/changelog/src/main/resources/db/`,
+  preserving the relative includes. The job sets `LIQUIBASE_SEARCH_PATH` to
+  `/liquibase/changelog` and `LIQUIBASE_COMMAND_CHANGELOG_FILE` to
+  `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
+  layout and Maven's normalized changelog path.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only the Cloud SQL connector JDBC URL, which has no
   password parameter. The connector supplies short-lived credentials and TLS,
@@ -248,6 +252,31 @@ but does not register IAM database users on the instance. Register them and gran
 SQL permissions out of band only after promotion, before testing workload logins.
 Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
+
+### Before the first Liquibase update after DMS promotion
+
+1. After promotion and workload IAM login verification, provision the Liquibase
+   job with the intended image digest. From a MySQL session on the promoted
+   application database, record the filenames imported from the source:
+
+   ```sql
+   SELECT DISTINCT FILENAME FROM DATABASECHANGELOG;
+   ```
+
+2. Run `liquibase status --verbose` with the same job, image and database
+   settings that will be used for `update`. Override the args for this
+   execution only, then read the execution logs:
+
+   ```sh
+   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
+     --args=status,--verbose --wait
+   ```
+
+3. Compare the pending changeset paths in the status output with the recorded
+   `FILENAME` values. Abort if status fails, if any already-applied changeset
+   (including those in 001 through 005) appears pending, or if you cannot
+   reconcile the paths. Fix the image or changelog path and rerun the check
+   before executing `update`.
 
 ### First staging rollout after ARB approval
 

@@ -156,6 +156,16 @@ resource "google_cloud_run_v2_job" "liquibase" {
           name  = "LIQUIBASE_COMMAND_USERNAME"
           value = google_service_account.run["liquibase"].account_id
         }
+
+        env {
+          name  = "LIQUIBASE_COMMAND_CHANGELOG_FILE"
+          value = "src/main/resources/db/liquibase-changelog-schema.xml"
+        }
+
+        env {
+          name  = "LIQUIBASE_SEARCH_PATH"
+          value = "/liquibase/changelog"
+        }
       }
     }
   }
