@@ -100,15 +100,28 @@ DNS/TLS, app, database and Slack destination are ready:
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
   `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  For failover, list the endpoints explicitly and use `ssl://` for every
+  remote member. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
+  Set `client_system_projects_url` to the DC client system's HTTPS projects
+  endpoint (for example,
+  `https://client-system.example.org/client-system/client/{clientId}/projects`).
+  The path or query must contain the literal `{clientId}` placeholder. HTTP is
+  permitted only on loopback and is not supported for the DC rollout.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
-- The workloads authenticate to private Cloud SQL with their respective service accounts;
-  the Java connector supplies short-lived credentials and TLS. The JDBC URL
-  has no password parameter. Terraform sets the app's `JDBC_PASSWORD` to an empty
+- The workloads authenticate to private Cloud SQL with their respective service accounts.
+  Terraform generates only the Cloud SQL connector JDBC URL, which has no
+  password parameter. The connector supplies short-lived credentials and TLS,
+  so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
+  exempt from the direct MySQL TLS rule. For any operator-supplied direct
+  non-loopback MySQL JDBC URL, such as for DC staging, set
+  `sslMode=VERIFY_IDENTITY` (recommended: verifies the CA and hostname) or
+  `sslMode=VERIFY_CA`, and configure Connector/J to trust the database CA.
+  Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
   unset. Terraform provisions
   neither SQL users nor the application database, and `enable_liquibase_job` defaults
@@ -184,6 +197,9 @@ DNS/TLS, app, database and Slack destination are ready:
   and reachability with each tunnel disabled in turn. Routing is not a substitute for
   DC firewall rules; allow only the expected source networks and service ports. DMS
   connection profiles and their source connectivity are configured in ticket 6.
+  Verify the client-system hostname resolves to an address reachable through the
+  advertised DC routes over the HA VPN, and that its HTTPS listener presents a
+  certificate trusted by the app and valid for that hostname.
 - The app is capped at one instance per revision by default. Increase
   `app_max_instances` only after the image uses clustered Quartz JDBC JobStore and
   disables the per-instance client cache (ticket 2). The cap alone does not prevent
@@ -233,11 +249,17 @@ before starting DMS. Do not run a full apply during migration.
      (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
      response confirms connectivity). Verify TCP access to the instance's
      private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
-   For automatic IAM login, run
+   A staging database operator starts `cloud-sql-proxy --private-ip PROJECT_ID:REGION:INSTANCE`
+   and signs in to MySQL as the built-in `root` user or a dedicated MySQL
+   administrator. Retrieve the admin password from Secret Manager or set a
+   one-off password with `gcloud sql users set-password`. As that administrator,
+   run `CREATE DATABASE` and `GRANT` to give the registered IAM workload users
+   only the access described above. Rotate the admin password afterward or
+   remove the temporary dedicated administrator.
+   IAM login does not grant MySQL admin privileges. To verify IAM login, run
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
-   as the IAM database user, then prepare the staging database and grants as
-   above. For manual IAM login, omit `--auto-iam-authn` and use a fresh token
-   from `gcloud sql generate-login-token` as the MySQL password.
+   as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
+   use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.

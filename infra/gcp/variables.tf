@@ -46,6 +46,32 @@ variable "jms_broker_url" {
     )
     error_message = "Use a non-empty broker URL without userinfo, username or password parameters, or percent-encoded parameter names. Supply credentials through the broker secrets."
   }
+
+  validation {
+    condition = var.jms_broker_url == null ? true : (
+      length(regexall("[?&]updateURIsURL(?:[=&)]|$)", var.jms_broker_url)) == 0 &&
+      alltrue([
+        for url in try(
+          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", lower(var.jms_broker_url))[0]),
+          [lower(var.jms_broker_url)]
+          ) : try(one([
+            for endpoint in [regex(
+              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
+              trimspace(url)
+            )] :
+            endpoint.scheme == "ssl" || (
+              contains(["tcp", "nio", "nio+ssl", "http"], endpoint.scheme) &&
+              (
+                contains(["localhost", "localhost."], endpoint.host) ||
+                try(cidrhost("${trim(endpoint.host, "[]")}/128", 0) == "::1", false) ||
+                can(regex("^127\\.", cidrhost("${endpoint.host}/32", 0)))
+              )
+            )
+        ]), false)
+      ])
+    )
+    error_message = "Use ssl:// for each remote broker endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+  }
 }
 
 variable "broker_secret_versions" {
@@ -59,6 +85,56 @@ variable "broker_secret_versions" {
   validation {
     condition     = var.broker_secret_versions == null ? true : alltrue([for version in values(var.broker_secret_versions) : can(regex("^[1-9][0-9]*$", version))])
     error_message = "Pin both broker secrets to numeric versions; aliases such as latest are not supported."
+  }
+}
+
+variable "client_system_projects_url" {
+  description = "Credential-free client-system projects URL template. Required to deploy the Cloud Run service."
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition = var.client_system_projects_url == null ? true : (
+      !can(regex("^[^:/?#]+://[^/?#]*@", var.client_system_projects_url)) &&
+      alltrue([
+        for parameter in regexall("[^&;]+", try(regex("^[^?#]*\\?([^#]*)", var.client_system_projects_url)[0], "")) :
+        !strcontains(split("=", parameter)[0], "%") &&
+        !contains(
+          ["password", "passwd", "pwd", "token", "secret", "apikey", "api_key", "key", "user", "username"],
+          lower(trimspace(split("=", parameter)[0]))
+        )
+      ])
+    )
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must not contain userinfo, credential query parameters, or percent-encoded parameter names."
+  }
+
+  validation {
+    condition = var.client_system_projects_url == null ? true : (
+      can(regex("^[^:/?#]+://[^/?#]*[/?][^#]*\\{clientId\\}", var.client_system_projects_url)) &&
+      alltrue([
+        for placeholder in regexall("\\{([^{}]+)\\}", var.client_system_projects_url) :
+        split(":", placeholder[0])[0] == "clientId"
+      ]) &&
+      try(one([
+        for url in [regex(
+          "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
+          replace(lower(var.client_system_projects_url), "/\\{[^{}]+\\}/", "1")
+          )] : (
+          tonumber(coalesce(url.port, "0")) <= 65535 &&
+          (url.scheme == "https" ? (
+            can(cidrhost("${trim(url.host, "[]")}/128", 0)) ||
+            can(cidrhost("${url.host}/32", 0)) ||
+            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", url.host))
+            ) : (
+            contains(["localhost", "localhost."], url.host) ||
+            try(cidrhost("${trim(url.host, "[]")}/128", 0) == "::1", false) ||
+            can(regex("^127\\.", cidrhost("${url.host}/32", 0)))
+          ))
+        )
+      ]), false)
+    )
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and a {clientId} placeholder in its path or query. Other placeholder names are not supported."
   }
 }
 
