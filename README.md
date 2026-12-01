@@ -171,7 +171,8 @@ tables that already existed. To remove them manually, stop all schedulers using
 the schema, back up the database, and have a DBA remove only tables confirmed
 to be dedicated to Snowman, in foreign-key dependency order.
 
-Client-system lookups have a six-second total HTTP budget, including backoff.
+The six-second client lookup budget starts before the database read, so the
+client-system call and any backoff use only the time left after the read.
 The connect timeout applies when establishing a new connection. The read timeout
 limits each wait for response headers and, separately, each read of the response
 body. Both phases must also fit within the total budget.

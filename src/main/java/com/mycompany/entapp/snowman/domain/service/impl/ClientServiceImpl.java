@@ -60,12 +60,13 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getClient(int clientId) {
+        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
         Client client = clientRepository.getClient(clientId);
 
         LOG.info("Retrieved client: {}", client);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
-            String body = fetchProjects(clientId);
+            String body = fetchProjects(clientId, deadline);
             if (body != null) {
                 return processResponse(body, client);
             }
@@ -75,8 +76,7 @@ public class ClientServiceImpl implements ClientService {
         return client;
     }
 
-    private String fetchProjects(int clientId) {
-        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
+    private String fetchProjects(int clientId, long deadline) {
         URI uri = UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
         HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {

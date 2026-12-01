@@ -115,6 +115,18 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void skipsClientSystemWhenTheDatabaseReadConsumesTheLookupBudget() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenAnswer(invocation -> {
+            TimeUnit.SECONDS.sleep(6);
+            return client;
+        });
+
+        assertSame(client, classUnderTest.getClient(client.getId()));
+        Mockito.verifyNoInteractions(clientSystemHttpClient);
+    }
+
+    @Test
     public void cancelsEachStalledBodyAfterHeadersArrive() {
         Client client = getClient();
         ReflectionTestUtils.setField(classUnderTest, "readTimeoutMs", 20L);
