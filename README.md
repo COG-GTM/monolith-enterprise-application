@@ -197,6 +197,8 @@ ignores broker-pushed endpoint updates and reconnect commands.
 
 MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
+`/health` requests arriving during an active probe return the last result
+without waiting, or HTTP 503 if no probe has finished yet.
 `GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
 HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
 requests on SIGTERM, then closes the application context, scheduler and connection pool.

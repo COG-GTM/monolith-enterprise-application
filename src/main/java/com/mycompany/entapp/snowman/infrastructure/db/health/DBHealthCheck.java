@@ -16,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 public class DBHealthCheck extends AbstractJDBCDao {
@@ -26,18 +27,37 @@ public class DBHealthCheck extends AbstractJDBCDao {
     private static final int PROBE_NETWORK_TIMEOUT_MS = 2000;
     private static final long PROBE_CACHE_NANOS = TimeUnit.SECONDS.toNanos(1);
 
-    private ProbeResult lastProbe;
+    private final ReentrantLock probeLock = new ReentrantLock();
+    private volatile ProbeResult lastProbe;
 
     public DBHealthCheck(DataSource dataSource) {
         super(dataSource);
     }
 
-    public synchronized boolean getDBStatus() {
-        if (lastProbe == null || System.nanoTime() - lastProbe.completedAt() >= PROBE_CACHE_NANOS) {
+    public boolean getDBStatus() {
+        ProbeResult cached = lastProbe;
+        if (isFresh(cached)) {
+            return cached.healthy();
+        }
+        if (!probeLock.tryLock()) {
+            cached = lastProbe;
+            return cached != null && cached.healthy();
+        }
+        try {
+            cached = lastProbe;
+            if (isFresh(cached)) {
+                return cached.healthy();
+            }
             boolean healthy = probeDatabase();
             lastProbe = new ProbeResult(healthy, System.nanoTime());
+            return healthy;
+        } finally {
+            probeLock.unlock();
         }
-        return lastProbe.healthy();
+    }
+
+    private static boolean isFresh(ProbeResult result) {
+        return result != null && System.nanoTime() - result.completedAt() < PROBE_CACHE_NANOS;
     }
 
     private boolean probeDatabase() {
