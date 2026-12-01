@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 class ActiveMqCompatibilitySmoke {
@@ -92,6 +93,11 @@ class ActiveMqCompatibilitySmoke {
             app.load("classpath:META-INF/application-context-messaging.xml");
             AnnotationConfigUtils.registerAnnotationConfigProcessors(app);
             app.refresh();
+            var factory = app.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class);
+            if (factory.getUserName() != null || factory.getPassword() != null) {
+                throw new IllegalStateException("Loopback smoke broker must not receive credentials");
+            }
+            System.out.println("Loopback smoke broker connection factory has no credentials");
             var beans = app.getAutowireCapableBeanFactory();
             var invoice = beans.createBean(InvoiceSystemAdapter.class);
             var payroll = beans.createBean(PayrollSystemAdapter.class);
@@ -166,6 +172,8 @@ class ActiveMqCompatibilitySmoke {
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Dactivemq.home=" + home, "-Dactivemq.base=" + home, "-Dactivemq.conf=" + home.resolve("conf"),
             "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", brokerUri);
+        builder.environment().keySet().removeAll(Set.of("JDBC_URL", "JDBC_USERNAME", "JDBC_PASSWORD",
+            "JMS_BROKER_URL", "JMS_USERNAME", "JMS_PASSWORD"));
         Process process = builder.redirectErrorStream(true).redirectOutput(work.resolve(attempt + ".log").toFile()).start();
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         try {

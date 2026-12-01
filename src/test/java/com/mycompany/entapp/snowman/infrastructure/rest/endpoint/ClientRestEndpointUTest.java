@@ -121,7 +121,7 @@ public class ClientRestEndpointUTest {
     public void unrelatedSqlFailureIsNotMappedTo503() {
         var failure = new IllegalStateException(new SQLException("Missing table", "42S02", 1146));
         when(service.getClient(1)).thenThrow(failure);
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> endpoint.getClientInfo(1)));
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> endpoint.getClientInfo(1, null)));
     }
 
     private void expect503(SQLException failure) throws Exception {

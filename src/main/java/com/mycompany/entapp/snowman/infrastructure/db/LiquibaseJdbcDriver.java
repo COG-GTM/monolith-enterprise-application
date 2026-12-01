@@ -15,6 +15,8 @@ import java.util.function.Supplier;
 
 public class LiquibaseJdbcDriver extends MysqlTlsDriver {
 
+    static final String ENVIRONMENT_URL = "jdbc:mysql://liquibase-env.invalid/snowman";
+    private final Supplier<String> jdbcUrl;
     private final Supplier<String> jdbcPassword;
 
     public LiquibaseJdbcDriver() throws SQLException {
@@ -22,6 +24,11 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
     }
 
     LiquibaseJdbcDriver(Supplier<String> jdbcPassword) throws SQLException {
+        this(() -> System.getenv("JDBC_URL"), jdbcPassword);
+    }
+
+    LiquibaseJdbcDriver(Supplier<String> jdbcUrl, Supplier<String> jdbcPassword) throws SQLException {
+        this.jdbcUrl = jdbcUrl;
         this.jdbcPassword = jdbcPassword;
     }
 
@@ -32,6 +39,12 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
 
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
+        if (ENVIRONMENT_URL.equals(url)) {
+            url = jdbcUrl.get();
+            if (url == null || url.isBlank() || ENVIRONMENT_URL.equals(url)) {
+                throw new SQLException("JDBC_URL must be set", "08001");
+            }
+        }
         if (super.acceptsURL(url)) {
             MysqlTlsPolicy.parseCredentialFreeUrl(url);
             return super.connect(url, connectionProperties(url, info));

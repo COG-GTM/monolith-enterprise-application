@@ -12,6 +12,8 @@ public interface ClientService {
 
     Client getClient(int clientId);
 
+    Client getClient(int clientId, String callerSubject);
+
     void createClient(Client client) throws SnowmanException;
 
     void updateClient(Client client) throws SnowmanException;

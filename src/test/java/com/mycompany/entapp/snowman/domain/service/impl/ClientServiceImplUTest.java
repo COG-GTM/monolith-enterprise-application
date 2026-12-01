@@ -578,6 +578,48 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void limitsEachSubjectWithoutBlockingOtherSubjectsOrCancellingSharedResults() throws Exception {
+        var entered = new CountDownLatch(2);
+        var pending = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42}]}").join();
+        Mockito.when(clientRepository.getClient(org.mockito.ArgumentMatchers.anyInt())).thenAnswer(call -> getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(call -> {
+                entered.countDown();
+                return pending;
+            });
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        String attribute = com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor.CALLER_ATTRIBUTE;
+        var caller = new com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity.Caller("subject-a", false);
+        var callers = Executors.newFixedThreadPool(5);
+        try {
+            var first = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            var second = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            mvc.perform(get("/client/3").requestAttr(attribute, caller)).andExpect(status().isServiceUnavailable());
+            var waiterOne = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            var waiterTwo = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
+            awaitProjectWaiters(1, 2);
+            awaitProjectWaiters(2, 2);
+            mvc.perform(get("/client/1").requestAttr(attribute, caller)).andExpect(status().isServiceUnavailable());
+            var other = callers.submit(() -> classUnderTest.getClient(1, "subject-b"));
+            awaitProjectWaiters(1, 3);
+            pending.complete(expected);
+            for (var result : List.of(first, second, waiterOne, waiterTwo, other)) {
+                assertEquals(1, result.get(2, TimeUnit.SECONDS).getProjects().size());
+            }
+            mvc.perform(get("/client/3").requestAttr(attribute, caller)).andExpect(status().isOk());
+            Mockito.verify(clientSystemHttpClient, times(3)).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            pending.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
     public void rejectsExcessWaitersForTheSameClientWithoutCancellingTheirFlight() throws Exception {
         int limit = ClientServiceImpl.MAX_WAITERS_PER_PROJECT_FLIGHT;
         var stalled = new CompletableFuture<HttpResponse<String>>();

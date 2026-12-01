@@ -182,8 +182,9 @@ the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
 is unsupported; `password1`, `password2`, and `password3` are not accepted
 in the URL.
 Explicit `-Dliquibase.url` and `-Dliquibase.username` take precedence.
-Supply the password only via `JDBC_PASSWORD`: the JDBC driver reads it
-directly. Do not set `liquibase.password`, which Maven can log with `-X`.
+Supply the URL and password through `JDBC_URL` and `JDBC_PASSWORD`: the
+JDBC driver reads these directly at connect time. Do not set
+`liquibase.password`, which Maven can log with `-X`.
 The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
@@ -222,6 +223,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
+| `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` | `2`; separate per-subject limits on concurrent project enrichments and shared-enrichment waiters per instance |
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
@@ -283,6 +285,9 @@ only when no callers are still waiting. A new enrichment returns HTTP 503
 immediately if no slot is available, even after a successful database read.
 At most eight requests can wait on the same client's shared enrichment,
 including the first caller. Further callers receive HTTP 503 immediately.
+Per instance, each verified IAP subject can start up to two concurrent
+enrichments and join up to two already-running enrichments. These separate
+fairness limits also return HTTP 503 without changing authorization.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -705,7 +710,15 @@ complete captured source GTID set to have executed on the destination and
 destination-side evidence of application through the captured source
 binlog file and position. Stop if either check cannot be verified.
 
-**Primary IAP writer pre-freeze gate:** For every writer principal, use
+**Primary IAP writer pre-freeze gate:** In a separate interactive
+Terraform apply, set `cutover_api_read_only = true` before writer sign-off.
+Verify the enforced priority-10 Cloud Armor deny on the production
+primary backend. With maintenance still enabled and the isolated browser
+listener closed, send a signed disposable write to the primary hostname
+pinned to the production load balancer IP. Require HTTP 502 and the
+matching priority-10 Cloud Armor deny log, and record the evidence before
+freezing writes. Keep this fence active through promotion and the canaries.
+For every writer principal, use
 its production identity to make a signed, read-only GET to a protected
 route on the primary hostname. As for employee readers, pin the
 connection to the production load balancer IP before DNS moves, retaining
@@ -955,8 +968,12 @@ stale DC scheduler state after it starts. A stale row is not a substitute
 for confirming the DC JVM exited.
 
 Pin 100% of Cloud Run traffic to the named maintenance revision, not
-`LATEST`, before creating the API revision with `MAINTENANCE_MODE=false`
-and `QUARTZ_ENABLED=true`. Use CPU always allocated and a **revision-level**
+`LATEST`. In the Terraform apply that creates the API revision, set
+`maintenance_mode = false` and `quartz_enabled = true` with
+`cutover_reverse_replication_verified = true` and
+`cutover_reverse_replication_instance_name` set to the active
+`cloud_sql_instance_name` whose live reverse channel passed the gate.
+Use CPU always allocated and a **revision-level**
 minimum of one instance. A service-level minimum does not keep a
 zero-traffic revision running. For service YAML set
 `run.googleapis.com/minScale: "1"` on the revision template, not the service;
@@ -1002,8 +1019,8 @@ traffic is on that exact API revision.
 After Quartz verification succeeds and before changing DNS, verify the
 named `API_REVISION` is still the exact ready revision from the preflight
 and has `MAINTENANCE_MODE=false`. Before moving any Cloud Run traffic to
-that writable revision, use #86's `cutover_api_read_only = true` in a
-separate interactive Terraform apply. Verify the live primary Cloud Run
+that writable revision, verify the pre-freeze `cutover_api_read_only`
+fence is still enabled. Verify the live primary Cloud Run
 API backend (`snowman`) has the non-preview priority-10 Cloud Armor
 `deny(502)` for every method except GET and HEAD. This must also protect
 the retained API hostnames and URL-map default when they route to
@@ -1242,8 +1259,10 @@ separate apply, verify the forwarding rule is gone and the isolated policy
 denies all requests, and remove browser overrides and verify normal DNS.
 Verify the lift preserves normal WAF controls and pre-DNS isolation.
 Then remove remaining maintenance revision tags, wait for in-flight requests
-to drain, delete the maintenance revision and confirm it is gone. Resume
-routine writes and CI only through the verified IAP-backed paths.
+to drain, delete the maintenance revision and confirm it is gone. After
+cutover sign-off, set `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected
+production GitHub Actions environment before resuming CI. Resume routine
+writes only through the verified IAP-backed paths.
 
 **Legacy configuration retirement:** After all callers have verified the
 Cloud Run IAP path and the old DNS TTL has expired, remove the legacy
@@ -1554,11 +1573,15 @@ Keep `dc_failback.api_read_only = true`,
    Require signed reads and the exact paging probe to succeed on the DC API,
    and a signed harmless non-GET/HEAD request on the primary and each retained
    API hostname to return Cloud Armor HTTP 502. Do not run the write canary.
+   While `dc_failback.route_api` is on, verify the DC API 5xx alert policy
+   is active and record that evidence before restoring Cloud Run.
 
    On success or abort, keep writers and CI paused. With maintenance still
-   pinned, prepare a Ready normal Cloud Run revision using the recorded
-   image digest and normal Quartz setting. Pin traffic to that verified
-   revision, then restore the original staging health and API routes to
+   pinned, set `maintenance_mode = false` and restore the recorded normal
+   `quartz_enabled` setting in the staging Terraform inputs. Apply without
+   changing routes and verify the new normal Cloud Run revision is Ready
+   and uses the recorded image digest and Quartz setting. Pin traffic to
+   that verified revision, then restore the original staging health and API routes to
    Cloud Run in a separate apply (`dc_failback.route_health = false` and
    `dc_failback.route_api = false`). Verify public health is UP on that
    revision, signed reads and the primary paging probe pass through Cloud

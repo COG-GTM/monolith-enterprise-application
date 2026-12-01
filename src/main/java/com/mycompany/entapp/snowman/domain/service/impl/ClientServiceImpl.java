@@ -71,6 +71,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
     private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
     static final int MAX_WAITERS_PER_PROJECT_FLIGHT = 8;
+    private static final int DEFAULT_PROJECT_SLOTS_PER_CALLER = 2;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -87,6 +88,9 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
+    private int maxProjectSlotsPerCaller = DEFAULT_PROJECT_SLOTS_PER_CALLER;
+    private final ConcurrentHashMap<String, Integer> callerEnrichments = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> callerWaiters = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
     private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
         Thread worker = new Thread(task, "snowman-project-enrichment");
@@ -126,6 +130,14 @@ public class ClientServiceImpl implements ClientService {
             throw new IllegalArgumentException("CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS must be positive");
         }
         projectEnrichments = new Semaphore(limit);
+    }
+
+    @Value("${CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER:2}")
+    void setMaxProjectSlotsPerCaller(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER must be positive");
+        }
+        maxProjectSlotsPerCaller = limit;
     }
 
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
@@ -174,17 +186,26 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getClient(int clientId) {
-        return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
+        return getClient(clientId, (String) null);
+    }
+
+    @Override
+    public Client getClient(int clientId, String callerSubject) {
+        return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS, callerSubject);
     }
 
     Client getClient(int clientId, long deadline) {
+        return getClient(clientId, deadline, null);
+    }
+
+    private Client getClient(int clientId, long deadline, String callerSubject) {
         Client client = lookupClient(clientId, deadline);
 
         LOG.info("Looked up client ID {}", clientId);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
             if (deadline - System.nanoTime() > 0) {
-                String body = sharedProjects(clientId, deadline);
+                String body = sharedProjects(clientId, deadline, callerSubject);
                 if (body != null) {
                     return processResponse(body, client);
                 }
@@ -195,7 +216,7 @@ public class ClientServiceImpl implements ClientService {
         return client;
     }
 
-    private String sharedProjects(int clientId, long deadline) {
+    private String sharedProjects(int clientId, long deadline, String callerSubject) {
         var candidate = new ProjectFlight(new FutureTask<>(
             () -> fetchProjects(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS)));
         var flight = inFlightProjects.compute(clientId, (id, existing) -> {
@@ -203,17 +224,20 @@ public class ClientServiceImpl implements ClientService {
                 if (existing.waiters >= MAX_WAITERS_PER_PROJECT_FLIGHT) {
                     throw new TransientDataAccessResourceException("Client project enrichment waiter capacity exhausted");
                 }
+                acquireCallerSlot(callerWaiters, callerSubject);
                 existing.waiters++;
                 return existing;
             }
+            acquireCallerSlot(callerEnrichments, callerSubject);
             if (!projectEnrichments.tryAcquire()) {
+                releaseCallerSlot(callerEnrichments, callerSubject);
                 throw new TransientDataAccessResourceException("Client project enrichment capacity exhausted");
             }
             return candidate;
         });
         try {
             if (flight == candidate) {
-                startProjectFlight(clientId, flight);
+                startProjectFlight(clientId, flight, callerSubject);
             }
             return flight.result.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException | CancellationException e) {
@@ -230,6 +254,9 @@ public class ClientServiceImpl implements ClientService {
             }
             throw new IllegalStateException("Client project enrichment failed", e.getCause());
         } finally {
+            if (flight != candidate) {
+                releaseCallerSlot(callerWaiters, callerSubject);
+            }
             inFlightProjects.computeIfPresent(clientId, (id, current) -> {
                 if (current == flight && --current.waiters == 0) {
                     current.work.cancel(true);
@@ -240,13 +267,31 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private void startProjectFlight(int clientId, ProjectFlight flight) {
+    private void acquireCallerSlot(ConcurrentHashMap<String, Integer> slots, String subject) {
+        if (subject != null) {
+            slots.compute(subject, (caller, count) -> {
+                if (count != null && count >= maxProjectSlotsPerCaller) {
+                    throw new TransientDataAccessResourceException("Per-caller client project capacity exhausted");
+                }
+                return count == null ? 1 : count + 1;
+            });
+        }
+    }
+
+    private static void releaseCallerSlot(ConcurrentHashMap<String, Integer> slots, String subject) {
+        if (subject != null) {
+            slots.computeIfPresent(subject, (caller, count) -> count == 1 ? null : count - 1);
+        }
+    }
+
+    private void startProjectFlight(int clientId, ProjectFlight flight, String callerSubject) {
         try {
             projectWorkers.execute(() -> {
                 try {
                     flight.work.run();
                 } finally {
                     projectEnrichments.release();
+                    releaseCallerSlot(callerEnrichments, callerSubject);
                     inFlightProjects.remove(clientId, flight);
                 }
                 try {
@@ -263,6 +308,7 @@ public class ClientServiceImpl implements ClientService {
         } catch (RejectedExecutionException e) {
             inFlightProjects.remove(clientId, flight);
             projectEnrichments.release();
+            releaseCallerSlot(callerEnrichments, callerSubject);
             flight.result.cancel(false);
             throw new TransientDataAccessResourceException("Client project enrichment is unavailable", e);
         }
