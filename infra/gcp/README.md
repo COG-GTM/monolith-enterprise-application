@@ -918,9 +918,29 @@ audience to match `iap_audience` and the pre-DNS audience to match both
 `predns_iap_audience` and `terraform output -raw predns_backend_iap_audience`.
 Before publishing pre-DNS, have the release operator replace any
 placeholder Cloud Run revision with the staging-verified app image.
-Use the exact approved production-repository digest from the same-run
-staging evidence; keep Terraform inputs at `maintenance_mode = true` and
-`quartz_enabled = false`. Stage it without shifting traffic:
+Before freezing production writes, take `APP_DIGEST` (including
+`sha256:`) from the passing same-run staging record. Set
+`STAGING_APP_REPO` and `PROD_APP_REPO` to the full Artifact Registry
+image paths without tags or digests. If the registries are separate,
+have an authorized release operator copy that digest to production
+without using or changing any tag:
+
+```sh
+crane copy "${STAGING_APP_REPO}@${APP_DIGEST}" "${PROD_APP_REPO}@${APP_DIGEST}"
+```
+
+Whether the registry is shared or separate, verify that the digest is
+resolvable in the production repository and matches the staging record:
+
+```sh
+APPROVED_APP_IMAGE="${PROD_APP_REPO}@${APP_DIGEST}"
+test "$(crane digest "$APPROVED_APP_IMAGE")" = "$APP_DIGEST"
+```
+
+Record the production image reference and verified digest. Stop before
+the freeze if the copy or verification fails. Keep Terraform inputs at
+`maintenance_mode = true` and `quartz_enabled = false`, and stage that
+production reference without shifting traffic:
 
 ```sh
 gcloud run services update snowman --image="$APPROVED_APP_IMAGE" --no-traffic \
