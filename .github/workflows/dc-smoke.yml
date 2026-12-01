@@ -138,11 +138,11 @@ jobs:
         if: always()
         run: docker compose down --volumes
       - name: Export the release images
-        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true'
+        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && inputs.verify_dc_return_digest == ''
         shell: bash
         run: docker save snowman-ci-release-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true'
+        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && inputs.verify_dc_return_digest == ''
         with:
           name: snowman-images
           path: snowman-images.tar.gz
