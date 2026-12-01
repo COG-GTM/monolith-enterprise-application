@@ -695,9 +695,11 @@ probes, never evidence of health.
 
    Stop if the copy or digest check fails. Configure the separate production
    status job by setting Terraform's `liquibase_image` to
-   `$target_image@$DIGEST` for the check, not the copy
+   `$target_image@$DIGEST`, not the copy
    tag; if both environments share the repository, use the existing
-   digest reference. Record the production digest reference with approval.
+   digest reference. Record the production digest reference with approval
+   and keep the input pinned to it. Check that the refreshed saved plan
+   shows the approved digest for `snowman-liquibase-status`.
    Repeat the live job and effective IAM checks. Verify the live status
    job uses the pinned digest and both jobs target the promoted database.
    As the named `liquibase_status_operator_member`, run
@@ -1011,11 +1013,15 @@ probes, never evidence of health.
    to allow normal production releases.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
-   references. Record the digests from each environment's job summary in
-   `app_image` and `liquibase_image` only when that environment's deployment
-   succeeds, including Liquibase and the health probe. These Terraform inputs
-   are records for existing workloads: Terraform ignores image changes after
-   creation. Keeping or reverting their values does not restore either image.
+   references. Record the app digest from each environment's job summary
+   in `app_image` only after that environment's deployment succeeds,
+   including Liquibase and the health probe. Terraform ignores image
+   changes on the existing app service and `snowman-liquibase` update job.
+   It manages the image of `snowman-liquibase-status`: keep
+   `liquibase_image` pinned to the approved status digest, verify that
+   digest in the refreshed saved plan, and never revert the input as
+   record-only. Reverting either input is not a rollback of the live app
+   or update job.
    If recovery requires restoring the previous images, first verify schema
    compatibility. Before the reverse-replication gate, restore only revisions
    that run with `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. For an
@@ -1046,8 +1052,8 @@ apply, confirm the new revision receives 100% of traffic.
 ### Verify digests after a database-only apply
 
 Read the live service and Liquibase job image digests again after the
-saved-plan apply. Compare them to the pre-plan live digests, not Terraform's
-`app_image` and `liquibase_image` input records. A workload that was absent
+saved-plan apply. Compare them to the pre-plan live digests, not just the
+configured `app_image` and `liquibase_image` values. A workload that was absent
 must still be absent. If either live digest changed or a workload was
 unexpectedly created or removed, keep CI paused and investigate. A successful
 comparison does not lift a separate cutover or failback pause.
