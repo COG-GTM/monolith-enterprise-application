@@ -81,8 +81,8 @@ public class MysqlTlsDataSourceUTest {
             var environment = new HashMap<>(settings);
             environment.put(key, "");
             try (var context = new GenericXmlApplicationContext()) {
-                context.getEnvironment().getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
-                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture", environment));
+                String source = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
+                context.getEnvironment().getPropertySources().replace(source, new MapPropertySource(source, environment));
                 context.load("classpath:META-INF/application-context.xml");
                 var failure = assertThrows(BeansException.class, context::refresh);
                 String expected = key + " must be set" + ("JDBC_PASSWORD".equals(key)

@@ -18,9 +18,7 @@ public class SensitiveLoggingFilter extends TurboFilter {
                     || isLoggerIn(name, "org.springframework.jdbc.core.BeanPropertyRowMapper")
                     || isLoggerIn(name, "org.springframework.jdbc.core.DataClassRowMapper")
                     || isLoggerIn(name, "org.springframework.jdbc.support.JdbcUtils")
-                    || isLoggerIn(name, "org.hibernate.type.descriptor.sql")
-                    || isLoggerIn(name, "org.hibernate.orm.jdbc.bind")
-                    || isLoggerIn(name, "org.hibernate.orm.jdbc.extract")
+                    || isLoggerIn(name, "org.hibernate")
                     || name.equals("com.zaxxer.hikari.HikariConfig"))) {
             return FilterReply.DENY;
         }

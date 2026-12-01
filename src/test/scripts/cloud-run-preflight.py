@@ -1,4 +1,5 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import runpy
 import subprocess
 import tempfile
 import textwrap
+from threading import Thread
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -289,7 +291,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         curl() {
           case "${!#}" in
-            */health) printf '%s\\n' "$MOCK_HEALTH"; [[ "$FAIL_PROBE" != health ]] ;;
+            */health)
+              printf '%s\\n%s\\n' "$MOCK_HEALTH" "$MOCK_HEALTH_STATUS"
+              [[ "$FAIL_PROBE" != health ]] ;;
             */app/info)
               [[ "$5 $7 $8" == "--output --write-out %{http_code}" ]] || return 1
               printf '%s\\n' "$MOCK_INFO" > "$6"
@@ -328,11 +332,14 @@ class CloudRunPreflightTest(unittest.TestCase):
         raw_cases = [(json.dumps(body), json.dumps(info), code, probe, ok) for body, info, code, probe, ok in cases]
         raw_cases += [(f'null\n{json.dumps(health)}', json.dumps(valid_info), "200", "", False),
                       (json.dumps(health), f'false\n{json.dumps(valid_info)}', "200", "", False)]
-        for body, info, code, fail_probe, success in raw_cases:
-            with self.subTest(body=body, info=info, code=code, fail_probe=fail_probe):
+        for body, info, code, fail_probe, success, health_code in (
+            *(case + ("200",) for case in raw_cases),
+            (json.dumps(health), json.dumps(valid_info), "200", "", False, "302"),
+        ):
+            with self.subTest(body=body, info=info, code=code, fail_probe=fail_probe, health_code=health_code):
                 result = subprocess.run(
                     ["bash", "-c", mock + script],
-                    env={**os.environ, "MOCK_HEALTH": body, "MOCK_INFO": info,
+                    env={**os.environ, "MOCK_HEALTH": body, "MOCK_HEALTH_STATUS": health_code, "MOCK_INFO": info,
                          "MOCK_INFO_STATUS": code, "FAIL_PROBE": fail_probe},
                     capture_output=True, text=True,
                 )
@@ -363,6 +370,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                         check_maintenance(expected)
                         expect.assert_any_call("GET", "/health", 200)
                         expect.assert_any_call("GET", "/health/", 200)
+                        expect.assert_any_call("GET", "/app/info", 503, retry_after="60")
                     else:
                         with self.assertRaisesRegex(AssertionError, "expected"):
                             check_maintenance(expected)
@@ -374,6 +382,33 @@ class CloudRunPreflightTest(unittest.TestCase):
         with patch.dict(wait_for_snowman.__globals__, {"request": request}), patch("time.sleep"):
             wait_for_snowman(revision)
         self.assertEqual(request.call_count, 2)
+
+    def test_smoke_client_does_not_follow_redirects(self):
+        root = Path(__file__).resolve().parents[3]
+        request = runpy.run_path(str(root / "scripts/dc/smoke.py"))["request"]
+        paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                self.send_response(302 if self.path != "/target" else 200)
+                self.send_header("Location", "/target")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with patch.dict(request.__globals__, {"BASE_URL": f"http://127.0.0.1:{server.server_port}"}):
+                    for path in ("/health/", "/app/info"):
+                        self.assertEqual(request("GET", path)[0], 302)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(paths, ["/health/", "/app/info"])
 
     def test_incomplete_project_write_preserves_the_iap_assertion(self):
         root = Path(__file__).resolve().parents[3]

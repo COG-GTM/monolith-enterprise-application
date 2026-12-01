@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
 import java.util.Date;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -85,7 +87,6 @@ public class ClientDaoImplTransactionUTest {
             props.setProperty("jdbc.driverClassName", "org.h2.Driver");
             props.setProperty("jdbc.url", "jdbc:h2:mem:snowman_tx_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
             props.setProperty("jdbc.username", "sa");
-            props.setProperty("jdbc.password", "test-password");
             props.setProperty("jdbc.maximumPoolSize", "1");
             props.setProperty("jdbc.connectionTimeoutMs", "12000");
             props.setProperty("hibernate.dialect", "org.hibernate.dialect.H2Dialect");
@@ -147,7 +148,11 @@ public class ClientDaoImplTransactionUTest {
 
     @Before
     public void setUp() {
-        context = new AnnotationConfigApplicationContext(TestDbConfig.class);
+        context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().replace("systemEnvironment",
+            new MapPropertySource("systemEnvironment", Map.of("JDBC_PASSWORD", "test-password")));
+        context.register(TestDbConfig.class);
+        context.refresh();
         clientDao = context.getBean(ClientDao.class);
         projectDao = context.getBean(ProjectDao.class);
         clientService = context.getBean(ClientService.class);

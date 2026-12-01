@@ -842,6 +842,11 @@ does not execute 008. Verify that exact image against a staging or
 DC-snapshot copy (only repeatable 008 may be pending), and compare
 all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
+For a release-container rehearsal using the Cloud SQL socket factory,
+mount the migration identity's ADC file read-only for both status and
+update, even when using a MySQL password. For Cloud SQL IAM database
+authentication, use the socket factory and leave the database password
+unset. See the [release-container procedure](infra/gcp/README.md#rehearse-the-liquibase-status-job-in-staging).
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
 Use #86's dedicated `snowman-predns` backend on `predns_hostname`. Limit
@@ -1245,8 +1250,10 @@ client IDs. Whitespace around entries is trimmed; empty list entries are rejecte
 at startup. Each assertion must match a configured audience exactly. With
 `snowman-predns` enabled, configure both Terraform audiences. CI uses
 #86's scoped `snowmanCiBackendReader` bindings to check the live backend
-IDs; no GitHub audience variable is needed. Otherwise use only the main
-Cloud Run API audience. Never add the DC API or DC verification audiences
+IDs; no GitHub audience variable is needed for pre-DNS. When the isolated
+browser canary backend is configured, add its distinct audience in Terraform
+and set `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the matching GitHub environment
+to that exact value. Otherwise omit that audience. Never add the DC API or DC verification audiences
 to Cloud Run. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
 Cloud Run API, DC verification, and DC API audiences in that order. Before

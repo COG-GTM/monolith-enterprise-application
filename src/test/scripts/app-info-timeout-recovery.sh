@@ -92,30 +92,51 @@ rg -q 'Application info query failed \(SQL state 08S01\)' "$log"
 docker unpause "$fixture" >/dev/null
 paused=0
 wait "$locker"
-mysql <<< "INSERT INTO app_info (id, version) VALUES (1, 'recovered');"
+deadline=$((SECONDS + 15))
+failed_session=$(api_sessions "AND p.ID = $broken_id")
+while (( SECONDS < deadline )); do
+    if [[ -z "$failed_session" ]]; then break; fi
+    sleep .1
+    failed_session=$(api_sessions "AND p.ID = $broken_id")
+done
+if [[ -n "$failed_session" ]]; then
+    printf 'Pool did not retire failed API connection %s within 15 seconds\n' "$broken_id" >&2
+    exit 1
+fi
+printf 'Pool retired failed API connection %s without manual intervention\n' "$broken_id"
 for id in "${initial_ids[@]}"; do
     [[ "$id" =~ ^[0-9]+$ ]]
+    [[ "$id" != "$broken_id" ]] || continue
     if [[ $(api_sessions "AND p.ID = $id") == "$id" ]]; then
         mysql <<< "KILL CONNECTION $id;"
+        deadline=$((SECONDS + 15))
+        while :; do
+            session=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE ID = $id;")
+            [[ -n "$session" ]] || break
+            if (( SECONDS >= deadline )); then
+                printf 'Original API connection %s remained in the processlist after KILL\n' "$id" >&2
+                exit 1
+            fi
+            sleep .1
+        done
+        printf 'Original API connection %s is gone from the processlist after KILL\n' "$id"
     fi
 done
-replacement_ids=()
-for i in $(seq 1 20); do
-    mapfile -t current_ids < <(api_sessions)
-    for id in "${current_ids[@]}"; do
-        [[ "$id" =~ ^[0-9]+$ ]]
-        if [[ " ${initial_ids[*]} " == *" $id "* ]]; then continue 2; fi
-    done
-    if (( ${#current_ids[@]} > 0 )); then replacement_ids=("${current_ids[@]}"); break; fi
-    sleep .1
+for id in "${initial_ids[@]}"; do
+    [[ -z $(api_sessions "AND p.ID = $id") ]]
 done
-(( ${#replacement_ids[@]} > 0 ))
-printf 'Original API connections retired: %s\n' "${initial_ids[*]}"
-printf 'Replacement-only API pool before recovery request: %s\n' "${replacement_ids[*]}"
+mysql <<< "INSERT INTO app_info (id, version) VALUES (1, 'recovered');"
 echo '$ curl /app/info (MySQL resumed)'
 result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
 printf '%s\n' "$result"
 [[ "$result" == $'{"id":1,"version":"recovered"}\nHTTP 200' ]]
+replacement_sessions=$(api_sessions)
+[[ -n "$replacement_sessions" ]]
+while read -r id; do
+    [[ "$id" =~ ^[0-9]+$ ]]
+    [[ " ${initial_ids[*]} " != *" $id "* ]]
+done <<< "$replacement_sessions"
+printf 'Recovery used a replacement; remaining API connection IDs: %s\n' "${replacement_sessions//$'\n'/ }"
 echo '$ curl /health (MySQL resumed)'
 status=$(health)
 printf '%s\n' "$status"

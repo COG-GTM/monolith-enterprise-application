@@ -29,6 +29,38 @@ import static org.junit.Assert.assertTrue;
 public class SensitiveLoggingFilterUTest {
 
     @Test
+    public void hibernateDiagnosticsDoNotLogEntityFieldsAtDebug() {
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Level originalLevel = root.getLevel();
+        var captured = new ListAppender<ILoggingEvent>();
+        captured.start();
+        root.addAppender(captured);
+        try {
+            root.setLevel(Level.DEBUG);
+            String clientName = "synthetic-client-name";
+            String userName = "synthetic-user-name";
+            for (String name : List.of("org.hibernate.internal.util.EntityPrinter", "org.hibernate.SQL",
+                    "org.hibernate.type.descriptor.sql.BasicBinder", JdbcBindingLogging.NAME, JdbcExtractingLogging.NAME)) {
+                var logger = LoggerFactory.getLogger(name);
+                logger.debug("clientName={}, userName={}", clientName, userName);
+                assertFalse(logger.isDebugEnabled());
+            }
+            LoggerFactory.getLogger(getClass()).debug("safe application diagnostic");
+            LoggerFactory.getLogger("org.hibernate").info("safe Hibernate diagnostic");
+            assertTrue(captured.list.stream().anyMatch(event ->
+                event.getFormattedMessage().equals("safe application diagnostic")));
+            assertTrue(captured.list.stream().anyMatch(event ->
+                event.getFormattedMessage().equals("safe Hibernate diagnostic")));
+            assertFalse(captured.list.stream().anyMatch(event ->
+                event.getFormattedMessage().contains(clientName) || event.getFormattedMessage().contains(userName)));
+        } finally {
+            root.setLevel(originalLevel);
+            root.detachAppender(captured);
+            captured.stop();
+        }
+    }
+
+    @Test
     public void boundOrExtractedIapSubjectNeverReachesTraceLogs() throws Exception {
         Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         Logger springBinder = (Logger) LoggerFactory.getLogger(StatementCreatorUtils.class);

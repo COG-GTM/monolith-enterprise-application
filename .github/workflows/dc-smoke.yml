@@ -207,9 +207,11 @@ jobs:
           revision=snowman-ci-release-probe
           start_release false "$revision"
           curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 2 --max-time 5 \
+            --write-out '\n%{http_code}\n' \
             http://127.0.0.1:8090/health |
             jq -es --arg revision "$revision" \
-              'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' > /dev/null
+              'length == 2 and .[1] == 200 and
+               (.[0] | type == "object" and .status == "UP" and .revision == $revision)' > /dev/null
           app_info=$(mktemp)
           trap 'rm -f "$app_info"' EXIT
           status=$(curl --silent --show-error --max-time 5 --output "$app_info" \

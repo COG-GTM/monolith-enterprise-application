@@ -8,15 +8,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
+import org.apache.activemq.ActiveMQConnectionFactory;
 import org.apache.activemq.broker.BrokerService;
 import org.apache.activemq.transport.TransportFactory;
 import org.apache.activemq.transport.failover.FailoverTransport;
 import org.apache.activemq.transport.tcp.SslTransportFactory;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -26,6 +31,26 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class BrokerConnectionFactoryUTest {
+
+    @Test
+    public void readsTheBrokerPasswordWithoutExpandingPlaceholders() {
+        String password = "fixture-${x}";
+        try (var context = new GenericXmlApplicationContext()) {
+            context.getEnvironment().getPropertySources().replace("systemEnvironment",
+                new MapPropertySource("systemEnvironment", Map.of("JMS_PASSWORD", password)));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("brokerFixture", Map.of(
+                "jms.brokerUrl", "tcp://127.0.0.1:61616", "jms.username", "fixture",
+                "jms.invoiceQueue", "fixture.invoice", "jms.payrollQueue", "fixture.payroll",
+                "jms.notificationTopic", "fixture.notification", "x", "expanded")));
+            var properties = new PropertySourcesPlaceholderConfigurer();
+            properties.setEnvironment(context.getEnvironment());
+            context.addBeanFactoryPostProcessor(properties);
+            context.load("classpath:META-INF/application-context-messaging.xml");
+            context.refresh();
+
+            assertEquals(password, context.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class).getPassword());
+        }
+    }
 
     @Test
     public void trustsOnlyProjectGraphPackagesForObjectMessages() {
