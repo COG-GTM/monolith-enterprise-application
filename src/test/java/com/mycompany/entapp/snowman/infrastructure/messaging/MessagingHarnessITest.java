@@ -54,13 +54,8 @@ public class MessagingHarnessITest {
         if (!properties.containsKey("PUBSUB_PROJECT_ID") && gcpProject != null) {
             properties.put("PUBSUB_PROJECT_ID", gcpProject);
         }
-        String emulatorHost = (String) properties.get("PUBSUB_EMULATOR_HOST");
-        System.out.println("Pub/Sub target: " + (MessagingProvider.resolve(System.getenv("MESSAGING_PROVIDER")) != MessagingProvider.BOTH
-            ? "none (JMS only)"
-            : emulatorHost != null && !emulatorHost.isBlank()
-                ? "emulator " + emulatorHost
-                : "Google Cloud project " + properties.get("PUBSUB_PROJECT_ID")));
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+            System.out.println("Pub/Sub target: " + pubSubTarget(context));
             System.out.println("Each message below is sent once; not yet a pass. Each consumer must consume its"
                 + " message, match the JMSCorrelationID, deserialize the ObjectMessage body and match every field"
                 + " of its fixture, nested projects included. A line is printed only after its send succeeds;"
@@ -72,6 +67,16 @@ public class MessagingHarnessITest {
             System.out.println("Invoice sent: JMSCorrelationID=" + invoice + ", ClientDTO="
                 + FIXTURE_JSON.writeValueAsString(MessagingHarness.client(clientId)));
         }
+    }
+
+    private static String pubSubTarget(GenericXmlApplicationContext context) {
+        if (MessagingProvider.resolve(System.getenv("MESSAGING_PROVIDER")) != MessagingProvider.BOTH) {
+            return "none (JMS only)";
+        }
+        String emulatorHost = context.getBeanFactory().resolveEmbeddedValue("${pubsub.emulatorHost}");
+        return emulatorHost != null && !emulatorHost.isBlank()
+            ? "emulator " + emulatorHost
+            : "Google Cloud project " + context.getBeanFactory().resolveEmbeddedValue("${pubsub.projectId}");
     }
 
     private static int requiredId(String name) {
