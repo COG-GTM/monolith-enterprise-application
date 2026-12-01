@@ -2116,7 +2116,10 @@ bound at project scope. CI can describe the `snowman` policy and check for
 the non-preview priority-10 `deny(502)`; it cannot list or modify policies.
 
 The return job calls a tagged `run.app` URL; do not assume it works with
-the default URL disabled. Set `return_tag_access = "prepared"` in a
+the default URL disabled. First verify `dc_failback.route_health = true`
+and that public health reaches DC. Keep that route until tag access is
+`disabled` and the public Cloud Run invoker is restored. Set
+`return_tag_access = "prepared"` in a
 separate interactive apply. This removes the `allUsers` invoker used by
 Cloud Run's public health route while leaving its default URL disabled.
 Verify live service IAM has no unauthenticated or broad invoker access,

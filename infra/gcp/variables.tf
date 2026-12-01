@@ -126,6 +126,11 @@ variable "return_tag_access" {
     condition     = var.return_tag_access == "disabled" || var.return_verification_image != null
     error_message = "Configure the return verification image before opening tag access."
   }
+
+  validation {
+    condition     = var.return_tag_access == "disabled" || try(var.dc_failback.route_health, false)
+    error_message = "Route public health to DC before preparing or enabling private return tag access."
+  }
 }
 
 variable "return_verification_target" {

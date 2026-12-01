@@ -871,12 +871,46 @@ run "return_safeguards_are_off_by_default" {
   }
 }
 
+run "reject_return_tag_preparation_without_dc_health" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "prepared"
+  }
+
+  expect_failures = [var.return_tag_access]
+}
+
+run "reject_private_return_tag_with_dc_health_off" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "private"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = false
+    }
+  }
+
+  expect_failures = [var.return_tag_access]
+}
+
 run "prepare_private_return_tag_access" {
   command = plan
 
   variables {
     return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access         = "prepared"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
   }
 
   assert {
@@ -929,6 +963,12 @@ run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   variables {
     return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access         = "prepared"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -947,6 +987,12 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access               = "private"
     ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -970,6 +1016,12 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
   variables {
     return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access         = "private"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
   }
 
   override_data {
@@ -1054,6 +1106,12 @@ run "verify_return_revision_while_blocking_api_writes" {
     return_tag_access               = "private"
     return_api_read_only            = true
     ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
