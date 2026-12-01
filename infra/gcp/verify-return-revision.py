@@ -41,8 +41,8 @@ def verify(tag_url, service_url, revision):
             return json.loads(response.read(65536))
 
     health = get("/health")
-    if health.get("status") != "UP":
-        raise ValueError("/health did not report UP")
+    if health.get("status") != "UP" or health.get("revision") != revision:
+        raise ValueError("/health did not report UP for the expected revision")
     info = get("/app/info")
     version = info.get("version")
     if type(info.get("id")) is not int or "version" not in info or (

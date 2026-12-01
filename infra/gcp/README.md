@@ -2526,14 +2526,16 @@ run_api() {
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
   jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
-    --arg service_url "$SERVICE_URL" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+    --arg service_url "$SERVICE_URL" --rawfile probe verify-return-revision.py \
+    -f return-verification-job.jq <<< "$JOB_CONFIG" &&
   JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
 to pass: its stored literal `EXPECTED_REVISION`, `TAG_URL` and `SERVICE_URL`
 must match the intended revision and the two URLs read from the live
-service above. If the job read or comparison fails, do not execute it;
+service above. Its Python command and inline script must also match the
+fixed verifier in this checkout. If the job read or comparison fails, do not execute it;
 fix the target and repeat both checks. After the gate passes:
 
 ```sh
@@ -2557,8 +2559,10 @@ inherits the job grant. The v2 job's `/executions` LIST checks
 list used by the CLI. No override, cancel, job update, or operations
 polling permission is granted. An observer with existing logs access can
 inspect the probe logs.
-Require job success: authenticated HTTPS `GET /health` returns HTTP 200
-and `UP`; `GET /app/info` returns HTTP 200 and the
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
+`status: UP`, and a `revision` equal to `EXPECTED_REVISION`. Use an app
+image that reports Cloud Run's `K_REVISION` in that response, as in #92
+at `e25648d`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
 expected app-info JSON (integer `id` and string or null `version`), with
 no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query
