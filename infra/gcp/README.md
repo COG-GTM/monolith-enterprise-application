@@ -81,7 +81,8 @@ Require no IAP-Secured Web App User bindings at project or shared IAP
 scope; move needed grants to their intended individual backends.
 
 Compare applicable inherited access, including expanded groups, against
-the backend's intended access: `predns_iap_access_members` for pre-DNS;
+the backend's intended access: `predns_iap_access_members` or the sole
+`predns_iap_verifier_member` for pre-DNS;
 `browser_writer_canary_members` for the isolated browser listener;
 `dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
 the probe's exact-path grant for DC verification; and
@@ -1049,11 +1050,14 @@ foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
 `predns_iap_access_members` to only individually approved **programmatic writer**
 canary principals or a vetted group containing only those principals. If
-the writer inventory is browser-only, keep pre-DNS configured and use
-one individually approved programmatic verifier as the sole member for
-the maintenance and client enrichment checks below. This is a temporary
-canary identity, not a browser writer or an ordinary reader. Do not give
-it app-admin privileges or use it for writes. Do not grant access to
+the writer inventory is browser-only, keep pre-DNS configured, leave
+`predns_iap_access_members` empty, and set `predns_iap_verifier_member`
+to a dedicated, individually approved `serviceAccount:` principal for
+the maintenance and client enrichment checks below. Give it no other
+Snowman access or app-admin privileges. Terraform makes it the sole
+pre-DNS caller and adds a Cloud Armor deny for all API requests except
+GET/HEAD on exact `/client/{numeric id}` paths, even after promotion and
+even when the primary write fence is cleared. Do not grant access to
 other read-only testers, copy `iap_access_members`, or reuse general
 access groups. This IAP grant is not method-scoped. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
@@ -1090,7 +1094,8 @@ backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. The temporary `cutover_api_read_only`
 deny applies only to the primary policy so pre-DNS programmatic writer canaries can
-run. Install it before promotion and keep it, and the canary-only
+run when configured. A verifier-only backend keeps its own client-read
+restriction. Install the primary deny before promotion and keep it, and the canary-only
 pre-DNS IAP policy, through all post-promotion checks. The
 `return_api_read_only` deny applies to both policies. First cutover
 does not use the priority-0 forced failback deny. Where that deny is
@@ -1171,9 +1176,12 @@ Require the signed-in HTTP 200 with the expected authorized data after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
 through the pre-DNS canaries. To retire it, remove its DNS record, wait
-for traffic and the TTL to drain, and clear `predns_iap_access_members` and
+for traffic and the TTL to drain, and clear `predns_iap_access_members`,
+`predns_iap_verifier_member`, and
 `predns_iap_audience` when moving `predns_hostname` to
 `detached_certificate_domains`. Apply before deleting the certificate.
+Retire and verify removal of a verifier-only backend and its grant
+before provisioning a writable pre-DNS backend.
 
 Before the same freeze, run `liquibase status --verbose` from the exact
 digest-pinned cutover job image against a staging or DC-snapshot copy that
@@ -1911,11 +1919,15 @@ writes fenced; do not grant execution back to CI.
    Verify zero rows with that client name in Cloud SQL before and after.
    If any result is missing or fails, keep the deny in place, re-pin
    maintenance, and stop before writer canaries or DNS.
-   Immediately before any pre-DNS programmatic writer canary, repeat the
+   Immediately before any pre-DNS programmatic canary, repeat the
    ordinary signed-in user's IAP-generated HTTP 403 check on the
-   pre-DNS API; stop if it does not pass. Keep DC in maintenance and
-   allow only approved programmatic writer canaries on the writable
-   pre-DNS Cloud Run API. Each programmatic writer must use its own
+   pre-DNS API on an allowed GET path; stop if it does not pass. For a
+   browser-only inventory, also verify the verifier's client read and
+   require a bodyless POST to the same exact path to receive HTTP 502
+   with no matching app request. Verify the live enforced priority-11
+   rule and stop if the verifier can reach any write route. Keep DC in
+   maintenance and allow only approved programmatic writer canaries on
+   a writable pre-DNS Cloud Run API. Each programmatic writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
    an authorized call for each supported method and route it uses.

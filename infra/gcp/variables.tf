@@ -677,15 +677,31 @@ variable "predns_iap_access_members" {
 
   validation {
     condition = (
-      (var.predns_hostname == null ? length(var.predns_iap_access_members) == 0 : length(var.predns_iap_access_members) > 0) &&
+      (var.predns_hostname == null || var.predns_iap_verifier_member != null ? length(var.predns_iap_access_members) == 0 : length(var.predns_iap_access_members) > 0) &&
       alltrue([for member in var.predns_iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     )
-    error_message = "Set explicit user:, group:, or serviceAccount: canary principals only when the pre-DNS hostname is enabled."
+    error_message = "Set explicit user:, group:, or serviceAccount: writer canary principals for an enabled pre-DNS hostname, unless using the exclusive pre-DNS verifier."
   }
 
   validation {
     condition     = !contains([for member in var.predns_iap_access_members : lower(member)], local.return_verifier_member)
     error_message = "Do not grant the dedicated return verifier pre-DNS write-canary access."
+  }
+}
+
+variable "predns_iap_verifier_member" {
+  description = "Dedicated programmatic verifier serviceAccount: member for a browser-only cutover. Restricts the pre-DNS API to client reads and cannot be combined with pre-DNS writer grants."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.predns_iap_verifier_member == null ? true : (
+      var.predns_hostname != null &&
+      can(regex("^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", var.predns_iap_verifier_member)) &&
+      lower(var.predns_iap_verifier_member) != local.return_verifier_member &&
+      !contains([for member in var.iap_access_members : lower(member)], lower(var.predns_iap_verifier_member))
+    )
+    error_message = "Set a dedicated serviceAccount: verifier only with a pre-DNS hostname. Do not use the return verifier or a principal granted primary API access."
   }
 }
 
@@ -753,7 +769,7 @@ variable "iap_synthetic_probe_service_account_email" {
 
   validation {
     condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(
-      [for member in setunion(var.iap_access_members, var.predns_iap_access_members) : lower(member)],
+      [for member in setunion(var.iap_access_members, var.predns_iap_access_members, var.predns_iap_verifier_member[*]) : lower(member)],
       "serviceaccount:${lower(var.iap_synthetic_probe_service_account_email)}"
     )
     error_message = "Keep the synthetic probe out of the primary and pre-DNS caller lists; Terraform grants it access separately."

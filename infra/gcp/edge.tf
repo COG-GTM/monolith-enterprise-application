@@ -122,6 +122,23 @@ resource "google_compute_security_policy" "app" {
     }
   }
 
+  dynamic "rule" {
+    for_each = each.key == "predns" && var.predns_iap_verifier_member != null ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 11
+      preview     = false
+      description = "Restrict the pre-DNS verifier to exact client reads"
+
+      match {
+        expr {
+          expression = "(request.method != 'GET' && request.method != 'HEAD') || !request.path.matches('^/client/[0-9]+$')"
+        }
+      }
+    }
+  }
+
   rule {
     action      = "deny(403)"
     priority    = 1000
@@ -479,7 +496,7 @@ locals {
 }
 
 resource "google_iap_web_backend_service_iam_member" "predns" {
-  for_each            = var.predns_hostname == null ? toset([]) : var.predns_iap_access_members
+  for_each            = var.predns_hostname == null ? toset([]) : setunion(var.predns_iap_access_members, var.predns_iap_verifier_member[*])
   web_backend_service = google_compute_backend_service.predns[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value

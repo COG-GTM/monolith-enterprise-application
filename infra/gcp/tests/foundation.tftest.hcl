@@ -5772,6 +5772,49 @@ run "grant_ci_backend_reader_on_optional_predns_backend" {
   }
 }
 
+run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
+  command = plan
+
+  variables {
+    predns_hostname            = "preflight.snowman.example.org"
+    predns_iap_verifier_member = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
+    predns_iap_audience        = "/projects/123456789012/global/backendServices/987654325"
+    maintenance_mode           = false
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == toset([var.predns_iap_verifier_member]) &&
+      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].web_backend_service == one(google_compute_backend_service.predns).name &&
+      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].role == "roles/iap.httpsResourceAccessor" &&
+      one([
+        for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 11 && rule.action == "deny(502)" && !rule.preview
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || !request.path.matches('^/client/[0-9]+$')"
+    )
+    error_message = "The verifier is the sole pre-DNS principal and cannot reach writes even without the cutover or return fences."
+  }
+}
+
+run "reject_predns_verifier_with_writers" {
+  command = plan
+
+  variables {
+    predns_hostname            = "preflight.snowman.example.org"
+    predns_iap_access_members  = ["user:snowman-canary@example.org"]
+    predns_iap_verifier_member = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
+    predns_iap_audience        = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  expect_failures = [var.predns_iap_access_members]
+}
+
 run "fence_predns_and_primary_for_return" {
   command = plan
 
