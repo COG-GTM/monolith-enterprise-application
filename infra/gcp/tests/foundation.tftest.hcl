@@ -4423,10 +4423,10 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
       length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
       toset(google_compute_security_policy.app["predns"].rule) == toset([
-        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 10
+        for rule in google_compute_security_policy.app["app"].rule : rule if !contains([10, 1020], rule.priority)
       ])
     )
-    error_message = "Log every primary request and enforce the temporary write deny only on the primary policy, preserving all baseline WAF rules on pre-DNS."
+    error_message = "Log every primary request and keep the primary-only write and probe denies separate from the baseline pre-DNS WAF rules."
   }
 
   assert {
