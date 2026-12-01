@@ -2147,8 +2147,9 @@ traffic switch to provision the verification hostname. Use the
 [reverse-replication saved-plan gate](#reverse-replication-to-dc) only for
 the targeted database workflow. Apply Cloud Run and routing changes
 interactively without a plan file, including during failback and rollback.
-Keep CI paused through those changes and verify the service and Liquibase job
-image digests before resuming CI.
+Keep CI paused through those changes. Before resuming CI, verify the service
+and Liquibase update job still use their recorded image digests and the
+status job uses its intended Terraform digest.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, all three DC backend services
