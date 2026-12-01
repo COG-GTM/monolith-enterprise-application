@@ -831,12 +831,14 @@ Before deploying the Cloud Run maintenance revision, pass the
    IAP-protected DC verification backend. A read is not the write gate.
    With `dc_failback.enable_canary_write = false`, remove and verify former
    readers' access, including inherited access, in a separate apply. Then
-   enable the canary with `dc_failback.route_api = false`. As an approved
-   migration operator, send the exact POST configured in
-   `dc_failback.canary_write_path` (for example, `POST /project/create`)
-   with approved disposable data. Require HTTP 200 and verify the expected
-   row in DC MySQL. If either check fails, disable the canary, keep health
-   on DC, and do not move API traffic.
+   set `dc_failback.canary_write_path = "/client/new"` and enable the
+   canary with `dc_failback.route_api = false`. As an approved migration
+   operator, send `POST /client/new` through the verification hostname
+   with a disposable client and no projects. Require HTTP 200 and verify
+   the expected row in DC MySQL. Follow the [canary and cleanup
+   procedure](docs/migration/cloud-run-releases.md#dc-failback-write-canary).
+   If either check fails, disable the canary, keep health on DC, and do
+   not move API traffic.
 6. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
    for DC access-log proof and the API switch acceptance checks. Set
    `dc_failback.enable_canary_write = false` in the same apply that enables

@@ -708,12 +708,25 @@ After reopening DC, and before enabling the canary POST, empty
 Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to verify former readers cannot inherit access. Terraform refuses to enable
 the write canary while `dc_verification_reader_iap_members` is nonempty.
-With `dc_failback.route_api = false`, enable the verification canary after
-those checks pass. Use an approved migration operator's signed-in identity
-to send the exact POST configured in `dc_failback.canary_write_path` using
-approved disposable data. Require HTTP 200 and verify the expected row in
-DC MySQL. If either check fails, disable the canary, keep health on DC, and
-do not move API traffic. The earlier read check is not a substitute.
+
+<a id="dc-failback-write-canary"></a>
+
+Set `dc_failback.canary_write_path = "/client/new"` before enabling
+`dc_failback.enable_canary_write`; keep `dc_failback.route_api = false`.
+As an approved migration operator, send `POST /client/new` through the
+IAP-protected verification hostname with `Content-Type: application/json`:
+
+```json
+{"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+```
+
+Use an approved, run-specific name of at most 30 characters that does not
+already exist in DC MySQL. Require HTTP 200 and verify exactly one matching
+`client` row by `client_name` in DC MySQL. Record its generated `id`.
+If either check fails, disable the canary, keep health on DC, and do not
+move API traffic. The earlier read check is not a substitute. Do not use
+`POST /project/create`: it leaves the required `project.client_id` unset.
+
 After the DC checks pass, keep `dc_failback.route_health = true` with
 `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
@@ -739,6 +752,14 @@ IAP synthetic paging policies are enabled and unsnoozed.
 For planned failback, keep public health on DC: the fenced Cloud Run app
 cannot query Cloud SQL. Verify public health and the maintenance response
 on restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
+
+Once the primary API route is verified on DC, have an approved signed-in
+caller clean up through that host, not the POST-only verification route.
+Check that the recorded ID still identifies the disposable client by name
+and that no projects reference it, since client deletion cascades to
+projects. Send `DELETE /client/{id}`, require HTTP 200, and confirm the row
+is gone in DC MySQL. On an abort or if API cleanup is unavailable, have the
+DC DBA remove only that verified disposable row, with the same checks.
 
 Only after health and API traffic are on DC and the post-switch checks pass,
 restore `require_cloud_sql_connector = true` in a separate database-only
