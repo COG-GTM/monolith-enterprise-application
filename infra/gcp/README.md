@@ -49,9 +49,12 @@ or webhook URLs in Terraform inputs.
 
 The retry counters use the structured Cloud Logging output from the
 [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
-The JMS counter counts warnings from ActiveMQ's failover transport (not each
-connection attempt), so it needs a failover broker URL and an operation that uses
-the broker. The REST counter expects `ClientServiceImpl` to log the exact
+The JMS counter counts warnings from ActiveMQ's failover transport, not every
+connection attempt. This Terraform passes broker credentials but does not set
+`JMS_BROKER_URL`; the cloud-ready build defaults to plain `tcp://localhost:61616`.
+The staging deployment must configure an approved `JMS_BROKER_URL` using
+`failover:(ssl://...)` for the remote broker and exercise an operation that uses
+it before this counter can populate. The REST counter expects `ClientServiceImpl` to log the exact
 `formattedMessage` `client_system_rest_retry` once per actual retry, with no client
 identifier or URL. PR #89 does not emit that marker; it needs app-side
 instrumentation before this counter can populate. The final lookup-failed warning
@@ -72,8 +75,8 @@ DNS/TLS, app, database and Slack destination are ready:
    it and the on-call bot triages it. Restore connectivity and verify recovery.
 3. Generate controlled 5xx and slow authenticated requests. Verify the error-rate,
    p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
-   and lookback windows). Exercise ActiveMQ reconnect with a failover broker URL
-   and an adapter invocation. After the REST marker is available, induce a retryable
+   and lookback windows). Once the staging deployment has a failover broker URL,
+   exercise ActiveMQ reconnect with an adapter invocation. After the REST marker is available, induce a retryable
    client-system failure and verify both log-based counters in the dashboard.
 
 ## Before a future staging deployment
