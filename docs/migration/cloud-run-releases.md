@@ -197,9 +197,13 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   Keep manual executions paused during CI.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,200 seconds
   in a 25-minute deploy. CI checks the live single-task, no-retry job against
-  the remaining time with a 90-second margin before executing it. With the
-  default, CI must reach that check in under 3 minutes 30 seconds; if it
-  cannot, review a shorter Terraform timeout before retrying.
+  the remaining time before executing it. Normal releases and staging
+  bootstrap reserve 90 seconds for rollout operations plus up to 230
+  seconds for the health probe (12 ten-second requests and 11 ten-second
+  waits). Set a shorter, rehearsed Terraform timeout for those modes; the
+  1,200-second default cannot fit with this reserve. CI checks the reserve
+  again before moving traffic. First cutover and Liquibase-only DC return
+  do not run that health probe and keep the 90-second margin.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.

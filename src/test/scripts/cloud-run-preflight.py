@@ -14,6 +14,8 @@ VERIFIER_DIGEST = "sha256:" + "c" * 64
 SQL_INSTANCE = "snowman-promoted"
 SQL_SOCKET_FACTORY = "socketFactory=com.google.cloud.sql.mysql.SocketFactory"
 SQL_IAM_QUERY = f"&{SQL_SOCKET_FACTORY}&enableIamAuth=true"
+ROLLOUT_BUDGET = {"ROLLOUT_MARGIN_SECONDS": "90", "RELEASE_HEALTH_ATTEMPTS": "12",
+                  "RELEASE_HEALTH_REQUEST_SECONDS": "10", "RELEASE_HEALTH_BACKOFF_SECONDS": "10"}
 
 
 def database_env(instance=SQL_INSTANCE, *, liquibase=False, query=SQL_IAM_QUERY, password=None, host=""):
@@ -1018,7 +1020,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     state, waits = Path(temp) / "calls", Path(temp) / "waits"
                     result = subprocess.run(
                         ["bash", "-eo", "pipefail", "-c", mock + self.workflow_script(step)],
-                        cwd=temp, env={**os.environ, "STATE": str(state), "WAITS": str(waits),
+                        cwd=temp, env={**os.environ, **ROLLOUT_BUDGET, "STATE": str(state), "WAITS": str(waits),
                                        "ALWAYS_THROTTLED": str(throttled).lower(), "RELEASE_REVISION": "snowman-active",
                                        "MOCK_HEALTH_BODY": body,
                                        "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
@@ -1566,8 +1568,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         """
         for timeout, retries, elapsed, page, error in (
             ("3600", "0", 0, "{}", "Shorten liquibase_task_timeout_seconds"),
-            ("1200", "0", 209, "{}", None),
-            ("1200", "0", 210, "{}", "Shorten liquibase_task_timeout_seconds"),
+            ("1200", "0", 0, "{}", "320s rollout reserve"),
+            ("900", "0", 279, "{}", None),
+            ("900", "0", 280, "{}", "320s rollout reserve"),
             ("300", "", 0, "{}", "explicit maxRetries=0"),
             ("300", "3", 0, "{}", "explicit maxRetries=0"),
             ("300", "0", 0, '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
@@ -1576,7 +1579,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(timeout=timeout, retries=retries, elapsed=elapsed, page=page):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "TARGET": "staging", "FIRST_CUTOVER": "false",
+                    env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "staging", "FIRST_CUTOVER": "false",
                          "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": "1000",
@@ -1591,6 +1594,31 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                 else:
                     self.assertIn("run jobs execute snowman-liquibase --wait", result.stdout)
+
+    def test_release_refuses_to_move_traffic_without_the_probe_budget(self):
+        script = self.workflow_script("Route traffic to the release revision")
+        mock = """
+        date() { printf '%s\\n' "$MOCK_NOW"; }
+        gcloud() {
+          case "$*" in
+            *update-traffic*) echo 'moved traffic' ;;
+            *describe*) echo '{"status":{"traffic":[{"revisionName":"candidate","percent":100}]}}' ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        for remaining in (321, 320):
+            with self.subTest(remaining=remaining):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, **ROLLOUT_BUDGET, "DEPLOY_STARTED_AT": "1000",
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "MOCK_NOW": str(2500 - remaining),
+                         "CLOUD_RUN_SERVICE": "snowman", "RELEASE_REVISION": "candidate",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(remaining == 320), result.stdout + result.stderr)
+                self.assertIn("moved traffic" if remaining > 320 else "leaving traffic unchanged", result.stdout)
 
     def test_first_cutover_records_liquibase_success_only_after_execution(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")

@@ -53,6 +53,10 @@ jobs:
       queue: max
     env:
       DEPLOY_TIMEOUT_SECONDS: '1500'
+      ROLLOUT_MARGIN_SECONDS: '90'
+      RELEASE_HEALTH_ATTEMPTS: '12'
+      RELEASE_HEALTH_REQUEST_SECONDS: '10'
+      RELEASE_HEALTH_BACKOFF_SECONDS: '10'
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_REGION: ${{ vars.GCP_REGION }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
@@ -702,7 +706,7 @@ jobs:
               { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository."; exit 1; }
           fi
           require_migration_slot() {
-            local check_image=$1 job timeout page next= remaining
+            local check_image=$1 job timeout page next= remaining reserve=$ROLLOUT_MARGIN_SECONDS
             job=$(run_api "$job_url") || return 1
             jq -e '
               .template.template.containers |
@@ -735,9 +739,13 @@ jobs:
               next=$(jq -er '(.nextPageToken // "") | strings' <<< "$page") || return 1
               [[ -n "$next" ]] || break
             done
-            remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT) - 90))
+            if [[ "$FIRST_CUTOVER" != true && "${UPDATE_DC_RETURN:-}" != true ]]; then
+              reserve=$((reserve + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+                (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+            fi
+            remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT) - reserve))
             if (( timeout >= remaining )); then
-              echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a 90s margin. Shorten liquibase_task_timeout_seconds." >&2
+              echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a ${reserve}s rollout reserve. Shorten liquibase_task_timeout_seconds." >&2
               return 1
             fi
           }
@@ -928,6 +936,13 @@ jobs:
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
+          reserve=$((ROLLOUT_MARGIN_SECONDS + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+            (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+          remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT)))
+          if (( remaining <= reserve )); then
+            echo "::error::Not enough time left for the ${reserve}s rollout reserve; leaving traffic unchanged."
+            exit 1
+          fi
           gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
           gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -955,20 +970,20 @@ jobs:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
           url="https://$HEALTH_HOST/health"
-          for attempt in {1..12}; do
+          for ((attempt=1; attempt<=RELEASE_HEALTH_ATTEMPTS; attempt++)); do
             status=
-            if status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+            if status=$(curl --silent --show-error --max-time "$RELEASE_HEALTH_REQUEST_SECONDS" --header 'Cache-Control: no-cache' \
               --output health.json --write-out '%{http_code}' "$url") &&
               [[ "$status" == 200 ]] && jq -es --arg revision "$RELEASE_REVISION" \
                 'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' health.json > /dev/null; then
               echo "Load balancer health returned HTTP 200 and UP for $RELEASE_REVISION."
               exit 0
             fi
-            if [[ "$attempt" != 12 ]]; then
+            if (( attempt < RELEASE_HEALTH_ATTEMPTS )); then
               if [[ "$status" == 429 ]]; then
-                echo "HEALTH_HOST /health rate limited (HTTP 429); backing off 10 seconds before retrying." >&2
+                echo "HEALTH_HOST /health rate limited (HTTP 429); backing off $RELEASE_HEALTH_BACKOFF_SECONDS seconds before retrying." >&2
               fi
-              sleep 10
+              sleep "$RELEASE_HEALTH_BACKOFF_SECONDS"
             fi
           done
           echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
