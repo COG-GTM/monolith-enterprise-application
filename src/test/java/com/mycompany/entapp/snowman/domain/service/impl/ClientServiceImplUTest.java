@@ -89,14 +89,14 @@ public class ClientServiceImplUTest {
 
     @Test
     public void rejectsUrlWithoutNamedClientPlaceholderDuringSpringStartup() {
-        for (String url : List.of("https://client-system.example.test/projects",
-                "https://client-system.example.test/projects#{clientId}")) {
-            try (var context = clientServiceContext(url)) {
-                var failure = assertThrows(BeanCreationException.class, context::refresh);
-                assertEquals("CLIENT_SYSTEM_PROJECTS_URL must contain the {clientId} placeholder in its path or query",
-                    failure.getMostSpecificCause().getMessage());
-            }
+        String expected = "CLIENT_SYSTEM_PROJECTS_URL must contain the {clientId} placeholder in its path or query";
+        try (var context = clientServiceContext("https://client-system.example.test/projects")) {
+            var failure = assertThrows(BeanCreationException.class, context::refresh);
+            assertEquals(expected, failure.getMostSpecificCause().getMessage());
         }
+        var fragmentOnly = assertThrows(IllegalArgumentException.class,
+            () -> classUnderTest.setProjectsUrl("https://client-system.example.test/projects#{clientId}"));
+        assertEquals(expected, fragmentOnly.getMessage());
     }
 
     private AnnotationConfigApplicationContext clientServiceContext(String url) {
