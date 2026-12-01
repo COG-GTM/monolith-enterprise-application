@@ -93,11 +93,11 @@ run "exclude_request_logs_with_password_query" {
     condition = alltrue([
       for url in [
         "https://snowman.example.org/user/1?password=example",
-        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=example",
         "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
-        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
-        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
-        "https://snowman.example.org/projects?password=",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64=example",
+        "https://snowman.example.org/user/1?pa%C5%BFsword=example&other=value",
+        "https://snowman.example.org/projects?password=&password=example",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -106,9 +106,15 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?password_hint=example",
         "https://snowman.example.org/user/1?id=1#?password=example",
         "https://snowman.example.org/user/1?search=password%3Dexample",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
+        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+        "https://snowman.example.org/projects?password=&other=value",
+        "https://snowman.example.org/projects?password=;other=value",
+        "https://snowman.example.org/projects?password=#fragment",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
-    error_message = "Match the password key including encoded and bare forms, but not a path, fragment, value, or a different key."
+    error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
   }
 }
 

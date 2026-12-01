@@ -297,10 +297,11 @@ or test real service behavior.
   The project excludes
   request entries for the Snowman URL map and Cloud Run service from the
   `_Default` sink only
-  when the response is HTTP 4xx or 5xx and the URL on any path contains a `password`
-  query key, including mixed-case or percent-encoded names and empty values.
-  A caller can suppress a matching failed request log, but cannot hide a
-  successful request this way. The exclusion relies on deploying the app
+  when the response is HTTP 4xx or 5xx and the URL on any path contains a
+  non-empty `password` query value, including mixed-case or percent-encoded
+  key names. Bare keys and empty values do not suppress logs. A caller can
+  still suppress a matching failed request log by supplying a non-empty
+  value, but cannot hide a successful request this way. The exclusion relies on deploying the app
   from #89 with rejection of the password query key on every route, so those
   requests are rejected before the app acts. HTTP 2xx and 3xx entries and
   entries without a status are not excluded by this rule. The 5xx alert uses
