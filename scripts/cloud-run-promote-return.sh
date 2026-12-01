@@ -15,12 +15,16 @@ target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   { echo "Supply the approved app image digest." >&2; exit 1; }
-jq --slurp --exit-status --arg revision "$revision" '
+job="projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/snowman-return-verification"
+jq --slurp --exit-status --arg revision "$revision" --arg job "$job" '
     length == 1 and (.[0] |
-      (.metadata.name | test("^snowman-return-verification-[a-z0-9]+$")) and
-      .metadata.labels["run.googleapis.com/job"] == "snowman-return-verification" and
-      any(.status.conditions[]?; .type == "Completed" and .status == "True") and
-      any(.spec.template.spec.containers[0].env[]?; .name == "EXPECTED_REVISION" and .value == $revision))
+      ($job + "/executions/") as $prefix |
+      (.name | type == "string" and startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) and
+      (.completionTime | type == "string" and length > 0) and
+      .taskCount == 1 and .succeededCount == 1 and
+      any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
+      ([.template.containers[0].env[]? | select(.name == "EXPECTED_REVISION")] |
+        length == 1 and .[0].value == $revision and .[0].valueSource == null))
   ' -- "$receipt" > /dev/null || { echo "Require a saved successful in-VPC job execution for the exact return revision." >&2; exit 1; }
 
 gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |

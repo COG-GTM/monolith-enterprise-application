@@ -156,7 +156,7 @@ page from #86's exact image.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
-account email. Terraform grants that account Cloud Run Developer on the
+account email. Terraform grants that account the custom app deploy role on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
 When the Liquibase job is enabled, Terraform grants the corresponding job
@@ -517,7 +517,10 @@ until reverse replication is verified. Pin a safe revision, remove traffic
 and tags from unsafe revisions, and delete them. A revision's minimum
 instances cannot be changed in place. Before promoting, confirm the deleted
 revisions are absent from the live revision list and no instances remain.
-First-cutover CI refuses to deploy if an unsafe revision remains in the list.
+Record the exact pinned maintenance revision in the protected production
+variable `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` only after both checks pass.
+CI checks that this attestation matches the live pin; the custom CI role
+cannot list or delete revisions.
 After promotion and before switching DNS, check the promoted database
 against the same manifest and record the exact validated image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
@@ -532,7 +535,10 @@ including the system-schema filter before `START REPLICA` and
 After confirming the DC Quartz JVM has stopped and cannot restart, require
 zero rows with a check-in in the last 22.5 seconds in the promoted primary's
 `QRTZ_SCHEDULER_STATE` before turning on Quartz via Terraform. Leave stale DC
-rows for Quartz to clean up. Keep production CI
+rows for Quartz to clean up. #86 defaults to maintenance on and Quartz off;
+only set Terraform's `cutover_reverse_replication_verified` after reverse
+replication and both Quartz checks pass. Reset it before a new DMS promotion.
+Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause

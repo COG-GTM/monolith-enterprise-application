@@ -27,6 +27,7 @@ projects and deployer identities so staging cannot release to production.
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
+| `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
 | `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
@@ -113,25 +114,24 @@ With `ci_deploy_service_account_email` set,
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 creates these bindings for the ticket 0 account rather than requiring manual grants:
 
-- `google_cloud_run_v2_service_iam_member.app_ci` grants Cloud Run Developer
-  (`roles/run.developer`) on the Snowman service for `run.services.get`,
-  `run.services.update`, and `run.operations.get` to read update status.
+- `google_cloud_run_v2_service_iam_member.app_ci` grants #86's custom app
+  role on the Snowman service: `run.services.get`, `run.services.update`,
+  `run.revisions.get`, and `run.operations.get`.
 - `google_service_account_iam_member.app_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the app runtime account for
   `iam.serviceAccounts.actAs`.
 
 When the Liquibase job is also enabled, the same input adds these bindings:
 
-- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants Cloud Run Developer
-  (`roles/run.developer`) on the job for read, update, execute, and execution
-  polling (`run.jobs.get`, `run.jobs.update`, `run.jobs.run`, and
-  `run.executions.get`).
+- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants #86's custom
+  Liquibase deploy role on the job: `run.jobs.get`, `run.jobs.update`,
+  `run.jobs.run`, `run.operations.get`, and `run.executions.get`.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
 
 Before pushing images, the read-only preflight checks those service grants,
-checks `run.jobs.update` and `run.jobs.run` on the Liquibase job, and verifies
+checks the custom grants on the Liquibase job, and verifies
 `iam.serviceAccounts.actAs` on the runtime account configured on each workload.
 
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
@@ -273,13 +273,15 @@ required ingress through GCP policy.
    `gcloud run revisions delete REVISION --project PROJECT --region REGION`.
    Before DMS promotion, wait until each deleted revision is absent from the
    live revision list and instance metrics show no unsafe instances running.
-   Do not promote if either check fails. Keep these protections until reverse
-   replication is verified; do not make concurrent Terraform or routing
-   changes. First-cutover CI lists and checks every revision of the service
-   before Liquibase and app rollout, even at 0% traffic, and refuses to
-   proceed if an unsafe revision remains or the inventory cannot be read.
-   Operators own deletion and verify the instance counts before promoting
-   the database; CI does not trigger DMS promotion.
+   Do not promote if either check fails. Record the named maintenance pin
+   in `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` in the protected production
+   environment. First-cutover CI refuses to proceed unless the live pin
+   matches the operator attestation. The CI role lacks `run.revisions.list`
+   and `run.revisions.delete`; use an authorized operator identity for these
+   commands, and do not grant the permissions to CI. Clear the attestation
+   if anything invalidates the inventory. Keep these protections until
+   reverse replication is verified; do not make concurrent Terraform or
+   routing changes. CI does not trigger DMS promotion.
    After promotion, with writes still frozen, follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
@@ -322,10 +324,7 @@ required ingress through GCP policy.
    [DC failback](#dc-failback). Before updating or executing Liquibase or
    updating the service, normal CI checks both the current template and
    every revision serving traffic for maintenance mode. The deploy identity
-   needs `run.revisions.get` and, for first-cutover inventory,
-   `run.revisions.list`, available in #86's service-scoped Cloud Run Developer
-   role. That role also contains `run.revisions.delete`, but deletion is an
-   operator step, not a CI action.
+   needs `run.revisions.get`, included in #86's service-scoped custom role.
    After the probe passes, the workflow restores 100% latest-revision routing
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
@@ -373,11 +372,15 @@ required ingress through GCP policy.
    Quartz cluster recovery; stale rows do not replace proof the DC JVM
    exited. CI has no SQL access to this database; a DBA records the result
    before the next step, not after Quartz starts creating rows.
-   Keep the maintenance pin and writes frozen while Terraform creates the
+   #86 defaults to maintenance on and Quartz off. Set
+   `cutover_reverse_replication_verified = true` only after verifying
+   reverse replication, the DC Quartz stop, and the zero-fresh-row gate;
+   reset it before a new DMS promotion. Keep the maintenance pin and writes
+   frozen while Terraform creates the
    candidate with `maintenance_mode = false`, `quartz_enabled = true`,
    instance-based billing, and a revision-level minimum of one instance.
    Verify the Ready revision's settings and digest. Use [#86's private tag
-   procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
+   procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
    at 0% behind `return-check`; do not route a public hostname to the tag.
    Require one fresh `snowman` row per running Quartz-enabled instance,
    matching startup logs, with no other fresh rows. Clean up the temporary
@@ -558,7 +561,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
 return in staging before production. Freeze DC writes and reconcile the
 databases. Verify the Cloud Run maintenance revision targets the intended
 database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
@@ -614,9 +617,11 @@ protected production target. This dispatch does not deploy. It checks the
 live tag mapping and resolved image digest, matches the job's stored
 target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
-mapping. The job checks authenticated `/health` and `/app/info` in the
+mapping and digest. CI sends an empty body object to the v2 job run endpoint
+and polls the exact execution through v2, not the regional operation. The
+job checks authenticated `/health` and `/app/info` in the
 VPC; the runner never calls the tag. Do not modify the tag or job while
-verification is running.
+verification is running. App info accepts a string or null `version`.
 
 Verify the tagged revision's digest and runtime settings, revision-scoped
 startup and Quartz initialization logs, and fresh `QRTZ_SCHEDULER_STATE`
@@ -626,9 +631,11 @@ name from the verification summary (or operator-run job). Before cleanup,
 save the live execution result for the promotion helper:
 
 ```sh
-gcloud run jobs executions describe "$VERIFICATION_EXECUTION" \
-  --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json > "$EXECUTION_JSON"
+run_api "https://run.googleapis.com/v2/$VERIFICATION_EXECUTION" > "$EXECUTION_JSON"
 ```
+
+Use the `run_api` function from #86's return procedure and the full execution
+resource name reported by the verification.
 
 On success or failure, clear `return_verification_target` and remove the
 job and temporary IAM through #86's targeted cleanup. If verification fails,

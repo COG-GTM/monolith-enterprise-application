@@ -52,6 +52,7 @@ jobs:
       VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
       CLOUD_RUN_CUTOVER_COMPLETE: ${{ vars.CLOUD_RUN_CUTOVER_COMPLETE }}
+      CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
     steps:
       - name: Reject stale releases
         env:
@@ -123,9 +124,10 @@ jobs:
           fi
           run_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION"
           service_url="$run_url/services/$CLOUD_RUN_SERVICE"
-          google_api --json '{"permissions":["run.services.get","run.services.update","run.operations.get"]}' "$service_url:testIamPermissions" |
-            jq --exit-status '.permissions | index("run.services.get") != null and index("run.services.update") != null and index("run.operations.get") != null' > /dev/null ||
-            { echo "::error::Could not verify run.services.get, run.services.update, and run.operations.get on the Snowman service for the deploy identity."; exit 1; }
+          google_api --json '{"permissions":["run.services.get","run.services.update","run.operations.get","run.revisions.get"]}' "$service_url:testIamPermissions" |
+            jq --exit-status '(.permissions // []) as $granted |
+              (["run.services.get","run.services.update","run.operations.get","run.revisions.get"] - $granted | length) == 0' > /dev/null ||
+            { echo "::error::Could not verify the custom Snowman service deploy grants."; exit 1; }
           service=$(google_api "$service_url")
           app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
@@ -149,9 +151,10 @@ jobs:
             exit 0
           fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
-          google_api --json '{"permissions":["run.jobs.update","run.jobs.run"]}' "$job_url:testIamPermissions" |
-            jq --exit-status '.permissions | index("run.jobs.update") != null and index("run.jobs.run") != null' > /dev/null ||
-            { echo "::error::Could not verify run.jobs.update and run.jobs.run on the Liquibase job for the deploy identity."; exit 1; }
+          google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"]}' "$job_url:testIamPermissions" |
+            jq --exit-status '(.permissions // []) as $granted |
+              (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"] - $granted | length) == 0' > /dev/null ||
+            { echo "::error::Could not verify the custom Liquibase job deploy grants."; exit 1; }
           runtime_sa=$(google_api "$job_url" | jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)') ||
             { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
@@ -174,24 +177,10 @@ jobs:
                 length == 1 and .[0].percent == 100 and .[0].latestRevision != true)
             ' <<< "$service" > /dev/null ||
               { echo "::error::First cutover requires a maintenance pin, no existing tags, and Terraform maintenance on with Quartz off." >&2; exit 1; }
-            target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
-            revisions=$(gcloud run revisions list --service "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json) ||
-              { echo "::error::Cannot list Cloud Run revisions (requires run.revisions.list)." >&2; exit 1; }
-            revision_names=$(jq --exit-status --raw-output '
-              select(type == "array" and length > 0 and
-                all(.[]; .metadata.name | type == "string" and length > 0)) | .[].metadata.name
-            ' <<< "$revisions") ||
-              { echo "::error::Cloud Run did not return a valid revision inventory." >&2; exit 1; }
-            while IFS= read -r revision; do
-              gcloud run revisions describe "$revision" "${target[@]}" --format=json |
-                jq --exit-status --arg revision "$revision" '
-                  def setting($name; $value):
-                    [.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
-                  .metadata.name == $revision and
-                  setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
-                ' > /dev/null ||
-                { echo "::error::Revision $revision is unsafe or could not be inspected. Before first cutover, finish the operator revision drain and verify deletion." >&2; exit 1; }
-            done <<< "$revision_names"
+            maintenance_revision=$(jq -er '.status.traffic[] | select(.percent == 100) |
+              .revisionName | select(type == "string" and length > 0)' <<< "$service")
+            [[ "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$maintenance_revision" ]] ||
+              { echo "::error::Complete the operator revision drain before promotion, then set CLOUD_RUN_CUTOVER_DRAIN_VERIFIED to the exact maintenance revision in the protected production environment." >&2; exit 1; }
           else
             jq --exit-status '
               all(.spec.template.spec.containers[0].env[]?;
@@ -516,29 +505,43 @@ jobs:
 
           target_matches() {
             jq --exit-status --arg revision "$revision" --arg tag "$tag_url" --arg service "$service_url" '
-              def matches($name; $value): [.[] | select(.name == $name) | .value] == [$value];
+              def matches($name; $value):
+                [.[] | select(.name == $name)] | length == 1 and .[0].value == $value and .[0].valueSource == null;
               matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
             ' > /dev/null
           }
-          gcloud run jobs describe "$RETURN_VERIFICATION_JOB" "${target[@]}" --format=json |
-            jq '.spec.template.spec.template.spec.containers[0].env' | target_matches ||
+          run_api() {
+            local token
+            token=$(gcloud auth print-access-token) || return
+            curl --fail --silent --show-error --max-time 30 --header @- "$@" \
+              <<< "Authorization: Bearer $token"
+          }
+          run_url=https://run.googleapis.com/v2
+          job_resource="projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$RETURN_VERIFICATION_JOB"
+          run_api "$run_url/$job_resource" |
+            jq -e --arg job "$job_resource" 'select(.name == $job) | .template.template.containers[0].env' | target_matches ||
             { echo "::error::The Terraform verifier target does not match the live tagged revision."; exit 1; }
-          execution=$(gcloud run jobs execute "$RETURN_VERIFICATION_JOB" --async --quiet "${target[@]}" \
-            --format='value(metadata.name)')
-          [[ "$execution" =~ ^snowman-return-verification-[a-z0-9]+$ ]] ||
+          execution=$(run_api --json '{}' "$run_url/$job_resource:run" |
+            jq -er --arg prefix "$job_resource/executions/" '
+              select(.error == null) | (.response.name // .metadata.name) |
+              select(type == "string" and startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$")))
+            ') ||
             { echo "::error::Cloud Run did not report the return verification execution name."; exit 1; }
           for attempt in {1..18}; do
-            receipt=$(gcloud run jobs executions describe "$execution" "${target[@]}" --format=json)
-            status=$(jq -r '.status.conditions[]? | select(.type == "Completed") | .status' <<< "$receipt")
-            if [[ "$status" == True ]]; then
-              jq '.spec.template.spec.containers[0].env' <<< "$receipt" | target_matches &&
-                [[ "$(return_target)" == "$mapping" ]] ||
-                { echo "::error::The execution inputs or live tag mapping changed during verification."; exit 1; }
+            if receipt=$(run_api "$run_url/$execution") &&
+              jq -e --arg execution "$execution" '.name == $execution and
+                (.completionTime | type == "string" and length > 0)' <<< "$receipt" > /dev/null; then
+              jq -e '.taskCount == 1 and .succeededCount == 1 and
+                any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
+              ' <<< "$receipt" > /dev/null || break
+              image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
+              jq '.template.containers[0].env' <<< "$receipt" | target_matches &&
+                [[ "$(return_target)" == "$mapping" && "${image##*@}" == "$digest" ]] ||
+                { echo "::error::The execution inputs, live tag mapping, or image digest changed during verification."; exit 1; }
               printf 'In-VPC HTTP verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \
                 "$revision" "$digest" "$execution" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            if [[ "$status" == False ]]; then break; fi
             if [[ "$attempt" != 18 ]]; then sleep 5; fi
           done
           echo "::error::The in-VPC job did not succeed. Keep maintenance pinned and follow the runbook for cleanup."

@@ -60,12 +60,15 @@ verifies both settings on the new zero-traffic revision, and leaves the
 maintenance pin in place. Before database promotion, operators remove
 traffic and tags from unsafe revisions, delete them (minimum instances
 are immutable), and verify none remain or have running instances. CI
-then refuses first-cutover deployment if any revision lacks the required
-flags. Keep these protections until reverse replication is verified.
+requires the operator's protected drain attestation to match the live
+maintenance pin; it cannot list or delete revisions. Keep these
+protections until reverse replication is verified.
 After confirming the DC Quartz JVM has stopped and cannot restart, they
 require zero `QRTZ_SCHEDULER_STATE` rows with a check-in in the last
 22.5 seconds before enabling Quartz. Older DC rows are left for Quartz
-cluster recovery. They verify the candidate at 0% behind `return-check`
+cluster recovery. Operators then set #86's Terraform
+`cutover_reverse_replication_verified` before changing the default
+maintenance-on, Quartz-off settings. They verify the candidate at 0% behind `return-check`
 with a revision-level minimum of one instance and record protected
 production cutover sign-off after the live checks. Normal
 production release and DC return require this sign-off.
@@ -119,7 +122,7 @@ secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
 stored in the target region under standard Google-managed encryption.
 WIF is restricted to the repository, `master` and the matching GitHub
 environment; deployer and workload identities are distinct. Terraform in #86
-uses `ci_deploy_service_account_email` to grant Cloud Run Developer on the
+uses `ci_deploy_service_account_email` to grant a custom deploy role on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
 When enabled, the Liquibase job and its runtime account get the corresponding
@@ -249,7 +252,7 @@ maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before production failback.
-Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
 the exact maintenance revision until the zero-traffic revision, with a
 revision-level minimum of one instance behind `return-check`, passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
