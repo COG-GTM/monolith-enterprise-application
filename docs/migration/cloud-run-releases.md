@@ -1487,9 +1487,10 @@ canaries, cleanup, and `LATEST` rechecks pass.
 Before production cutover, time both paths with the rollback window open:
 
 - **Healthy DC:** Use a restore point behind transactions already applied
-  on fenced, read-only DC. Record proof DC was ahead. Preserve and reconcile
-  the delta and rebuild and re-attest reverse replication before normal
-  traffic resumes.
+  on fenced, read-only DC. Record proof DC was ahead. Also exercise the
+  primary-only delta using the final marker described below. Preserve and
+  reconcile both deltas and rebuild and re-attest reverse replication
+  before normal traffic resumes.
 - **Cloud Run-only:** Start with public `/health` on the read-only DC
   listener, then make that listener unavailable. Apply the separate
   health-only saved plan back to Cloud Run and verify the live URL map.
@@ -1503,14 +1504,24 @@ canaries and `LATEST` rechecks pass and Cloud Run serves normal traffic.
 Record start and end times and route, revision, and fence evidence.
 For each drill, pause or deny all other staging writers and drain their
 in-flight transactions before writing a marker to the Cloud SQL primary.
+In the healthy-DC drill, once DC has applied the earlier test
+transactions, stop the reverse-replication channel at an idle boundary
+before writing the marker. Keep apply stopped through reconciliation so
+the marker cannot reach DC; keep DC read-only and serving health.
 Record the marker's acknowledgement timestamp independently, stop the
 marker writer, and keep all staging writes paused or denied until the
 simulated outage. Record evidence from the rehearsal write log that no
 write was acknowledged after the marker.
 Before reconciliation, measure RPO from the restore-point timestamp to
 that last acknowledged primary write. Record both timestamps; do not
-substitute the DC replica's timestamp. Missing evidence, RPO over five
-minutes, or RTO over one hour on either path blocks production cutover.
+substitute the DC replica's timestamp. In the healthy-DC drill, record
+the marker transaction's GTID and verify it is in the former primary's
+final post-drain GTID set but absent from both DC and the restored
+instance. Require the primary-only GTID reconciliation to find that
+transaction in the preserved evidence, recover the marker on the restored
+instance, and verify the exact row before reseeding DC.
+Missing evidence, RPO over five minutes, or RTO over one hour on either
+path blocks production cutover.
 
 ### PITR after DC retirement
 
