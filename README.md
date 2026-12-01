@@ -231,7 +231,10 @@ at most one active probe per instance and its result shared for one second.
 without waiting, or HTTP 503 if no probe has finished yet.
 `GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
 HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
-requests on SIGTERM, then closes the application context, scheduler and connection pool.
+requests on SIGTERM, then closes the application context, scheduler and connection
+pool. Quartz does not wait for running jobs. If cleanup stalls, for example
+on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
+stay within Cloud Run's 10-second shutdown window.
 
 All `/user` operations require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
