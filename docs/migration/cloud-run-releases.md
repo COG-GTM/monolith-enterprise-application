@@ -26,7 +26,6 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | Output `liquibase_job` (`snowman-liquibase` after enabling the job). |
 | `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
-| `IAP_AUDIENCE` | IAP JWT audience for the protected load balancer backend service. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 requires `client_system_projects_url` at deployment. Use an HTTPS endpoint
@@ -39,6 +38,11 @@ endpoint must use `ssl://`). The runtime must trust the remote
 certificates. Do not put credentials in the broker URL. Supply credentials
 only through the pinned Secret Manager references for `JMS_USERNAME` and
 `JMS_PASSWORD`.
+
+Terraform sets `IAP_AUDIENCE` from its required `iap_audience` input. Set it to
+the protected API backend's `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`
+path, using the numeric project number and backend service ID. Follow the Terraform
+bootstrap instructions if the backend ID is not yet available.
 
 Terraform supplies the Cloud SQL connector URL for both the app and
 Liquibase. That URL is exempt from the direct MySQL TLS startup rule because
@@ -84,10 +88,9 @@ does not change ingress; enforce the required ingress through GCP policy.
    Terraform changes such as secret rotations can roll out. If the tested
    revision is no longer the latest ready revision, the release fails and
    leaves traffic pinned. Avoid concurrent Terraform applies during releases.
-4. The workflow changes image digests and `IAP_AUDIENCE`; it preserves the
-   Terraform-managed URLs, secret references, network, runtime accounts and
-   database config. Reconcile the digests from the run summary before the
-   next Terraform apply. Until the foundation declares `IAP_AUDIENCE`, review
-   the plan so it doesn't remove that setting. An unsuccessful health check
+4. The workflow updates the image digests without changing Terraform-managed
+   runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
+   references. Reconcile the digests from the run summary before the
+   next Terraform apply. An unsuccessful health check
    fails the workflow and blocks promotion; it does not roll back a revision
    or a completed schema change.

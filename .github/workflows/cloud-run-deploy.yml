@@ -37,7 +37,6 @@ jobs:
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
-      IAP_AUDIENCE: ${{ vars.IAP_AUDIENCE }}
     steps:
       - name: Reject stale releases
         env:
@@ -52,7 +51,7 @@ jobs:
         shell: bash
         run: |
           for key in GCP_PROJECT_ID GCP_REGION GCP_WIF_PROVIDER GCP_DEPLOY_SERVICE_ACCOUNT \
-            ARTIFACT_REGISTRY_REPOSITORY CLOUD_RUN_SERVICE LIQUIBASE_JOB HEALTH_HOST IAP_AUDIENCE; do
+            ARTIFACT_REGISTRY_REPOSITORY CLOUD_RUN_SERVICE LIQUIBASE_JOB HEALTH_HOST; do
             if [[ -z ${!key} ]]; then
               echo "::error::Missing deployment variable $key"
               exit 1
@@ -62,8 +61,6 @@ jobs:
             { echo "::error::Artifact Registry URL does not match the target project and region"; exit 1; }
           [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
             { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
-          [[ "$IAP_AUDIENCE" != *,* ]] ||
-            { echo "::error::IAP_AUDIENCE must not contain a comma"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: images
         continue-on-error: true
@@ -140,7 +137,7 @@ jobs:
           APP_IMAGE: ${{ steps.publish.outputs.app }}
         run: |
           revision=$(gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" \
-            --update-env-vars "IAP_AUDIENCE=$IAP_AUDIENCE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet \
             --format='value(status.latestCreatedRevisionName)')
           if [[ -z "$revision" ]]; then
             echo "::error::Cloud Run did not report the release revision"
