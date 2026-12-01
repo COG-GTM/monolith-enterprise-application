@@ -1665,15 +1665,27 @@ run "allow_production_cutover_fence_with_paging_channels" {
   command = plan
 
   variables {
-    deployment_environment = "production"
-    api_rate_limit         = { count = 1200, interval_sec = 60 }
-    cutover_api_read_only  = true
-    notification_channels  = ["projects/snowman-test/notificationChannels/123"]
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only                     = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
   }
 
   assert {
     condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in concat(values(google_monitoring_alert_policy.slo_burn), [
+        google_monitoring_alert_policy.latency,
+        google_monitoring_alert_policy.iap_probe["read"],
+      ]) : toset(policy.notification_channels) == toset(var.notification_channels)
+    ])
+    error_message = "Production SLO burn, latency, and signed-in probe alerts must share the on-call channels."
   }
 }
 

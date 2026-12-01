@@ -206,7 +206,11 @@ without paging, and its backend is outside the
 Cloud Run API SLOs. This does not change alerting for the primary API
 or public uptime.
 
-During failback, public uptime paging stays enabled. The Cloud Run maintenance
+Public uptime pages when more than one checker location fails for 60 seconds
+and stays enabled during failback. Production requires on-call
+`notification_channels` for attestation, fences and API routing to DC, with
+live paging verified before the write freeze. Explicit staging and local
+deployments can leave channels empty. The Cloud Run maintenance
 revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
@@ -249,11 +253,13 @@ Before production cutover, demonstrate the one-hour PITR RTO with a
 restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
+Move public health to read-only DC in a separate saved plan without Cloud
+Run changes and verify the listener before changing maintenance inputs.
 Set maintenance on and Quartz off in Terraform, then clear both
 attestation inputs before adopting the restored Cloud SQL instance.
-Before changing the adopted instance, verify public health on the
-read-only DC listener and the live forced deny on the Cloud Run API
-policies, even when Cloud Run can roll revisions. Keep the API off DC
+Activate the maintenance snooze from `maintenance_snooze_policy_names`
+before applying the forced deny. Verify the live deny on the Cloud Run API
+policies before adoption, even when Cloud Run can roll revisions. Keep the API off DC
 and keep health on DC until return tag access is disabled and the public
 Cloud Run invoker is restored. Verify the DC reverse channel is stopped and idle before
 capturing its executed GTIDs. Preserve and reconcile later DC commits before any reseed; stop
@@ -281,7 +287,11 @@ deny, verify the live GET/HEAD-only policy alongside it. After removing
 the forced deny, require a `return_api_read_only` Cloud Armor 502 for a
 signed write canary and HTTP 200 for a signed GET in staging and
 production once the verified non-maintenance revision is serving. For
-PITR, run these canaries through the primary hostname only.
+PITR, run these canaries through the primary hostname only. Between forced-deny
+removal and recovery revision rollout, a signed GET still returns maintenance
+HTTP 503. End the PITR snooze after the recovery checks and signed-in reads
+pass, including a fresh monitor pass if configured. On abort, end it without
+waiting for a passing read; keep the applicable fences in place.
 Saved-plan review and live checks, not Terraform,
 enforce the order. The fence does not change the replication account.
 Rehearse the binlog audit in staging before relying on it in production.
@@ -372,7 +382,10 @@ API paging policy are no longer needed.
 For [PITR after DC retirement](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement),
 leave retirement set and put the method-specific write deny in place
 before adopting the instance. Keep DC routes, failback fences and private
-tag access disabled; verify through the primary hostname.
+tag access disabled; verify through the primary hostname. Reconcile commits
+after the restore point or record the data owner's approval of any loss.
+Remove former-primary tags and verify former-primary revisions and schedulers
+are drained before enabling Quartz.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
 count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend
@@ -425,9 +438,11 @@ Cloud Monitoring metric for the active certificate's expiry.
 
 Primary load-balancer request logging starts on its first apply; verify
 the required sink exclusions first. The exclusion applies to Snowman
-request logs with a non-empty password query value in either
-`httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
-status or whether a status is recorded. It does not remove
+request logs with a non-empty password query value in
+`httpRequest.requestUrl` for any method or in `httpRequest.referer` for GET
+and HEAD only, regardless of response status or whether a status is recorded.
+This preserves the write audit trail at the accepted risk of retaining a
+write's password-bearing Referer unless the request URL also matches. It does not remove
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 

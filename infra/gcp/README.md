@@ -48,8 +48,8 @@ mock the probe's HTTP requests. Neither authenticates to GCP or tests live servi
 
 The existing public HTTPS probe uses the load balancer's exact `/health` route. It
 requires a successful HTTP response with JSON status `UP`. The rest of the app
-remains behind IAP. The health alert detects a checker series whose
-one-minute success fraction stays below 100% for 60 seconds.
+remains behind IAP. The health alert fires when more than one checker
+location fails for 60 seconds.
 Move `/health` to verified read-only DC before revoking
 Cloud SQL workload access on either path, and before applying the API
 outage fence on the forced path. Leave uptime paging enabled;
@@ -62,7 +62,7 @@ end the failback snooze before applying the route rollback.
 The main signed-in read still requires HTTP 200, so the maintenance revision's
 intentional HTTP 503 `{"status":"DRAINED"}` fails that check. Those 503s still
 count against the availability SLO. Leave the policies enabled and use the
-time-boxed snooze for cutover, failback, and return maintenance using
+time-boxed snooze for cutover, failback, return, and PITR maintenance using
 `maintenance_snooze_policy_names`: Cloud Run API backend 5xx, the SLO
 burn-rate policies, and the main signed-in probe if configured.
 Public uptime, DC API backend 5xx, and the Cloud Run p95 alert remain
@@ -201,8 +201,12 @@ In addition to API backend 5xx paging, these channels receive public uptime,
 Cloud Run p95, SLO burn-rate, and the main signed-in read alerts if configured.
 The DC verification monitor does not page.
 Connect the staging Slack channel to the on-call bot out of band. With no channel
-IDs, policies can open incidents but do not notify Slack. Never put Slack credentials
-or webhook URLs in Terraform inputs.
+IDs, policies can open incidents but do not notify Slack. Explicit staging
+and local deployments may leave channels empty. Production must configure
+on-call channels before attestation, fences, or API routing to DC; verify
+live paging before the freeze using the
+[production paging preflight](#production-paging-preflight).
+Never put Slack credentials or webhook URLs in Terraform inputs.
 
 The integration counters use the structured Cloud Logging output from the
 [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
@@ -410,8 +414,9 @@ DNS/TLS, app, database and Slack destination are ready:
    by the cutover procedure. Liquibase status alone is not enough.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
    Verify the required sink exclusions cover non-empty password query
-   values in `httpRequest.requestUrl` and `httpRequest.referer` before the
-   first apply that enables primary request logging.
+   values in `httpRequest.requestUrl` for all methods and in
+   `httpRequest.referer` for GET and HEAD before the first apply that
+   enables primary request logging.
    Apply `cutover_api_read_only = true` before
    moving traffic to the writable revision. Confirm the ordinary user's
    disposable primary write gets 502 with a matching deny log and no
@@ -497,11 +502,14 @@ DNS/TLS, app, database and Slack destination are ready:
    transactions and DC fenced and read-only. Record the restore point,
    evidence that DC was ahead, start and end times, and proof Cloud Run
    serves normal traffic again. More than one hour blocks cutover.
-   Set the Terraform inputs to maintenance on and Quartz off before
-   clearing both reverse-replication attestation inputs and adopting the
-   PITR instance. Before changing the adopted instance or importing,
-   route public health only to verified read-only DC and confirm HTTP 200,
-   `UP`, and a fresh DC listener log entry. Keep the API on Cloud Run.
+   Before changing maintenance inputs, move public health to verified
+   read-only DC in a separate saved plan with no Cloud Run changes.
+   Confirm HTTP 200, `UP`, and a fresh DC listener log entry. Keep the API
+   on Cloud Run. Then set maintenance on and Quartz off before clearing both
+   reverse-replication attestation inputs and adopting the PITR instance.
+   Before applying the forced API deny, verify an active
+   [maintenance snooze](#create-a-maintenance-snooze) for every policy in
+   `maintenance_snooze_policy_names`.
    Apply and verify the unconditional Cloud Armor deny on each configured
    Cloud Run API policy before adoption, even if revision rollout works.
    Keep public health on DC while return-tag access is prepared or private;
@@ -526,18 +534,23 @@ DNS/TLS, app, database and Slack destination are ready:
    in maintenance with Quartz off and the SQL-only fence cleared.
    Verify the live GET/HEAD-only policy on the primary and any configured
    pre-DNS API policy while the forced deny is still active. After removing
-   only the forced deny, run the PITR canaries on the primary hostname
-   only: require a signed write to get the `return_api_read_only` Cloud
-   Armor 502 and a signed GET to return HTTP 200 with the expected record.
+   only the forced deny, keep the maintenance pin and check that a signed
+   `GET /user/{id}` on the primary hostname returns HTTP 503, `Retry-After: 60`, and
+   `{"status":"DRAINED"}`.
    Separate saved-plan reviews and live checks enforce the order;
    Terraform does not.
 
    Continue with the [PITR recovery checks](#outage-forced-failback-fence).
    Do not stop the timer until the verified normal-mode revision
-   passes the foundation's primary-host PITR canaries. Require health,
-   Quartz, a signed read and a blocked write while pinned. Keep that pin
-   through write-deny removal and the writer canary and cleanup. Then
-   verify the handoff to latest and repeat health and the signed read.
+   passes the foundation's primary-host PITR canaries. Once that revision
+   serves, require health, Quartz, a signed GET returning HTTP 200 with
+   the expected record, and a signed write returning the
+   `return_api_read_only` Cloud Armor 502. Do not send PITR writes via pre-DNS.
+   Keep that pin through write-deny removal and the writer canary and
+   cleanup. Then verify the handoff to latest and repeat health and the signed read.
+   End the snooze only after the recovery checks and signed-in reads pass,
+   including a fresh monitor pass if configured. Rehearse
+   [snooze cleanup on PITR abort](#end-the-freeze-snooze) without lifting fences.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
@@ -644,7 +657,11 @@ DNS/TLS, app, database and Slack destination are ready:
    Rehearse the separate [PITR path after DC retirement](#recover-with-pitr-after-dc-retirement):
    keep retirement set; install the method-specific write deny before
    adoption and use it for the IAM handoff. Keep DC routes, failback fences
-   and private tag access disabled; verify through the primary hostname.
+   and private tag access disabled. Reconcile former-primary commits after
+   the restore point or record the data owner's approval for any loss.
+   Remove former-primary tags and verify all former-primary instances
+   and schedulers are drained before enabling Quartz. Verify through the
+   primary hostname.
    If the probe account input is unset, skip the synthetic drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -3088,9 +3105,14 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. If the unconditional deny is not already live, apply
-just the Cloud Armor policy change in
-[step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
+the API to DC. Before applying the unconditional deny, verify an active
+[maintenance snooze](#create-a-maintenance-snooze) covering every policy
+in `maintenance_snooze_policy_names`; the expected 502 fails the signed-in
+probe. If the deny is already live, verify or start the snooze before
+continuing. Keep public uptime and DC API paging unsnoozed. If PITR is
+aborted, follow the [snooze cleanup](#end-the-freeze-snooze) without lifting the fences.
+If the deny is not already live, apply just the Cloud Armor policy change
+in [step 1 below](#apply-the-forced-api-deny). Verify the priority-0 deny
 on every configured Cloud Run API policy. Do not run the shared database
 fence or switch the API to DC. With that deny live, set
 `cloud_sql_instance_name` and import the restored instance into the existing
@@ -3141,6 +3163,10 @@ place, complete steps 2 and 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
+While the maintenance revision still serves after the forced deny is
+removed, require a signed `GET /user/{id}` on the primary hostname to return the
+maintenance HTTP 503 with `Retry-After: 60` and `{"status":"DRAINED"}`.
+Do not require HTTP 200 until the verified non-maintenance revision serves.
 Require the verified DC health route before setting `return_tag_access`
 to `prepared` or `private`, and keep it there until tag access is
 `disabled` and the public Cloud Run invoker is restored. Adapt the
@@ -3195,8 +3221,12 @@ unknown. If the response was lost or API cleanup is unavailable, have
 the DBA look up the exact recorded name on restored Cloud SQL and delete
 only the verified ID and name after confirming a single match with no
 referencing projects. If identity or uniqueness is uncertain, stop
-without deleting anything. Resume routine writes and CI only after all
-canary and cleanup checks pass.
+without deleting anything. After all canary, cleanup, and handoff checks
+pass, require a fresh passing main-host monitor result if configured and
+[end the PITR snooze](#end-the-freeze-snooze). Then resume routine writes
+and CI. If PITR is aborted instead, keep the applicable fences in place
+and follow the [abort snooze cleanup](#end-the-freeze-snooze) without waiting
+for a passing read.
 
 Before production cutover, demonstrate the one-hour recovery time objective
 (RTO) with a timed staging rehearsal of this PITR path. Use a restore point
@@ -3256,7 +3286,10 @@ enable private tag verification. Keep `return_tag_access = "disabled"`
 and verify through the primary hostname.
 
 1. Pause CI deployments, Liquibase runs, and routine writers;
-   wait for in-flight deploys and migrations to finish. Set
+   wait for in-flight deploys and migrations to finish. Before exposing
+   maintenance responses, verify an active
+   [maintenance snooze](#create-a-maintenance-snooze) for every policy in
+   `maintenance_snooze_policy_names`. Set
    `maintenance_mode = true`, `quartz_enabled = false`, and
    `return_api_read_only = true`. Save and apply a targeted API policy
    plan (primary and pre-DNS if configured) that adds only the priority-10
@@ -3301,7 +3334,8 @@ and verify through the primary hostname.
    verify the exact serving revision and Quartz before lifting the deny,
    then require the signed checks and cleanup before resuming. If a check
    fails, keep or restore the write deny and verified maintenance pin; do
-   not fall back to DC.
+   not fall back to DC. If PITR is aborted, follow the
+   [snooze cleanup](#end-the-freeze-snooze) without lifting the fences.
 
 ### Cloud SQL database fence for both failback paths
 
@@ -3442,7 +3476,7 @@ make Cloud Run `/health` fail before health moves to DC.
 
 ### End the freeze snooze
 
-After successful cutover or return, end the snooze once the required checks
+After successful cutover, return, or PITR, end the snooze once the required checks
 pass, including a manual signed-in main-host read against the serving API
 even without probe inputs. Require a fresh passing monitor result only when
 the signed-in monitor is configured.
@@ -3453,6 +3487,12 @@ read from the fenced API. Confirm in Cloud Monitoring that Cloud Run API
 backend 5xx, the four SLO burn policies, and the main signed-in IAP
 policy, if configured, are enabled and no longer snoozed. If those
 policies were snoozed separately, end all their active failback snoozes.
+
+If PITR is aborted, keep routine writers and CI paused and keep the
+applicable recovery fences in place. End all active PITR snoozes and cancel
+any scheduled replacements without waiting for a passing read. Confirm the
+policies in `maintenance_snooze_policy_names` are enabled and no longer
+snoozed so any continuing outage can page on-call.
 
 For every recorded snooze for this operation, including superseded ones,
 end it if still active. Use Monitoring > Alerting > Snoozes >
