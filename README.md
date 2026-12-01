@@ -171,7 +171,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/9d08a4742b664bb8646a5927d639d6f03184a451/.github/workflows/cloud-run-deploy.yml) are merged.
+executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/87441ee97e99b49f049f97e28898c94bcd0d3115/.github/workflows/cloud-run-deploy.yml) are merged.
 
 For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L520-L645),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
@@ -200,7 +200,7 @@ The same password-entry rules apply.
 
 CI publishes the reviewed image to Artifact Registry and records the digest
 and environment, then stops without changing or running the job. The separate
-executor checks for unfinished executions before publication, checks fresh v2
+executor rejects unfinished executions before changing the job image and checks fresh v2
 job JSON against the independent baseline with `infra/gcp/liquibase-job.jq`,
 updates only the image by digest, then re-reads and checks the stored job
 against the baseline and full digest. It runs the checked job by its nonempty
@@ -208,6 +208,8 @@ v2 `etag` without overrides, stops on conflict and polls the exact execution
 to success. The operator records the exact successful execution, digest and
 environment outside CI's write access. On resume, a second CI dispatch uses
 the separate job-scoped execution reader to verify the completion record.
+CI does not read either live Liquibase job configuration; the executor
+owns the live-job and idle-execution checks before updating the image.
 It rejects an execution whose container environment differs from the reviewed
 job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`. Only then does the
 app deployer roll out the app. The operator's Liquibase timeout does not count
@@ -304,7 +306,9 @@ overrides and verify normal DNS.
 
 The read-only staging failback rehearsal branches off before the Cloud SQL
 database fence. Keep DC reverse replication running, both DC MySQL read-only
-settings on, and DC Quartz off. On success or abort, restore and verify the
+settings on, and DC Quartz off. Use a separate read-only API route switch
+with public health on DC and the live DC API write deny verified. Do not
+run the write canary. On success or abort, restore and verify the
 staging routes, normal Cloud Run traffic, and monitoring before resuming CI
 or writers. The database fence and later write steps are only for actual
 failback, including a write-capable rehearsal.
