@@ -11,8 +11,24 @@ import org.slf4j.LoggerFactory;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class CloudLoggingJsonEncoderUTest {
+
+    @Test
+    public void writesExceptionAndCauseAsOneJavaStackTraceString() throws Exception {
+        Throwable failure = new IllegalStateException("failed \"operation\"", new IllegalArgumentException("bad input"));
+        LoggingEvent event = new LoggingEvent(getClass().getName(), (Logger) LoggerFactory.getLogger(getClass()),
+            Level.ERROR, "Could not complete action", failure, null);
+
+        JsonNode json = new ObjectMapper().readTree(new CloudLoggingJsonEncoder().encode(event));
+        String trace = json.path("stack_trace").asText();
+        assertTrue(trace.startsWith("java.lang.IllegalStateException: failed \"operation\""));
+        assertTrue(trace.contains("\n\tat " + getClass().getName()));
+        assertTrue(trace.contains("Caused by: java.lang.IllegalArgumentException: bad input"));
+        assertFalse(json.has("throwable"));
+    }
 
     @Test
     public void addsCloudLoggingSeverityWithoutRemovingLevel() throws Exception {

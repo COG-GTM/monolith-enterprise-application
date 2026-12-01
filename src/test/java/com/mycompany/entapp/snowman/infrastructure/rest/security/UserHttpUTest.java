@@ -125,6 +125,37 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void jettyHttpParserCannotLogRequestBytesAtDebugOrTrace() {
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Logger parser = (Logger) LoggerFactory.getLogger("org.eclipse.jetty.http.HttpParser");
+        Level originalLevel = root.getLevel();
+        ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        root.addAppender(captured);
+        try {
+            root.setLevel(Level.TRACE);
+            parser.debug("request contained an IAP assertion");
+            parser.trace("request contained a password");
+            parser.info("request processed");
+            assertFalse(parser.isDebugEnabled());
+            assertFalse(parser.isTraceEnabled());
+            assertTrue(captured.list.stream().noneMatch(event ->
+                event.getLoggerName().equals(parser.getName()) && event.getLevel().isGreaterOrEqual(Level.DEBUG)
+                    && !event.getLevel().isGreaterOrEqual(Level.INFO)));
+            assertTrue(captured.list.stream().anyMatch(event -> event.getFormattedMessage().equals("request processed")));
+            root.setLevel(Level.WARN);
+            assertFalse(parser.isInfoEnabled());
+            assertTrue(parser.isWarnEnabled());
+            root.setLevel(Level.OFF);
+            assertFalse(parser.isErrorEnabled());
+        } finally {
+            root.setLevel(originalLevel);
+            root.detachAppender(captured);
+            captured.stop();
+        }
+    }
+
+    @Test
     public void deniesMissingForgedExpiredAndWrongAudienceAssertions() throws Exception {
         mvc.perform(get("/user/1").header("X-Goog-Authenticated-User-Email", OWNER))
             .andExpect(status().isUnauthorized());

@@ -28,12 +28,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -43,6 +47,8 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
+    private static final int MAX_REDIRECTS = 5;
+    private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -60,12 +66,13 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getClient(int clientId) {
+        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
         Client client = clientRepository.getClient(clientId);
 
         LOG.info("Retrieved client: {}", client);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
-            String body = fetchProjects(clientId);
+            String body = fetchProjects(clientId, deadline);
             if (body != null) {
                 return processResponse(body, client);
             }
@@ -75,54 +82,26 @@ public class ClientServiceImpl implements ClientService {
         return client;
     }
 
-    private String fetchProjects(int clientId) {
-        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
+    private String fetchProjects(int clientId, long deadline) {
         URI uri = UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
-        HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
+            if (deadline - System.nanoTime() <= 0) {
                 break;
             }
-            CompletableFuture<ResponseHeaders> headers = new CompletableFuture<>();
-            CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
-                headers.complete(new ResponseHeaders(response.statusCode(), System.nanoTime()));
-                return response.statusCode() == HttpStatus.OK.value()
-                    ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
-                    : HttpResponse.BodySubscribers.replacing("");
-            });
             try {
-                CompletableFuture.anyOf(headers, responseFuture)
-                    .get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                ResponseHeaders received = headers.getNow(null);
-                int status;
-                if (received != null && received.status() != HttpStatus.OK.value()) {
-                    status = received.status();
-                    responseFuture.cancel(true);
-                } else {
-                    long bodyDeadline = deadline;
-                    if (received != null && readTimeoutMs > 0) {
-                        bodyDeadline = received.receivedAt() + Math.min(deadline - received.receivedAt(),
-                            TimeUnit.MILLISECONDS.toNanos(readTimeoutMs));
-                    }
-                    HttpResponse<String> response = responseFuture.get(
-                        Math.max(0, bodyDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                    status = response.statusCode();
-                    if (status == HttpStatus.OK.value()) {
-                        return response.body();
-                    }
+                ProjectResponse response = fetchProjectAttempt(uri, deadline);
+                if (response.status() == HttpStatus.OK.value()) {
+                    return response.body();
                 }
-                if (status < 500 || status >= 600) {
+                if (response.status() < 500 || response.status() >= 600) {
                     break;
                 }
-            } catch (TimeoutException e) {
-                responseFuture.cancel(true);
+            } catch (TimeoutException ignored) {
             } catch (ExecutionException e) {
-                if (!(e.getCause() instanceof IOException)) {
+                if (!(e.getCause() instanceof IOException) || isBodyLimitExceeded(e.getCause())) {
                     break;
                 }
             } catch (InterruptedException e) {
-                responseFuture.cancel(true);
                 Thread.currentThread().interrupt();
                 break;
             }
@@ -140,7 +119,158 @@ public class ClientServiceImpl implements ClientService {
         return null;
     }
 
-    private record ResponseHeaders(int status, long receivedAt) {
+    private ProjectResponse fetchProjectAttempt(URI origin, long deadline)
+            throws TimeoutException, ExecutionException, InterruptedException {
+        URI current = origin;
+        for (int redirects = 0; ; redirects++) {
+            ProjectResponse response = requestProjects(current, deadline);
+            if (!isRedirect(response.status()) || redirects == MAX_REDIRECTS) {
+                return response;
+            }
+            URI next = sameOriginRedirect(origin, current, response.location());
+            if (next == null) {
+                return response;
+            }
+            current = next;
+        }
+    }
+
+    private ProjectResponse requestProjects(URI uri, long deadline)
+            throws TimeoutException, ExecutionException, InterruptedException {
+        long attemptStarted = System.nanoTime();
+        if (deadline - attemptStarted <= 0) {
+            throw new TimeoutException();
+        }
+        HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
+        CompletableFuture<ResponseHeaders> headers = new CompletableFuture<>();
+        CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
+            int status = response.statusCode();
+            String location = isRedirect(status) ? response.headers().firstValue("Location").orElse(null) : null;
+            headers.complete(new ResponseHeaders(status, location, System.nanoTime()));
+            return status == HttpStatus.OK.value()
+                ? new ProjectBodySubscriber()
+                : HttpResponse.BodySubscribers.replacing("");
+        });
+        try {
+            CompletableFuture.anyOf(headers, responseFuture)
+                .get(remainingReadNanos(attemptStarted, deadline), TimeUnit.NANOSECONDS);
+            ResponseHeaders received = headers.getNow(null);
+            if (received != null && received.status() != HttpStatus.OK.value()) {
+                responseFuture.cancel(true);
+                return new ProjectResponse(received.status(), received.location(), null);
+            }
+            HttpResponse<String> response = responseFuture.get(
+                remainingReadNanos(received == null ? attemptStarted : received.receivedAt(), deadline),
+                TimeUnit.NANOSECONDS);
+            return new ProjectResponse(response.statusCode(),
+                isRedirect(response.statusCode()) ? response.headers().firstValue("Location").orElse(null) : null,
+                response.body());
+        } catch (TimeoutException | InterruptedException e) {
+            responseFuture.cancel(true);
+            throw e;
+        }
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private static URI sameOriginRedirect(URI origin, URI current, String location) {
+        if (location == null || location.isBlank()) {
+            return null;
+        }
+        try {
+            URI next = current.resolve(location);
+            if (next.getHost() != null && next.getUserInfo() == null
+                    && origin.getScheme().equalsIgnoreCase(next.getScheme())
+                    && origin.getHost().equalsIgnoreCase(next.getHost())
+                    && effectivePort(origin) == effectivePort(next)) {
+                return next;
+            }
+        } catch (IllegalArgumentException ignored) {
+        }
+        return null;
+    }
+
+    private static int effectivePort(URI uri) {
+        return uri.getPort() != -1 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
+    }
+
+    private long remainingReadNanos(long phaseStarted, long deadline) {
+        long now = System.nanoTime();
+        long remaining = deadline - now;
+        if (readTimeoutMs > 0) {
+            remaining = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(readTimeoutMs) - (now - phaseStarted));
+        }
+        return Math.max(0, remaining);
+    }
+
+    private record ResponseHeaders(int status, String location, long receivedAt) {
+    }
+
+    private record ProjectResponse(int status, String location, String body) {
+    }
+
+    private static boolean isBodyLimitExceeded(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ProjectBodyTooLargeException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class ProjectBodyTooLargeException extends IOException {
+    }
+
+    private static final class ProjectBodySubscriber implements HttpResponse.BodySubscriber<String> {
+        private final HttpResponse.BodySubscriber<String> delegate =
+            HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+        private Flow.Subscription subscription;
+        private int remaining = MAX_PROJECT_BODY_BYTES;
+        private boolean tooLarge;
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            delegate.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            if (tooLarge) {
+                return;
+            }
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > remaining) {
+                    tooLarge = true;
+                    delegate.onError(new ProjectBodyTooLargeException());
+                    subscription.cancel();
+                    return;
+                }
+                remaining -= buffer.remaining();
+            }
+            delegate.onNext(buffers);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            if (!tooLarge) {
+                delegate.onError(throwable);
+            }
+        }
+
+        @Override
+        public void onComplete() {
+            if (!tooLarge) {
+                delegate.onComplete();
+            }
+        }
     }
 
     private Client processResponse(String body, Client client) {

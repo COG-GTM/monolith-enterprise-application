@@ -42,6 +42,16 @@
         <cloud-sql-connector.version>1.31.1</cloud-sql-connector.version>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>4.36.2</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
 
         <dependency>
@@ -405,5 +415,54 @@
 
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>liquibase-jdbc-url</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_URL</name>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.url>${env.JDBC_URL}</liquibase.url>
+            </properties>
+        </profile>
+        <profile>
+            <id>liquibase-jdbc-username</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_USERNAME</name>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.username>${env.JDBC_USERNAME}</liquibase.username>
+            </properties>
+        </profile>
+        <profile>
+            <id>liquibase-local-password</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_PASSWORD</name>
+                    <value>!</value>
+                </property>
+            </activation>
+            <properties>
+                <!-- Active for unset or nonempty; the next profile takes precedence for nonempty. -->
+                <liquibase.password>password</liquibase.password>
+            </properties>
+        </profile>
+        <profile>
+            <id>liquibase-jdbc-password</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_PASSWORD</name>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.password>${env.JDBC_PASSWORD}</liquibase.password>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

@@ -93,12 +93,47 @@ public class DBHealthCheckUTest {
                 return healthCheck.getDBStatus();
             });
             assertTrue(secondCheckStarted.await(5, TimeUnit.SECONDS));
+            assertFalse(second.get(1, TimeUnit.SECONDS));
             releaseConnectionAttempt.countDown();
             assertFalse(first.get(5, TimeUnit.SECONDS));
-            assertFalse(second.get(5, TimeUnit.SECONDS));
             verify(dataSource).getConnection();
         } finally {
             releaseConnectionAttempt.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void servesCachedUpWhileARefreshIsStalledThenCachesDown() throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        ResultSet resultSet = mock(ResultSet.class);
+        Statement statement = mock(Statement.class);
+        Connection connection = mock(Connection.class);
+        when(resultSet.next()).thenReturn(true);
+        when(statement.executeQuery(anyString())).thenReturn(resultSet);
+        when(connection.createStatement()).thenReturn(statement);
+        CountDownLatch refreshing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(dataSource.getConnection()).thenReturn(connection).thenAnswer(invocation -> {
+            refreshing.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            throw new SQLException("Connection failed");
+        });
+        DBHealthCheck healthCheck = new DBHealthCheck(dataSource);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            assertTrue(healthCheck.getDBStatus());
+            assertTrue(healthCheck.getDBStatus());
+            verify(dataSource).getConnection();
+            TimeUnit.SECONDS.sleep(1);
+            Future<Boolean> first = executor.submit(healthCheck::getDBStatus);
+            assertTrue(refreshing.await(5, TimeUnit.SECONDS));
+            assertTrue(executor.submit(healthCheck::getDBStatus).get(1, TimeUnit.SECONDS));
+            release.countDown();
+            assertFalse(first.get(5, TimeUnit.SECONDS));
+            assertFalse(healthCheck.getDBStatus());
+        } finally {
+            release.countDown();
             executor.shutdownNow();
         }
     }

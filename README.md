@@ -43,13 +43,15 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 17
 - Maven
 - MySQL
  
  
-1. Start up MySQL Server 
-2. run `run.sh` script
+1. Start MySQL and create the application database if it does not exist.
+2. Run `mvn liquibase:update` against that database (see [Database Migration](#database-migration)).
+3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+4. Start the app with `./run.sh`.
 
 ### Simulate the data center locally
 
@@ -171,6 +173,11 @@ Running update patches:
 mvn liquibase:update
 ```
 
+The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
+`JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
+use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
+Explicit `-Dliquibase.*` connection settings still take precedence.
+
 And to rollback those particular patches:
 
 ```xml
@@ -179,8 +186,11 @@ mvn liquibase:rollback -Dliquibase.rollbackCount=1
 
 ### Runtime configuration
 
-Apply Liquibase before starting the app; startup requires the existing schema and the
-MySQL Quartz tables. The app uses environment variables with these local development defaults:
+Use MySQL 8.0.17 or later, including current Cloud SQL for MySQL 8.0 versions.
+The IAP subject column uses `utf8mb4_0900_bin` so comparisons are case-sensitive
+and do not ignore trailing spaces. Apply Liquibase before starting the app;
+startup requires the existing schema and MySQL Quartz tables. The app uses
+environment variables with these local development defaults:
 
 | Environment variable | Default |
 | --- | --- |
@@ -204,18 +214,27 @@ tables that already existed. To remove them manually, stop all schedulers using
 the schema, back up the database, and have a DBA remove only tables confirmed
 to be dedicated to Snowman, in foreign-key dependency order.
 
-Client-system lookups have a six-second total HTTP budget, including backoff.
+The six-second client lookup budget starts before the database read, so the
+client-system call and any backoff use only the time left after the read.
 The connect timeout applies when establishing a new connection. The read timeout
-limits receiving a response body after the headers arrive; the total budget also
-bounds waiting for headers.
+caps each attempt's wait for response headers and, separately, the total time
+to receive the complete response body after headers arrive. Both phases must
+fit within the same six-second lookup budget.
+Redirects must stay on the configured client-system scheme, host, and port.
+Project responses larger than 1 MiB are cancelled without retry, leaving the
+local client result unchanged.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
-broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`;
-do not send production credentials over a `tcp://` connection.
+broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
+When either credential is set, non-loopback endpoints must use `ssl://` or
+`https://`. Credentialed failover uses only its configured endpoint list and
+ignores broker-pushed endpoint updates and reconnect commands.
 
 MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
+`/health` requests arriving during an active probe return the last result
+without waiting, or HTTP 503 if no probe has finished yet.
 `GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
 HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
 requests on SIGTERM, then closes the application context, scheduler and connection pool.
@@ -241,6 +260,13 @@ identity source and populate `user.iap_subject` for that record. Use the full
 verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
+
+Rolling back changeset 007 intentionally keeps `user.iap_subject`, its unique
+index, and the wider email column. Roll back the application without removing
+these objects. If permanent schema removal is required, have a DBA first back up
+and verify the user-to-subject mappings, then remove the subject index and column
+manually; do not narrow the email column. When reapplied to the retained schema,
+Liquibase marks 007 as ran without altering its columns, index, or bindings.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
@@ -300,18 +326,14 @@ See [Scalability](#scalability) for more info.
 
 #### Failover and Recovery
 
-No F&R is supported. 
+Run multiple instances against the same MySQL schema and route HTTP traffic
+to healthy instances. If one instance stops, the surviving instances can
+serve new requests; an in-flight request on the stopped instance is not replayed.
 
-You can failover the application easily (assuming you are running 
-multiple instances to mimic multiple nodes servers). Just do a:
-
-```bash
-kill -9 [pid]
-```
-
-where pid is the process id of the particular application node server.
-
-But there is no Recovery. Because no Clustering options. Refer to [Clustering](#clustering) section.
+[Clustered Quartz](#clustering) uses the shared JDBC JobStore to detect failed
+schedulers and continue firing the persisted reporting trigger on surviving
+instances. The reporting job does not request Quartz recovery, so an interrupted
+execution is not replayed. This does not replace database failover or backups.
 
 #### Disaster and Recovery
 
