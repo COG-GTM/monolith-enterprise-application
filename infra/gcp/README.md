@@ -61,8 +61,12 @@ attempt. Use interruptions as the primary broker failure signal. Resumed
 callbacks include initial connections during healthy rollouts, so their count
 alone does not indicate recovery. The counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
-`jms_broker_url`. Supply a credential-free `failover:(ssl://...)` URL to exercise
-broker failover and recovery; Terraform does not select the scheme or endpoints.
+`jms_broker_url`. To exercise broker failover and recovery, use a
+credential-free URL such as
+`failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3`.
+Replace the example endpoint with your broker's TLS endpoint. Keep
+`reconnectSupported=false` and `updateURIsSupported=false` in the outer query
+to prevent broker-directed reconnects and endpoint updates.
 
 ### Staging verification after ARB approval
 

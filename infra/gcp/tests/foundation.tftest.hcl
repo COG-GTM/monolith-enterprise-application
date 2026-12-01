@@ -106,6 +106,11 @@ run "protected_foundation" {
   }
 
   assert {
+    condition     = strcontains(file("${path.module}/README.md"), format("`%s`", var.jms_broker_url))
+    error_message = "The README broker URL example must match the fixture validated by this plan."
+  }
+
+  assert {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "CLIENT_SYSTEM_PROJECTS_URL"
