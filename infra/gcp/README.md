@@ -2234,10 +2234,22 @@ primary. Before serving traffic, verify and pin a new Cloud Run maintenance
 revision with Quartz off that targets the restored instance, and verify
 both workloads can connect and log in to it with writers still paused.
 
+Before any reseed or channel reset, capture the executed GTID sets on the
+fenced DC and on the restored Cloud SQL instance. On DC, record
+`GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and take a
+verified backup that preserves the DC data and available binlogs for that
+delta. Review the newer transactions with the DBA and data owner.
+Reconcile or reapply the missing changes to the restored Cloud SQL data
+while application writers remain fenced, then verify the reconciled data
+against the preserved DC copy. Do not mark unapplied GTIDs as executed or
+overwrite the only copy of later commits. If the delta cannot be accounted
+for, stop and preserve DC untouched. Any decision to discard later
+transactions requires explicit owner approval and is outside this runbook.
+
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
-replication from the restored instance. Reconcile DC to a consistent seed
-and fresh GTID boundary from that instance; do not reuse the former
-primary's channel or evidence. Require both replication threads healthy,
+replication from a consistent seed and fresh GTID boundary from the
+reconciled Cloud SQL instance. Do not reuse the former primary's channel
+or evidence. Require both replication threads healthy,
 the new boundary applied, and zero lag as in the
 [return replication checks](#rebuild-reverse-replication-for-the-return-target).
 Verify the DC scheduler is stopped and the restored instance has no Quartz
