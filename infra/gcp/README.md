@@ -746,10 +746,11 @@ row and `iap_subject`. Neither Jetty's HTTP 401 with
 compatibility mode proves the listener blocked the request. Neither
 application response looks up or changes rows. Stop if any check fails.
 Keep the listener block active through the freeze and any rollback while
-bindings exist. Do not move writers early. Resume delete callers only
-during the normal production cutover, after their verified IAP
-replacements are opened, and drain queued deletes through those
-replacements, never through the legacy listener.
+bindings exist. Do not move writers early. Keep delete callers and their
+queues paused until every required post-DNS check passes, the temporary
+write fence is lifted, and routine writes resume. A caller passing its
+own canary does not release its queue. Drain queued deletes only through
+each caller's verified IAP replacement, never through the legacy listener.
 
 Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
 using their verified IAP subjects. Never run these changes during the full dump.
@@ -2021,7 +2022,9 @@ writes fenced; do not grant execution back to CI.
    interactive apply. Verify the temporary deny is gone and the normal
    WAF and pre-DNS IAP isolation are unchanged.
    Resume writes only through the
-   verified IAP-backed replacements. Confirm each writer makes a successful
+   verified IAP-backed replacements. Only now release the queued legacy
+   `/user` deletes through those verified replacements.
+   Confirm each writer makes a successful
    authorized call to the primary IAP API under its production identity
    and no caller still depends on the legacy listener. If a switch is not
    verified, pause the affected writer; do not fall back to the old listener.
