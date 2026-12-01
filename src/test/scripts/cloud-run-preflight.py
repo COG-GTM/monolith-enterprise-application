@@ -36,6 +36,33 @@ VERIFIER_JOB = "projects/snowman-test/locations/us-central1/jobs/snowman-return-
 VERIFIER_EXECUTION = VERIFIER_JOB + "/executions/snowman-return-verification-example"
 
 class CloudRunPreflightTest(unittest.TestCase):
+    def test_verifier_script_hash_requires_exact_health_revision(self):
+        root = Path(__file__).resolve().parents[3]
+        status_only = (Path(__file__).parent / "fixtures/verify-return-revision-a3d4f710.py").read_bytes().decode("utf-8")
+        old_check = 'if health.get("status") != "UP":\n        raise ValueError("/health did not report UP")'
+        new_check = ('if health.get("status") != "UP" or health.get("revision") != revision:\n'
+                     '        raise ValueError("/health did not report UP for the expected revision")')
+        self.assertEqual(status_only.count(old_check), 1)
+        exact_revision = status_only.replace(old_check, new_check)
+        identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+        for script, expected in ((status_only, 1), (exact_revision, 0)):
+            with self.subTest(expected=expected):
+                task = {"serviceAccount": identity, "containers": [{
+                    "image": "verifier@" + VERIFIER_DIGEST, "command": ["python3"], "args": ["-c", script],
+                    "env": [{"name": name, "value": val} for name, val in (
+                        ("EXPECTED_REVISION", "snowman-return"), ("SERVICE_URL", "https://snowman-example.run.app"),
+                        ("TAG_URL", "https://return-check---snowman-example.run.app"))],
+                }]}
+                result = subprocess.run(
+                    ["bash", str(root / "scripts/cloud-run-check-verifier.sh"), VERIFIER_DIGEST, identity],
+                    input=json.dumps(task), capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn("The status-only verifier is not accepted.", result.stderr)
+                else:
+                    self.assertEqual(json.loads(result.stdout), task["containers"][0])
+
     def workflow_script(self, step_name, filename="cloud-run-deploy.yml"):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows" / filename).read_text()
