@@ -965,11 +965,17 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-   Before freezing writes, confirm that the probe account and shared client ID
-   are configured in the applied failback environment, that the dedicated
-   exact-path probe grant is present and the shared client is registered on
-   Cloud Run, DC verification, and DC API. Do not freeze writes
-   if any prerequisite is missing.
+   With `dc_failback.route_api = false`, inspect the live backend policies in
+   the IAP console. On **snowman-dc-api**, require the dedicated probe account's
+   `roles/iap.httpsResourceAccessor` binding with
+   `request.path == "/app/info"`; seeing the grant on the verification backend
+   is not sufficient. Confirm the exact-path grants and shared programmatic
+   client registration on all three IAP backends. Apply these grants during
+   preparation and allow for
+   [IAM propagation](https://cloud.google.com/iam/docs/access-change-propagation)
+   before freezing writes. Stop if a policy or client registration is missing
+   or was just changed. The policy check is not a live read through the DC API
+   route; require that result after cutover.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
    as audience. Send it as an Authorization bearer token on `GET /app/info`
