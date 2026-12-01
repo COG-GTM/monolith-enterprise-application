@@ -117,11 +117,12 @@ run "exclude_request_logs_with_password_query" {
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
-             httpRequest.referer =~ "${local.password_query_url_pattern}")
+             ((httpRequest.requestMethod="GET" OR httpRequest.requestMethod="HEAD") AND
+              httpRequest.referer =~ "${local.password_query_url_pattern}"))
       EOT
       )
     )
-    error_message = "Exclude matching Snowman request logs regardless of response status."
+    error_message = "Exclude matching request URLs at any method and status, but apply the Referer exclusion only to GET and HEAD."
   }
 
   assert {
@@ -175,6 +176,31 @@ run "exclude_request_logs_with_password_query" {
       )[0], example.referer)) == example.excluded
     ])
     error_message = "The referer clause must independently match non-empty password query values, including encoded keys, without matching empty values, other keys or fragments."
+  }
+
+  assert {
+    condition = alltrue([
+      for example in [
+        { method = "GET", url = "/read", referer = "/page?password=example", excluded = true },
+        { method = "HEAD", url = "/read", referer = "/page?password=example", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?password=example", excluded = false },
+        { method = "POST", url = "/client/new?password=example", referer = "/page", excluded = true },
+        ] : (
+        can(regex(regex(
+          "httpRequest[.]requestUrl =~ \"([^\"]+)\"",
+          google_logging_project_exclusion.password_query_requests.filter
+          )[0], example.url)) || (
+          contains(flatten(regexall(
+            "httpRequest[.]requestMethod=\"([^\"]+)\"",
+            google_logging_project_exclusion.password_query_requests.filter
+            )), example.method) && can(regex(regex(
+            "httpRequest[.]referer =~ \"([^\"]+)\"",
+            google_logging_project_exclusion.password_query_requests.filter
+          )[0], example.referer))
+        )
+      ) == example.excluded
+    ])
+    error_message = "Keep write request logs when only the Referer matches, but suppress them when the request URL matches."
   }
 }
 

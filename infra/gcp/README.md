@@ -484,13 +484,17 @@ pausing writers.
   `_Default` and that equivalent exclusions are live on any custom or
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
-  filters by status. The exclusion covers Snowman load-balancer and Cloud
-  Run request entries with a non-empty `password` query value in either
-  `httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
-  status or whether status is recorded. It matches mixed-case,
+  filters by status. For Snowman load-balancer and Cloud Run request logs,
+  the exclusion matches a non-empty `password` query value in
+  `httpRequest.requestUrl` for every method and in `httpRequest.referer`
+  only for GET and HEAD. Neither match depends on response status or
+  whether status is recorded. It matches mixed-case,
   single-, double-, and mixed-encoded key names. Bare keys and empty
-  values do not suppress logs. Deploy the app from #89, which rejects
-  password query keys on every route. The 5xx alert uses
+  values do not suppress logs. To preserve the write audit trail, a password
+  in a write's Referer is retained in request logs unless the request URL
+  itself matches the exclusion. This is an accepted risk: callers should
+  not send password-bearing page URLs. Deploy the app from #89, which
+  rejects password query parameters on every route. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
