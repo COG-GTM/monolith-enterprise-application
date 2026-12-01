@@ -31,7 +31,7 @@ services:
         condition: service_healthy
 
   mysql:
-    image: mysql:8.0.46
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
     command: ["--ssl-ca=/tls/ca.crt", "--ssl-cert=/tls/server.crt", "--ssl-key=/tls/server.key"]
     environment:
       MYSQL_DATABASE: snowman
@@ -55,7 +55,7 @@ services:
       retries: 40
 
   activemq:
-    image: apache/activemq-classic:6.2.0
+    image: apache/activemq-classic:6.2.0@sha256:992bc29a8459f6772ff14d168a8b011c9cde7a769ec01d72788c9cc4e9229564
     volumes:
       - ./scripts/dc/activemq.xml:/opt/apache-activemq/conf/snowman.xml:ro
     command: ["activemq", "console", "xbean:file:/opt/apache-activemq/conf/snowman.xml"]
@@ -66,7 +66,7 @@ services:
       retries: 30
 
   client-system:
-    image: python:3.12-slim-bookworm
+    image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
     user: "10001:10001"
     volumes:
       - ./scripts/dc/client_system.py:/stub/client_system.py:ro
@@ -90,7 +90,7 @@ services:
       retries: 15
 
   certs:
-    image: eclipse-temurin:17-jre-jammy
+    image: eclipse-temurin:17-jre-jammy@sha256:fd8fcfc0a08450cb9989b780d5c2d4e62d10d94bb7a0624e41d5431dc09fbaf9
     user: "0:0"
     network_mode: none
     entrypoint: ["/bin/sh", "/certs.sh"]
