@@ -38,6 +38,7 @@ import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -211,28 +212,38 @@ public class MessagingProvidersITest {
                 context.getBean(NotificationPort.class).broadcastUpdates(client());
             }
 
-            ObjectMessage jmsPayroll = (ObjectMessage) session.createConsumer(session.createQueue("payroll-" + suffix)).receive(5000);
+            MessageConsumer payrollQueue = session.createConsumer(session.createQueue("payroll-" + suffix));
+            MessageConsumer invoiceQueue = session.createConsumer(session.createQueue("invoice-" + suffix));
+            ObjectMessage jmsPayroll = (ObjectMessage) payrollQueue.receive(5000);
             assertNotNull("JMS payroll message", jmsPayroll);
             assertEquals("EmployeeId-42", jmsPayroll.getJMSCorrelationID());
             assertEquals(42, ((EmployeeDTO) jmsPayroll.getObject()).getId());
-            ObjectMessage jmsInvoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix)).receive(5000);
+            ObjectMessage jmsInvoice = (ObjectMessage) invoiceQueue.receive(5000);
             assertNotNull("JMS invoice message", jmsInvoice);
             assertEquals("ClientID-9", jmsInvoice.getJMSCorrelationID());
             ObjectMessage jmsNotification = (ObjectMessage) notifications.receive(5000);
             assertNotNull("JMS notification message", jmsNotification);
             assertEquals(9, ((ClientDTO) jmsNotification.getObject()).getClientId());
+            assertNull("one JMS payroll message per correlation ID", payrollQueue.receive(1000));
+            assertNull("one JMS invoice message per correlation ID", invoiceQueue.receive(1000));
+            assertNull("one JMS notification per broadcast", notifications.receive(1000));
 
             PubsubMessage payroll = pullOne(subscriptionAdmin, "payroll-" + suffix);
             assertEquals("EmployeeId-42", payroll.getAttributesOrThrow("correlationId"));
+            assertEquals(jmsPayroll.getJMSCorrelationID(), payroll.getAttributesOrThrow("correlationId"));
             assertEquals(jmsPayroll.getObject(), JSON.readValue(payroll.getData().toByteArray(), EmployeeDTO.class));
             assertEquals(employee(), jmsPayroll.getObject());
             PubsubMessage invoice = pullOne(subscriptionAdmin, "invoice-" + suffix);
             assertEquals("ClientID-9", invoice.getAttributesOrThrow("correlationId"));
+            assertEquals(jmsInvoice.getJMSCorrelationID(), invoice.getAttributesOrThrow("correlationId"));
             assertEquals(jmsInvoice.getObject(), JSON.readValue(invoice.getData().toByteArray(), ClientDTO.class));
             assertEquals(client(), jmsInvoice.getObject());
             PubsubMessage notification = pullOne(subscriptionAdmin, "notification-" + suffix);
             assertEquals("ClientDTO", notification.getAttributesOrThrow("payloadType"));
             assertEquals(jmsNotification.getObject(), JSON.readValue(notification.getData().toByteArray(), ClientDTO.class));
+            for (String topic : List.of("payroll-" + suffix, "invoice-" + suffix, "notification-" + suffix)) {
+                assertNoMoreMessages(subscriptionAdmin, topic);
+            }
             System.out.println("Both consumed: ActiveMQ payroll=" + jmsPayroll.getJMSCorrelationID()
                 + " invoice=" + jmsInvoice.getJMSCorrelationID() + " notification=" + jmsNotification.getObject()
                 + "; Pub/Sub payroll=" + payroll.getAttributesMap() + " invoice=" + invoice.getAttributesMap()
@@ -255,6 +266,14 @@ public class MessagingProvidersITest {
             }
         }
         throw new AssertionError("No message on " + subscription);
+    }
+
+    private static void assertNoMoreMessages(SubscriptionAdminClient subscriptionAdmin, String topic) {
+        String subscription = SubscriptionName.of(PROJECT, topic + "-sub").toString();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            assertEquals("one Pub/Sub message per correlation ID on " + topic,
+                0, subscriptionAdmin.pull(subscription, true, 10).getReceivedMessagesCount());
+        }
     }
 
     private static EmployeeDTO employee() {
