@@ -520,6 +520,11 @@ staging or DC-snapshot copy (only repeatable 008 may be pending), and compare
 all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 
+Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
+Use a dedicated backend with canary-only grants on `predns_hostname`;
+a signed-in ordinary production user must receive IAP HTTP 403 there.
+Do not proceed until #86 supplies the separate backend.
+
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, fence DC MySQL writes and drain non-replication
@@ -591,9 +596,10 @@ Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
 Before moving production DNS, route 100% of Cloud Run traffic to the exact
-verified API revision. Then require each migrated reader to make a
-successful call through production Cloud Run IAP. At the DNS move, switch
-those readers to the primary Cloud Run IAP hostname and verify a signed-in
+verified API revision. Verify each migrated reader can make a successful
+call through production main Cloud Run IAP. Verify signed-in reads on
+`predns_hostname` only from approved canary callers. At the DNS move,
+switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the legacy writers to the primary Cloud Run IAP hostname:
 they need IAP credentials and the endpoint's write authorization.
@@ -601,9 +607,9 @@ On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
 check applies to IAP-authenticated `/user` writes even with ownership
 enforcement off. Only direct writes without IAP retain legacy behavior.
 Before DNS or routine writes, require each writer to use its own production
-IAP credential on #86's `predns_hostname` (with its active managed
-certificate on the production Cloud Run IAP backend) to verify access on
-its routes. On failure, re-pin maintenance and keep DNS and
+IAP credential on the dedicated pre-DNS backend to verify access on
+its routes. Recheck that backend's canary-only IAP grants and the ordinary
+user's IAP 403 before sending any writer canary. On failure, re-pin maintenance and keep DNS and
 writes frozen. Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
@@ -627,6 +633,7 @@ digests have been [checked after apply](docs/migration/cloud-run-releases.md#ver
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.
+Do not use the dedicated canary backend to satisfy this main-backend check.
 Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
@@ -843,7 +850,8 @@ Before deploying the Cloud Run maintenance revision, pass the
    set `dc_failback.canary_write_path = "/client/new"` and enable the
    canary with `dc_failback.route_api = false`. As an approved migration
    operator, send `POST /client/new` through the verification hostname
-   with a disposable client and no projects. Require HTTP 200 and verify
+   with a disposable client and no projects. Record its run-specific name
+   before the POST and never retry it. Require HTTP 200 and verify
    the expected row in DC MySQL. Follow the [canary and cleanup
    procedure](docs/migration/cloud-run-releases.md#dc-failback-write-canary).
    If either check fails, disable the canary, keep health on DC, and do

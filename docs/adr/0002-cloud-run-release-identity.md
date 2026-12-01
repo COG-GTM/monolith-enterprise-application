@@ -152,7 +152,9 @@ use the DC IAP verification hostname until the production DNS move.
 Route 100% of Cloud Run traffic to the verified API revision before DNS
 moves. Each reader must pass a read through production Cloud Run IAP before the move, then
 switch to the primary Cloud Run IAP hostname and verify a signed-in
-`GET /user/{id}` there. Legacy writers use the hardened private Jetty
+`GET /user/{id}` there. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
+allows only approved canary callers; its IAP denial check gates the freeze
+and writer canaries. Legacy writers use the hardened private Jetty
 endpoint before cutover and authenticated Cloud Run IAP with endpoint
 authorization at cutover.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub

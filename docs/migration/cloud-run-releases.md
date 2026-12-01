@@ -301,6 +301,28 @@ required ingress through GCP policy.
    Stop before freezing writes if either status command fails, the copy lists
    any unexpected pending change, or the comparison fails. Keep the sorted
    image changelog as the pre-freeze manifest.
+
+   <a id="pre-dns-iap-isolation"></a>
+
+   Before the freeze, require #86's separate IAP-enabled pre-DNS backend
+   on `predns_hostname`, serving the same Cloud Run service as the main
+   API backend. Do not proceed until #86 provides it; a separate hostname
+   or URL-map rule on the main backend is not isolation. Verify the live
+   URL map, DNS, managed TLS certificate, and effective IAP grants.
+   Permit only approved canaries, including the production identities
+   approved for writer canaries. Do not copy normal production grants;
+   rule out inherited access and group membership. While the dedicated
+   backend is in use, the app must accept the exact primary and pre-DNS
+   API audiences, not either DC backend audience. CI currently checks
+   only the primary audience; do not run a release with both audiences
+   until #86's backend and the corresponding CI check are wired.
+   Verify approved signed-in browser and service-token access with the
+   pre-DNS backend's IAP configuration. Using an ordinary production user
+   allowed on the primary backend but not approved for canaries, require
+   IAP HTTP 403 on signed-in `GET /app/info` through `predns_hostname`.
+   Do not follow redirects or count an application-level denial. Record
+   the TLS, routing, policy and allow/deny results; failure blocks the freeze.
+
    At the freeze, fence DC MySQL with `super_read_only` or equivalent
    controls covering application, Liquibase and operator writers. Drain
    non-replication sessions except the DBA's read-only inspection session.
@@ -493,7 +515,9 @@ required ingress through GCP policy.
    the production main and DC API IAP backends (not DC verification), and
    require one successful read per caller, including each migrated DC reader,
    through production main Cloud Run IAP before switching DNS. A read on the
-   DC verification hostname does not count. At the DNS move, switch migrated
+   DC verification hostname or pre-DNS canary backend does not count.
+   Separately verify signed-in reads on the isolated pre-DNS backend only
+   from approved canary callers. At the DNS move, switch migrated
    readers to the primary Cloud Run IAP hostname and verify a signed-in
    `GET /user/{id}` returns the expected authorized record there. Move legacy
    `/user` writers from private DC Jetty to this same Cloud Run IAP hostname
@@ -514,11 +538,11 @@ required ingress through GCP policy.
    Before changing DNS or resuming routine writes, inventory every production
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; allow only approved canary
-   calls through [#86's optional `predns_hostname`](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
-   on the production Cloud Run API IAP backend. Provision it before the
-   freeze, wait for its managed TLS certificate, and verify DNS, IAP
-   enforcement, and signed-in access without moving primary DNS. Only exact
-   `/health` bypasses IAP, using the active health backend. Each
+   calls through the dedicated `predns_hostname` IAP backend. Recheck its
+   canary-only policy and the ordinary production user's IAP HTTP 403
+   from the [pre-freeze gate](#pre-dns-iap-isolation) before sending any
+   writer canary. Keep the policy isolated until routine writes resume.
+   Only exact `/health` bypasses IAP, using the active health backend. Each
    writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only
    delete writer, require a signed-in `GET /user/{id}` of its own row to
@@ -720,11 +744,13 @@ IAP-protected verification hostname with `Content-Type: application/json`:
 {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
 ```
 
-Use an approved, run-specific name of at most 30 characters that does not
-already exist in DC MySQL. Require HTTP 200 and verify exactly one matching
+Before sending the POST, record the approved, run-specific name (at most
+30 characters) in the failback log and verify it does not exist in DC MySQL.
+Use that exact name and send the POST only once. Require HTTP 200 and verify exactly one matching
 `client` row by `client_name` in DC MySQL. Record its generated `id`.
-If either check fails, disable the canary, keep health on DC, and do not
-move API traffic. The earlier read check is not a substitute. Do not use
+If the response is lost or either check fails, do not retry the POST.
+Disable the canary, keep health on DC, do not move API traffic, and use the
+DBA cleanup below. The earlier read check is not a substitute. Do not use
 `POST /project/create`: it leaves the required `project.client_id` unset.
 
 After the DC checks pass, keep `dc_failback.route_health = true` with
@@ -758,8 +784,12 @@ caller clean up through that host, not the POST-only verification route.
 Check that the recorded ID still identifies the disposable client by name
 and that no projects reference it, since client deletion cascades to
 projects. Send `DELETE /client/{id}`, require HTTP 200, and confirm the row
-is gone in DC MySQL. On an abort or if API cleanup is unavailable, have the
-DC DBA remove only that verified disposable row, with the same checks.
+is gone in DC MySQL. If the response was lost, failback was aborted, or API
+cleanup is unavailable, have the DC DBA look up the exact pre-recorded name
+using `SELECT id FROM client WHERE client_name = ?` with the name bound.
+If one row matches, verify no projects reference it and delete only the row
+with that ID and name. If multiple rows match, stop and reconcile them.
+Repeat the lookup and require zero rows.
 
 Only after health and API traffic are on DC and the post-switch checks pass,
 restore `require_cloud_sql_connector = true` in a separate database-only
