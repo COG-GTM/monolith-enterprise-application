@@ -200,6 +200,15 @@ minute apart. Check that the output contains Cloud Run API backend 5xx, the
 four burn-rate policies, and the main signed-in probe policy if configured.
 It must exclude public `/health`, DC API backend 5xx, and all other policies.
 
+Do not enable the signed-in probe for the first time in an apply that
+starts maintenance, or while the main API is already in maintenance,
+if `notification_channels` is non-empty. The apply would create a paging
+policy before it could be included in the snooze. Enable the probe while
+the main API serves normal traffic, verify a fresh passing result, then
+create the snooze from the updated output before entering maintenance.
+For a new staging bootstrap with no notification channels, provision the
+probe without paging and follow the first-pass gate before adding channels.
+
 ```sh
 POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
   gcloud monitoring snoozes create --project="$PROJECT_ID" \
