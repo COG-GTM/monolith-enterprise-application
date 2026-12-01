@@ -1081,7 +1081,9 @@ class CloudRunPreflightTest(unittest.TestCase):
               elif [[ -n "${MOCK_LIQUIBASE_PAGE:-}" ]]; then printf '%s\\n' '{"nextPageToken":"next"}'
               else printf '%s\\n' '{}'; fi ;;
             */jobs/snowman-liquibase)
-              printf '{"template":{"taskCount":1,"template":{"timeout":"%ss"}}}\\n' "${MOCK_LIQUIBASE_TIMEOUT:-300}" ;;
+              jq -nc --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-300}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" '
+                {template:{taskCount:1,template:({timeout:$timeout} +
+                  if $retries == "" then {} else {maxRetries:($retries | tonumber)} end)}}' ;;
             *) return 1 ;;
           esac
         }
@@ -1121,19 +1123,22 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
         mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
-        for timeout, page, error in (
-            ("3600", "{}", "Shorten liquibase_task_timeout_seconds"),
-            ("300", '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
-            ("300", '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
+        for timeout, retries, page, error in (
+            ("3600", "0", "{}", "Shorten liquibase_task_timeout_seconds"),
+            ("300", "", "{}", "explicit maxRetries=0"),
+            ("300", "3", "{}", "explicit maxRetries=0"),
+            ("300", "0", '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
+            ("300", "0", '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
         ):
-            with self.subTest(timeout=timeout, page=page):
+            with self.subTest(timeout=timeout, retries=retries, page=page):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "TARGET": "staging", "FIRST_CUTOVER": "false",
                          "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
-                         "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_PAGE": page},
+                         "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_RETRIES": retries,
+                         "MOCK_LIQUIBASE_PAGE": page},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(bool(error)), result.stderr)

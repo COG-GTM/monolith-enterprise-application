@@ -628,9 +628,9 @@ jobs:
           require_migration_slot() {
             local timeout page next= remaining
             timeout=$(run_api "$job_url" | jq -er '
-              select(.template.taskCount == 1 and (.template.template.maxRetries // 0) == 0) |
+              select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
               .template.template.timeout | strings | capture("^(?<seconds>[1-9][0-9]{0,5})s$").seconds
-            ') || { echo "::error::Require one Liquibase task with no retries and a Terraform-managed timeout." >&2; return 1; }
+            ') || { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
             while :; do
               page=$(run_api --get --data-urlencode "pageToken=$next" "$job_url/executions") ||
                 { echo "::error::Cannot list Liquibase executions; check the job-scoped run.executions.list grant." >&2; return 1; }
