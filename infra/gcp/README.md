@@ -2160,53 +2160,66 @@ without the freshness filter. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
-and perform the tag and IAM cleanup below. Do not stop the serving DC
-app or resume its scheduler while the Cloud Run scheduler could be active.
+and perform the verifier, tag, and IAM cleanup below without invoking
+promotion or moving routes. End both paging snoozes if return is abandoned.
+Do not stop the serving DC app or resume its scheduler while the Cloud Run
+scheduler could be active.
 
-On success or failure, first clear `return_verification_target` and use
-the same targets above (include
-`-target=google_cloud_run_v2_job.return_verification` explicitly when
-removing the job) to remove the job and its temporary IAM grants.
-Verify the verifier job and its live grants are gone before changing tag
-access. Remove the `return-check` tag, set
-`return_tag_access = "prepared"` and apply to disable `run.app` before
-restoring any public invoker. Verify the live service has no tags and
-the default URL is disabled, then set
-`return_tag_access = "disabled"` and apply to restore the health invoker.
-After success only, set `dc_failback.route_health = false` and
-`dc_failback.route_api = false` and apply to restore the load-balancer
-routes to Cloud Run. The maintenance revision must still have 100% of
-Cloud Run traffic. Confirm the public health route and the signed-in
-maintenance response before moving Cloud Run traffic. If the route apply
-or either check fails, restore both DC routes to the still-serving DC
-app and confirm its public health and signed-in reads. Keep writes frozen.
-
-Only after those checks pass, confirm the latest ready and latest
-created revisions still match `RETURN_REVISION`. If either changed,
-keep the maintenance pin and repeat verification. Move 100% of traffic to the verified revision
-by restoring traffic following latest. Keep CI paused so the latest ready
-revision cannot change between the verification and the switch:
+On success, keep the verifier job, exact successful execution, and
+`return-check` mapping live while promoting. Leave both public routes on
+DC, keep routine writes and CI paused, and keep the priority-10 write
+deny live. Save the exact execution response and run #92's operator
+helper from its checked-out revision. Set `APP_DIGEST` to the approved
+digest and `PR92_CHECKOUT` to the checkout path:
 
 ```sh
-gcloud run services update-traffic snowman --to-latest --clear-tags \
-  --project=PROJECT_ID --region=REGION
-gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
-  --format='yaml(status.latestReadyRevisionName,status.traffic)'
+run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
+  CLOUD_RUN_SERVICE=snowman GCP_PROJECT_ID="$PROJECT_ID" GCP_REGION="$REGION" \
+  HEALTH_HOST="$PRIMARY_HOST" bash "$PR92_CHECKOUT/scripts/cloud-run-promote-return.sh" \
+  --operator-verified "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$APP_DIGEST" \
+  return-verifier-execution.json
 ```
 
-Confirm a single 100% traffic target following the latest ready revision
-(`latestRevision: true`), now the revision with Quartz enabled. This also
-lets later revisions, such as broker credential rotation, receive traffic.
-Verify the live traffic target's revision name matches `RETURN_REVISION`
-and public health reports `UP`; check IAP and a signed-in read again.
-Repeat the deny verification with an authenticated request using a method
-other than GET or HEAD against a harmless path. If any post-switch check
-fails, keep the rule enabled, re-pin to the maintenance revision, and
-restore both DC routes to the still-running DC app in an interactive
-apply. Confirm public health and signed-in reads on DC; keep writes frozen
-and investigate. Only after the routes and post-switch checks have passed,
-end both snoozes, then drain and stop the DC app and verify its JVM has
-exited. Then set
+1. The helper re-reads the live execution and tag, checks the exact
+   revision and digest and the live write deny, and pins 100% of Cloud Run
+   traffic to `RETURN_REVISION` while retaining the tag. Only at its
+   `verifier-removed` prompt, clear `return_verification_target` and apply
+   with the same cleanup targets above, adding
+   `-target=google_cloud_run_v2_job.return_verification` explicitly.
+   Verify the job and its live grants are gone, then acknowledge the
+   prompt. On a failed preflight, do the same job cleanup and remove the
+   tag manually without unpinning maintenance.
+2. After confirming the tag is gone, record the database clock in epoch
+   milliseconds with
+   `SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`.
+   Set `return_tag_access = "prepared"` and apply to disable the default
+   URL before restoring the public invoker. Verify no tags remain and the
+   default URL is disabled, then apply `return_tag_access = "disabled"`
+   to restore the health invoker. If promotion passed and
+   `RETURN_REVISION` still has 100%, set both `dc_failback.route_health`
+   and `dc_failback.route_api` to false in an interactive apply. Acknowledge
+   `routes-ready` only after the routes are on Cloud Run. Do not route the
+   public API to the maintenance revision during promotion.
+3. Require the helper's HTTPS health check to report `UP` for the exact
+   revision. Verify a signed-in read, the authenticated write deny on a
+   harmless path, and a fresh Quartz check-in from every serving instance,
+   strictly later than the checkpoint and within 22.5 seconds, before
+   acknowledging `checks-passed`. If the helper, route change, or any
+   check fails, keep the rule enabled and writes frozen, confirm the
+   maintenance pin is restored, and restore both public routes to the
+   still-running DC app. End both snoozes before applying the route
+   rollback; confirm DC health and signed-in reads before investigating.
+4. After the main hostname serves the verified revision and all checks
+   pass, use the same helper with
+   `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.
+   It requires that the latest created and ready revision names both equal
+   the verified revision, and confirms that 100% latest-ready traffic still
+   resolves to it. If the check fails, keep the verified pin, maintenance
+   available, and writes frozen. Recheck public health, signed-in reads,
+   and the write deny before ending both snoozes. Then drain and stop
+   the DC app and confirm its JVM has exited.
+
+Then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
