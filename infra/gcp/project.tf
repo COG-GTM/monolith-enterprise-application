@@ -14,8 +14,10 @@ resource "google_project_service" "foundation" {
     "certificatemanager.googleapis.com",
     "networksecurity.googleapis.com",
     "networkservices.googleapis.com",
-  ], var.manage_cloud_run_ingress_policy ? ["orgpolicy.googleapis.com"] : []))
+    ], var.manage_cloud_run_ingress_policy ? ["orgpolicy.googleapis.com"] : [],
+  length(var.liquibase_executor_impersonators) > 0 ? ["iamcredentials.googleapis.com"] : []))
 
+  project            = var.project_id
   service            = each.key
   disable_on_destroy = false
 }

@@ -170,8 +170,12 @@ staging digest to the production registry if separate, without retagging.
 Verify the same digest resolves in production. Stage that production
 reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
-DNS still points to DC. Run the pre-DNS programmatic writer canaries only
-after promotion, not while the maintenance pin still serves.
+DNS still points to DC. Verify the primary write deny before promotion
+and keep it through the production writer canaries. Run both programmatic
+and browser canaries only on the isolated, writable pre-DNS hostname
+after promotion and once the API serves normal traffic. For browsers,
+require the real origin and unmodified `Sec-Fetch-Site`; a failing origin
+check blocks cutover.
 Before changing DNS, require each production employee reader to use
 their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
@@ -180,8 +184,8 @@ blocks cutover; the pre-DNS hostname is for canaries only.
 On the final hostname, verify browser reads and the expected write-deny
 502 from each writer's real origin before lifting the deny. Then verify
 authorized browser operations before resuming writers or retiring the
-legacy listener; an unexpected 403 blocks sign-off. Step 5 delete canaries
-are programmatic only. Browser admins delete their disposable row in step 7
+legacy listener; an unexpected 403 blocks sign-off. Browser admins run a
+separate final-host delete canary in step 7
 from the real origin on the primary hostname. Owner-only browser writers
 prove self-delete with a dedicated non-admin identity in isolated staging;
 in production require an authorized read and a signed DELETE of a
@@ -193,12 +197,12 @@ and the row still intact.
 Before the first cutover freeze, require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
 digest. Missing or failed evidence or a changed digest blocks the freeze.
-After promotion, the named operator runs the fixed production status job
-without overrides, using `run.jobs.run` and execution-monitoring
-permissions on that job only. The operator reads execution logs through
-the status-only view using conditional `roles/logging.viewAccessor`,
-not project-wide log access. Only CI runs the fixed update job with the
-same approved digest. Both jobs pin the entrypoint and arguments in
+After promotion, an approved principal outside CI uses the dedicated
+Liquibase executor to run the fixed production status and update jobs
+without overrides. CI can publish the reviewed update-job digest but
+cannot execute either job. Status log access uses the status-only view
+with conditional `roles/logging.viewAccessor`, not project-wide log access.
+Both jobs pin the entrypoint and arguments in
 Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays

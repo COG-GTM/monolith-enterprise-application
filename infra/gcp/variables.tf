@@ -1,6 +1,15 @@
 variable "project_id" {
   description = "ID of the existing GCP project for this environment."
   type        = string
+  nullable    = false
+
+  validation {
+    condition = var.project_id != null && (var.deployment_environment != "production" || (
+      length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    ))
+    error_message = "Set notification_channels to at least one non-empty on-call Cloud Monitoring channel for production."
+  }
 }
 
 variable "deployment_environment" {
@@ -12,14 +21,6 @@ variable "deployment_environment" {
   validation {
     condition     = contains(["production", "staging", "local"], var.deployment_environment)
     error_message = "Set deployment_environment to production, staging, or local."
-  }
-
-  validation {
-    condition = var.deployment_environment != "production" || (
-      length(var.notification_channels) > 0 &&
-      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
-    )
-    error_message = "Set notification_channels to at least one non-empty on-call Cloud Monitoring channel for production."
   }
 }
 
@@ -481,7 +482,7 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
+          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
           replace(var.client_system_projects_url, "{clientId}", "1")
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&
@@ -522,7 +523,7 @@ locals {
 }
 
 variable "allowed_write_origins" {
-  description = "Additional exact HTTPS origins for IAP writes carrying Origin or Referer but no Sec-Fetch-Site header."
+  description = "Additional exact HTTPS origins for IAP writes carrying Origin or Referer, used only when Sec-Fetch-Site is absent. With Sec-Fetch-Site set to same-site or cross-site, the app returns HTTP 403 even for allowlisted origins."
   type        = list(string)
   default     = []
   nullable    = false
@@ -1276,6 +1277,29 @@ variable "liquibase_terraform_deployer_email" {
   }
 }
 
+variable "liquibase_executor_impersonators" {
+  description = "Named users or service accounts allowed to impersonate the guarded Liquibase executor. Do not grant access to CI or to identities it can control."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.liquibase_executor_impersonators) == 0 || (
+      var.enable_liquibase_job && alltrue([
+        for member in var.liquibase_executor_impersonators : try(
+          can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", member)) &&
+          !contains([
+            lower(coalesce(var.ci_deploy_service_account_email, "-")),
+            "snowman-app@${lower(var.project_id)}.iam.gserviceaccount.com",
+            "snowman-liquibase@${lower(var.project_id)}.iam.gserviceaccount.com",
+          ], lower(split(":", member)[1])), false
+        )
+      ])
+    )
+    error_message = "Use named users or service accounts to impersonate the executor only when Liquibase is enabled; CI and the app and Liquibase runtime accounts are not allowed."
+  }
+}
+
 variable "liquibase_status_operator_member" {
   description = "Optional named user or service account allowed to run the fixed Liquibase status job without overrides."
   type        = string
@@ -1316,6 +1340,11 @@ variable "ci_deploy_service_account_email" {
   validation {
     condition     = var.ci_deploy_service_account_email == null ? true : lower(var.ci_deploy_service_account_email) != local.return_verifier_email
     error_message = "Do not reuse the dedicated return verifier as the CI deployer."
+  }
+
+  validation {
+    condition     = var.ci_deploy_service_account_email != "${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com"
+    error_message = "Do not reuse the dedicated Liquibase executor as the CI deployer."
   }
 }
 
