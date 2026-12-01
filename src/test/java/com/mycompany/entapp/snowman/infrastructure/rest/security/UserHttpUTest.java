@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Employee;
+import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
@@ -213,6 +214,33 @@ public class UserHttpUTest {
             app.perform(head(path)).andExpect(status().isOk());
             app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
         }
+    }
+
+    @Test
+    public void employeeReadsRequireValidIapRegardlessOfOwnershipMode() throws Exception {
+        var employee = new Employee();
+        employee.setId(1);
+        employee.setFirstname("Fixture");
+        var role = new EmployeeRole();
+        role.setRole("Developer");
+        employee.setRole(role);
+        when(employeeService.getEmployee(1)).thenReturn(employee);
+        String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
+        String path = "/employee/1";
+        for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
+            app.perform(get(path)).andExpect(status().isUnauthorized());
+            app.perform(head(path)).andExpect(status().isUnauthorized());
+            app.perform(get(path).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(employeeService);
+
+        for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
+            for (String audience : List.of(AUDIENCE, DC_VERIFICATION_AUDIENCE)) {
+                String token = assertion(OTHER_SUBJECT, OWNER, audience, ISSUER, Instant.now(), signingKey);
+                app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            }
+        }
+        verify(employeeService, times(6)).getEmployee(1);
     }
 
     @Test

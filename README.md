@@ -271,15 +271,16 @@ Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 
 On IAP-protected API hostnames, the approved IAP group is the only access
-gate for `/client`, `/project` and `/employee` in this rollout. In all deployment modes,
-writes on these routes require a verified `X-Goog-IAP-JWT-Assertion`
-for one of the comma-separated `IAP_AUDIENCE` values, including the pre-DNS
+gate for `/client`, `/project` and `/employee` in this rollout. In all deployment
+modes, `/employee` reads and writes and `/client` and `/project` writes require a
+verified `X-Goog-IAP-JWT-Assertion` for one of the comma-separated
+`IAP_AUDIENCE` values, including the pre-DNS
 backend audience when configured. Missing, invalid, and wrong-audience
 assertions return HTTP 401. No owner, admin, or additional role is required.
 On Cloud Run (`K_SERVICE` set), every path except exact `/health`,
 `/health/` and `/app/info` requires a verified IAP assertion, including
-reads and even requests to unmapped paths. DC reads retain their existing
-behavior. This is a scope decision:
+reads and even requests to unmapped paths. Other DC reads retain their
+existing behavior. This is a scope decision:
 `GET /client/{id}` can return projects from client-system that the local
 `GET /project/{id}` cannot return.
 

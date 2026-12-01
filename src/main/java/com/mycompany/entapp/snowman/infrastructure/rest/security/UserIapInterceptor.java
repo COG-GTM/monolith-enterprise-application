@@ -49,9 +49,9 @@ public class UserIapInterceptor implements HandlerInterceptor {
             boolean legacyUserWrite = !ownershipEnforced && assertion == null && postOrDelete;
             request.setAttribute(CALLER_ATTRIBUTE, legacyUserWrite
                 ? LEGACY_DC_ACCESS : verifiedCaller != null ? verifiedCaller : identity.authenticate(assertion));
-        } else if (verifiedCaller == null && write && (ClientRestEndpoint.class.isAssignableFrom(controller)
-                || EmployeeRestEndpoint.class.isAssignableFrom(controller)
-                || ProjectRestEndpoint.class.isAssignableFrom(controller))) {
+        } else if (verifiedCaller == null && (EmployeeRestEndpoint.class.isAssignableFrom(controller)
+                || (write && (ClientRestEndpoint.class.isAssignableFrom(controller)
+                    || ProjectRestEndpoint.class.isAssignableFrom(controller))))) {
             identity.authenticate(assertion);
         }
         return true;
