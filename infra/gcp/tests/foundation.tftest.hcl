@@ -1484,6 +1484,15 @@ run "allow_production_cutover_fence_with_paging_channels" {
     condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
   }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["app"].rule :
+      rule.action == "deny(502)" && !rule.preview && one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+      if rule.priority == 10
+    ])
+    error_message = "The cutover fence must also deny the legacy project-delete path on GET and HEAD."
+  }
 }
 
 run "allow_nonproduction_fence_without_paging_channels" {
@@ -2041,11 +2050,11 @@ run "verify_return_revision_while_blocking_api_writes" {
       length([
         for rule in google_compute_security_policy.app["app"].rule : rule
         if rule.priority == 10 && rule.action == "deny(502)" &&
-        try(one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'", false)
+        try(one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')", false)
       ]) == 1 &&
       alltrue([for rule in google_compute_security_policy.app["health"].rule : rule.priority != 10])
     )
-    error_message = "The return fence must deny non-GET/HEAD only on the Cloud Run API."
+    error_message = "The return fence must deny writes and the legacy project-delete path on the Cloud Run API, not health."
   }
 }
 
@@ -3731,7 +3740,7 @@ run "route_primary_api_and_health_to_dc" {
       one([
         for rule in google_compute_security_policy.app["dc-api"].rule :
         rule.action == "deny(502)" && !rule.preview &&
-        one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"
+        one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
         if rule.priority == 10
       ]) &&
       length([for rule in google_compute_security_policy.app["dc-writer"].rule : rule if rule.priority == 10]) == 0 &&
@@ -5201,9 +5210,9 @@ run "fence_predns_and_primary_for_return" {
       try(one([
         for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
+      ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
     ])
-    error_message = "Both Cloud Run API policies must deny only non-GET/HEAD methods during return."
+    error_message = "Both Cloud Run API policies must deny writes and the legacy project-delete path during return."
   }
 
   assert {
@@ -5246,7 +5255,7 @@ run "overlap_forced_and_method_specific_api_denies" {
         try(one([
           for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
           if rule.priority == 10
-        ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
+        ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
       ])
     )
     error_message = "Installing the return deny must retain the forced deny and restored IAM on both API hosts."

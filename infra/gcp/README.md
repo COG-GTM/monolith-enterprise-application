@@ -2560,7 +2560,8 @@ backend and stop if anyone other than the canary principal has access.
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Recheck the admin subjects if the list or process changed since the
    health switch. Keep routine writers paused. Verify the live priority-10
-   HTTP 502 deny for non-GET/HEAD on `snowman-dc-api` before switching.
+   HTTP 502 deny for non-GET/HEAD and for the legacy project-delete path on
+   any method on `snowman-dc-api` before switching.
    Stop if the fence is not live. For the write-capable rehearsal and
    production failback only, also require the canary principal's signed
    read to succeed and an ordinary API caller's signed read to receive an
@@ -3104,7 +3105,7 @@ and verify through the primary hostname.
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
    MySQL grants and narrowly retarget workload IAM with
    [handoff step 1](#hand-off-the-cloud-run-api-fence), using the live
-   method-specific deny instead of the forced deny. Repoint both
+   priority-10 write deny instead of the forced deny. Repoint both
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
@@ -3613,7 +3614,9 @@ rehearsal, enter step 2 with `forced_failback_fence = true`,
 `cutover_reverse_replication_instance_name = null`. Record live policy
 evidence from both policies after step 2 and again after step 3: each must
 show a non-preview priority-10 `deny(502)` with the exact expression
-`request.method != 'GET' && request.method != 'HEAD'`. Confirm priority 0
+`(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')`.
+The path clause also denies legacy project deletes sent with GET or HEAD;
+it does not affect ordinary reads. Confirm priority 0
 is present in the first check and absent in the second, with priority 10
 unchanged. Do not proceed in production without passing staging evidence.
 
@@ -3633,7 +3636,7 @@ if a plan or live check does not match the step.
    and after the IAM apply. Save a plan with
    `-target=google_project_iam_member.cloud_sql`. The only permitted
    resource changes are creating missing grants or, with maintenance on,
-   Quartz off and the forced deny live (or the method-specific write deny
+   Quartz off and the forced deny live (or the priority-10 write deny
    live after DC retirement), replacing any of the four grants
    still scoped to the former instance. Such replacements may change only
    the condition's instance name, not the project, member, role, condition
@@ -3650,7 +3653,7 @@ if a plan or live check does not match the step.
    Stop if the gate fails. After IAM propagates, verify all four grant
    conditions name only the adopted instance, with no effective access
    to the former primary through any direct, inherited or group grant.
-2. **Install and verify the method-specific deny.** After verifying the
+2. **Install and verify the priority-10 write deny.** After verifying the
    new maintenance pin and both workloads' login to the adopted instance, set
    `return_api_read_only = true` without changing the forced fence or
    IAM restoration input. The only permitted changes are adding the
@@ -3658,8 +3661,8 @@ if a plan or live check does not match the step.
    adding the temporary CI policy-read access if configured. Describe
    each live policy, confirm any forced deny is unchanged, and record the
    non-preview `deny(502)` with
-   `request.method != 'GET' && request.method != 'HEAD'`. Verify it
-   matches writes and leaves GET/HEAD to the normal policy; while the
+   the exact expression above. Verify it matches writes and legacy project
+   deletes and leaves ordinary GET/HEAD reads to the normal policy; while the
    priority-0 rule is present it still denies all methods, so a request
    cannot prove enforcement of priority 10 yet.
 3. **Remove only the forced edge deny, if active.** After recording step
@@ -3686,7 +3689,7 @@ if a plan or live check does not match the step.
 
 #### Rebuild reverse replication for the return target
 
-While the method-specific API deny is live on each configured Cloud Run
+While the priority-10 API deny is live on each configured Cloud Run
 API policy and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Confirm DC local and operator writes
 remain frozen and DC Quartz is still off. Recreate or verify the
@@ -3701,7 +3704,7 @@ same version-specific channel configuration, system-schema filter, GTID
 auto-position and verified TLS. Require both threads running without
 errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
 and zero lag. If any evidence is missing, stop and keep writes frozen.
-When a CI deploy account is configured, installing the method-specific deny grants it
+When a CI deploy account is configured, installing the priority-10 deny grants it
 `compute.securityPolicies.get` while the return write block is enabled.
 Cloud Armor policies do not expose resource-level IAM or a supported
 resource-name condition for policy gets, so this one read permission is
