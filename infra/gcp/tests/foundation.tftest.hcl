@@ -531,11 +531,18 @@ run "bootstrap_without_broker_secret_versions" {
       google_sql_database_instance.snowman,
       google_service_account.run,
       google_project_iam_audit_config.data_access,
+      google_compute_subnetwork.run,
+      google_compute_network_peering_routes_config.private_services,
+      module.ha_vpn,
     ]
   }
 
   variables {
     broker_secret_versions = null
+    private_services_range = {
+      address       = "10.92.0.0"
+      prefix_length = 20
+    }
   }
 
   assert {
@@ -551,6 +558,15 @@ run "bootstrap_without_broker_secret_versions" {
       )
     ])
     error_message = "The targeted staging bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
+  }
+
+  assert {
+    condition = output.vpn_tunnel_names == null || output.vpn_advertised_cidrs == null ? false : (
+      toset(output.vpn_tunnel_names) == toset(["snowman-dc-0", "snowman-dc-1"]) &&
+      contains(output.vpn_advertised_cidrs, "10.92.0.0/20") &&
+      google_compute_network_peering_routes_config.private_services.export_custom_routes
+    )
+    error_message = "The targeted staging bootstrap must advertise the private services range over HA VPN and export DC routes to Cloud SQL."
   }
 }
 

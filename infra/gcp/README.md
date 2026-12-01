@@ -147,12 +147,19 @@ before starting DMS. Do not run a full apply during migration.
 
 1. In the staging project and state, plan and apply only the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
-   `google_sql_database_instance.snowman`, `google_service_account.run`, and
-   `google_project_iam_audit_config.data_access`. Terraform brings in their
-   dependencies. Finish this apply to configure audit logging before publishing
+   `google_sql_database_instance.snowman`, `google_service_account.run`,
+   `google_project_iam_audit_config.data_access`, `google_compute_subnetwork.run`,
+   `google_compute_network_peering_routes_config.private_services`, and
+   `module.ha_vpn`. Terraform includes the VPC, private services range and
+   peering as dependencies. Include the DC database administration client's
+   source prefix in `dc_vpn.route_cidrs`. Finish this apply before publishing
    broker secrets or running Liquibase. Do not target the Cloud Run service yet.
 2. Publish the two workload images and pin their digests, populate the two broker
-   secret containers, and prepare the staging database and IAM grants as above.
+   secret containers, and verify that the DC learns the private services range
+   and that the administration client's prefix is learned and exported to
+   Cloud SQL. From the DC, connect through the VPN with a Cloud SQL connector
+   configured for private IP (for example, the Auth Proxy with `--private-ip`),
+   then prepare the staging database and IAM database grants as above.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
