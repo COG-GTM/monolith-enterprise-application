@@ -3,10 +3,23 @@ set -eu
 umask 077
 cd "$(mktemp -d)"
 
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signer.pem
-openssl pkey -in signer.pem -pubout -outform DER -out signer.der
-install -m 0400 signer.pem /iap-private/
-install -m 0444 signer.der /iap-public/
+if [ ! -e /iap-private/signer.pem ] && [ ! -e /iap-public/signer.der ]; then
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signer.pem
+    openssl pkey -in signer.pem -pubout -outform DER -out signer.der
+    install -m 0400 signer.pem /iap-private/
+    install -m 0444 signer.der /iap-public/
+else
+    if ! openssl ec -in /iap-private/signer.pem -check -pubout -outform DER -out signer.der ||
+       ! cmp -s signer.der /iap-public/signer.der; then
+        echo 'Invalid Compose IAP key pair. Stop Snowman and reset both IAP volumes before recreating it.' >&2
+        exit 1
+    fi
+    key_info=$(openssl pkey -pubin -inform DER -in signer.der -text_pub -noout)
+    case "$key_info" in
+        *'ASN1 OID: prime256v1'*) ;;
+        *) echo 'Compose IAP signing key must use P-256.' >&2; exit 1 ;;
+    esac
+fi
 
 valid_tls() {
     [ -s "$1/ca.crt" ] && [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] &&
