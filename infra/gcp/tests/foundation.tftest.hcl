@@ -779,6 +779,54 @@ run "accept_client_system_ipv6_loopback_http" {
   }
 }
 
+run "accept_client_system_https_with_noncredential_query" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2"
+  }
+}
+
+run "reject_client_system_url_userinfo_with_password" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://fixture-user:fixture-password@client-system.example.org/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_username_only_userinfo" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://fixture-user@client-system.example.org/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_credential_query" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects?sort=name&ApI_KeY=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_encoded_credential_query" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects?%74oken=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
 run "reject_client_system_remote_http" {
   command = plan
 

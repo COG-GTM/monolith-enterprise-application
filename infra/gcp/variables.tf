@@ -89,9 +89,25 @@ variable "broker_secret_versions" {
 }
 
 variable "client_system_projects_url" {
-  description = "Client-system projects URL template. Required to deploy the Cloud Run service."
+  description = "Credential-free client-system projects URL template. Required to deploy the Cloud Run service."
   type        = string
   default     = null
+  sensitive   = true
+
+  validation {
+    condition = var.client_system_projects_url == null ? true : (
+      !can(regex("^[^:/?#]+://[^/?#]*@", var.client_system_projects_url)) &&
+      alltrue([
+        for parameter in regexall("[^&;]+", try(regex("^[^?#]*\\?([^#]*)", var.client_system_projects_url)[0], "")) :
+        !strcontains(split("=", parameter)[0], "%") &&
+        !contains(
+          ["password", "passwd", "pwd", "token", "secret", "apikey", "api_key", "key", "user", "username"],
+          lower(trimspace(split("=", parameter)[0]))
+        )
+      ])
+    )
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must not contain userinfo, credential query parameters, or percent-encoded parameter names."
+  }
 
   validation {
     condition = var.client_system_projects_url == null ? true : (
