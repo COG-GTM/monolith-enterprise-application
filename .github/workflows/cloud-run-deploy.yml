@@ -29,6 +29,16 @@ jobs:
       CLIENT_SYSTEM_PROJECTS_URL: ${{ vars.CLIENT_SYSTEM_PROJECTS_URL }}
       IAP_AUDIENCE: ${{ vars.IAP_AUDIENCE }}
     steps:
+      - name: Reject stale staging releases
+        if: inputs.target == 'staging'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          master_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          if [[ "$master_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::This commit is no longer the tip of master. Run the release from current master."
+            exit 1
+          fi
       - name: Check rollout configuration
         shell: bash
         run: |

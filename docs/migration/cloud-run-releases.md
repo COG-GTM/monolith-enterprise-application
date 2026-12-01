@@ -48,7 +48,9 @@ does not change ingress; enforce the required ingress through GCP policy.
    must be separate from the empty DMS destination.
 2. Once staging is provisioned and configured, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. A push to `master` deploys staging; a manual
-   run with production promotion disabled can also deploy staging.
+   run with production promotion disabled can also deploy staging. If a newer
+   commit has reached `master` before staging starts, the stale run stops before
+   making cloud changes. Start a new run from current `master` to promote.
 3. Each release pushes the tested images, updates and executes the existing
    Liquibase job by digest, waits for it to succeed, then updates the app
    by digest. The post-deploy check requires HTTP 200 and JSON
