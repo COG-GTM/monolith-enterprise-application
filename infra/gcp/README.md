@@ -292,7 +292,9 @@ respectively; never use those values to bypass the production gate.
   through CI's fixed Liquibase `update` job. If data was lost, follow the
   [rollback-window PITR](#outage-forced-failback-fence) or
   [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
-  `liquibase:rollback` is for local and legacy DC databases only.
+  `liquibase:rollback` is for local or disposable databases only. Never run it
+  on legacy DC production data: changeset 004's rollback truncates the
+  `user` table. Use a reviewed forward changeset or restore from backup instead.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
   credentials. For the app and Liquibase, do not put userinfo or `user`,
@@ -710,6 +712,10 @@ Use an InnoDB table with a unique marker key, outside the application
 schema, and grant neither the app nor Liquibase access. Include the probe
 schema in the DMS initial load and CDC and in later application-data
 seeds. Do not add it to the source binlog or reverse-channel exclusions.
+
+The following Liquibase rollback procedure is for local or disposable
+databases only. For legacy DC production schema recovery, use a reviewed
+forward changeset or restore from backup; do not run Liquibase rollback.
 
 If rolling back changeset 007, freeze changes to IAP bindings and record
 `SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
