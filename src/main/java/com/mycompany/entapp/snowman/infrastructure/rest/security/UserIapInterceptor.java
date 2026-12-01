@@ -36,10 +36,12 @@ public class UserIapInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (handler instanceof HandlerMethod method && UserRestEndpoint.class.isAssignableFrom(method.getBeanType())) {
+            String assertion = request.getHeader(IAP_ASSERTION);
             boolean legacyWrite = !ownershipEnforced
+                && assertion == null
                 && (HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod()));
             request.setAttribute(CALLER_ATTRIBUTE, legacyWrite
-                ? LEGACY_DC_ACCESS : identity.authenticate(request.getHeader(IAP_ASSERTION)));
+                ? LEGACY_DC_ACCESS : identity.authenticate(assertion));
         }
         return true;
     }

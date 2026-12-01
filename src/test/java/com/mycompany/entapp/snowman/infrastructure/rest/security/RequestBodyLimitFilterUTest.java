@@ -41,7 +41,12 @@ public class RequestBodyLimitFilterUTest {
                     throws ServletException, IOException {
                 try {
                     if (enforcement.preHandle(request, response, null) && "POST".equals(request.getMethod())) {
-                        assertEquals("{}", new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+                        if ("/project/update".equals(request.getServletPath())) {
+                            assertEquals("from body", request.getParameter("title"));
+                            assertEquals("17", request.getParameter("projectId"));
+                        } else {
+                            assertEquals("{}", new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+                        }
                     }
                 } catch (Exception e) {
                     throw new ServletException(e);
@@ -59,7 +64,18 @@ public class RequestBodyLimitFilterUTest {
                 assertEquals(200, status(socket));
             }
             for (String connection : new String[]{"close", "keep-alive"}) {
-                assertSlowUploadClosesConnection(port, timeoutMs, connection);
+                assertSlowUploadClosesConnection(port, timeoutMs, "POST", "/client/new", connection, "application/json");
+            }
+            assertSlowUploadClosesConnection(port, timeoutMs, "GET", "/project/17", "keep-alive", null);
+            assertSlowUploadClosesConnection(port, timeoutMs, "POST", "/project/update", "keep-alive",
+                "application/x-www-form-urlencoded");
+            String form = "title=from+body";
+            try (var socket = openRequest(port, "POST", "/project/update?projectId=17", form.length(), form, "close",
+                    "application/x-www-form-urlencoded")) {
+                assertEquals(200, status(socket));
+            }
+            try (var socket = openRequest(port, "GET", "/project/17", 65, "x", "close", null)) {
+                assertEquals(413, status(socket));
             }
             for (String path : new String[]{"/health", "/health/"}) {
                 try (var socket = openRequest(port, "GET", path, 64, "{")) {
@@ -72,8 +88,9 @@ public class RequestBodyLimitFilterUTest {
         }
     }
 
-    private static void assertSlowUploadClosesConnection(int port, int timeoutMs, String connection) throws IOException {
-        try (var socket = openRequest(port, "POST", "/client/new", 64, "{", connection)) {
+    private static void assertSlowUploadClosesConnection(int port, int timeoutMs, String method, String path,
+            String connection, String contentType) throws IOException {
+        try (var socket = openRequest(port, method, path, 64, "{", connection, contentType)) {
             var writer = Executors.newSingleThreadScheduledExecutor();
             try {
                 var output = socket.getOutputStream();
@@ -108,17 +125,19 @@ public class RequestBodyLimitFilterUTest {
 
     private static Socket openRequest(int port, String method, String path, int length, String partialBody)
             throws IOException {
-        return openRequest(port, method, path, length, partialBody, "close");
+        return openRequest(port, method, path, length, partialBody, "close", "application/json");
     }
 
     private static Socket openRequest(int port, String method, String path, int length, String partialBody,
-            String connection) throws IOException {
+            String connection, String contentType) throws IOException {
         var socket = new Socket("127.0.0.1", port);
         socket.setSoTimeout(2200);
         try {
+            String contentTypeHeader = contentType == null ? "" : "Content-Type: " + contentType + "\r\n";
             socket.getOutputStream().write(("%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: %s\r\n"
-                + "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s")
-                .formatted(method, path, connection, length, partialBody).getBytes(StandardCharsets.US_ASCII));
+                + "%sContent-Length: %d\r\n\r\n%s")
+                .formatted(method, path, connection, contentTypeHeader, length, partialBody)
+                .getBytes(StandardCharsets.US_ASCII));
             return socket;
         } catch (IOException e) {
             socket.close();
