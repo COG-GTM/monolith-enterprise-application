@@ -394,10 +394,13 @@ probes, never evidence of health.
    freezing writes and leave production awaiting approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
    Pass the [production paging preflight](#production-paging-preflight).
-   Before freezing production writes, rehearse the post-DNS signed-in
-   probe on the staging primary hostname from an IPv6-only DNS64 network
-   that needs NAT64 to reach the IPv4-only staging load balancer. Record
-   the verified NAT64 peer address and successful authorized read.
+   Before freezing production writes, identify the DNS64 client networks
+   and record each DNS64 resolver's NAT64 prefix. If none uses DNS64,
+   record "no DNS64 clients". Otherwise, rehearse the DNS checks and
+   post-DNS signed-in probe on the staging primary hostname from a
+   representative IPv6-only DNS64 network that needs NAT64 to reach the
+   IPv4-only staging load balancer. Record the DNS results, verified NAT64
+   peer address, and successful authorized read before freezing.
    Require both [timed staging PITR rehearsals](#timed-staging-pitr-rehearsals)
    to meet the recovery point and recovery time limits.
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
@@ -1034,8 +1037,9 @@ probes, never evidence of health.
    resolvers of the signed-in probes and migrated clients. Require the
    load balancer IPv4 as the only A answer in both checks and no AAAA
    answers from authoritative servers. Accept a client resolver's AAAA
-   answer only if it is DNS64-synthesized within that resolver's NAT64
-   prefix and embeds exactly the load balancer IPv4 per RFC 6052. Any
+   answer only if it is DNS64-synthesized within the NAT64 prefix
+   recorded for that resolver before the freeze and embeds exactly the
+   load balancer IPv4 per RFC 6052. Any
    other AAAA answer blocks the IAP probe. Wait out cached legacy answers
    and recheck; do not send IAP credentials to the DNS-resolved hostname
    or end the read outage until these checks pass.
@@ -1127,8 +1131,11 @@ probes, never evidence of health.
    migration. On Cloud SQL, reverse a schema change with a reviewed forward
    changeset through CI's fixed Liquibase `update` job, or follow the
    [PITR procedure](#pitr-during-the-rollback-window) if data was lost.
-   Never run `liquibase:rollback` against Cloud SQL. For local and DC
-   databases only, see the [007 rollback procedure](../../README.md#roll-back-changeset-007).
+   Never run `liquibase:rollback` against Cloud SQL or legacy DC
+   production: changeset 004's rollback truncates the `user` table.
+   For legacy DC production, use a reviewed forward changeset or restore
+   from backup. For local or disposable databases only, see the
+   [007 rollback procedure](../../README.md#roll-back-changeset-007).
 
 Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
 verify 100% of traffic follows the latest ready revision, not a pin left by a

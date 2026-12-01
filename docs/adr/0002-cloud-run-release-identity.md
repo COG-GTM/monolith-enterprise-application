@@ -278,9 +278,11 @@ retrying the POST.
 [Both rollback-window staging drills](../migration/cloud-run-releases.md#timed-staging-pitr-rehearsals)
 must show an RPO of at most five minutes and an RTO of at most one hour,
 measured until normal Cloud Run traffic resumes, before production cutover.
-Do not run `liquibase:rollback` against Cloud SQL.
+Do not run `liquibase:rollback` against Cloud SQL or legacy DC production.
+For legacy DC production, use a reviewed forward changeset or restore
+from backup: changeset 004's rollback truncates the `user` table.
 Use the [007 rollback procedure](../../README.md#roll-back-changeset-007)
-only for local and DC databases.
+only for local or disposable databases.
 For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause CI releases and manual Liquibase executions against Cloud SQL, and
@@ -334,11 +336,13 @@ backend. Before DNS cutover, verify every intended caller's grants and
 run signed-in reads on the isolated pre-DNS backend only as approved
 write-canary principals. After DNS cutover, require the load balancer IPv4
 as the only A answer from authoritative and client-side DNS, with no
-authoritative AAAA answers. A client AAAA passes only if it uses that
-resolver's NAT64 prefix and embeds exactly the load balancer IPv4 per
-RFC 6052. Any other AAAA blocks the IAP probe. Before the production
-freeze, verify a signed-in staging read from an IPv6-only DNS64 network
-over NAT64. Once production DNS passes, require a successful primary
+authoritative AAAA answers. A client AAAA passes only if it uses the
+NAT64 prefix recorded for that resolver before the freeze and embeds
+exactly the load balancer IPv4 per RFC 6052. Any other AAAA blocks the
+IAP probe. Before the production freeze, record each DNS64 resolver's
+NAT64 prefix and rehearse the DNS checks and signed-in staging read from
+a representative IPv6-only DNS64 network, or record "no DNS64 clients".
+Once production DNS passes, require a successful primary
 Cloud Run IAP read per reader, including ordinary and migrated DC readers.
 From each affected production DNS64 client network, verify the authorized
 read over NAT64 with a connected peer matching the validated synthesized AAAA.
