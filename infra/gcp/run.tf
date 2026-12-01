@@ -1,5 +1,5 @@
 resource "google_cloud_run_v2_service" "app" {
-  name                 = "snowman"
+  name                 = local.snowman_name
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   invoker_iam_disabled = false

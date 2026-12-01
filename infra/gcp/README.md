@@ -249,7 +249,8 @@ or test real service behavior.
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   Load-balancer API request logging stays disabled. The project excludes
-  load-balancer and Cloud Run request entries from the `_Default` sink only
+  request entries for the Snowman URL map and Cloud Run service from the
+  `_Default` sink only
   when the response is HTTP 4xx and the URL on any path contains a `password`
   query key, including mixed-case or percent-encoded names and empty values.
   A caller can suppress a matching failed request log, but cannot hide a

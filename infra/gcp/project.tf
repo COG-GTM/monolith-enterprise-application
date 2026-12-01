@@ -17,6 +17,7 @@ resource "google_project_service" "foundation" {
 }
 
 locals {
+  snowman_name               = "snowman"
   password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%70|%50)(?:a|%61|%41)(?:s|%73|%53|%c5%bf)(?:s|%73|%53|%c5%bf)(?:w|%77|%57)(?:o|%6f|%4f)(?:r|%72|%52)(?:d|%64|%44)(?:[=&;#]|$)"
 }
 
@@ -27,8 +28,8 @@ resource "google_logging_project_exclusion" "password_query_requests" {
   disabled    = false
 
   filter = <<-EOT
-    (resource.type="http_load_balancer" OR
-     (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+    ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${local.snowman_name}") OR
+     (resource.type="cloud_run_revision" AND resource.labels.service_name="${local.snowman_name}" AND log_id("run.googleapis.com/requests")))
     AND httpRequest.status >= 400
     AND httpRequest.status < 500
     AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"

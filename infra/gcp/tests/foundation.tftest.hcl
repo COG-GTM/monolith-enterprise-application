@@ -42,15 +42,15 @@ run "exclude_request_logs_with_password_query" {
       google_logging_project_exclusion.password_query_requests.project == var.project_id &&
       !google_logging_project_exclusion.password_query_requests.disabled &&
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
-        (resource.type="http_load_balancer" OR
-         (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
+         (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND httpRequest.status >= 400
         AND httpRequest.status < 500
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude only matching 4xx load-balancer and Cloud Run request logs from the project's default sink."
+    error_message = "Exclude only matching 4xx request logs from the Snowman URL map and Cloud Run service."
   }
 
   assert {
