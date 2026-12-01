@@ -141,6 +141,41 @@ And to rollback those particular patches:
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
+#### MySQL → Cloud SQL data parity
+
+Use the read-only checker for ticket 6 of the [GCP migration plan](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
+Install its dependency in a Python 3 virtual environment:
+
+```sh
+python -m pip install -r scripts/migration/requirements.txt
+python scripts/migration/mysql_parity.py --json --max-lag-seconds 0
+```
+
+Set `SOURCE_MYSQL_*` (DC) and `TARGET_MYSQL_*` (Cloud SQL) independently:
+`USER` and `PASSWORD` are required; `HOST`, `PORT`, and `DATABASE` default to
+`127.0.0.1`, `3306`, and `snowman`. Inject passwords from the scheduler's secret store.
+For Cloud SQL Auth Proxy, set the target host and port to the proxy's local listener.
+For direct connections, set each endpoint's `SSL_CA` to its PEM CA file and use a host
+name that matches the server certificate. Grant schema-wide `SELECT` on both databases;
+the target also needs `REPLICATION CLIENT` to report MySQL replica status.
+
+The checker streams every visible base table, including tables without primary keys.
+It counts rows and sums length-framed SHA-256 row hashes modulo 2²⁵⁶, so row order does
+not matter and duplicates still contribute. It reports missing tables, column-name
+differences, and data drift; it does not compare DDL or publish row values. Use
+`--exclude-table NAME` (repeatable) only for tables explicitly left out of migration.
+Omit `--json` for the human-readable report.
+
+An exit code of **0** means parity and any configured lag limit passed; **1** means
+drift or a failed lag limit; **2** means the check could not run. With a lag limit,
+missing permissions, an unhealthy replica, or a standalone target fails the gate;
+omit the limit to compare data on two standalone databases. The tool reads MySQL's
+`Seconds_Behind_Source` (the maximum over channels), not a DMS or end-to-end heartbeat
+metric. Confirm the managed target exposes this status before configuring the bot.
+Snapshots are consistent per InnoDB database, not across servers: ongoing writes
+can produce transient drift. Freeze writes and DDL and drain DMS before using this
+as a cutover gate. Full scans are best run in a low-traffic window.
+
 ### <a name="scalability"></a>Scalability
 
 1. Horizonantal Scalability

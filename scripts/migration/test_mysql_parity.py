@@ -1,0 +1,60 @@
+import unittest
+from unittest.mock import MagicMock
+
+from mysql.connector import Error, errorcode
+
+from mysql_parity import replica_lag, summarize
+
+
+class ChecksumTest(unittest.TestCase):
+    def test_order_independent_with_duplicates(self):
+        first = (b"abc", b"")
+        second = (b"c", None)
+        result = summarize([first, second, first])
+        self.assertEqual(result["rows"], 3)
+        self.assertEqual(result, summarize([second, first, first]))
+        self.assertNotEqual(result["checksum"], summarize([first, second])["checksum"])
+
+    def test_null_empty_and_column_boundaries_are_distinct(self):
+        checksums = {
+            summarize([row])["checksum"]
+            for row in [(b"a", None), (b"a", b""), (b"", b"a")]
+        }
+        self.assertEqual(len(checksums), 3)
+
+
+class ReplicaLagTest(unittest.TestCase):
+    def setUp(self):
+        self.target = MagicMock()
+        self.cursor = self.target.cursor.return_value.__enter__.return_value
+
+    def test_uses_slowest_healthy_channel(self):
+        self.cursor.fetchall.return_value = [
+            {"Replica_IO_Running": "Yes", "Replica_SQL_Running": "Yes",
+             "Seconds_Behind_Source": seconds}
+            for seconds in (0, 5)
+        ]
+        self.assertEqual(replica_lag(self.target), {"state": "available", "seconds": 5})
+
+    def test_stopped_receiver_is_not_reported_as_zero_lag(self):
+        self.cursor.fetchall.return_value = [{
+            "Replica_IO_Running": "No", "Replica_SQL_Running": "Yes", "Seconds_Behind_Source": 0,
+        }]
+        self.assertEqual(replica_lag(self.target),
+                         {"state": "unhealthy_or_unknown", "seconds": None})
+
+    def test_legacy_mysql_8_syntax(self):
+        self.cursor.execute.side_effect = [Error(errno=errorcode.ER_PARSE_ERROR), None]
+        self.cursor.fetchall.return_value = [{
+            "Slave_IO_Running": "Yes", "Slave_SQL_Running": "Yes", "Seconds_Behind_Master": 0,
+        }]
+        self.assertEqual(replica_lag(self.target), {"state": "available", "seconds": 0})
+        self.cursor.execute.assert_called_with("SHOW SLAVE STATUS")
+
+    def test_select_only_account(self):
+        self.cursor.execute.side_effect = Error(errno=errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR)
+        self.assertEqual(replica_lag(self.target), {"state": "permission_denied", "seconds": None})
+
+
+if __name__ == "__main__":
+    unittest.main()

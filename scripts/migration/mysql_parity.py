@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+
+import mysql.connector
+from mysql.connector import Error, errorcode
+
+
+def connect(prefix):
+    ca = os.environ.get(f"{prefix}_SSL_CA")
+    return mysql.connector.connect(
+        host=os.environ.get(f"{prefix}_HOST", "127.0.0.1"),
+        port=int(os.environ.get(f"{prefix}_PORT", "3306")),
+        database=os.environ.get(f"{prefix}_DATABASE", "snowman"),
+        user=os.environ[f"{prefix}_USER"],
+        password=os.environ[f"{prefix}_PASSWORD"],
+        charset="utf8mb4",
+        time_zone="+00:00",
+        connection_timeout=10,
+        read_timeout=60,
+        ssl_ca=ca,
+        ssl_verify_cert=bool(ca),
+        ssl_verify_identity=bool(ca),
+    )
+
+
+def replica_lag(target):
+    with target.cursor(dictionary=True) as cursor:
+        try:
+            try:
+                cursor.execute("SHOW REPLICA STATUS")
+            except Error as exc:
+                if exc.errno != errorcode.ER_PARSE_ERROR:
+                    raise
+                cursor.execute("SHOW SLAVE STATUS")
+            channels = cursor.fetchall()
+        except Error as exc:
+            if exc.errno != errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR:
+                raise
+            return {"state": "permission_denied", "seconds": None}
+
+    if not channels:
+        return {"state": "not_a_replica", "seconds": None}
+    lag = []
+    for channel in channels:
+        seconds = channel.get("Seconds_Behind_Source", channel.get("Seconds_Behind_Master"))
+        io = channel.get("Replica_IO_Running", channel.get("Slave_IO_Running"))
+        sql = channel.get("Replica_SQL_Running", channel.get("Slave_SQL_Running"))
+        if io != "Yes" or sql != "Yes" or seconds is None:
+            return {"state": "unhealthy_or_unknown", "seconds": None}
+        lag.append(seconds)
+    return {"state": "available", "seconds": max(lag)}
+
+
+def tables(connection):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT TABLE_NAME FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+        )
+        return {name for (name,) in cursor}
+
+
+def identifier(name):
+    return "`" + name.replace("`", "``") + "`"
+
+
+def summarize(rows):
+    count = 0
+    total = 0
+    for row in rows:
+        digest = hashlib.sha256()
+        for value in row:
+            if value is None:
+                digest.update(b"\x00")
+            else:
+                digest.update(b"\x01")
+                digest.update(struct.pack(">Q", len(value)))
+                digest.update(value)
+        total += int.from_bytes(digest.digest(), "big")
+        count += 1
+    return {"rows": count, "checksum": f"{total % (1 << 256):064x}"}
+
+
+def table_summary(connection, table):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = %s",
+            (table,),
+        )
+        columns = sorted(name for (name,) in cursor)
+    if not columns:
+        raise ValueError(f"No visible columns for table {table!r}")
+    select = ", ".join(map(identifier, columns))
+    with connection.cursor(raw=True) as cursor:
+        cursor.execute(f"SELECT {select} FROM {identifier(table)}")
+        return {**summarize(cursor), "columns": columns}
+
+
+def compare(source, target, excluded, max_lag):
+    lag = replica_lag(target)
+    lag["maximum_seconds"] = max_lag
+    lag_ok = max_lag is None or (lag["seconds"] is not None and lag["seconds"] <= max_lag)
+    for connection in (source, target):
+        connection.start_transaction(
+            consistent_snapshot=True, isolation_level="REPEATABLE READ", readonly=True
+        )
+    source_tables, target_tables = tables(source), tables(target)
+    names = source_tables | target_tables
+    unknown = excluded - names
+    if unknown:
+        raise ValueError(f"Excluded tables not found: {', '.join(sorted(unknown))}")
+    if not names - excluded:
+        raise ValueError("No base tables to compare")
+
+    results = []
+    for name in sorted(names - excluded):
+        left = table_summary(source, name) if name in source_tables else None
+        right = table_summary(target, name) if name in target_tables else None
+        results.append({
+            "table": name, "status": "MATCH" if left == right else "DRIFT",
+            "source": left, "target": right,
+        })
+    drift = any(table["status"] == "DRIFT" for table in results)
+    return {
+        "status": "DRIFT" if drift else "MATCH" if lag_ok else "LAG_FAILED",
+        "tables": results, "excluded_tables": sorted(excluded),
+        "replication_lag": {**lag, "passes": lag_ok if max_lag is not None else None},
+    }
+
+
+def print_report(report, as_json):
+    if as_json:
+        print(json.dumps(report))
+        return
+    if report["status"] == "ERROR":
+        print(f"ERROR: {report['error']}", file=sys.stderr)
+        return
+    for entry in report["tables"]:
+        print(f"{entry['status']} {entry['table']}")
+        for side in ("source", "target"):
+            summary = entry[side]
+            values = "missing" if summary is None else (
+                f"rows={summary['rows']} checksum={summary['checksum']}"
+            )
+            print(f"  {side}: {values}")
+        if entry["source"] and entry["target"]:
+            if entry["source"]["columns"] != entry["target"]["columns"]:
+                print("  column names differ")
+    if report["excluded_tables"]:
+        print("Excluded tables: " + ", ".join(report["excluded_tables"]))
+    lag = report["replication_lag"]
+    measurement = f"{lag['seconds']}s" if lag["seconds"] is not None else f"n/a ({lag['state']})"
+    gate = "" if lag["passes"] is None else (
+        f" (limit {lag['maximum_seconds']}s: {'PASS' if lag['passes'] else 'FAIL'})"
+    )
+    print(f"Replication lag: {measurement}{gate}")
+    print(f"Overall: {report['status']}")
+
+
+def nonnegative_seconds(value):
+    seconds = int(value)
+    if seconds < 0:
+        raise argparse.ArgumentTypeError("lag limit must be non-negative")
+    return seconds
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare MySQL 8 source and target data.")
+    parser.add_argument("--json", action="store_true", help="emit a JSON report for automation")
+    parser.add_argument("--max-lag-seconds", type=nonnegative_seconds,
+                        help="fail if lag exceeds this limit or cannot be measured")
+    parser.add_argument("--exclude-table", action="append", default=[], metavar="NAME",
+                        help="skip an explicitly approved table (repeatable)")
+    args = parser.parse_args()
+    try:
+        with connect("SOURCE_MYSQL") as source, connect("TARGET_MYSQL") as target:
+            report = compare(source, target, set(args.exclude_table), args.max_lag_seconds)
+    except KeyError as exc:
+        print_report({"status": "ERROR", "error": f"Missing environment variable {exc.args[0]}"},
+                     args.json)
+        return 2
+    except (Error, ValueError) as exc:
+        print_report({"status": "ERROR", "error": str(exc)}, args.json)
+        return 2
+    print_report(report, args.json)
+    return 0 if report["status"] == "MATCH" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
