@@ -174,12 +174,18 @@ primary hostname, and the non-paging monitor stays on the DC verification
 hostname. Both mint tokens for the shared programmatic OAuth client; each
 backend sends a distinct IAP assertion audience to the app. The paging probe
 does not substitute for an ordinary caller's primary-host IAP check.
+Before freezing writes, verify the exact `/app/info` grant and the shared
+client registration on all three IAP backends, including the DC API backend
+before it serves traffic.
 
 The DC backends authenticate TLS against `dc_failback.verification_domain`,
-independent of the public Host header. Changes into or out of Cloud SQL
-client-certificate mode require a separate database-only apply, a restart,
-and a connector connectivity check before any routing apply. The DC replica
-also verifies the Cloud SQL server CA.
+independent of the public Host header. The direct listener check uses that
+domain for TLS SNI and certificate validation while varying the HTTP Host.
+Entering or leaving Cloud SQL client-certificate mode requires a separate
+database-only apply, a restart, and an IAM-authenticated connector
+connectivity check. During failback, restore connector enforcement only
+after public health and API traffic have moved to DC and passed verification.
+The DC replica also verifies the Cloud SQL server CA.
 
 The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the

@@ -79,7 +79,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "dc-verification" && try(var.dc_failback.enable_canary_write, false) ? [local.dc_canary_write_path] : []
+    for_each = each.key == "dc-verification" && try(var.dc_failback.enable_canary_write && !var.dc_failback.route_api, false) ? [local.dc_canary_write_path] : []
 
     content {
       action      = "allow"
