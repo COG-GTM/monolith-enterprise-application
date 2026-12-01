@@ -1,7 +1,8 @@
 locals {
-  hybrid_lb_source_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
-  dc_verification_domain  = try(lower(var.dc_failback.verification_domain), null)
-  dc_canary_write_path    = try(coalesce(var.dc_failback.canary_write_path, "/"), "/")
+  hybrid_lb_source_ranges  = ["35.191.0.0/16", "130.211.0.0/22"]
+  dc_verification_domain   = try(lower(var.dc_failback.verification_domain), null)
+  dc_verification_iap_host = "request.host == ${jsonencode(local.dc_verification_domain)}"
+  dc_canary_write_path     = try(coalesce(var.dc_failback.canary_write_path, "/"), "/")
   dc_iap_audiences = local.dc_verification_domain == null ? null : [
     for id in [google_compute_backend_service.app.generated_id, google_compute_backend_service.dc_verification[0].generated_id] :
     "/projects/${data.google_project.dc_verification[0].number}/global/backendServices/${id}"
@@ -150,6 +151,11 @@ resource "google_iap_web_backend_service_iam_member" "dc_verification" {
   web_backend_service = google_compute_backend_service.dc_verification[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
+
+  condition {
+    title      = "snowman-dc-verification-host"
+    expression = local.dc_verification_iap_host
+  }
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_api" {
@@ -172,7 +178,7 @@ resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
 
   condition {
     title      = "snowman-synthetic-probe-read-path"
-    expression = local.synthetic_probe_iap_path
+    expression = "${local.dc_verification_iap_host} && ${local.synthetic_probe_iap_path}"
   }
 }
 

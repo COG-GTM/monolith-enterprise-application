@@ -238,9 +238,9 @@ or test real service behavior.
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
-  backend so the probe can continue after failback. Both grants are restricted
-  to exact `/app/info`, the synthetic GET implemented by #95. IAP matches the
-  path, not the method. The app's endpoint is read-only, and the DC verification
+  backend. Both grants are restricted to exact `/app/info`, the synthetic GET
+  implemented by #95, and the DC grant is limited to its verification hostname.
+  IAP matches the path, not the method. The app's endpoint is read-only, and the DC verification
   Cloud Armor rule admits only GET on that path. Do not add the probe
   account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
@@ -374,11 +374,20 @@ Cloud SQL connector.
    `-target=google_sql_user.reverse_replication` and
    `-target=google_secret_manager_secret_version.reverse_replication` to create
    the built-in `snowman_reverse_replica` account and its password in
-   `snowman-reverse-replication-password`. The generated password is sensitive
-   but is stored in Terraform state and state history; restrict access to the
-   state bucket and its versions. Do not output or log the password. Give only
-   the authorized replication operator access to this individual secret, not
-   the app, Liquibase, or CI.
+   `snowman-reverse-replication-password`. Terraform generates the password
+   ephemerally and sends it through write-only arguments; new passwords are
+   not stored in plans or state. Earlier state versions may still contain
+   the previous password if the old configuration was applied. Restrict
+   access to those versions and rotate the old credential. Do not output or
+   log the password. Give only the authorized replication operator access to
+   this individual secret, not the app, Liquibase, or CI.
+   If provisioning fails partway, or the account, its source host, or the
+   secret version must be replaced, increment
+   `reverse_replication_password_version` and apply both targets together
+   while replication is stopped. Confirm the secret authenticates as the
+   intended account before starting the channel. Do not independently
+   replace one side with the same version. Re-establish the verified GTID
+   baseline below after any such account change before restarting replication.
 2. Cloud SQL grants `cloudsqlsuperuser` by default when its API creates a
    built-in user without database roles. Before enabling direct connections
    or retrieving the password for use, have a DBA revoke that role and grant
@@ -393,6 +402,15 @@ Cloud SQL connector.
 
    Do not proceed unless the account has only those privileges and no roles
    or grant option. Repeat the grant check if the account is recreated.
+   Establish the reverse-replication baseline **after** the account creation,
+   revoke, and grant transactions. While application writes are still frozen,
+   use a consistent Cloud SQL application-data seed with its recorded GTID
+   set and restore or reconcile DC MySQL to that seed before starting GTID
+   auto-position. Do not import the Cloud SQL system schemas or accounts. Verify
+   the DC's executed set contains that verified baseline so the source's
+   Cloud SQL–specific account changes are not replayed on DC. Do not mark
+   unreconciled GTIDs as executed or reuse a baseline taken before the account
+   changes. Stop if the baseline cannot be verified.
 3. Set `require_cloud_sql_connector = false` and apply the instance change.
    Keep Cloud SQL private and TLS-only; restrict network access to the
    expected replica. Retrieve the password from Secret Manager through the
@@ -557,7 +575,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 **Production prerequisite:** rehearse failback in staging with a stranded
 Quartz trigger in the staging database. Record that every older Cloud Run
 revision stopped before DC started, and that the DC scheduler removed the old
-fired-trigger row and fired the reporting job as described below.
+fired-trigger row and fired the reporting job as described below. After the
+staging API switch, record successful main-host reads by an ordinary caller
+granted access via `iap_access_members`, not a verification operator or probe.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
@@ -600,7 +620,8 @@ traffic switch to provision the verification hostname.
    (the dedicated same-project probe account) and `iap_programmatic_client_id`
    (the shared OAuth client) when the verification hostname is enabled.
    The probe receives its own grants and does not replace the migration-operator
-   list. Set `manage_dc_iap_settings = true` after reviewing the DC backend's existing
+   list. The DC operator and probe grants both apply only to the verification
+   hostname. Set `manage_dc_iap_settings = true` after reviewing the DC backend's existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,
    complete the main-backend settings review above and declare any existing
@@ -774,8 +795,10 @@ traffic switch to provision the verification hostname.
    Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
    Use the Terraform-managed DC backend for the primary API route.
    The pre-provisioned `iap_access_members` grants on that backend apply only
-   to the primary hostname. Replace the backend's verification-only Cloud Armor policy
-   with the API policy as part of the ticket 9 rollout.
+   to the primary hostname. Keep the Terraform-managed Cloud Armor policy
+   attached: it applies WAF checks to both hosts, permits general API requests
+   only on the primary hostname, and retains the method and canary limits
+   on the verification hostname.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -794,12 +817,13 @@ traffic switch to provision the verification hostname.
    Once the switch has propagated, require passing public uptime and DC
    load-balancer backend health results both timestamped after propagation.
    Through the main hostname, now serving the DC app, run a browser
-   `GET /user/USER_ID` as a signed-in user authorized to read that record.
-   Also send the synthetic `GET /app/info` using a token minted as the
-   dedicated probe account for the shared programmatic client. Require
-   HTTP 200 for both requests without following redirects, and the expected
-   app-info JSON for the synthetic probe. Do not probe the main host while
-   it points at the maintenance revision.
+   `GET /user/USER_ID` and `GET /app/info` as a signed-in ordinary API caller
+   authorized to read that record and granted IAP access via
+   `iap_access_members`, not a migration operator or the synthetic probe.
+   Require HTTP 200 for both requests without following redirects, and the
+   expected app-info JSON for `/app/info`. The synthetic checks remain on the
+   live Cloud Run host before the freeze and the DC verification host before
+   the API switch.
    If any post-switch verification fails, freeze DC writes and, if the API
    routes moved, restore them to the Cloud Run maintenance revision using
    ticket 9. Immediately set `dc_failback.route_health = false` and apply

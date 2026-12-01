@@ -34,6 +34,18 @@ variable "reverse_replication_host" {
   }
 }
 
+variable "reverse_replication_password_version" {
+  description = "Increment to regenerate the reverse-replication password and update both the SQL account and Secret Manager in the same apply."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.reverse_replication_password_version > 0 && floor(var.reverse_replication_password_version) == var.reverse_replication_password_version
+    error_message = "Set reverse_replication_password_version to a positive integer."
+  }
+}
+
 variable "app_image" {
   description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string

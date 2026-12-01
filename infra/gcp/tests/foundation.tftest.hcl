@@ -10,7 +10,6 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
-mock_provider "random" {}
 
 variables {
   project_id                  = "snowman-test"
@@ -260,7 +259,6 @@ run "protected_foundation" {
 
   assert {
     condition = (
-      random_password.reverse_replication[0].length == 32 &&
       google_sql_user.reverse_replication[0].type == "BUILT_IN" &&
       google_sql_user.reverse_replication[0].host == var.reverse_replication_host &&
       google_sql_user.reverse_replication[0].instance == google_sql_database_instance.snowman.name &&
@@ -270,24 +268,18 @@ run "protected_foundation" {
   }
 
   override_resource {
-    target          = random_password.reverse_replication[0]
-    override_during = plan
-    values          = { result = "Mock-only-replication-password_9" }
-  }
-
-  override_resource {
     target          = google_secret_manager_secret.reverse_replication[0]
     override_during = plan
     values          = { id = "projects/snowman-test/secrets/snowman-reverse-replication-password" }
   }
 
   assert {
-    condition = nonsensitive(
+    condition = (
       google_secret_manager_secret_version.reverse_replication[0].secret == google_secret_manager_secret.reverse_replication[0].id &&
-      google_secret_manager_secret_version.reverse_replication[0].secret_data == random_password.reverse_replication[0].result &&
-      google_sql_user.reverse_replication[0].password == random_password.reverse_replication[0].result
+      google_secret_manager_secret_version.reverse_replication[0].secret_data_wo_version == var.reverse_replication_password_version &&
+      google_sql_user.reverse_replication[0].password_wo_version == var.reverse_replication_password_version
     )
-    error_message = "Secret Manager and the reverse-replication user must receive the same generated credential."
+    error_message = "Use the same write-only credential version for Secret Manager and the reverse-replication user."
   }
 
   assert {
@@ -628,8 +620,7 @@ run "empty_dms_destination" {
     condition = (
       length(google_sql_user.reverse_replication) == 0 &&
       length(google_secret_manager_secret.reverse_replication) == 0 &&
-      length(google_secret_manager_secret_version.reverse_replication) == 0 &&
-      length(random_password.reverse_replication) == 0
+      length(google_secret_manager_secret_version.reverse_replication) == 0
     )
     error_message = "A fresh DMS destination must not provision a reverse-replication user or password."
   }
@@ -1399,7 +1390,9 @@ run "configure_signed_in_dc_verification" {
       toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&
       alltrue([
         for grant in google_iap_web_backend_service_iam_member.dc_verification :
-        grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.dc_verification[0].name
+        grant.role == "roles/iap.httpsResourceAccessor" &&
+        grant.web_backend_service == google_compute_backend_service.dc_verification[0].name &&
+        one(grant.condition).expression == "request.host == \"verify.snowman.example.org\""
       ])
     )
     error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
@@ -1438,8 +1431,10 @@ run "configure_signed_in_dc_verification" {
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
         ]) == toset([
-        "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')",
-        "request.method == 'GET' && request.path == '/app/info'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'POST' && request.path == '/project/create'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"snowman.example.org\"",
       ])
     )
     error_message = "Only the signed-in reads and exact POST canary may reach the DC verification service; the public health route must remain exact."
@@ -1489,7 +1484,7 @@ run "configure_signed_in_dc_verification" {
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).web_backend_service == google_compute_backend_service.dc_verification[0].name &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
-      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
+      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.host == \"verify.snowman.example.org\" && request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member)
     )
     error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
@@ -1594,8 +1589,9 @@ run "warn_when_dc_verification_audience_is_stale" {
       for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
       if rule.action == "allow"
       ]) == toset([
-      "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))",
-      "request.method == 'GET' && request.path == '/app/info'",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"snowman.example.org\"",
     ])
     error_message = "The default verification policy must not permit any POST before the write freeze."
   }
