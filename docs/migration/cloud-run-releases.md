@@ -1021,9 +1021,15 @@ probes, never evidence of health.
    the same check to the verified API revision after a failed LATEST switch.
 
    Keep the maintenance revision available for rollback. After these checks
-   pass, move DNS and verify it resolves to the
-   production Cloud Run load balancer and recheck public health and signed-in
-   IAP on the production host. Keep CI and Terraform changes paused. Restore
+   pass, replace the primary A record with Terraform's `load_balancer_ip`
+   IPv4 address and remove all legacy AAAA records for that hostname.
+   Check A and AAAA answers on the authoritative servers and using the
+   resolvers of the signed-in probes and migrated clients. Require the
+   load balancer IPv4 as the only A answer and no AAAA answers. Wait out
+   cached legacy answers and recheck; do not send IAP credentials to the
+   DNS-resolved hostname or end the read outage until these checks pass.
+   Then recheck public health and signed-in IAP on the production host.
+   Keep CI and Terraform changes paused. Restore
    latest-revision routing with the verified API revision and production
    `HEALTH_HOST` set to Terraform's `domain`:
 
@@ -1333,8 +1339,19 @@ uses its own write block.
 
 ### Hand off the Cloud Run API fence
 
-Use [#86 at `aa0dbc04`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aa0dbc04975090c8a56cc4d53e0ffdee8039df1d/infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
-for return-target and PITR adoption. Keep maintenance on, Quartz off,
+Use [#86's API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
+for return-target and PITR adoption. Before a production handoff, pass
+the Cloud Run-only PITR staging rehearsal on both the primary and pre-DNS
+API policies. Enter step 2 with `forced_failback_fence = true`,
+`cutover_reverse_replication_verified = false`, and
+`cutover_reverse_replication_instance_name = null`. Record both live
+policies after step 2 with priority 0 present and again after step 3 with
+priority 0 absent. Both captures must show the same non-preview
+priority-10 `deny(502)` with the exact expression
+`request.method != 'GET' && request.method != 'HEAD'`. Stop before
+production if the staging evidence is missing or fails.
+
+Keep maintenance on, Quartz off,
 both routes unchanged, and routine writes, Liquibase runs, and CI paused.
 Use a separate, securely stored plan for
 each apply: save with `terraform plan -out=FILE`, review with
@@ -1459,7 +1476,10 @@ CI against the restored database. Keep normal releases paused through
 recovery.
 Verify and pin a new maintenance revision with Quartz off that targets
 the restored instance. Verify both workloads can connect and log in to the restored
-instance. Do not run the DMS promotion or DC API routing steps.
+instance. For healthy-DC PITR, stop the reused return-target adoption
+procedure here. Do not run its final API fence handoff steps 2 and 3;
+follow the healthy-DC sequence below instead. Do not run the DMS promotion
+or DC API routing steps.
 If using the Cloud Run-only branch, continue at step 2 below instead of
 rebuilding DC reverse replication now.
 

@@ -657,7 +657,12 @@ Signed `/employee` create and update still return the pre-existing HTTP
 Announce the planned read outage to migrated DC verification-hostname
 readers before the freeze. It starts when that endpoint enters maintenance
 at the freeze and ends only after production DNS moves and affected readers
-verify signed-in reads on the primary Cloud Run API. Do not widen pre-DNS
+verify signed-in reads on the primary Cloud Run API. At the DNS move,
+replace the primary A record with Terraform's `load_balancer_ip` IPv4
+and remove legacy AAAA records. Before sending IAP credentials to the
+DNS-resolved primary hostname, require authoritative and client-side
+resolvers to return only that IPv4 and no AAAA answers. Wait out cached
+legacy answers and recheck. Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
@@ -842,7 +847,9 @@ reverse replication is verified, and both Quartz checks pass. Set
 `cutover_reverse_replication_instance_name` to the active
 `cloud_sql_instance_name`; clear both attestation inputs before a new
 DMS promotion or PITR adoption. For healthy-DC PITR during the rollback
-window, install and verify the priority-10 write deny on the primary and
+window, stop the reused adoption procedure after verifying the maintenance
+pin and both workload logins. Then install and verify the priority-10
+write deny on the primary and
 any configured pre-DNS Cloud Run API policies before rebuilding reverse
 replication from the restored instance. Keep the priority-0 forced deny
 live until re-attestation after the GTID, zero-lag and Quartz checks.
