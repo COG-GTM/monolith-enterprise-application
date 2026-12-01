@@ -2592,8 +2592,10 @@ backend and stop if anyone other than the canary principal has access.
    verify that the policy uses the on-call `notification_channels` configured
    before the first production plan. An empty list is allowed only outside
    production and sends no notifications.
-   In staging, generate a sustained 5xx rate above the threshold and measure
-   time to notification before relying on this alert during failback.
+   Before rehearsing in staging, configure and apply at least one staging
+   `notification_channels` entry and verify the live 5xx policy lists it.
+   Generate a sustained 5xx rate above the threshold and measure time to
+   notification before relying on this alert during failback.
    Once the switch has propagated, require passing public uptime and DC
    load-balancer backend health results both timestamped after propagation.
    Through the main hostname, now serving the DC app, run a browser
