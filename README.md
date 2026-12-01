@@ -802,9 +802,19 @@ URL before the app sees it. The existing persistence limitation in
 Before that apply, install and verify the `_Default` sink exclusion and
 equivalent exclusions on any other sinks that retain these entries.
 Apply `google_logging_project_exclusion.password_query_requests` separately
-first if needed. Exclude Snowman HTTP 4xx/5xx request logs with a non-empty
-`password` query value, including case and encoded variants; bare keys
-and empty values do not suppress logs. Do not exclude successful requests
+first if needed. Verify the exclusion on both load-balancer and Cloud Run
+request entries. Match Snowman HTTP 4xx/5xx URLs with a non-empty
+`password` query value when the key matches case-insensitively after
+either of `PasswordQueryFilter`'s two decoding passes. In #86, extend
+`local.password_query_url_pattern`: keep the literal and single-encoded
+alternatives and add second-pass alternatives for each encoded byte in
+the key (including the existing UTF-8 long-s alternative). For example,
+`%70` can arrive as `%2570` or `%25%37%30`; match these per byte, not
+just when the whole key is encoded. Verify mixed encodings such as
+`%2570assword` and `pass%2577ord` as well as ordinary literal and
+single-encoded keys. Keep the query-key boundaries and non-empty value
+check: bare keys, empty values, and appearances of the key text inside
+another value must not suppress logs. Do not exclude successful requests
 or entries without a status.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
