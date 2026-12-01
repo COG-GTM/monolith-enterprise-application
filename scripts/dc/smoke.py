@@ -74,8 +74,8 @@ def main():
     wait_for_snowman()
     assert json.loads(expect("GET", "/health", 200)) == {"status": "UP"}
     assert json.loads(expect("GET", "/app/info", 200))["version"] == "1.0.0"
-    cache = json.loads(expect("GET", "/cache/clientFindCache/clear", 200))
-    assert cache["statusCode"] == 200 and "disabled" in cache["description"]
+    expect("GET", "/cache/clientFindCache/clear", 405)
+    expect("POST", "/cache/clientFindCache/clear", 401)
 
     client = json.loads(expect("GET", "/client/1", 200))
     assert client["clientId"] == 1 and client["projects"][0]["title"] == "project 1"
