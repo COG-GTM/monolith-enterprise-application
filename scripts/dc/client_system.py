@@ -16,14 +16,14 @@ class ClientSystem(BaseHTTPRequestHandler):
         client_id = int(match[1])
         gate = Path(f"/tmp/snowman-smoke-enrichment-{client_id}")
         if gate.is_dir():
-            with NamedTemporaryFile(dir=gate, prefix="arrival-", delete=False):
-                pass
-            deadline = monotonic() + 2.5
-            while not (gate / "release").exists():
-                if monotonic() >= deadline:
-                    self.send_error(504, "Smoke enrichment gate did not open")
-                    return
-                sleep(0.01)
+            started = monotonic()
+            with NamedTemporaryFile(mode="w", dir=gate, prefix="arrival-", delete=False) as arrival:
+                while not (gate / "release").exists():
+                    if monotonic() - started >= 2.5:
+                        self.send_error(504, "Smoke enrichment gate did not open")
+                        return
+                    sleep(0.01)
+                arrival.write(f"{monotonic() - started}\n")
         body = json.dumps({
             "project": [
                 {"projectId": client_id * 1000 + 1, "title": f"DC demo project for client {client_id}",
