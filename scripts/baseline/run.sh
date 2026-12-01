@@ -275,11 +275,14 @@ if wait_for 30 ready; then
 
     # Capture trigger timestamps only, never reporting data or HTTP response bodies.
     sleep 11
-    if ! docker logs "$app" 2>&1 | awk '
-        /Running Quartz Scheduled task/ {
-            print "Quartz fired at " $1 " ms";
-            if (count++ && $1 - previous >= 4000 && $1 - previous <= 6000) good++;
-            previous = $1;
+    if ! docker logs --timestamps "$app" 2>&1 | awk '
+        /event=reporting_snapshot outcome=/ {
+            print "Quartz fired at " $1;
+            split(substr($1, 12, 8), clock, ":");
+            tick = 3600 * clock[1] + 60 * clock[2] + clock[3];
+            interval = (tick - previous + 86400) % 86400;
+            if (count++ && interval >= 4 && interval <= 6) good++;
+            previous = tick;
         }
         END { if (good < 2) exit 1; }
     '; then
