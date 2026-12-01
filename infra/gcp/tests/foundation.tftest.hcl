@@ -1640,6 +1640,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
   variables {
     rollback_window_open    = false
     reverse_replica_retired = true
+    pitr_cloud_run_only     = false
     maintenance_mode        = false
     quartz_enabled          = true
   }
@@ -1651,6 +1652,20 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
     }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" }) && length(google_sql_user.reverse_replication) == 0
     error_message = "A retired replica permits normal API and Quartz operation without a reverse-replication account or verified live channel."
   }
+}
+
+run "reject_reverse_replica_retirement_with_cloud_run_only_pitr" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    pitr_cloud_run_only     = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+  }
+
+  expect_failures = [var.pitr_cloud_run_only]
 }
 
 run "reject_reverse_replica_retirement_during_rollback_window" {

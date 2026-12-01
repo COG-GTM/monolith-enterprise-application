@@ -2957,7 +2957,11 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    rebuild and re-attest DC reverse replication from the current Cloud SQL
    primary using the fresh boundary, marker GTIDs, zero-lag and Quartz
    checks above. Clear `pitr_cloud_run_only` only after those checks pass
-   and the fresh attestation names the current instance.
+   and the fresh attestation names the current instance. If retiring DC
+   instead of restoring failback, keep the flag enabled until the
+   [retirement plan](#upgrade-to-mysql-84-lts-after-the-rollback-window)
+   clears it together with closing the rollback window and attesting
+   retirement. Do not clear it on its own with the recovery revision active.
 
 #### Verify PITR recovery on the primary hostname
 
@@ -3356,10 +3360,13 @@ Retire the DC failback resources in a separate interactive apply:
    and access are gone and cannot restart, and Cloud Run serves both API
    and health. Clear any cutover, failback, or return fences and temporary
    writer or tag access through their respective cleanup steps. In a
-   separate reviewed plan, set `rollback_window_open = false` and
-   `reverse_replica_retired = true` and clear
+   separate saved plan, set `pitr_cloud_run_only = false`,
+   `rollback_window_open = false`, and
+   `reverse_replica_retired = true` together, and clear
    both `cutover_reverse_replication_verified` and
-   `cutover_reverse_replication_instance_name`. This permits normal Cloud Run
+   `cutover_reverse_replication_instance_name`. Inspect the saved plan and
+   stop unless it shows no Cloud Run or URL-map changes. Apply only that
+   reviewed plan. This permits normal Cloud Run
    operation, including Quartz, without an attestation for a live channel.
    Do not use retirement to bypass Quartz checks or to perform a DC
    failback or tagged return. Reset `reverse_replica_retired = false`
