@@ -120,7 +120,7 @@ def main():
 
     user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
     expect("GET", "/user/1", 401)
-    expect("POST", "/user/create", 500, payload=user)
+    expect("POST", "/user/create", 401, payload=user)
     expect("POST", "/user/update", 401, payload=user)
     expect("DELETE", "/user/1/delete", 401)
     print("Simulated DC smoke test passed (19 endpoints)")
