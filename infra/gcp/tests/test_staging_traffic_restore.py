@@ -28,13 +28,21 @@ staging_run_api() {
   printf '%s\\n' "$4"
 }
 """
-        with tempfile.TemporaryDirectory() as directory:
-            record = Path(directory) / "staging-traffic.json"
-            record.write_text(json.dumps(traffic))
-            result = subprocess.run(
-                ["bash", "-c", setup + restore], cwd=root, text=True, capture_output=True,
-                env={**os.environ, "STAGING_TRAFFIC_RECORD": str(record)}, check=False,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"traffic": traffic})
+        cases = {
+            "mixed tagged and untagged shares": traffic,
+            "100 percent named pin": [
+                {"type": "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION", "revision": "snowman-a", "percent": 100},
+            ],
+            "implicit latest": [],
+        }
+        for scenario, expected in cases.items():
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                record = Path(directory) / "staging-traffic.json"
+                record.write_text(json.dumps(expected))
+                result = subprocess.run(
+                    ["bash", "-c", setup + restore], cwd=root, text=True, capture_output=True,
+                    env={**os.environ, "STAGING_TRAFFIC_RECORD": str(record)}, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {"traffic": expected})
         self.assertLess(readme.index("TRAFFIC_BODY="), readme.index("Resume staging CI and writers"))

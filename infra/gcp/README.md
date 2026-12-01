@@ -2643,7 +2643,7 @@ staging_run_api() (
 )
 set -o pipefail
 STAGING_SERVICE_API="https://run.googleapis.com/v2/projects/${PROJECT_ID:?Set the staging project}/locations/${REGION:?Set the staging region}/services/snowman"
-staging_run_api "$STAGING_SERVICE_API" | jq -e '.traffic | select(type == "array" and length > 0)' > "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}"
+staging_run_api "$STAGING_SERVICE_API" | jq -e 'if .traffic == null then [] else .traffic end | select(type == "array")' > "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}"
 ```
 
 Stop if this command fails. Keep the staging service URL and record
@@ -3188,13 +3188,15 @@ backend and stop if anyone other than the canary principal has access.
    With CI paused, restore the exact recorded traffic policy, not just
    the temporary 100% normal-revision pin. Apply the full Cloud Run v2
    `traffic` array in one traffic-only update so both positive and zero
-   shares stay attached to their recorded tags. Do not assign shares to
+   shares stay attached to their recorded tags. An empty array represents
+   Cloud Run's default of 100% following latest. Preserve a recorded named
+   pin; never switch it to latest. Do not assign shares to
    untagged revisions and add the tags afterward. Before restoring any
    latest target, verify the intended normal revision is still the latest
    ready revision.
 
    ```bash
-   TRAFFIC_BODY=$(jq -ce 'select(type == "array" and length > 0) | {traffic: .}' "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}") &&
+   TRAFFIC_BODY=$(jq -ce 'select(type == "array") | {traffic: .}' "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}") &&
      staging_run_api --request PATCH --json "$TRAFFIC_BODY" "${STAGING_SERVICE_API:?Set the staging service URL}?updateMask=traffic"
    ```
 
