@@ -151,10 +151,12 @@ required ingress through GCP policy.
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
    window. DMS copies those changes.
-   Once DC writes are frozen and DMS has caught up, run `liquibase status`
-   from the candidate image against the DMS destination using a read-only
-   account that can read the replicated `DATABASECHANGELOG`. Keep forward
-   replication active: do not promote if status fails or shows pending
+   Before the write freeze, while the DMS destination is still read-only,
+   set up and verify a read-only account with read access to both replicated
+   tables: `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK`.
+   Once DC writes are frozen and DMS has caught up, use that account to run
+   `liquibase status` from the candidate image against the DMS destination.
+   Keep forward replication active: do not promote if status fails or shows pending
    changesets. After promotion, follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
    repeat `liquibase status` against the promoted database and require
    **no pending changesets** again.
