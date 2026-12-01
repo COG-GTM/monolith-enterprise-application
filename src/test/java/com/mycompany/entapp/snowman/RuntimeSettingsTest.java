@@ -2,12 +2,19 @@ package com.mycompany.entapp.snowman;
 
 import org.junit.Test;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 public class RuntimeSettingsTest {
     private static final Map<String, String> SETTINGS = Map.of(
@@ -56,6 +63,29 @@ public class RuntimeSettingsTest {
         String url = "jdbc:mysql://[::1]:3306/snowman?connectTimeout=2000&sslMode=REQUIRED";
         env.put("JDBC_URL", url);
         assertEquals(url, RuntimeSettings.database(env).url());
+    }
+
+    @Test
+    public void dataSourceDefaultsBoundAStalledMysqlHandshake() throws Exception {
+        try (var stalledDb = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            var env = new HashMap<>(SETTINGS);
+            env.put("JDBC_URL", "jdbc:mysql://127.0.0.1:" + stalledDb.getLocalPort() + "/snowman");
+            var dataSource = RuntimeSettings.load(env, null).dataSource();
+            assertEquals("2000", dataSource.getConnectionProperties().getProperty("connectTimeout"));
+            assertEquals("3000", dataSource.getConnectionProperties().getProperty("socketTimeout"));
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var connection = executor.submit(() -> assertThrows(SQLException.class, dataSource::getConnection));
+                stalledDb.setSoTimeout(5000);
+                try (var peer = stalledDb.accept()) {
+                    var error = connection.get(8, TimeUnit.SECONDS);
+                    Throwable cause = error;
+                    while (cause != null && !(cause instanceof SocketTimeoutException)) {
+                        cause = cause.getCause();
+                    }
+                    assertTrue("Expected a socket timeout in the JDBC exception chain", cause != null);
+                }
+            }
+        }
     }
 
     @Test

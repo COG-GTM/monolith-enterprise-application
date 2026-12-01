@@ -11,6 +11,7 @@ import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 
 public record RuntimeSettings(int port, Database database, Broker broker, Map<String, Object> properties) {
@@ -40,6 +41,10 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
     public DriverManagerDataSource dataSource() {
         var dataSource = new DriverManagerDataSource(database.url(), database.username(), database.password());
         dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        var defaults = new Properties();
+        defaults.setProperty("connectTimeout", "2000");
+        defaults.setProperty("socketTimeout", "3000");
+        dataSource.setConnectionProperties(defaults);
         return dataSource;
     }
 

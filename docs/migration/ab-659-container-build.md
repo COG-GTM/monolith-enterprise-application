@@ -61,7 +61,7 @@ after confirming the mirror has that digest.
 
 | Environment variable | Required | Purpose / local default |
 | --- | --- | --- |
-| `JDBC_URL` | API and migrate | MySQL JDBC URL. For a local fixture: `jdbc:mysql://localhost:3306/snowman?connectTimeout=2000&socketTimeout=3000`; configure TLS for non-local endpoints. Set bounded connection and socket timeouts so health checks fail promptly if SQL is unreachable. |
+| `JDBC_URL` | API and migrate | MySQL JDBC URL, e.g. `jdbc:mysql://localhost:3306/snowman` for a local fixture. Configure TLS for non-local endpoints. The API datasource defaults to `connectTimeout=2000` and `socketTimeout=3000` (milliseconds); explicit URL options override these defaults. Set bounded timeouts in the URL for the migration command if needed. |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | API and migrate | Inject application credentials at runtime; use a separate release identity for `migrate`. No defaults. Do not place credentials inside the URL. |
 | `JMS_BROKER_URL` | API | ActiveMQ OpenWire URL: `tcp`, `ssl`, `nio`, `nio+ssl`, or `failover` over those transports. Use `tcp://localhost:61616` only for an isolated local fixture. |
 | `JMS_USERNAME`, `JMS_PASSWORD` | If broker requires credentials | Inject through runtime configuration; never bake into a Dockerfile or pass as build arguments. |
