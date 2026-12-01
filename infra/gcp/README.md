@@ -283,8 +283,8 @@ or test real service behavior.
   organization-policy exception or project-level override before applying.
   Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
-  bypassing the edge. Only exact `/health` on the configured hostname bypasses
-  IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
+  bypassing the edge. Only exact `/health` on the primary or configured
+  pre-DNS hostname bypasses IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
@@ -309,7 +309,8 @@ or test real service behavior.
   the old hostname in `additional_certificate_domains` until old clients have
   drained. Move it to `detached_certificate_domains` and apply to detach the
   certificate without deleting it. Remove it from that set and apply again to
-  delete the detached certificate. Only the primary hostname serves the uptime route.
+  delete the detached certificate. The uptime check always targets the
+  primary hostname.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise the workload subnets and the
@@ -479,7 +480,8 @@ is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. In a separate interactive apply, verify the
 plan attaches its managed certificate to the existing HTTPS proxy and
-maps the hostname only to the production `snowman` IAP backend, with no
+maps its API to the production `snowman` IAP backend and exact `/health`
+to the same health backend as the primary hostname, with no
 routing or DNS changes for existing hostnames. Publish the new hostname's
 A record using `terraform output -raw load_balancer_ip`. Wait for its
 certificate to be active and verify trusted HTTPS, that an unauthenticated
@@ -848,13 +850,26 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    health backend using the [DC failback
    preparation](#verify-dc-failback-before-shifting-api-traffic),
    and confirm its listener serves `/health` from a maintenance-mode,
-   Quartz-disabled DC app against the read-only DC database. In a
+   Quartz-disabled DC app against the read-only DC database. Allow the
+   pre-DNS Host header for exact `/health` on the DC TLS listener. In a
    separate interactive apply, set only `dc_failback.route_health = true`;
    leave `dc_failback.route_api = false` and tag access `disabled`.
-   Verify a public `GET /health` on the primary hostname returns HTTP
-   200 and `{"status":"UP"}` and match a unique User-Agent in the DC
-   listener log. Do not change tag access unless that check passes.
-   Keep public health routed to DC while tag access is `prepared` or
+   Use the certificate-backed `predns_hostname` and pin the connection to
+   the new load balancer (set `PREDNS_HOST` to that hostname):
+
+   ```sh
+   LB_IP=$(terraform output -raw load_balancer_ip)
+   HEALTH_PROBE_ID="snowman-predns-health-$(date -u +%Y%m%dT%H%M%S)-$$"
+   curl --silent --show-error --include --noproxy '*' \
+     --resolve "${PREDNS_HOST}:443:${LB_IP}" \
+     --user-agent "${HEALTH_PROBE_ID}" "https://${PREDNS_HOST}/health"
+   ```
+
+   Require trusted TLS, HTTP 200 and `{"status":"UP"}`, and match the
+   User-Agent, pre-DNS Host and exact path in a fresh DC listener log.
+   A response from the old primary frontend is not evidence. Do not
+   change tag access unless the pinned check passes. Keep the new load
+   balancer's health backend routed to DC while tag access is `prepared` or
    `private`: both phases remove the public Cloud Run invoker.
 
    Use the private-tag and verifier setup in [Return traffic to Cloud
@@ -902,8 +917,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Finish restoring tag access via
    `prepared` then `disabled` as in the return cleanup. Verify the default
    URL is disabled and the public invoker is restored before setting
-   `dc_failback.route_health = false` in a separate apply. Verify public
-   `/health` now returns HTTP 200 and `UP` from Cloud Run. If that check
+   `dc_failback.route_health = false` in a separate apply. Verify the live
+   URL map points exact `/health` at the Cloud Run health backend, then
+   repeat the pinned pre-DNS health request and require HTTP 200 and `UP`.
+   If that check
    fails, restore the DC health route while resolving the failure; keep
    `dc_failback.route_api = false` throughout.
 
@@ -1407,7 +1424,8 @@ traffic switch to provision the verification hostname.
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
-   exact `/health` unauthenticated only on the primary hostname, and disables
+   exact `/health` unauthenticated only on the primary and configured
+   pre-DNS hostname, and disables
    the verification canary POST. Leave
    the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.

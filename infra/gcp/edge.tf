@@ -353,16 +353,21 @@ resource "google_compute_url_map" "app" {
     content {
       name            = "snowman-predns"
       default_service = google_compute_backend_service.app.id
+
+      path_rule {
+        paths   = [local.health_path]
+        service = local.active_health_backend
+      }
     }
   }
 
   dynamic "test" {
-    for_each = setproduct(toset(local.predns_domains), toset(["/user/1", local.health_path]))
+    for_each = setproduct(toset(local.predns_domains), toset(["/user/1", local.health_path, "${local.health_path}/other"]))
 
     content {
       host    = test.value[0]
       path    = test.value[1]
-      service = google_compute_backend_service.app.id
+      service = test.value[1] == local.health_path ? local.active_health_backend : google_compute_backend_service.app.id
     }
   }
 
