@@ -19,7 +19,7 @@ USER_PASSWORD_FIXTURE = "smoke-password-value"
 DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
 
-def request(method, path, *, payload=None, payload_size=None, form=None, assertion=None, timeout=10):
+def request(method, path, *, payload=None, payload_size=None, form=None, plain_text=None, assertion=None, timeout=10):
     req = Request(BASE_URL + path, method=method)
     if assertion is not None:
         req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
@@ -32,6 +32,9 @@ def request(method, path, *, payload=None, payload_size=None, form=None, asserti
     if form is not None:
         req.data = urlencode(form).encode()
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    if plain_text is not None:
+        req.data = plain_text.encode()
+        req.add_header("Content-Type", "text/plain")
     try:
         with DIRECT_OPENER.open(req, timeout=timeout) as response:
             return response.status, response.read(), response.headers
@@ -210,6 +213,12 @@ def expect_iap_write_rejections(method, path, assertion, wrong_audience, **kwarg
     expect(method, path, 401, assertion=wrong_audience, **kwargs)
 
 
+def expect_client_content_type_rejections(path, assertion, form):
+    for body in ({"form": form}, {"plain_text": urlencode(form)}):
+        expect("POST", path, 401, **body)
+        expect("POST", path, 415, assertion=assertion, **body)
+
+
 @contextmanager
 def user_fixture():
     fixture = uuid4()
@@ -358,11 +367,14 @@ def main():
         wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
         create = {"clientName": client_name, "projects": []}
         expect_iap_write_rejections("POST", "/client/new", writer, wrong_audience, payload=create)
+        expect_client_content_type_rejections("/client/new", writer, {"clientName": client_name})
         expect("POST", "/client/new", 200, payload=create, assertion=writer)
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         client_path = f"/client/{client_id}"
         update = {"clientId": client_id, "clientName": updated_name, "projects": []}
         expect_iap_write_rejections("POST", "/client/update", writer, wrong_audience, payload=update)
+        expect_client_content_type_rejections("/client/update", writer,
+                                              {"clientId": client_id, "clientName": updated_name})
         expect("POST", "/client/update", 413, payload={**update, "clientName": oversized_name},
                payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1, assertion=writer)
         client = json.loads(expect("GET", client_path, 200))
