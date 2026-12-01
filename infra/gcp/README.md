@@ -396,6 +396,9 @@ DNS/TLS, app, database and Slack destination are ready:
    [scoped status log view](#read-the-liquibase-status-execution-logs) and
    confirm the operator has no broader effective log access. Only CI runs the
    fixed update job with the same approved digest.
+   For Cloud SQL schema rollback, use a reviewed forward changeset through
+   that job, or [PITR](#outage-forced-failback-fence) if data was lost.
+   Use `liquibase:rollback` only on local or legacy DC databases.
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.
@@ -502,7 +505,11 @@ DNS/TLS, app, database and Slack destination are ready:
    [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence) at the
    points specified by the PITR procedure: run the workload IAM plan gate
    and restore grants before applying dependent connector or revision
-   changes. Verify the maintenance pin and workload logins on the
+   changes. The gate allows missing workload bindings to be created and
+   existing bindings to be replaced only for a change of instance in the
+   IAM condition, with maintenance on, Quartz off, and the forced deny
+   live. Do not use the reverse-replication gate for these replacements.
+   Verify the maintenance pin and workload logins on the
    restored instance, then complete the edge handoff after reattestation.
    Terraform permits IAM restoration under an active forced deny only
    in maintenance with Quartz off and the SQL-only fence cleared.

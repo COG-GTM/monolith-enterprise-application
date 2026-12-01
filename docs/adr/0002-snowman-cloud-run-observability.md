@@ -159,6 +159,9 @@ permissions on that job only. The operator reads execution logs through
 the status-only view using conditional `roles/logging.viewAccessor`,
 not project-wide log access. Only CI runs the fixed update job with the
 same approved digest.
+To roll back a Cloud SQL schema change, use a reviewed forward changeset
+via the fixed update job, or PITR if data was lost. Reserve
+`liquibase:rollback` for local and legacy DC databases.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
 Before freezing writes, verify that both DC MySQL and Cloud SQL have all
@@ -269,8 +272,8 @@ maintenance with Quartz off and the SQL-only fence cleared. Run the IAM
 plan gate and restore grants before applying dependent connector or
 revision changes. Before the edge handoff, verify the new maintenance pin
 and both workloads' access to the adopted instance only, with no effective
-access to the former primary. Before removing the forced deny, verify the live GET/HEAD-only
-policy alongside it. After removing the forced deny, require a
+access to the former primary. Before removing the forced deny, verify the
+live GET/HEAD-only policy alongside it. After removing the forced deny, require a
 `return_api_read_only` Cloud Armor 502 for a signed write canary and
 HTTP 200 for a signed GET in staging and production once the verified
 non-maintenance revision serves through that Cloud Run API policy.
