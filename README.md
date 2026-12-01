@@ -284,7 +284,10 @@ DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
 schema validation (008). Resolve any incompatible Quartz tables before
 proceeding. Backfill
 `user.iap_subject` for verified owner mappings as described below before
-deploying that build. Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
+deploying that build. Identify callers that read `password` from any `/user`
+response and notify them before the hardened DC deploy: `/user` responses
+never include `password`, even when ownership enforcement is disabled.
+Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
 pre-cutover DC deploy so existing callers can still reach `/user` directly
 on DC Jetty. Cloud Run must leave the flag unset or set it to `true`.
 DMS copies the schema, Liquibase changelog, and backfilled

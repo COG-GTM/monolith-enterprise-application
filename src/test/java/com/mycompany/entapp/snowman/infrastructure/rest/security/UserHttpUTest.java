@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -114,6 +115,42 @@ public class UserHttpUTest {
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
         dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    public void userReadAndWriteResponsesNeverExposePasswordsInEitherMode() throws Exception {
+        String owner = assertion(OWNER);
+        when(service.deleteUser(1)).thenReturn(true);
+        when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true);
+        for (String setting : new String[]{"true", "false"}) {
+            boolean enforced = UserOwnership.resolve(setting, null);
+            var routes = userMvc(AUDIENCE, enforced);
+            var requests = List.of(
+                get("/user/1"),
+                post("/user/create").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"userId\":1,\"password\":\"write-body-only\"}"),
+                post("/user/update").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"userId\":1,\"password\":\"write-body-only\"}"),
+                post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .content("userId=1&password=write-body-only"),
+                delete("/user/1/delete"));
+            for (int i = 0; i < requests.size(); i++) {
+                var request = requests.get(i);
+                if (enforced) {
+                    request.header(ASSERTION_HEADER, owner);
+                }
+                String body = routes.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                if (i == 0) {
+                    var json = new ObjectMapper().readTree(body);
+                    assertEquals(1, json.path("userId").asInt());
+                    assertFalse(json.has("password"));
+                    assertFalse(body.contains("never-serialize-this"));
+                } else {
+                    assertTrue("User write response must be empty", body.isEmpty());
+                }
+            }
+        }
     }
 
     @Test
