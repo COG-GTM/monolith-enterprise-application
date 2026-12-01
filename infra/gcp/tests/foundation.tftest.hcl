@@ -5788,20 +5788,39 @@ run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
   override_resource {
     target          = google_compute_backend_service.predns[0]
     override_during = plan
-    values          = { generated_id = 987654325 }
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_compute_region_network_endpoint_group.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/regions/us-central1/networkEndpointGroups/snowman-predns" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["predns"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-predns" }
   }
 
   assert {
     condition = (
       toset(keys(google_iap_web_backend_service_iam_member.predns)) == toset([var.predns_iap_verifier_member]) &&
-      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].web_backend_service == one(google_compute_backend_service.predns).name &&
-      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].role == "roles/iap.httpsResourceAccessor" &&
+      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].web_backend_service == google_compute_backend_service.predns[0].name &&
+      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].role == "roles/iap.httpsResourceAccessor"
+    )
+    error_message = "The verifier must be the sole pre-DNS principal."
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
       one([
         for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
         if rule.priority == 11 && rule.action == "deny(502)" && !rule.preview
       ]) == "(request.method != 'GET' && request.method != 'HEAD') || !request.path.matches('^/client/[0-9]+$')"
     )
-    error_message = "The verifier is the sole pre-DNS principal and cannot reach writes even without the cutover or return fences."
+    error_message = "The verifier must not reach writes even without the cutover or return fences."
   }
 }
 
