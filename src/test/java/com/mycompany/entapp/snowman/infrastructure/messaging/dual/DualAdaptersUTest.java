@@ -174,4 +174,17 @@ public class DualAdaptersUTest {
     private static Map<String, Object> keyValues(ILoggingEvent event) {
         return event.getKeyValuePairs().stream().collect(Collectors.toMap(kv -> kv.key, kv -> kv.value));
     }
+
+    @Test
+    public void failuresStayLoggedWhenLogLevelTurnsTheRootOff() throws Exception {
+        ch.qos.logback.classic.LoggerContext context = new ch.qos.logback.classic.LoggerContext();
+        context.putProperty("LOG_LEVEL", "OFF");
+        ch.qos.logback.classic.joran.JoranConfigurator configurator = new ch.qos.logback.classic.joran.JoranConfigurator();
+        configurator.setContext(context);
+        configurator.doConfigure(getClass().getResource("/logback.xml"));
+        assertEquals(Level.OFF, context.getLogger(Logger.ROOT_LOGGER_NAME).getLevel());
+        assertTrue(context.getLogger(DualPublishFailures.LOGGER_NAME).isErrorEnabled());
+        assertTrue(context.getLogger(DualPublishFailures.LOGGER_NAME).isAdditive());
+        context.stop();
+    }
 }
