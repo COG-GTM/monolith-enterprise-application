@@ -188,6 +188,9 @@ before starting DMS. Do not run a full apply during migration.
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
+   The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
+   traffic, so it does not detect outages with no requests. Review incidents in
+   Cloud Monitoring and attach an on-call notification channel before cutover.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.

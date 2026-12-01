@@ -498,6 +498,21 @@ run "failback_switches_only_the_existing_uptime_route" {
     )
     error_message = "Failback must move the single IAP-free, rate-limited uptime route to the DC without moving other traffic."
   }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
+        "resource.type = \"https_lb_rule\"",
+        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+        "metric.label.response_code_class = \"500\"",
+      ]) &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0
+    )
+    error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
+  }
 }
 
 run "reject_public_iap_grant" {
