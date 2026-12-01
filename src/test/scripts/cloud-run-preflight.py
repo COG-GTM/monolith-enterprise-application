@@ -824,6 +824,52 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   if line.startswith("run services update-traffic")], changes)
 
 
+    def test_release_restores_latest_only_if_it_still_serves_the_verified_revision(self):
+        script = self.workflow_script("Restore latest-revision routing after a healthy release")
+        mock = """phase=before
+        gcloud() {
+          case "$1 $2 $3" in
+            "run services describe")
+              case "$phase" in
+                before) printf '%s\\n' "$MOCK_BEFORE" ;;
+                latest) printf '%s\\n' "$MOCK_LATEST" ;;
+                pinned) printf '%s\\n' "$MOCK_PINNED" ;;
+              esac ;;
+            "run services update-traffic")
+              case "$5" in
+                --to-latest) phase=latest ;;
+                --to-revisions=release=100) phase=pinned ;;
+                *) return 1 ;;
+              esac
+              printf '%s\\n' "$phase" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+
+        def service(created="release", ready="release", serving="release", latest=False):
+            return json.dumps({"status": {"latestCreatedRevisionName": created, "latestReadyRevisionName": ready,
+                                          "traffic": [{"revisionName": serving, "percent": 100,
+                                                       "latestRevision": latest}]}})
+
+        for before, after, actions, error in (
+            (service(), service(latest=True), ["latest"], ""),
+            (service(created="pending"), service(latest=True), [], "leaving traffic pinned"),
+            (service(), service(serving="different", latest=True), ["latest", "pinned"], "restored the exact pin"),
+            (service(), service(latest=False), ["latest", "pinned"], "restored the exact pin"),
+        ):
+            with self.subTest(before=before, after=after):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "RELEASE_REVISION": "release",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "MOCK_BEFORE": before, "MOCK_LATEST": after, "MOCK_PINNED": service()},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                self.assertIn(error, result.stdout)
+                self.assertEqual([line for line in result.stdout.splitlines() if not line.startswith("::")], actions)
+
     def test_operator_restores_latest_only_for_the_dns_verified_pin(self):
         script = (Path(__file__).resolve().parents[3] / "scripts/cloud-run-promote-return.sh").read_text()
         mock = """

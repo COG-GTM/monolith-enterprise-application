@@ -656,12 +656,30 @@ jobs:
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
-          latest_ready=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
-            --format='value(status.latestReadyRevisionName)')
-          if [[ "$latest_ready" != "$RELEASE_REVISION" ]]; then
-            echo "::error::The healthy release ($RELEASE_REVISION) is not the latest ready revision ($latest_ready); leaving traffic pinned."
+          target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+          verify_route() {
+            gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+              jq -e --arg revision "$RELEASE_REVISION" --argjson latest "$1" '
+                (if $latest then
+                  .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision
+                else true end) and
+                ([.status.traffic[] | select((.percent // 0) > 0)] |
+                  length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and
+                  (.[0].latestRevision // false) == $latest)
+              ' > /dev/null
+          }
+          gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+            jq -e --arg revision "$RELEASE_REVISION" '
+              .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision
+            ' > /dev/null ||
+            { echo "::error::The healthy release ($RELEASE_REVISION) is not both latest-created and latest-ready; leaving traffic pinned."; exit 1; }
+          if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest "${target[@]}" --quiet ||
+            ! verify_route true; then
+            if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" "${target[@]}" --quiet &&
+              verify_route false; then
+              echo "::error::LATEST verification failed; restored the exact pin to $RELEASE_REVISION."
+            else
+              echo "::error::LATEST verification failed; pin NOT confirmed for $RELEASE_REVISION. Check live traffic immediately."
+            fi
             exit 1
           fi
-          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
-            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
