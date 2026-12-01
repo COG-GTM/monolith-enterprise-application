@@ -268,13 +268,13 @@ with the cutover record.
 For return and PITR, use the foundation's
 [saved-plan API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
 Terraform permits restoring workload IAM under the forced deny only in
-maintenance with Quartz off and the SQL-only fence cleared. Run the IAM
-plan gate and restore grants before applying dependent connector or
-revision changes. Before the edge handoff, verify the new maintenance pin
-and both workloads' access to the adopted instance only, with no effective
-access to the former primary. Before removing the forced deny, verify the
-live GET/HEAD-only policy alongside it. After removing the forced deny, require a
-`return_api_read_only` Cloud Armor 502 for a signed write canary and
+maintenance with Quartz off and the SQL-only fence cleared. After
+adopting the instance, gate and apply the workload IAM restore plan
+first, then apply the dependent connector and revision changes. Verify
+the new maintenance pin and both workloads' login access to the adopted
+instance only before changing the edge policy. Before removing the forced
+deny, verify the live GET/HEAD-only policy alongside it. After removing
+the forced deny, require a `return_api_read_only` Cloud Armor 502 for a signed write canary and
 HTTP 200 for a signed GET in staging and production once the verified
 non-maintenance revision serves through that Cloud Run API policy.
 Saved-plan review and live checks, not Terraform,
@@ -314,8 +314,10 @@ if outage-forced, wait for Cloud Run to be able to create revisions and
 verify the forced API deny remains live on the primary and any pre-DNS
 Cloud Run policies. Then create and verify the Ready
 maintenance revision from the approved digest with Quartz off, record
-its exact name as `MAINTENANCE_REVISION`, and verify the 100% named pin
-before staging the return candidate. If that fails, stop and leave both
+its exact name as `MAINTENANCE_REVISION`, and verify the initial 100%
+named pin before staging the return candidate. This pre-freeze pin is
+distinct from the new pin on the adopted instance after workload IAM is
+restored. If the pre-freeze check fails, stop and leave both
 public routes on DC. For either return path, verify before freezing writes
 that the live Cloud Run template references
 the approved return image. If needed, stage it without shifting traffic,

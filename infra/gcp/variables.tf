@@ -485,7 +485,7 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
+  description = "Cloud Monitoring notification channel resource names for Snowman API backend 5xx, SLO burn-rate, uptime, latency, and optional signed-in probe alerts."
   type        = list(string)
   default     = []
 }

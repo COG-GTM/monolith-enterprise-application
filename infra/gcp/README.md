@@ -417,10 +417,11 @@ DNS/TLS, app, database and Slack destination are ready:
    Keep the block until writer canaries and post-DNS checks pass.
    Rehearse the [announced first-cutover read outage](#before-cutover-to-the-promoted-cloud-sql-instance).
    Notify affected DC verification readers and prepare the DNS change
-   before the freeze. Before submitting DNS, require each production
-   employee reader's signed `GET /employee/{id}` through the primary IAP
-   hostname pinned to the load balancer IP to return HTTP 200 and the
-   expected record. Use the
+   before the freeze. Before submitting staging DNS, use the staging
+   counterpart of each employee reader with staging IAP grants. Require
+   each signed `GET /employee/{id}` through the staging primary IAP
+   hostname pinned to the staging load balancer IP to return HTTP 200
+   and the expected staging record. Use the
    [pinned employee-reader probe](#before-cutover-to-the-promoted-cloud-sql-instance):
    keep `--noproxy '*'` and `--resolve` and pass the bearer header from
    stdin with `--header @-`, never as a process argument.
