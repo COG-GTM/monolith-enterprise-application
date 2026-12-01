@@ -251,10 +251,13 @@ If Cloud SQL is unreachable during forced failback, keep DC read-only,
 the API off DC, and any active write fences in place. Recover in GCP
 with Cloud SQL HA failover or PITR. Unaudited DC promotion requires an
 explicit owner decision and is outside the runbook.
-Before production cutover, demonstrate the one-hour PITR RTO with a
-restore point behind DC's applied transactions. Keep DC fenced and
-read-only, and measure from the simulated outage until Cloud Run again
-serves normal traffic.
+Before production cutover, time both rollback-window PITR paths. On the
+healthy-DC path use a restore point behind DC's applied transactions,
+and keep DC fenced and read-only. On both paths, measure RTO from the
+simulated outage until the primary canaries and `LATEST` handoff pass and
+Cloud Run serves normal traffic. Measure RPO from the restore point to
+the last committed write before reconciliation. Missing evidence, an
+RPO over five minutes, or an RTO over one hour blocks cutover.
 When the read-only DC listener is healthy, move public health to DC in a
 separate saved plan limited to exact `/health` routing and its URL-map tests.
 Pause CI, reject Cloud Run or API route changes, and verify the listener
@@ -264,7 +267,9 @@ attestation inputs before adopting the restored Cloud SQL instance.
 Activate the maintenance snooze from `maintenance_snooze_policy_names`
 before applying the forced deny. Verify the live deny on the Cloud Run API
 policies before adoption, even when Cloud Run can roll revisions. Keep the
-API off DC.
+API off DC. On every PITR path, remove former-primary tags and verify the
+revision and scheduler drain before establishing the final commit boundary
+and reconciling, and before starting Quartz.
 
 On the healthy-DC path only, keep public health on DC until return tag access
 is disabled and the public Cloud Run invoker is restored. Verify the DC reverse
@@ -279,16 +284,20 @@ signed-in reads, and Quartz checks; lift the write deny and pass writer
 canaries and their cleanup through the primary IAP hostname while still
 pinned. Then verify that following latest still serves the verified
 revision and repeat health and the signed read before declaring recovery.
-If DC cannot serve health, the DC health move and tag steps do not apply.
-Follow the
+If DC cannot serve health, do not move public health to DC or open private
+tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
-Keep both public routes on Cloud Run, skip private tag access and use the
-same API snooze. Verify primary-host health, the serving revision and
-Quartz before lifting the forced deny; the signed API GET still gets 502
-while the deny is live. Run the primary-host signed canaries after the
-forced deny is removed with the write deny still live. DC failback remains
-unavailable until DC is repaired and reverse replication is rebuilt and
-re-attested against the current instance.
+Start its staging drill with health on DC; when the listener fails, move
+health back with a health-only saved plan and inspect the live URL map.
+Keep the API on Cloud Run and use the same snooze. Stage the recovery
+revision with maintenance off and Quartz on. Verify primary-host health,
+Quartz, and the 100% named pin, live template, approved digest, restored
+connector and environment before lifting the forced deny. A signed API
+GET still gets 502 until the deny is removed, and the removal plan must
+show no Cloud Run changes. Run the primary-host canaries with the
+method-specific write deny still live. DC failback remains unavailable
+until DC is repaired and reverse replication is rebuilt and re-attested
+against the current instance, outside this branch's RTO.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
@@ -306,9 +315,12 @@ signed write canary and HTTP 200 for a signed GET in staging and
 production once the verified non-maintenance revision is serving. For
 PITR, run these canaries through the primary hostname only. On the healthy-DC
 path, a signed GET still returns maintenance HTTP 503 between forced-deny
-removal and recovery revision rollout. End the PITR snooze after the recovery checks and signed-in reads
-pass, including a fresh monitor pass if configured. On abort, end it without
-waiting for a passing read; keep the applicable fences in place.
+removal and recovery revision rollout. If the writer canary POST gets no
+response, restore the deny, drain in-flight writes, and redo the exact-name
+lookup without retrying the POST. Keep the snooze active through this work.
+End it after the recovery checks and signed-in reads pass, including a
+fresh monitor pass if configured. On abort, end it without waiting for a
+passing read; keep the applicable fences in place.
 Saved-plan review and live checks, not Terraform,
 enforce the order. The fence does not change the replication account.
 Rehearse the binlog audit in staging before relying on it in production.
@@ -404,10 +416,11 @@ API paging policy are no longer needed.
 For [PITR after DC retirement](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement),
 leave retirement set and put the method-specific write deny in place
 before adopting the instance. Keep DC routes, failback fences and private
-tag access disabled; verify through the primary hostname. Reconcile commits
-after the restore point or record the data owner's approval of any loss.
-Remove former-primary tags and verify former-primary revisions and schedulers
-are drained before enabling Quartz. If the former primary is unreachable,
+tag access disabled; verify through the primary hostname. After the
+former-primary drain, establish its final commit boundary and reconcile
+valid post-restore commits or record the data owner's approval of the
+loss. An unknown boundary requires explicit, recorded approval of
+unbounded loss. If the former primary is unreachable,
 record post-drain metrics and logs and prove no workload connector path
 remains in lieu of live Quartz table checks.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
