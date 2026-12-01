@@ -1543,7 +1543,8 @@ traffic switch to provision the verification hostname.
 
    Confirm a single 100% traffic target pinned to the named maintenance
    revision with Quartz off, not following latest.
-   Keep the main API and public `/health` on Cloud Run. Before promoting DC
+   Keep the main API on the Cloud Run maintenance revision and public
+   `/health` on the verified read-only DC app. Before promoting DC
    MySQL to writable or enabling Quartz on DC, confirm older Cloud Run
    revisions have drained and no Quartz run remains in flight:
 
