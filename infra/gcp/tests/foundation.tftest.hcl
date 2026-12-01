@@ -199,6 +199,8 @@ run "bootstrap_dms_without_app_inputs" {
       google_compute_network_peering_routes_config.private_services,
       module.ha_vpn,
       google_sql_database_instance.snowman,
+      google_service_account.run,
+      google_project_iam_member.cloud_sql,
       google_project_iam_audit_config.data_access,
     ]
   }
@@ -251,13 +253,30 @@ run "bootstrap_dms_without_app_inputs" {
     ])
     error_message = "The targeted DMS bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
   }
+
+  assert {
+    condition = (
+      toset([for account in google_service_account.run : account.account_id]) == toset(["snowman-app", "snowman-liquibase"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      })
+    )
+    error_message = "The targeted DMS bootstrap must plan both workload service accounts and their Cloud SQL IAM roles."
+  }
 }
 
 run "reconcile_dms_backups_without_app_inputs" {
   command = plan
 
   plan_options {
-    target = [google_sql_database_instance.snowman]
+    target = [
+      google_sql_database_instance.snowman,
+      google_service_account.run,
+      google_project_iam_member.cloud_sql,
+    ]
   }
 
   variables {
@@ -275,6 +294,19 @@ run "reconcile_dms_backups_without_app_inputs" {
       google_sql_database_instance.snowman.settings[0].backup_configuration[0].transaction_log_retention_days == 7
     )
     error_message = "The targeted post-DMS plan must enable backups and seven-day PITR without deploying the app."
+  }
+
+  assert {
+    condition = (
+      toset([for account in google_service_account.run : account.account_id]) == toset(["snowman-app", "snowman-liquibase"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      })
+    )
+    error_message = "The targeted post-DMS plan must plan both workload service accounts and their Cloud SQL IAM roles."
   }
 }
 

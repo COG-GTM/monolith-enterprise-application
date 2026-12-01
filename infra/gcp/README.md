@@ -76,10 +76,18 @@ or test real service behavior.
   private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
-  migration. After promotion, run
-  `terraform plan -target=google_sql_database_instance.snowman -out=cloudsql-backups.tfplan`
-  to reconcile the backup settings without deploying Cloud Run or supplying
-  app inputs. Review and apply the saved plan, then verify automated backups
+  migration. After promotion, run the targeted plan below to reconcile the
+  backup settings and ensure workload service accounts and Cloud SQL IAM
+  grants are in place without deploying Cloud Run or supplying app inputs:
+
+  ```sh
+  terraform plan -out=cloudsql-backups.tfplan \
+    -target=google_sql_database_instance.snowman \
+    -target=google_service_account.run \
+    -target=google_project_iam_member.cloud_sql
+  ```
+
+  Review and apply the saved plan, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   For staging or after DMS promotion, create the two IAM database users out of band
@@ -158,13 +166,19 @@ terraform plan -out=dms-bootstrap.tfplan \
   -target=google_compute_network_peering_routes_config.private_services \
   -target=module.ha_vpn \
   -target=google_sql_database_instance.snowman \
+  -target=google_service_account.run \
+  -target=google_project_iam_member.cloud_sql \
   -target=google_project_iam_audit_config.data_access
 ```
 
 Terraform includes the VPC, private services range and peering, and required
 APIs as dependencies. After reviewing the plan, apply the saved plan with the
 VPN secrets supplied again to configure Cloud SQL and Secret Manager data access
-audit logging before migration. Verify the VPN and routes in both directions
+audit logging before migration. The plan grants both workload service accounts
+`roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
+but does not register IAM database users on the instance. Register them and grant
+SQL permissions out of band only after promotion, before testing workload logins.
+Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
 ### First staging rollout after ARB approval
