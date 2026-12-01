@@ -972,10 +972,31 @@ these controls and the binlog audit in staging before production.
    `iap_programmatic_client_id` output, not a backend audience from
    `IAP_AUDIENCE`. `/app/info` is not subject to
    user ownership enforcement but returns HTTP 503 in maintenance mode.
-6. Reconfirm public exact `/health` is healthy and served by DC using the
-   listener log. Keep that health route in place. Enable
+   These reads do not pass the write gate. Before enabling
+   `dc_failback.route_api`, require a successful canary write to the same DC
+   app through the IAP-protected verification hostname, since the main DC
+   API backend is not yet serving public API traffic.
+
+   With `dc_failback.enable_canary_write = false`, set
+   `dc_verification_reader_iap_members = []`, remove any former reader grants
+   still in `dc_verification_iap_members`, and apply the removals separately.
+   Verify the live IAP policy allows only approved migration operators
+   and the dedicated read probe, which remains limited to exact
+   `/app/info`. Rule out inherited access for former readers.
+   Then enable `dc_failback.enable_canary_write` with `dc_failback.route_api`
+   still false. As an approved signed-in migration operator, send the exact
+   POST configured in `dc_failback.canary_write_path` (for example,
+   `POST /project/create`) using approved disposable data. The verification
+   rule does not allow the `DELETE /user/{id}/delete` admin canary used at
+   cutover. Require HTTP 200 and verify the expected row was written in
+   DC MySQL. If either check fails, disable the canary, keep health on DC,
+   and do not move API traffic.
+6. Only after the write gate passes, reconfirm public exact `/health` is
+   healthy and served by DC using the listener log. Keep that health route
+   in place. Enable
    `dc_failback.route_api` to move the primary and all retained API hostnames
-   to the DC API backend together. Verify signed-in API traffic through that
+   to the DC API backend, and set `dc_failback.enable_canary_write = false`
+   in the same apply. Verify signed-in API traffic through that
    backend and the paging probe's exact `GET /app/info` on the primary host.
    Confirm the DC API 5xx alert is active while `route_api` is on, then end
    the Cloud Run API 5xx snooze. End the synthetic paging snooze after a
