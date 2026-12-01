@@ -9,7 +9,7 @@ opens TCP connections, emitting one JSON line per target.
 | Probe | Identity | Network tag | Expected |
 | --- | --- | --- | --- |
 | `snowman-<env>-probe-authorized` | runtime SA | `snowman-runtime` | every target `resolved` + `open` |
-| `snowman-<env>-probe-unauthorized` | `snowman-probe-unauthorized` SA (no grants) | `snowman-untrusted` | every target `closed` (firewall deny-all, logged) |
+| `snowman-<env>-probe-unauthorized` | `snowman-probe-unauthorized` SA (no grants) | `snowman-untrusted` | every target `closed` at TCP despite resolving via the same VPC |
 
 Unauthorized callers are also blocked by: internal-only Cloud Run ingress (org policy), per-secret IAM
 (the unauthorized SA gets `PERMISSION_DENIED`), and the WIF attribute condition (only this repo's `gcp-<env>`
@@ -40,7 +40,9 @@ This proves the probe logic only, not GCP firewall, DNS or IAM behaviour.
 ## Not executed: requires GCP project
 
 Run `scripts/gcp/connectivity-check.sh <project> <env>` after an ARB-approved apply. It executes both
-probes, collects probe logs, firewall deny logs, a secret `PERMISSION_DENIED` check, a public-ingress
-check, and route/firewall/DNS snapshots for the [support record](foundation-support.md). Attach its
-output directory to the AB-661 evidence. In GCP the unauthorized probe resolves DNS (same VPC) and
-fails at TCP; that is the expected result.
+probes, collects probe logs, checks for a Secret Manager `PERMISSION_DENIED` after confirming the
+operator can impersonate the unauthorized identity, rejects public service responses with HTTP 2xx/3xx,
+and collects route/firewall/DNS snapshots for the [support record](foundation-support.md). Attach its
+output directory to the AB-661 evidence. The unauthorized probe's TCP result is authoritative;
+the firewall deny log query is supplemental and best-effort because Cloud Run Direct VPC egress may not
+emit firewall-rule logs.
