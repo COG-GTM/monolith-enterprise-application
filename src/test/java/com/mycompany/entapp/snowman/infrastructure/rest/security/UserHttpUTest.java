@@ -207,13 +207,51 @@ public class UserHttpUTest {
         var app = resourceMvc(true, false);
         var client = new Client();
         client.setProjects(Set.of());
-        when(clientService.getClient(1)).thenReturn(client);
+        when(clientService.getLocalClient(1)).thenReturn(client);
         when(projectService.getProject(1)).thenReturn(new Project());
         for (String path : List.of("/client/1", "/project/1")) {
             app.perform(get(path)).andExpect(status().isOk());
             app.perform(head(path)).andExpect(status().isOk());
-            app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
         }
+        app.perform(get("/project/1").header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
+    }
+
+    @Test
+    public void dcClientReadsOnlyEnrichForVerifiedCallers() throws Exception {
+        var local = new Client();
+        local.setId(1);
+        local.setClientName("Fixture");
+        local.setProjects(Set.of());
+        var enriched = new Client();
+        enriched.setId(1);
+        enriched.setClientName("Fixture");
+        var upstream = new Project();
+        upstream.setId(42);
+        upstream.setProjectTitle("Upstream");
+        enriched.setProjects(Set.of(upstream));
+        when(clientService.getLocalClient(1)).thenReturn(local);
+        when(clientService.getClient(1)).thenReturn(enriched);
+        String path = "/client/1";
+        var app = resourceMvc(true, false);
+        var mapper = new ObjectMapper();
+        var unsigned = app.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals(mapper.readTree("{\"clientId\":1,\"clientName\":\"Fixture\",\"projects\":[]}"),
+            mapper.readTree(unsigned.getContentAsString()));
+        verify(clientService).getLocalClient(1);
+        verify(clientService, never()).getClient(1);
+
+        String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
+        app.perform(get(path).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
+        app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
+        app.perform(head(path).header(ASSERTION_HEADER, "")).andExpect(status().isUnauthorized());
+        verify(clientService).getLocalClient(1);
+        verify(clientService, never()).getClient(1);
+
+        String token = assertion(OTHER_SUBJECT, OWNER, DC_VERIFICATION_AUDIENCE, ISSUER, Instant.now(), signingKey);
+        var signed = app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+            .andReturn().getResponse();
+        assertEquals("Upstream", mapper.readTree(signed.getContentAsString()).at("/projects/0/title").asText());
+        verify(clientService).getClient(1);
     }
 
     @Test

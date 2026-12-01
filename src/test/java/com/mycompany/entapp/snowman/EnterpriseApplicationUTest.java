@@ -199,9 +199,14 @@ public class EnterpriseApplicationUTest {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var connector = Pattern.compile("Started ServerConnector[^\n]*\\{[^{}]*:(\\d+)\\}");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table"}) {
+        for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table", "blank-revision"}) {
             boolean healthy = !"missing-probe-table".equals(scenario);
             boolean testAudiences = "quartz-off".equals(scenario);
+            String revision = switch (scenario) {
+                case "quartz-off", "missing-probe-table" -> "snowman-00042-test";
+                case "blank-revision" -> " ";
+                default -> null;
+            };
             var signingKey = testAudiences ? new ECKeyGenerator(Curve.P_256).keyID("startup-fixture").generate() : null;
             Path output = files.newFile().toPath();
             var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName(), scenario)
@@ -217,6 +222,9 @@ public class EnterpriseApplicationUTest {
             }
             env.put("K_SERVICE", "snowman");
             env.remove("K_REVISION");
+            if (revision != null) {
+                env.put("K_REVISION", revision);
+            }
             env.put("MAINTENANCE_MODE", "true");
             env.put("USER_OWNERSHIP_ENFORCED", "true");
             env.put("QUARTZ_ENABLED", Boolean.toString("quartz-on".equals(scenario)));
@@ -239,9 +247,10 @@ public class EnterpriseApplicationUTest {
                     Thread.sleep(25);
                 }
                 assertTrue(Files.readString(output), port > 0);
+                String expectedHealth = "{\"status\":\"" + (healthy ? "UP" : "DOWN") + "\""
+                    + (revision == null || revision.isBlank() ? "" : ",\"revision\":\"" + revision + "\"") + "}";
                 for (String path : new String[]{"/health", "/health/"}) {
-                    assertMaintenanceResponse(client, port, "GET", path,
-                        healthy ? 200 : 503, healthy ? "{\"status\":\"UP\"}" : "{\"status\":\"DOWN\"}");
+                    assertMaintenanceResponse(client, port, "GET", path, healthy ? 200 : 503, expectedHealth);
                 }
                 assertMaintenanceResponse(client, port, "POST", "/user/update", 401, "");
                 assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 401, "");

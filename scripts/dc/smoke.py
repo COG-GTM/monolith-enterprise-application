@@ -120,11 +120,11 @@ def expect_stub_project(client, client_id):
     print(f"Client-system received bound client ID {client_id}; Snowman attached the stub project", flush=True)
 
 
-def check_database_lookup_timeout():
+def check_database_lookup_timeout(assertion):
     subprocess.run(["docker", "compose", "pause", "mysql"], check=True)
     try:
         start = time.monotonic()
-        expect("GET", "/client/1", 503)
+        expect("GET", "/client/1", 503, assertion=assertion)
         elapsed = time.monotonic() - start
         check(elapsed < 8, f"Paused-MySQL lookup took {elapsed:.2f}s (6s deadline plus 2s margin)")
     finally:
@@ -132,23 +132,42 @@ def check_database_lookup_timeout():
     print(f"Paused-MySQL lookup returned 503 in {elapsed:.2f}s", flush=True)
 
 
-def check_project_enrichment_capacity(admitted_ids, overflow_id):
+def control_gates(script, client_ids):
+    gates = [f"/tmp/snowman-smoke-enrichment-{client_id}" for client_id in client_ids]
+    return subprocess.run(
+        ["docker", "compose", "exec", "-T", "client-system", "sh", "-ec",
+         script, "smoke-gates", *gates],
+        check=True, stdout=subprocess.PIPE, text=True,
+    ).stdout
+
+
+def check_client_read_without_verified_iap(assertion, wrong_audience):
+    control_gates('mkdir "$1"', [6])
+    try:
+        control_gates('touch "$1/release"', [6])
+        client = json.loads(expect("GET", "/client/1", 200))
+        check(client["clientId"] == 1 and [project["title"] for project in client["projects"]] == ["project 1"],
+              f"Unsigned client read did not return only its seeded project: {client['projects']!r}")
+        client = json.loads(expect("GET", "/client/6", 200))
+        check(client["clientId"] == 6 and client["projects"] == [],
+              f"Unsigned client read returned unexpected projects: {client['projects']!r}")
+        expect("GET", "/client/6", 401, assertion=with_invalid_signature(assertion))
+        expect("GET", "/client/6", 401, assertion=wrong_audience)
+        control_gates('for arrival in "$1"/arrival-*; do if [ -f "$arrival" ]; then '
+                      'echo "Client read without verified IAP reached the stub" >&2; exit 1; fi; done', [6])
+    finally:
+        control_gates('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"', [6])
+    print("Unsigned client read returned only local projects without calling client-system", flush=True)
+
+
+def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
     overflow_path = f"/client/{overflow_id}"
-
-    def control_gates(script, client_ids):
-        gates = [f"/tmp/snowman-smoke-enrichment-{client_id}" for client_id in client_ids]
-        return subprocess.run(
-            ["docker", "compose", "exec", "-T", "client-system", "sh", "-ec",
-             script, "smoke-gates", *gates],
-            check=True, stdout=subprocess.PIPE, text=True,
-        ).stdout
-
     all_ids = [*admitted_ids, overflow_id]
     control_gates('mkdir "$@"', all_ids)
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
             try:
-                admitted = {client_id: executor.submit(expect, "GET", f"/client/{client_id}", 200)
+                admitted = {client_id: executor.submit(expect, "GET", f"/client/{client_id}", 200, assertion=assertion)
                             for client_id in admitted_ids}
                 control_gates('for i in $(seq 1 125); do '
                               'ready=0; for gate; do for arrival in "$gate"/arrival-*; do '
@@ -156,7 +175,7 @@ def check_project_enrichment_capacity(admitted_ids, overflow_id):
                               '[ "$ready" -eq 4 ] && exit 0; sleep 0.01; '
                               'done; echo "Four distinct clients did not reach the stub" >&2; exit 1', admitted_ids)
                 overflow_started = time.monotonic()
-                expect("GET", overflow_path, 503, timeout=0.75)
+                expect("GET", overflow_path, 503, timeout=0.75, assertion=assertion)
                 elapsed = time.monotonic() - overflow_started
             finally:
                 control_gates('for gate; do touch "$gate/release"; done', all_ids)
@@ -174,7 +193,7 @@ def check_project_enrichment_capacity(admitted_ids, overflow_id):
             check(hold < 2.5, f"Stub held requests for up to {hold:.2f}s (expected under 2.5s)")
     finally:
         control_gates('for gate; do rm -f -- "$gate"/arrival-* "$gate/release"; rmdir "$gate"; done', all_ids)
-    expect_stub_project(json.loads(expect("GET", overflow_path, 200)), overflow_id)
+    expect_stub_project(json.loads(expect("GET", overflow_path, 200, assertion=assertion)), overflow_id)
     print(f"Client enrichment admitted four calls without retries, rejected the fifth in {elapsed:.2f}s, "
           f"and recovered (stub held requests for up to {hold:.2f}s)", flush=True)
 
@@ -214,12 +233,15 @@ def sign_iap_assertion(subject, *, audience="snowman-compose-smoke"):
     return (message + b"." + encode(signature)).decode()
 
 
-def expect_iap_write_rejections(method, path, assertion, wrong_audience, **kwargs):
+def with_invalid_signature(assertion):
     message, signature = assertion.rsplit(".", 1)
     first_char = "B" if signature[0] == "A" else "A"
-    invalid_signature = f"{message}.{first_char}{signature[1:]}"
+    return f"{message}.{first_char}{signature[1:]}"
+
+
+def expect_iap_write_rejections(method, path, assertion, wrong_audience, **kwargs):
     expect(method, path, 401, **kwargs)
-    expect(method, path, 401, assertion=invalid_signature, **kwargs)
+    expect(method, path, 401, assertion=with_invalid_signature(assertion), **kwargs)
     expect(method, path, 401, assertion=wrong_audience, **kwargs)
 
 
@@ -351,6 +373,7 @@ def check_migrations():
 def main():
     wait_for_snowman()
     check_health()
+    check_health("/health/")
     check_gtid_settings()
     check_migrations()
     app_info = json.loads(expect("GET", "/app/info", 200))
@@ -362,19 +385,17 @@ def main():
     check(cache == {"statusCode": 200, "description": "Client lookup cache is disabled; nothing to clear"},
           f"Unexpected cache-clear response: {cache!r}")
 
-    check_database_lookup_timeout()
-    client = json.loads(expect("GET", "/client/1", 200))
-    check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
-          "Client 1 did not include its seeded project")
-    client = json.loads(expect("GET", "/client/6", 200))
+    writer = sign_iap_assertion("smoke-writer")
+    wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
+    check_database_lookup_timeout(writer)
+    check_client_read_without_verified_iap(writer, wrong_audience)
+    client = json.loads(expect("GET", "/client/6", 200, assertion=writer))
     expect_stub_project(client, 6)
 
     client_name = f"smoke-{uuid4().hex[:12]}"
     oversized_name = client_name + "-oversized"
     at_limit_name = client_name + "-at-limit"
     updated_name = client_name + "-updated"
-    writer = sign_iap_assertion("smoke-writer")
-    wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
     with clean_up_row(
         "client", f"client_name IN ('{client_name}', '{oversized_name}', '{at_limit_name}', '{updated_name}')"
     ):
@@ -401,7 +422,7 @@ def main():
         client = json.loads(expect("GET", client_path, 200))
         check(client["clientName"] == at_limit_name, f"At-limit update did not change client {client_id} name")
         expect("POST", "/client/update", 200, payload=update, assertion=writer)
-        updated_client = json.loads(expect("GET", client_path, 200))
+        updated_client = json.loads(expect("GET", client_path, 200, assertion=writer))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
         enrichment_names = [f"'{client_name}-enrich-{i}'" for i in range(4)]
@@ -411,7 +432,7 @@ def main():
             sql(f"INSERT INTO client (client_name) VALUES {values}")
             enrichment_ids = list(map(int, sql(f"SELECT id FROM client WHERE {enrichment_predicate}").split()))
             check(len(enrichment_ids) == 4, f"Expected four enrichment fixtures, got {enrichment_ids}")
-            check_project_enrichment_capacity(enrichment_ids, client_id)
+            check_project_enrichment_capacity(enrichment_ids, client_id, writer)
         expect_iap_write_rejections("DELETE", client_path, writer, wrong_audience)
         expect("DELETE", client_path, 200, assertion=writer)
         expect_deleted("client", client_id)
@@ -419,6 +440,7 @@ def main():
     expect("GET", "/employee/1", 401)
     expect("HEAD", "/employee/1", 401)
     expect("GET", "/employee/1", 401, assertion=wrong_audience)
+    writer = sign_iap_assertion("smoke-writer")
     employee = json.loads(expect("GET", "/employee/1", 200, assertion=writer))
     check(employee["employeeId"] == 1, "Expected employee 1")
     employee_id = int(sql("INSERT INTO employee (firstname, surname, employee_role_id) "

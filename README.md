@@ -103,8 +103,10 @@ The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline. Reads and writes on `/employee` and writes
 on `/client` and `/project` require a verified IAP assertion even with user
 ownership enforcement off. Compose runs in DC mode, so `/client` and
-`/project` reads do not require an assertion as they do on Cloud Run. The
-default mode also tests legacy direct `/user` writes;
+`/project` reads do not require an assertion as they do on Cloud Run.
+Unsigned DC client reads return local data only; the smoke signs every
+read that expects client-system enrichment. Compose health has no revision.
+The default mode also tests legacy direct `/user` writes;
 it does not model hardened DC, which requires `USER_OWNERSHIP_ENFORCED=true`.
 Only Compose uses the test app target: the certs service generates an ES256
 signing key in local volumes, and the app receives only its public key.
@@ -460,8 +462,8 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
-When no local projects are found, concurrent lookups of the same client ID
-share one upstream enrichment slot. Each lookup has its own six-second
+When a verified IAP caller reads a client with no local projects, concurrent
+lookups of the same client ID share one upstream enrichment slot. Each lookup has its own six-second
 deadline; the shared call has its own six-second budget and is canceled if
 no callers remain. If no slot is available for a new enrichment, the request
 returns HTTP 503 without waiting, even after a successful database read.
@@ -485,8 +487,10 @@ local client result unchanged.
 On IAP-protected API hostnames, the approved IAP group is the access
 gate for `/client`, `/project` and `/employee` in this rollout. In both
 deployment modes, `/employee` reads require a verified assertion for a
-configured audience, but no admin or additional role. As a scope decision,
-`GET /client/{id}` can return projects from client-system that the local
+configured audience, but no admin or additional role. In DC mode, unsigned
+`GET /client/{id}` returns only local data and never calls client-system.
+An invalid or wrong-audience assertion gets HTTP 401. Only verified IAP
+callers can receive enrichment, which may include projects that the local
 `GET /project/{id}` cannot return.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
@@ -566,8 +570,8 @@ verified IAP JWT for a configured audience in every mode; missing, invalid,
 or wrong-audience assertions return HTTP 401. A valid non-admin assertion
 is sufficient. Legacy unauthenticated `/employee` readers will receive
 HTTP 401 after the hardened DC switch. Move them to verified IAP-backed
-access or drain them before switching. `/client` and `/project` reads
-are unchanged in DC mode. On Cloud Run, every path except
+access or drain them before switching. `/project` reads are unchanged in
+DC mode; unsigned `/client` reads are local-only. On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
