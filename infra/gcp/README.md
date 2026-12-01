@@ -1775,10 +1775,12 @@ using the operator's job-scoped permissions.
 
    Before submitting DNS, require **each production employee reader** to
    use its own production credential for a signed `GET /employee/{id}`
-   through the **primary IAP backend on the new load balancer**. Keep DNS
-   unchanged and the primary `cutover_api_read_only` write deny active.
-   Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID. Use Bash and curl to read the
+   through the **primary API hostname pinned to the production load
+   balancer IP**. Keep DNS unchanged and the primary
+   `cutover_api_read_only` write deny active. Set `PRIMARY_HOST` to the
+   final primary API hostname and `LB_IP` to `terraform output -raw
+   load_balancer_ip` from the production foundation. Use the reader's
+   production IAP credential and employee ID. Use Bash and curl to read the
    Authorization header from stdin without putting the token in curl's
    process arguments:
 
@@ -1795,8 +1797,10 @@ using the operator's job-scoped permissions.
 
    Require trusted TLS, HTTP 200 without redirects, and the expected
    authorized employee record. A failed or missing reader check blocks
-   DNS. Do not use pre-DNS or the DC verification hostname, or add these
-   readers to the write-canary allowlist.
+   DNS cutover and legacy listener retirement. Post-DNS checks and the
+   `/user` canary do not substitute for this gate. Do not use the DC
+   verification hostname or grant ordinary readers access to the
+   canary-only pre-DNS backend.
 
    Submit the prepared production DNS change as soon as all required
    post-promotion gates and programmatic writer canaries pass. Do not schedule
