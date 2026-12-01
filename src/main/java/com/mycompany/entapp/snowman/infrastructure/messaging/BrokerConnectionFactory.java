@@ -24,12 +24,14 @@ public final class BrokerConnectionFactory {
     }
 
     public static ActiveMQConnectionFactory create(String brokerUrl, String username, String password) {
-        if (!username.isEmpty() || !password.isEmpty()) {
-            try {
-                brokerUrl = secureBrokerUrl(new URI(brokerUrl)).toString();
-            } catch (URISyntaxException e) {
-                throw new IllegalArgumentException("Invalid JMS broker URL");
+        try {
+            URI url = new URI(brokerUrl);
+            rejectUrlCredentials(url);
+            if (!username.isEmpty() || !password.isEmpty()) {
+                brokerUrl = secureBrokerUrl(url).toString();
             }
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid JMS broker URL");
         }
         ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(username.isEmpty() ? null : username,
             password.isEmpty() ? null : password, brokerUrl);
@@ -45,6 +47,21 @@ public final class BrokerConnectionFactory {
             }
         });
         return factory;
+    }
+
+    private static void rejectUrlCredentials(URI url) throws URISyntaxException {
+        var composite = URISupport.isCompositeURI(url) || "failover".equalsIgnoreCase(url.getScheme())
+            ? URISupport.parseComposite(url) : null;
+        var parameters = composite == null ? URISupport.parseParameters(url) : composite.getParameters();
+        if (url.getRawUserInfo() != null || parameters.keySet().stream()
+                .anyMatch(key -> "jms.userName".equalsIgnoreCase(key) || "jms.password".equalsIgnoreCase(key))) {
+            throw new IllegalArgumentException("Do not put credentials in JMS_BROKER_URL; use JMS_USERNAME and JMS_PASSWORD");
+        }
+        if (composite != null) {
+            for (URI endpoint : composite.getComponents()) {
+                rejectUrlCredentials(endpoint);
+            }
+        }
     }
 
     private static URI secureBrokerUrl(URI url) throws URISyntaxException {

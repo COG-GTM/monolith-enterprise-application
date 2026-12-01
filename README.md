@@ -48,7 +48,9 @@ backend web service.
 - MySQL
  
  
-1. Start MySQL and create the application database if it does not exist.
+1. Start local MySQL and use an administrative account to create the application
+   database and grant access to the default development user:
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
 2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
 3. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
 4. Start the app with `./run.sh`.
@@ -82,9 +84,18 @@ The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
 IAP routes. Only Compose uses the test app target: the certs service generates
 an ES256 signing key in local volumes, and the app receives only its public key.
-The key is reused across restarts. To rotate or recover it, stop the app,
-remove only the `iap-private` and `iap-public` Compose volumes, and recreate
-the stack with the command above.
+The key is reused across restarts. To rotate or recover it, bring down the
+stack without `--volumes` so Compose removes the containers but preserves MySQL
+data. Then remove only the two IAP volumes for the current Compose project and
+recreate the stack:
+
+```sh
+project=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+docker compose down
+docker volume rm "${project}_iap-private" "${project}_iap-public"
+docker compose up --build --force-recreate -d
+```
+
 Smoke signs assertions for the Compose-only audience and verifies that a
 disposable user can be read by its IAP subject but not by another subject or
 an unauthenticated caller. It also verifies that seeded client 6 and a newly
@@ -192,7 +203,7 @@ The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
 Keep usernames and passwords out of `JDBC_URL`; pass them separately for both
-the app and Liquibase.
+the app and Liquibase so Liquibase does not log them.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
