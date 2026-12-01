@@ -2784,12 +2784,19 @@ run "public_health_uptime_pages_the_on_call_channels" {
       google_monitoring_alert_policy.health_uptime.enabled &&
       toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter == "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"snowman-health-fixture\"" &&
-      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_LT" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).duration == "60s" &&
-      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE"
+      alltrue([
+        for aggregation in one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold[0].aggregations :
+        aggregation.alignment_period == "60s" &&
+        aggregation.per_series_aligner == "ALIGN_NEXT_OLDER" &&
+        aggregation.cross_series_reducer == "REDUCE_COUNT_FALSE" &&
+        toset(aggregation.group_by_fields) == toset(["metric.label.check_id"])
+      ]) &&
+      length(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations) == 1
     )
-    error_message = "Failures of the existing public health check must trigger an alert on the on-call channels."
+    error_message = "The existing public health check must page on-call only when more than one checker location fails."
   }
 }
 
