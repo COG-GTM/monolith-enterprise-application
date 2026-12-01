@@ -99,6 +99,15 @@ public class BrokerConnectionFactoryUTest {
     }
 
     @Test
+    public void acceptsCredentialedFailoverWithoutQueryOptions() throws Exception {
+        String url = BrokerConnectionFactory.create("failover:(ssl://a:61617)", "user", "test").getBrokerURL();
+        var failover = org.apache.activemq.util.URISupport.parseComposite(URI.create(url));
+        assertEquals(List.of(URI.create("ssl://a:61617")), List.of(failover.getComponents()));
+        assertEquals("false", failover.getParameters().get("updateURIsSupported"));
+        assertEquals("false", failover.getParameters().get("reconnectSupported"));
+    }
+
+    @Test
     public void rejectsRemotePlaintextWithCredentialsEvenInsideFailover() {
         for (String url : new String[]{"tcp://broker.example.test:61616",
             "nio://broker.example.test:61616", "http://broker.example.test:61616",

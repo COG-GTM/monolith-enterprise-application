@@ -10,8 +10,10 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Set;
+import java.util.StringJoiner;
 
 public final class BrokerConnectionFactory {
 
@@ -54,12 +56,14 @@ public final class BrokerConnectionFactory {
             if (components.length == 0 || failover.getParameters().containsKey("updateURIsURL")) {
                 throw new IllegalArgumentException("Credentialed JMS failover requires a fixed endpoint list");
             }
-            for (int i = 0; i < components.length; i++) {
-                components[i] = secureBrokerUrl(components[i]);
+            var endpoints = new StringJoiner(",", "failover:(", ")");
+            for (URI component : components) {
+                endpoints.add(secureBrokerUrl(component).toASCIIString());
             }
-            failover.getParameters().put("updateURIsSupported", "false");
-            failover.getParameters().put("reconnectSupported", "false");
-            return failover.toURI();
+            var parameters = new HashMap<>(failover.getParameters());
+            parameters.put("updateURIsSupported", "false");
+            parameters.put("reconnectSupported", "false");
+            return new URI(endpoints + "?" + URISupport.createQueryString(parameters));
         }
         if (url.getHost() != null && (TLS_SCHEMES.contains(scheme)
                 || (LOOPBACK_SCHEMES.contains(scheme) && isLoopback(url.getHost())))) {
