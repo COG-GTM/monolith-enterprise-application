@@ -7,7 +7,7 @@ resource "google_cloud_run_v2_service" "app" {
   provider             = google-beta
 
   lifecycle {
-    ignore_changes = [template[0].containers[0].image]
+    ignore_changes = [template[0].containers[0].image, scaling]
 
     precondition {
       condition     = var.broker_secret_versions != null
