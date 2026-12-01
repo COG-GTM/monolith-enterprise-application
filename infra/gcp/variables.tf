@@ -150,6 +150,11 @@ variable "cloud_sql_failback_fence" {
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition     = !var.cloud_sql_failback_fence || !var.pitr_cloud_run_only
+    error_message = "Do not apply the Cloud SQL failback fence during Cloud Run-only PITR recovery."
+  }
 }
 
 variable "restore_workload_iam_under_forced_deny" {
@@ -205,8 +210,11 @@ variable "api_rate_limit" {
   }
 
   validation {
-    condition     = var.api_rate_limit != null || !local.api_cutover_controls_enabled
-    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
+    condition = var.api_rate_limit != null || !(
+      local.api_cutover_controls_enabled ||
+      (var.deployment_environment == "production" && var.reverse_replica_retired)
+    )
+    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, routing the API to DC, or retiring reverse replication in production."
   }
 
   validation {
@@ -814,6 +822,13 @@ variable "dc_failback" {
   default = null
 
   validation {
+    condition = !var.pitr_cloud_run_only || (
+      !try(var.dc_failback.route_health, false) && !try(var.dc_failback.route_api, false)
+    )
+    error_message = "Keep public health and API on Cloud Run during Cloud Run-only PITR recovery."
+  }
+
+  validation {
     condition     = !try(var.dc_failback.route_api, false) || try(var.dc_failback.verification_domain, null) != null
     error_message = "Set a verification domain for authenticated backend TLS before routing API traffic to DC."
   }
@@ -890,7 +905,8 @@ variable "dc_writer_replacement" {
   validation {
     condition = var.dc_writer_replacement == null ? true : try(
       var.dc_failback.verification_domain != null && var.iap_programmatic_client_id != null &&
-      var.manage_dc_iap_settings && var.maintenance_mode && !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
+      var.manage_dc_iap_settings && var.maintenance_mode && !var.pitr_cloud_run_only &&
+      !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
       !var.cutover_api_read_only &&
       !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
       !var.dc_failback.route_api && !var.dc_failback.route_health, false
@@ -1000,8 +1016,20 @@ variable "maintenance_mode" {
   default     = true
   nullable    = false
   validation {
-    condition     = var.cutover_reverse_replication_verified || var.reverse_replica_retired || (var.maintenance_mode && !var.quartz_enabled)
-    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and Quartz shutdown are verified, or the reverse replica is retired after closing the rollback window."
+    condition     = var.cutover_reverse_replication_verified || var.reverse_replica_retired || var.pitr_cloud_run_only || (var.maintenance_mode && !var.quartz_enabled)
+    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and Quartz shutdown are verified, unless using Cloud Run-only PITR recovery or the reverse replica is retired."
+  }
+}
+
+variable "pitr_cloud_run_only" {
+  description = "Allow GCP-only recovery during the rollback window when DC cannot serve health. Keep DC unavailable for failback until reverse replication is rebuilt and re-attested."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.pitr_cloud_run_only || var.rollback_window_open
+    error_message = "Use Cloud Run-only PITR only during the open rollback window."
   }
 }
 
