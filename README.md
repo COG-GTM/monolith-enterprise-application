@@ -591,13 +591,16 @@ data for write canaries and confirm the expected result. A direct
 - For a non-admin `/user` writer, verify ownership with its production
   identity: `GET /user/{id}` must return HTTP 200 and its own row. Never
   delete that row as a canary; it holds the unique `iap_subject` binding.
-  For each owner-only delete writer, also rehearse the delete in isolated
+  Each owner-only delete writer must also get HTTP 200 from an allowed
+  non-destructive write on its own row through production IAP, such as
+  submitting unchanged values to an implemented `POST /user/update`.
+  This build does not implement user update persistence and has no
+  supported non-destructive owner write. If an owner-only writer is in
+  scope, the gate cannot pass until a supported operation is available;
+  the read alone is not sufficient. Rehearse the delete only in isolated
   Cloud Run staging using the writer's own IAP identity and an approved
   disposable row bound to it. Require HTTP 200 and confirm the disposable
-  row was deleted; do not grant admin access for this check. If a separate
-  live owner delete check is needed, use a dedicated test subject and its
-  approved disposable row. User create and update are not implemented in
-  this build.
+  row was deleted; do not grant admin access for this check.
 
 If the pre-cutover endpoint is not ready, routine traffic cannot be kept
 paused, or any writer's check fails, stop the handoff. Keep routine writes
@@ -611,7 +614,10 @@ listener to the primary Cloud Run IAP API hostname, including readers and
 callers of non-`/user` routes. Before closing the DC writer port, verify
 that every caller has completed an authorized Cloud Run IAP call with its
 production identity for every route it uses; the pre-cutover writer
-canaries count for the routes they checked. An unverified caller or route
+canaries count for the routes they checked. For an owner-only delete
+writer, accept the same signed-in production read and successful
+non-destructive write plus the staging-only delete rehearsal instead of
+a live delete on both gates. An unverified caller or route
 blocks cutover sign-off and port closure. Close the port only after all
 callers pass and the old DNS TTL has expired.
 
