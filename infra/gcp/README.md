@@ -211,8 +211,9 @@ or test real service behavior.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
   email. Terraform grants that account `roles/iap.httpsResourceAccessor`
-  separately on the main API backend only. The DC verification caller still
-  needs its own explicit grant through `dc_verification_iap_members`.
+  separately on the main API backend and, when enabled, on the DC verification
+  backend so the probe can continue after failback. Do not add the probe
+  account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
@@ -461,9 +462,11 @@ traffic switch to provision the verification hostname.
    when enabled it can reach only `GET /user/{numeric userId}` and that exact
    POST on the separate IAP-protected DC backend when explicitly enabled.
    Set `dc_verification_iap_members` to the migration operators' user or group
-   principals and explicitly include the failback test caller as
+   principals and explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant
-   access here. Set the shared `iap_programmatic_client_id` and
+   access here. The synthetic probe receives its own grant from
+   `iap_synthetic_probe_service_account_email` and does not replace the
+   migration-operator list. Set the shared `iap_programmatic_client_id` and
    `manage_dc_iap_settings = true` after reviewing the DC backend's existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,

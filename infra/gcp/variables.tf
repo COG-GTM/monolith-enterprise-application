@@ -253,7 +253,7 @@ variable "iap_access_members" {
 }
 
 variable "iap_synthetic_probe_service_account_email" {
-  description = "Existing service account email used by the authenticated synthetic probe on the main API backend."
+  description = "Existing service account email used by the authenticated synthetic probe on the main API and optional DC verification backends."
   type        = string
   default     = null
 
@@ -265,6 +265,11 @@ variable "iap_synthetic_probe_service_account_email" {
   validation {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
+    error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
   }
 }
 

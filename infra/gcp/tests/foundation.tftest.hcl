@@ -124,6 +124,11 @@ run "allow_programmatic_iap_on_the_api_backend" {
     )
     error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
   }
+
+  assert {
+    condition     = length(google_iap_web_backend_service_iam_member.dc_synthetic_probe) == 0
+    error_message = "Do not grant DC IAP access to the configured synthetic probe when DC verification is disabled."
+  }
 }
 
 run "reject_duplicate_synthetic_probe_grant" {
@@ -132,6 +137,17 @@ run "reject_duplicate_synthetic_probe_grant" {
   variables {
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_duplicate_dc_synthetic_probe_grant" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_verification_iap_members               = ["group:snowman-migration@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]
@@ -1154,9 +1170,10 @@ run "configure_signed_in_dc_verification" {
   command = plan
 
   variables {
-    manage_app_iap_settings    = true
-    manage_dc_iap_settings     = true
-    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_verification_iap_members = [
       "group:snowman-migration@example.org",
       "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
@@ -1286,6 +1303,16 @@ run "configure_signed_in_dc_verification" {
     )
     error_message = "The exported OAuth client ID must be registered on both backends, with the test service caller explicitly authorized on DC verification."
   }
+
+  assert {
+    condition = (
+      one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).web_backend_service == google_compute_backend_service.dc_verification[0].name &&
+      one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
+      one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
+      !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member)
+    )
+    error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
+  }
 }
 
 run "reject_programmatic_dc_iap_without_settings_ownership" {
@@ -1328,6 +1355,11 @@ run "warn_when_dc_verification_audience_is_stale" {
   }
 
   expect_failures = [check.dc_iap_audience]
+
+  assert {
+    condition     = length(google_iap_web_backend_service_iam_member.dc_synthetic_probe) == 0
+    error_message = "Do not grant DC IAP access for an unconfigured synthetic probe."
+  }
 
   assert {
     condition     = length(google_iap_settings.dc_programmatic_access) == 0
