@@ -218,7 +218,10 @@ all Cloud Run services. Do not grant organization policy access to CI.
 2. Once staging is provisioned and configured, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. The first staging rollout is a manual
    **Cloud Run CI/CD** dispatch from `master` with only `staging_bootstrap`
-   selected, not a push. The staging template must have maintenance on
+   selected, not a push. Leave `promote_to_production` and `first_cutover`
+   unchecked, and leave the DC return inputs unset. The dispatch has no
+   `target` input; the workflow selects staging from these inputs.
+   The staging template must have maintenance on
    and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
    exact-revision health before restoring latest routing.
