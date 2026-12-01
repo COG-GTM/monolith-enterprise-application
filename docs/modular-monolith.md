@@ -60,7 +60,8 @@ JPA associations (lazy loading), which go away only when the FKs/associations ar
   stay the same and existing databases do not re-run them.
 - The original `001_Create_Schema.xml` changeset 1 created the tables of three contexts in one SQL block. It was split into
   `client-schema-1`, `project-schema-1` and `employee-schema-1` (identical DDL). Each has a
-  `tableExists` precondition with `onFail="MARK_RAN"`, so databases created by the old changelog only mark them as ran.
+  `tableExists` precondition with `onFail="CONTINUE"`: databases created by the old changelog skip them without recording a row,
+  so a rollback there still runs the original changeset's rollback, not a drop of tables these changesets never created.
 
 ## Asynchronous domain events (ActiveMQ)
 

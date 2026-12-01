@@ -7,9 +7,10 @@
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
     <!-- Split from 001_Create_Schema.xml changeSet 1 (which created every domain table at once).
-         Databases that already ran the original changeSet have the table, so this one is marked as ran. -->
+         Databases that already ran the original changeSet have the table, so this one is skipped (CONTINUE, not MARK_RAN,
+         so a rollback on an upgraded database never drops tables this changeSet did not create). -->
     <changeSet id="client-schema-1" author="snowman-modularization">
-        <preConditions onFail="MARK_RAN">
+        <preConditions onFail="CONTINUE">
             <not><tableExists tableName="client"/></not>
         </preConditions>
         <comment>Create client bounded context tables</comment>
