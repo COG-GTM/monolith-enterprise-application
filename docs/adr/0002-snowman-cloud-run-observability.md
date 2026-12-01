@@ -200,15 +200,16 @@ an ordinary API caller, plus a fresh passing result against the primary
 hostname now served by DC if the paging monitor is configured. On the
 [return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
 keep Cloud Run traffic pinned to maintenance and keep the DC listener
-serving public traffic on a read-only, Quartz-disabled instance. The
+serving public traffic on a read-only, Quartz-disabled instance until the
+verified Cloud Run revision is pinned for promotion. The
 return procedure verifies the tag mapping and image digest separately from
 the in-VPC job's HTTP checks. Neither replaces the Quartz check.
 Public uptime and the main-host probe continue checking DC
-until the routes move; the probe can then report the expected maintenance
-503 under the time-boxed snooze. The outage fence returns HTTP 502 to the
-main-host probe but does not intercept public health; revoked database
-access may still make Cloud Run readiness fail. Neither probe checks the
-tagged revision. After
+until the routes move to the verified revision; do not restore the
+API route to the maintenance revision during promotion. The outage fence
+returns HTTP 502 to the main-host probe when that API route points to
+fenced Cloud Run, but does not intercept public health. Neither monitor
+checks the private tag. After
 the verified revision takes 100% of traffic, require fresh public uptime,
 a direct signed-in read from each production API caller, and a fresh main-host
 probe pass if configured, before lifting the temporary API write deny. End the snooze only

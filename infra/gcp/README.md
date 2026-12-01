@@ -320,16 +320,16 @@ DNS/TLS, app, database and Slack destination are ready:
    any fails, stop the rehearsal without starting the freeze. Rehearse an
    outage-forced failback separately: skip the pre-freeze Cloud Run
    `GET /app/info` and its fresh monitor pass, and record the outage reason.
-   Still require the DC checks to pass. If Cloud Run cannot deploy
-   maintenance, move exact `/health` on the primary and configured pre-DNS
+   Still require the DC checks to pass. In both rehearsals, move exact
+   `/health` on the primary and configured pre-DNS
    hosts to the IAP-disabled DC health backend and match both listener logs
-   while DC remains read-only. Only then rehearse the
+   while DC remains read-only. Only then, on the forced path, rehearse the
    [foundation fence](#outage-forced-failback-fence) with
    `forced_failback_fence = true`. Record HTTP 502 without
    `Retry-After` on each Cloud Run API hostname. For planned failback,
    verify the named maintenance revision serves HTTP 503 on the API
-   without the Cloud Armor 502 rule. Move public health to verified read-only
-   DC and match the listener log before revoking Cloud SQL workload access.
+   without the Cloud Armor 502 rule. Keep verified health on DC before
+   revoking Cloud SQL workload access.
    For both paths, do not move API traffic until DC Quartz recovery,
    the write canary, and the signed-in verification reads pass.
    In both cases, rehearse the
