@@ -287,6 +287,10 @@ proceeding. Backfill
 deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
+Also migrate legacy GET callers of project create, update, and delete before
+that deploy. Those GET requests now return HTTP 405. Use
+`POST /project/create`, `POST /project/update`, and
+`DELETE /project/{id}/delete`, respectively.
 Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
 pre-cutover DC deploy so existing callers can still reach `/user` directly
 on DC Jetty. Cloud Run must leave the flag unset or set it to `true`.
