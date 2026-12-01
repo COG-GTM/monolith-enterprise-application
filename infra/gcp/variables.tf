@@ -805,7 +805,8 @@ variable "dc_writer_replacement" {
   validation {
     condition = var.dc_writer_replacement == null ? true : try(
       var.dc_failback.verification_domain != null && var.iap_programmatic_client_id != null &&
-      var.manage_dc_iap_settings && var.maintenance_mode && !var.cutover_reverse_replication_verified && !var.cutover_api_read_only &&
+      var.manage_dc_iap_settings && var.maintenance_mode && !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
+      !var.cutover_api_read_only &&
       !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
       !var.dc_failback.route_api && !var.dc_failback.route_health, false
     )
@@ -914,8 +915,8 @@ variable "maintenance_mode" {
   default     = true
   nullable    = false
   validation {
-    condition     = var.cutover_reverse_replication_verified || (var.maintenance_mode && !var.quartz_enabled)
-    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication is verified and no fresh Quartz scheduler rows remain at cutover."
+    condition     = var.cutover_reverse_replication_verified || var.reverse_replica_retired || (var.maintenance_mode && !var.quartz_enabled)
+    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and Quartz shutdown are verified, or the reverse replica is retired after closing the rollback window."
   }
 }
 
@@ -924,6 +925,31 @@ variable "cutover_reverse_replication_verified" {
   type        = bool
   default     = false
   nullable    = false
+}
+
+variable "reverse_replica_retired" {
+  description = "Attest that the rollback window is closed and the reverse-replication channel and access are retired. Reset before another migration."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.reverse_replica_retired || (
+      !var.rollback_window_open && !var.cutover_reverse_replication_verified &&
+      var.reverse_replication_host == null && var.reverse_replication_grants_verified == null
+    )
+    error_message = "Set reverse_replica_retired only after closing the rollback window, removing reverse-replication access, and clearing the live reverse-replication attestation."
+  }
+
+  validation {
+    condition = !var.reverse_replica_retired || (
+      !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
+      !var.return_api_read_only && !var.cutover_api_read_only &&
+      var.return_tag_access == "disabled" &&
+      !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
+    )
+    error_message = "Do not combine reverse_replica_retired with cutover, failback, or return fences, temporary tag access, or live DC routes."
+  }
 }
 
 variable "enable_liquibase_job" {

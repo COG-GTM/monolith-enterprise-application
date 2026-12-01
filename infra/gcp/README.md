@@ -6,8 +6,8 @@ This Terraform root implements migration steps 4 (foundation) and 8 (observabili
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
 
-ARB review must include the DC verification IAP inheritance preflight below:
-broader IAM grants can bypass the dedicated migration-operator allowlist.
+ARB review must include the [IAP inheritance preflight](#iap-inheritance-preflight):
+broader IAM grants can bypass the restricted backend allowlists.
 
 ## Residual authorization risk
 
@@ -34,6 +34,7 @@ terraform fmt -check -recursive
 terraform init -backend=false -lockfile=readonly
 terraform validate
 terraform test
+python -m unittest discover -s tests -v
 tflint --init
 tflint --recursive --config "$PWD/.tflint.hcl"
 npm ci --prefix synthetics/iap-read --ignore-scripts --no-audit --no-fund
@@ -307,16 +308,19 @@ DNS/TLS, app, database and Slack destination are ready:
    Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
    with its managed certificate and dedicated Cloud Run IAP backend. Grant
    only counterparts of approved write-canary principals through `predns_iap_access_members`;
-   do not copy the primary API grants. Require an approved canary's signed-in
+   do not copy the primary API grants. Complete the organization-scoped
+   [IAP inheritance preflight](#iap-inheritance-preflight) separately before
+   opening any pre-DNS, DC verification, or temporary DC writer host mapping.
+   Require an approved canary's signed-in
    read to succeed; verify other readers on the primary after DNS moves.
    An ordinary signed-in user allowed on the primary but
    not on the canary backend must get HTTP 403 with
    `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
    following redirects, before the freeze and again before writer canaries.
    Rehearse the pre-DNS maintenance check: an approved signed-in read
-   receives 503 with `Retry-After: 60`; in isolated staging, the same
-   protected path without an IAP assertion receives 401 if it reaches
-   the app.
+   receives 503 with `Retry-After: 60`. An unsigned request through the
+   pre-DNS load balancer must receive an IAP-generated 401 or a 302 to
+   Google sign-in; do not follow redirects or bypass ingress.
    Confirm the monitors do not switch to that hostname. Probe exact
    `/health` using `curl --resolve` against the new load balancer IP and
    match the request in the DC listener log before removing the Cloud Run
@@ -379,7 +383,9 @@ DNS/TLS, app, database and Slack destination are ready:
    hosts to the IAP-disabled DC health backend and match both listener logs
    while DC remains read-only. Only then, on the forced path, rehearse the
    [foundation fence](#outage-forced-failback-fence) with
-   `forced_failback_fence = true`. Record HTTP 502 without
+   `forced_failback_fence = true`. Target only the `app` and, if enabled,
+   `predns` instances of the Cloud Armor API policy; do not target health
+   or DC policies. Record HTTP 502 without
    `Retry-After` on each Cloud Run API hostname. For planned failback,
    verify that a signed-in API request to the named maintenance revision
    returns HTTP 503 with `Retry-After: 60` and `{"status":"DRAINED"}`
@@ -441,8 +447,9 @@ DNS/TLS, app, database and Slack destination are ready:
    private revision apply. Then check the tag mapping and resolved image
    digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
-   with no overrides and only GET checks of `/health` and `/app/info`, and
-   promote the verified revision before clearing the verifier target.
+   with no overrides and only GET checks of `/health` and `/app/info`.
+   Require `/health` to report the exact expected revision before promotion,
+   and promote the verified revision before clearing the verifier target.
    Confirm a fresh Quartz check-in after verifier cleanup. Keep public
    health routed to DC during prepared and private tag access; remove the
    tag, disable the default URL, and restore the Cloud Run health invoker
@@ -455,6 +462,12 @@ DNS/TLS, app, database and Slack destination are ready:
    serving DC JVM has exited and DC reverse replication executed both
    marker GTIDs and applied the marker insert and delete. Rehearse retiring
    the reverse replica before permanent DC shutdown at rollback-window closure.
+   After removing DC failback resources and clearing the migration controls,
+   rehearse normal API and Quartz operation with `reverse_replica_retired = true`.
+   Verify Cloud Run SLOs, burn alerts, public uptime, and main-host paging
+   if configured. The maintenance snooze list still covers Cloud Run API
+   5xx, all four burn alerts, and the configured main-host probe. Confirm
+   no DC verification synthetic or DC API paging policy remains.
    If the probe account input is unset, skip the synthetic drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -538,6 +551,46 @@ DNS/TLS, app, database and Slack destination are ready:
    successful send. A successful new connection or a resumed count alone
    does not prove reconnection. Induce a retryable client-system failure and
    verify the REST retry counter.
+
+## IAP inheritance preflight
+
+Before opening the pre-DNS, DC verification, or temporary DC writer
+backend, and after any change to its IAP access, have an operator with
+organization-wide IAM and group visibility review each backend separately.
+Perform the review before enabling its host mapping or publishing DNS;
+an unpublished hostname can still be reached through a known load-balancer IP.
+
+Use organization-scoped IAM Policy Analyzer for the IAP-Secured Web App
+User permission, `iap.webServiceVersions.accessViaIAP`. Analyze the
+project and each parent folder and organization as Cloud Resource Manager
+resources (set `IAM_SCOPE_RESOURCE` to the full name of each in turn, for
+example `//cloudresourcemanager.googleapis.com/projects/PROJECT_NUMBER`):
+
+```sh
+gcloud asset analyze-iam-policy --organization="$ORG_ID" \
+  --full-resource-name="$IAM_SCOPE_RESOURCE" \
+  --permissions=iap.webServiceVersions.accessViaIAP --expand-roles --expand-groups
+```
+
+Review the project and ancestor IAM policies directly as well, including
+`roles/iap.httpsResourceAccessor`, other roles granting the permission,
+and conditions that could allow access to the backend. Do not interpret
+an empty analyzer result on an ancestor as proof that no conditional
+grant applies to its children. Policy Analyzer does not support IAP web
+service assets. In the IAP console, inspect **All Web Services**,
+**Backend Services**, and any existing individual backend policy.
+Require no IAP-Secured Web App User bindings at project or shared IAP
+scope; move needed grants to their intended individual backends.
+
+Compare applicable inherited access, including expanded groups, against
+the backend's intended access: `predns_iap_access_members` for pre-DNS;
+`dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
+the probe's exact-path grant for DC verification; and
+`dc_writer_replacement.iap_members` for the temporary writer route.
+Stop if any principal outside the intended list could gain access or an
+inherited grant would broaden a path-limited grant. Stop if IAM, group
+membership, or condition evidence is incomplete. Terraform manages the
+explicit backend grants, not effective access through these other policies.
 
 ## Before a future staging deployment
 
@@ -1044,8 +1097,9 @@ Review the plan for a distinct `snowman-dc-writer` HTTPS backend over the
 existing authenticated hybrid NEG and verify that the DC TLS listener
 forwards that hostname only to the hardened app. Do not open private
 Jetty ingress to callers. Confirm the programmatic OAuth client and the
-exact IAP member list on the new backend; check that there are no broader
-inherited IAP grants. Use the dedicated DNS record and certificate name
+exact IAP member list on the new backend. Complete the
+[IAP inheritance preflight](#iap-inheritance-preflight) for the writer
+backend before enabling its host mapping. Use the dedicated DNS record and certificate name
 from `dc_writer_replacement_endpoint`, wait for the managed certificate
 to become active, and set the hardened DC app's `IAP_AUDIENCE` to the
 updated `dc_app_iap_audience` output. Record it in
@@ -1113,9 +1167,8 @@ grant access to read-only testers, copy `iap_access_members`, or reuse
 general access groups. This IAP grant is not method-scoped. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
 header is not a trusted IAP identity at the point Armor evaluates it.
-Inspect broader
-IAP grants and group memberships for inherited access; do not continue
-if ordinary users can reach this backend.
+Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
+for the pre-DNS backend before enabling its host mapping.
 
 Use a Cloud Run image containing PR #89 commit `5479dc1` or later with
 comma-separated IAP audience support and IAP checked before maintenance
@@ -1158,8 +1211,11 @@ traffic is pinned, the template update alone will not update the serving
 revision; verify the actual traffic target before continuing.
 
 Publish its A record using `terraform output -raw load_balancer_ip` and
-wait for the certificate to be active. Verify trusted HTTPS, that an
-unauthenticated API request is rejected or sent to sign-in, and that an
+wait for the certificate to be active. Verify trusted HTTPS. In staging,
+send an unsigned `GET /user/{userId}` through the pre-DNS load balancer
+without following redirects. Require an IAP-generated HTTP 401 or an
+HTTP 302 to Google sign-in. Rely on #89's maintenance tests for the
+app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
 pre-DNS API. From an approved write-canary identity, send a signed-in
@@ -1167,11 +1223,7 @@ pre-DNS API. From an approved write-canary identity, send a signed-in
 HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
 that the revision accepted the IAP assertion before draining the request;
-it does not verify access to the requested row. In isolated Cloud Run
-staging, verify that the same protected path without an IAP assertion
-returns HTTP 401 rather than 503 when the request reaches the app. The
-public pre-DNS endpoint can reject or redirect an unsigned request at IAP
-before it reaches Cloud Run; do not bypass the production ingress policy.
+it does not verify access to the requested row.
 Require the signed-in HTTP 200 with the expected authorized row after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
@@ -1290,6 +1342,7 @@ pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
+`reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
 defaults). If a maintenance rollout is needed, after the write freeze and
 before applying the rollout, [create a maintenance snooze](#create-a-maintenance-snooze)
@@ -1326,12 +1379,14 @@ Cloud SQL's, or if the version pair is not replication-compatible.
 Rehearse the exact pair in staging and recheck versions after maintenance
 that can change the Cloud SQL patch level.
 
-Use a refreshed saved plan **only** for the targeted reverse-replication
-database steps below, including recovery. Target only the replica account,
+For the targeted reverse-replication database steps below, including
+recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
-network or API provisioning separately. Never include Cloud Run, routing,
-or other resources in a saved plan. Do not use `-refresh=false`.
+network or API provisioning separately. Do not include Cloud Run, routing,
+or other resources in these database plans. The only other saved-plan
+procedure is the targeted outage-forced API fence below. Do not use
+`-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
 and record the live image digests for the Cloud Run service and enabled
@@ -1610,10 +1665,15 @@ If failback is aborted, end it before the route rollback. A later
 
    Require a successful execution, including repeatable 008's JobStore
    validation, before enabling Quartz. Confirm reverse replication has
-   passed the canary gate above. Confirm the DC JVM that ran Quartz has
-   exited and cannot restart with Quartz enabled. Record its Quartz
-   `INSTANCE_NAME` from its startup logs or the scheduler table. On the
-   promoted primary, require zero fresh scheduler rows:
+   passed the canary gate above. Confirm every DC JVM that ran Quartz has
+   drained and exited and cannot restart with Quartz enabled. Record the
+   legacy scheduler's configured JobStore. The legacy RAMJobStore does not
+   write a `QRTZ_SCHEDULER_STATE` row; its shutdown is proven by the drain
+   and JVM exit, not by a database row. If DC used a JDBC JobStore, record
+   its Quartz `INSTANCE_NAME` from startup logs or the scheduler table and
+   note whether a stale row for it is present on the promoted primary.
+   Regardless of DC's store, require zero fresh scheduler rows on the
+   promoted primary before starting Cloud Run Quartz:
 
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
@@ -1676,7 +1736,11 @@ If failback is aborted, end it before the route rollback. A later
    require `return-check` to point to `API_REVISION` at 0% with its
    revision-level minimum instance. Verify only its running instances
    have fresh Quartz rows, matching their scheduler IDs to its startup
-   logs, and confirm recovery removed the recorded DC scheduler row.
+   logs. The #89 Cloud Run build uses a clustered JDBC JobStore when
+   Quartz is enabled, so its fresh rows are required even if legacy DC used
+   RAMJobStore. For a DC JDBC scheduler, confirm any recorded stale row is
+   absent after recovery, using the same query without the freshness filter.
+   Do not require a DC row or row recovery for RAMJobStore.
    On failure, keep maintenance pinned and do not move DNS. Clean up
    the tag and verifier grants, disable the default URL, restore the
    public invoker, then restore Cloud Run health in that order as in
@@ -2095,21 +2159,8 @@ image digests before resuming CI.
    that must survive in `google_iap_settings.dc_programmatic_access` and
    `google_iap_settings.dc_api_programmatic_access` instead of editing them
    out of band. The same destruction guard applies.
-   Before publishing DNS, list project-level
-   IAP-Secured Web App User bindings:
-
-   ```sh
-   gcloud projects get-iam-policy PROJECT_ID --flatten='bindings[].members' \
-     --filter='bindings.role=roles/iap.httpsResourceAccessor' \
-     --format='table(bindings.role,bindings.members,bindings.condition.expression)'
-   ```
-
-   Require an empty result. In the Google Cloud IAP console, also inspect
-   **All Web Services** and **Backend Services** and require no IAP-Secured Web
-   App User bindings at either shared scope. Check for applicable grants
-   inherited from folders or the organization. Broader grants bypass the
-   backend-specific operator list; move them to the intended individual
-   backends before proceeding. Terraform does not inspect these policies.
+   Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
+   for the DC verification backend before enabling its host mapping.
 
    Do not publish verification
    DNS yet. Apply to provision both DC IAP backends and read
@@ -2511,15 +2562,24 @@ Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
 1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
-   With both routes unchanged, run an interactive apply targeting the
-   Cloud Run API policies:
+   With both routes unchanged, save a refreshed plan targeting only the
+   primary Cloud Run API policy. If pre-DNS is configured, add
+   `-target='google_compute_security_policy.app["predns"]'` to the same
+   plan command:
 
    ```sh
-   terraform apply -target=google_compute_security_policy.app
+   terraform plan -out=forced-api-fence.tfplan \
+     -target='google_compute_security_policy.app["app"]'
+   terraform show forced-api-fence.tfplan
    ```
 
-   Approve only the Cloud Run API policy changes (`snowman` and, if
-   enabled, `snowman-predns`). Verify each live policy has
+   Reject the plan unless the only resource changes are in-place updates
+   to the selected policy instances (`snowman` and, if enabled,
+   `snowman-predns`) to add the priority-0 deny. A policy already fenced
+   may be unchanged. Reject any other changes, including to health or DC
+   policies, routes, IAM, or the database. Store the plan securely and
+   apply only the reviewed file with `terraform apply forced-api-fence.tfplan`.
+   Verify each live policy has
    a priority-0, non-preview `deny(502)` for all sources. A permitted IAP
    caller through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
@@ -2733,11 +2793,22 @@ Retire the DC failback resources in a separate interactive apply:
    state and verify the live main API IAP and public health responses.
    Restore the two local lifecycle blocks immediately, whether the
    retirement apply succeeds or fails. Do not commit the temporary edits.
+4. Confirm the rollback window is formally closed, the DC reverse channel
+   and access are gone and cannot restart, and Cloud Run serves both API
+   and health. Clear any cutover, failback, or return fences and temporary
+   writer or tag access through their respective cleanup steps. In a
+   separate reviewed plan, set `rollback_window_open = false` and
+   `reverse_replica_retired = true` and clear
+   `cutover_reverse_replication_verified`. This permits normal Cloud Run
+   operation, including Quartz, without an attestation for a live channel.
+   Do not use retirement to bypass Quartz checks or to perform a DC
+   failback or tagged return. Reset `reverse_replica_retired = false`
+   before any new migration.
 
 Then rehearse the upgrade in staging and follow the
 [Cloud SQL in-place major upgrade procedure](https://cloud.google.com/sql/docs/mysql/upgrade-major-db-version-inplace),
 including prechecks, backup, and a maintenance window. Set
-`rollback_window_open = false` and `cloud_sql_database_version = "MYSQL_8_4"`
+`cloud_sql_database_version = "MYSQL_8_4"`
 for a separate interactive upgrade apply, not a reverse-replication saved
 plan. Verify the new version, app and Liquibase IAM database access, and
 application health after the upgrade.
@@ -3102,14 +3173,16 @@ run_api() {
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
   jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
-    --arg service_url "$SERVICE_URL" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+    --arg service_url "$SERVICE_URL" --rawfile probe verify-return-revision.py \
+    -f return-verification-job.jq <<< "$JOB_CONFIG" &&
   JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
 to pass: its stored literal `EXPECTED_REVISION`, `TAG_URL` and `SERVICE_URL`
 must match the intended revision and the two URLs read from the live
-service above. If the job read or comparison fails, do not execute it;
+service above. Its Python command and inline script must also match the
+fixed verifier in this checkout. If the job read or comparison fails, do not execute it;
 fix the target and repeat both checks. After the gate passes:
 
 ```sh
@@ -3133,8 +3206,10 @@ inherits the job grant. The v2 job's `/executions` LIST checks
 list used by the CLI. No override, cancel, job update, or operations
 polling permission is granted. An observer with existing logs access can
 inspect the probe logs.
-Require job success: authenticated HTTPS `GET /health` returns HTTP 200
-and `UP`; `GET /app/info` returns HTTP 200 and the
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
+`status: UP`, and a `revision` equal to `EXPECTED_REVISION`. Use an app
+image that reports Cloud Run's `K_REVISION` in that response, as in #92
+at `e25648d`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
 expected app-info JSON (integer `id` and string or null `version`), with
 no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query

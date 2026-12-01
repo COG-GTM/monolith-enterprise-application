@@ -1332,6 +1332,97 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   }
 }
 
+run "enable_cloud_run_after_reverse_replica_retirement" {
+  command = plan
+
+  variables {
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    maintenance_mode                          = false
+    quartz_enabled                            = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
+    }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" }) && length(google_sql_user.reverse_replication) == 0
+    error_message = "A retired replica permits normal API and Quartz operation without a reverse-replication account or verified live channel."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_slo.availability.goal == 0.995 &&
+      google_monitoring_slo.latency.goal == 0.95 &&
+      google_monitoring_alert_policy.uptime.enabled &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue([for policy in google_monitoring_alert_policy.slo_burn : policy.enabled]) &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels) &&
+      toset(keys(google_monitoring_uptime_check_config.iap_probe)) == toset(["read"]) &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_monitoring_alert_policy.dc_api_backend_5xx) == 0 &&
+      length(output.maintenance_snooze_policy_names) == 6
+    )
+    error_message = "Retirement must preserve Cloud Run SLOs, normal paging, and the maintenance snooze list without DC verification or DC paging resources."
+  }
+}
+
+run "reject_reverse_replica_retirement_during_rollback_window" {
+  command = plan
+
+  variables {
+    reverse_replica_retired = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_replication_account" {
+  command = plan
+
+  variables {
+    rollback_window_open     = false
+    reverse_replica_retired  = true
+    reverse_replication_host = "10.80.0.15"
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_failback_fence" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    forced_failback_fence   = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_return_fence" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    return_api_read_only    = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   command = plan
 

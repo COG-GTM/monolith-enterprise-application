@@ -147,6 +147,10 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
+Complete the organization-scoped [IAP inheritance preflight](../../infra/gcp/README.md#iap-inheritance-preflight)
+before opening any pre-DNS, DC verification, or temporary DC writer host
+mapping.
+
 Before the freeze, announce the first-cutover read outage to affected DC
 verification readers and prepare the production DNS change. Submit it as
 soon as all required post-promotion gates and writer canaries pass. End the
@@ -175,6 +179,9 @@ If a Cloud Run outage forces failback, skip the Cloud Run read and fresh
 main-host monitor result and record why; DC preflight still must pass.
 If Cloud Run cannot deploy maintenance, use the foundation's
 [outage-forced failback fence](../../infra/gcp/README.md#outage-forced-failback-fence).
+Target only the Cloud Armor policy instances for `app` and, if enabled,
+`predns`. The maintenance snooze still uses the Cloud Monitoring policies
+listed below; health and DC API paging stay active.
 The Cloud Run API returns HTTP 502 without `Retry-After`; that response
 does not prove the database fence. Planned failback uses the named Cloud
 Run maintenance revision (HTTP 503 with `Retry-After: 60` once the request
@@ -233,7 +240,8 @@ grants at organization scope before opening private tag access, and checks
 the tag mapping and image digest separately from the in-VPC job's HTTP
 checks. The distinct verifier identity is not in IAP,
 admin or writer grants. Its fixed job sends only GET to `/health` and
-`/app/info` without execution overrides. Neither check replaces the Quartz
+`/app/info` without execution overrides and requires `/health` to report
+the exact expected revision. Neither check replaces the Quartz
 check. Drain DC Quartz before fencing DC and capturing the final boundary.
 The operator-managed DMS job to a fresh Cloud SQL target must show zero
 lag, no errors, full DC GTID containment and destination application
@@ -252,6 +260,13 @@ serving DC JVM exits and reverse replication has applied both marker
 transactions. Retire that replica before permanent DC shutdown. End the snooze only
 after the applicable checks pass on the serving API, unless it has expired. Public
 uptime and DC API backend 5xx remain unsnoozed.
+
+After the rollback window closes and DC failback resources and migration
+controls are cleared, `reverse_replica_retired = true` permits normal API and
+Quartz operation without a live reverse channel. The Cloud Run SLOs,
+burn alerts, public uptime, and configured main-host paging and maintenance
+snooze coverage remain in place. The DC verification synthetic and DC
+API paging policy are no longer needed.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
 count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend

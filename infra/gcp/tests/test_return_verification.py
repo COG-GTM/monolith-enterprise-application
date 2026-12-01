@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 import runpy
 import unittest
@@ -10,6 +11,7 @@ PROBE = runpy.run_path(Path(__file__).resolve().parents[1] / "verify-return-revi
 SERVICE_URL = "https://snowman-example-uc.a.run.app"
 TAG_URL = "https://return-check---snowman-example-uc.a.run.app"
 REVISION = "snowman-00001-example"
+HEALTH = json.dumps({"status": "UP", "revision": REVISION}).encode()
 
 
 class Response(io.BytesIO):
@@ -18,11 +20,11 @@ class Response(io.BytesIO):
 
 class ReturnVerificationTest(unittest.TestCase):
     @patch("urllib.request.build_opener")
-    def test_checks_both_paths_through_the_tag_with_status_only_health(self, build_opener):
+    def test_checks_both_paths_through_the_tag_with_exact_revision(self, build_opener):
         opener = build_opener.return_value
         opener.open.side_effect = [
             Response(b"test-identity-token"),
-            Response(b'{"status":"UP"}'),
+            Response(HEALTH),
             Response(b'{"id":1,"version":"1.0"}'),
         ]
 
@@ -47,7 +49,7 @@ class ReturnVerificationTest(unittest.TestCase):
     def test_accepts_null_app_info_version(self, build_opener):
         build_opener.return_value.open.side_effect = [
             Response(b"test-identity-token"),
-            Response(b'{"status":"UP"}'),
+            Response(HEALTH),
             Response(b'{"id":1,"version":null}'),
         ]
 
@@ -59,7 +61,7 @@ class ReturnVerificationTest(unittest.TestCase):
             with self.subTest(info=info):
                 build_opener.return_value.open.side_effect = [
                     Response(b"test-identity-token"),
-                    Response(b'{"status":"UP"}'),
+                    Response(HEALTH),
                     Response(info),
                 ]
                 with self.assertRaisesRegex(ValueError, "did not return app-info JSON"):
@@ -70,11 +72,22 @@ class ReturnVerificationTest(unittest.TestCase):
         opener = build_opener.return_value
         opener.open.side_effect = [
             Response(b"test-identity-token"),
-            Response(b'{"status":"DOWN"}'),
+            Response(json.dumps({"status": "DOWN", "revision": REVISION}).encode()),
         ]
         with self.assertRaisesRegex(ValueError, "did not report UP"):
             PROBE["verify"](TAG_URL, SERVICE_URL, REVISION)
         self.assertEqual(opener.open.call_count, 2)
+
+    @patch("urllib.request.build_opener")
+    def test_rejects_missing_or_wrong_health_revision_before_app_info(self, build_opener):
+        for health in (b'{"status":"UP"}', b'{"status":"UP","revision":"wrong"}'):
+            with self.subTest(health=health):
+                opener = build_opener.return_value
+                opener.open.reset_mock()
+                opener.open.side_effect = [Response(b"test-identity-token"), Response(health)]
+                with self.assertRaisesRegex(ValueError, "did not report UP for the expected revision"):
+                    PROBE["verify"](TAG_URL, SERVICE_URL, REVISION)
+                self.assertEqual(opener.open.call_count, 2)
 
     @patch("urllib.request.build_opener")
     def test_redirect_fails_verification(self, build_opener):
