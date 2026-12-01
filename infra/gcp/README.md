@@ -4372,29 +4372,34 @@ run_api() (
     <<< "Authorization: Bearer $token"
 )
 RUN_API=https://run.googleapis.com/v2
-JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
-  jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
+JOB_RESOURCE="projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification"
+RUN_BODY=
+JOB_CONFIG=$(run_api "$RUN_API/$JOB_RESOURCE") &&
+  RUN_BODY=$(jq -ce --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
     --arg service_url "$SERVICE_URL" --rawfile probe verify-return-revision.py \
-    -f return-verification-job.jq <<< "$JOB_CONFIG" &&
-  JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
+    -f return-verification-job.jq <<< "$JOB_CONFIG")
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
 to pass: its stored literal `EXPECTED_REVISION`, `TAG_URL` and `SERVICE_URL`
 must match the intended revision and the two URLs read from the live
 service above. Its Python command and inline script must also match the
-fixed verifier in this checkout. If the job read or comparison fails, do not execute it;
-fix the target and repeat both checks. After the gate passes:
+fixed verifier in this checkout. The gate returns only the nonempty etag
+from that checked configuration as the run request body. If the read or
+comparison fails, do not execute it; fix the target and repeat both checks.
+After the gate passes:
 
 ```sh
-EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
+set -o pipefail
+EXECUTION=$(run_api --json "${RUN_BODY:?Read and verify the current job first}" "$RUN_API/$JOB_RESOURCE:run" |
   jq -er --arg prefix "$JOB_RESOURCE/executions/" '
     select(.error == null) | (.response.name // .metadata.name) |
     select(type == "string" and startswith($prefix) and
       (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) ')
 ```
 
-Stop and investigate if the run command fails or the execution name is
+On an etag conflict, repeat the read and gate; never retry without the
+checked etag. Stop and investigate if the run command fails or the execution name is
 missing; do not substitute a previous execution. Poll the exact execution
 with `run_api "$RUN_API/$EXECUTION"`, allowing for initial propagation.
 Require the named execution's `completionTime`, `taskCount = 1`,
