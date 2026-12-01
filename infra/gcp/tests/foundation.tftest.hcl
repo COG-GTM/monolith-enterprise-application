@@ -1253,6 +1253,57 @@ run "reject_open_api_before_reverse_replication_is_verified" {
   expect_failures = [var.maintenance_mode]
 }
 
+run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only                       = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                     = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = false
+      route_api               = false
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.health
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-health" }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_backend_service.dc_health) == 1 &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
+      one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.health.id &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0])
+    )
+    error_message = "The preparatory plan must route health back to Cloud Run while keeping the API on Cloud Run and its forced deny live."
+  }
+}
+
 run "cloud_run_only_pitr_keeps_public_health_and_restores_iam_under_forced_deny" {
   command = plan
 

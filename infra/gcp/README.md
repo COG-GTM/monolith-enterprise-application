@@ -2339,6 +2339,12 @@ If using the Cloud Run-only branch, continue at
 [Recover when DC cannot serve health, step 2](#recover-when-dc-cannot-serve-health)
 instead of rebuilding DC reverse replication now.
 
+Before capturing the final GTID sets or staging a Quartz-on revision,
+follow step 3 of [post-retirement PITR](#recover-with-pitr-after-dc-retirement)
+to remove former-primary revision tags and verify the revision and
+scheduler drain. This shares only the drain check, not the retirement
+settings. Keep the maintenance pin and denies in place until it passes.
+
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
 queued relay work may remain, and the channel status must show no active
@@ -2391,7 +2397,23 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
 #### Recover when DC cannot serve health
 
 1. Before the shared maintenance, forced-deny, and IAM adoption steps
-   above, keep both public routes on Cloud Run and set
+   above, confirm `dc_failback.route_api = false` and keep any live write
+   deny in place. If private return tag access was prepared or enabled,
+   close it using the [return cleanup](#return-traffic-to-cloud-run) without
+   changing either route, and verify that the default URL is disabled
+   and the public health invoker is restored.
+   If public `/health` already points to DC, first set only
+   `dc_failback.route_health = false`, leaving `pitr_cloud_run_only = false`
+   for this apply. Save and inspect a separate plan; approve only the exact
+   `/health` route and its URL-map tests moving to the Cloud Run health
+   backend. Reject changes to API routing, fences, or the Cloud Run service
+   or revisions. Apply only the reviewed plan. Inspect the live URL map
+   (`gcloud compute url-maps describe snowman --global --project=PROJECT_ID`)
+   and verify that the primary host's exact `/health` rule points to
+   `snowman-health` and its API still points to the Cloud Run API backend.
+   Stop if routing is not verified; a healthy response from the old
+   revision is not required before recovery.
+   With both public routes confirmed on Cloud Run, set
    `pitr_cloud_run_only = true`. Keep `return_tag_access = "disabled"`
    and the default Cloud Run URL disabled; skip private tag verification.
    Keep the rollback window open and the reverse-replication attestation
@@ -2405,27 +2427,46 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    A signed primary API GET must still be denied with HTTP 502.
    Follow steps 3 and 4 of
    [post-retirement PITR](#recover-with-pitr-after-dc-retirement) to
-   account for valid post-restore commits and drain former-primary Quartz
-   revisions. Use any available DC evidence without overwriting DC.
+   drain former-primary Quartz revisions, establish the final post-drain
+   commit boundary, and then reconcile valid post-restore commits.
+   Use any available DC evidence without overwriting DC.
    Do not set `reverse_replica_retired` or perform the retirement path's
    IAM restore. Workload IAM was already restored under the forced deny.
 3. Install and verify the priority-10 write deny in
    [API fence handoff](#hand-off-the-cloud-run-api-fence) step 2 with
-   priority 0 still live. Stage the approved normal-mode revision with
-   `gcloud run services update --no-traffic` as in the
-   [return candidate rollout](#return-traffic-to-cloud-run), but without
-   a tag. Pin it by name as in step 5 of post-retirement PITR, retaining
-   priority 0. Leave Terraform in maintenance with Quartz off until
+   priority 0 still live. Set `APPROVED_RETURN_IMAGE` to the full image
+   reference pinned to the approved app digest. Stage the normal-mode
+   recovery revision without a tag or traffic shift:
+
+   ```sh
+   gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
+     --update-env-vars=MAINTENANCE_MODE=false,QUARTZ_ENABLED=true \
+     --project="$PROJECT_ID" --region="$REGION"
+   ```
+
+   Inspect the new Ready revision's resolved digest, exact restored
+   connector target and runtime configuration. Pin it by name as in
+   step 5 of post-retirement PITR, retaining priority 0.
+   Leave Terraform in maintenance with Quartz off until
    removing the forced deny, as required by IAM restoration mode.
    Verify the exact serving revision, Cloud SQL target, public health and
-   Quartz check-ins. Only then remove priority 0 in the separate handoff
-   step 3, leaving the verified priority-10 deny in place. In that plan
-   set `maintenance_mode = false` and `quartz_enabled = true` to match
-   the serving revision; the plan must not change the service or create
-   a revision. Run the
+   Quartz check-ins. Save the separate handoff step 3 plan to remove only
+   the priority-0 deny, leaving the verified priority-10 deny in place.
+   Set `maintenance_mode = false` and `quartz_enabled = true` in its inputs
+   to match the serving revision; reject any Cloud Run service or revision
+   change in the refreshed saved plan. Immediately before applying it,
+   describe the live Cloud Run service and the named pinned revision.
+   Require 100% traffic still pinned by name to that Ready revision,
+   with the service template and revision still matching the approved
+   digest, restored connector target, and verified environment, including
+   `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. If there is drift,
+   leave priority 0 live and stop. Otherwise apply only the reviewed plan.
+   Run the
    primary-host PITR canaries below. Do not send writes to pre-DNS.
 4. When Cloud Run resumes normal traffic, leave `pitr_cloud_run_only`
-   enabled. DC failback remains unavailable. Before restoring it, repair
+   enabled. The one-hour Cloud Run recovery objective ends here;
+   reverse-replication re-attestation is outside that hour. DC failback
+   remains unavailable. Before restoring it, repair
    DC, schedule a separate freeze, and pause writers and CI again. Return
    Cloud Run to maintenance with Quartz off, drain its schedulers, and
    rebuild and re-attest DC reverse replication from the current Cloud SQL
@@ -2471,23 +2512,43 @@ recovery pin; keep CI paused and stop.
 
 If any other check fails, restore the write deny and verified maintenance pin;
 keep writers paused and, if it has not been retired, DC fenced.
-Never retry a POST whose outcome is
-unknown. If the response was lost or API cleanup is unavailable, have
-the DBA look up the exact recorded name on restored Cloud SQL and delete
-only the verified ID and name after confirming a single match with no
-referencing projects. If identity or uniqueness is uncertain, stop
-without deleting anything. Resume routine writes and CI only after all
-canary and cleanup checks pass.
+Never retry a POST whose outcome is unknown. If a POST gets no response,
+verify the write deny is live again, then wait for in-flight write work
+to drain. Only then rerun the lookup for the exact recorded name on
+restored Cloud SQL; an earlier absence does not rule out a late commit.
+If the response was lost or API cleanup is unavailable, have the DBA
+delete only the verified ID and name after confirming a single match
+with no referencing projects. If identity or uniqueness is uncertain,
+stop without deleting anything. Resume routine writes and CI only after
+all canary and cleanup checks pass.
 
-Before production cutover, demonstrate the one-hour recovery time objective
-(RTO) with a timed staging rehearsal of this PITR path. Use a restore point
-behind the DC replica's already-applied transactions and keep DC MySQL
-read-only and fenced. Start timing at the simulated outage. Include the
-restore, adoption, verification, and reverse-replication reconciliation in
-the elapsed time. Stop only when Cloud Run serves normal traffic again, not
-when the restore or maintenance checks finish. Record the restore point,
-evidence that DC was ahead, the start and end times, and the normal-traffic
-checks. More than one hour fails the RTO and blocks production cutover.
+Before production cutover, run two separate timed staging rehearsals
+with the rollback window open:
+
+- **Healthy DC:** Use a restore point behind the DC replica's already-applied
+  transactions and keep DC MySQL read-only and fenced. Record evidence
+  that DC was ahead. Preserve and reconcile the DC delta, rebuild reverse
+  replication, and verify and re-attest it before restoring normal traffic.
+- **[Cloud Run-only](#recover-when-dc-cannot-serve-health):** Start with
+  public `/health` routed to the read-only DC listener, then make that
+  listener unavailable. Include the separate health-only saved-plan
+  apply back to Cloud Run and verify the live URL map. Keep the public API
+  on Cloud Run and private tag access disabled. With the priority-0
+  forced deny still live, record primary `GET /health` returning `UP`
+  for the exact pinned maintenance and recovery revisions in turn, and a
+  signed primary API GET returning HTTP 502. DC re-attestation takes
+  place later, outside this path's recovery time objective.
+
+For each rehearsal, record the recovery time (RTO): start at the
+simulated outage and stop only after the primary-host canaries and
+`LATEST` handoff pass and Cloud Run serves normal traffic. Record the
+start and end times and the route, revision, and fence evidence.
+Also record the restore-point timestamp and the last committed write
+timestamp on the relevant DC replica or former Cloud SQL primary before
+recovery. Measure the recovery point gap (RPO) from the restore point to
+that write, before any reconciliation. Missing evidence, an RPO over
+five minutes, or an RTO over one hour on either path blocks production
+cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
@@ -2552,18 +2613,10 @@ and verify through the primary hostname.
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
-3. Before serving normal traffic, have the DBA preserve available binlogs
-   and exports from the former Cloud SQL primary. Record the restore
-   point and identify the valid commits after it. With writers and Quartz
-   still paused, reconcile or reapply those changes to the restored
-   instance and verify the result against the preserved evidence. Do not
-   blindly replay the transaction that triggered recovery. If any
-   valid changes will not be recovered, including an unknown delta when
-   evidence is unavailable, record explicit data-owner approval for the
-   accepted loss. Keep writes fenced and stop unless each delta is
-   reconciled or covered by that recorded approval.
-4. Before deploying any revision with `QUARTZ_ENABLED=true`, clear all
-   tags pointing to revisions that use the former primary. Remove their
+3. Have the DBA preserve available binlogs and exports from the former
+   Cloud SQL primary and record the restore point. Do not start
+   reconciliation yet. Clear all tags pointing to revisions that use the
+   former primary. Remove their
    traffic and minimum instances, or delete the revisions. Inventory
    all former-primary revisions, including ones that were never tagged.
    Require zero active and idle instances per revision in
@@ -2579,6 +2632,24 @@ and verify through the primary hostname.
    only to the restored instance with no equivalent inherited access, or
    the former primary is stopped. Keep writes fenced and Quartz off
    unless the applicable drain evidence is complete.
+
+4. After the verified drain, confirm no other writers can still commit on the former
+   primary and record its final executed GTID set or committed binlog
+   position. If the former primary is unreachable, use preserved logs only
+   if they establish the final committed boundary. If the boundary is
+   known, compare it with the restore point and account for every commit
+   through the boundary, including late Quartz commits. With writes fenced
+   and Quartz off, reconcile or reapply the valid changes to the restored
+   instance and verify the result against the preserved evidence. Do not
+   blindly replay the transaction that triggered recovery. Reconcile again
+   and recheck if coverage is incomplete. Stop unless each identifiable
+   valid change is reconciled or covered by recorded data-owner approval
+   for its loss. If the final boundary
+   cannot be established, record what could not be verified and stop unless
+   the data owner explicitly approves the unbounded loss beyond the verified
+   evidence. Record that approval; an approval for a known delta does not
+   cover it. Do not enable Quartz or serve normal traffic until the final
+   check passes.
 5. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
