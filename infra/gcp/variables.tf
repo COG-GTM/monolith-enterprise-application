@@ -78,6 +78,7 @@ variable "jms_broker_url" {
       !startswith(var.jms_broker_url, "failover:") || try(one([
         for options in [split("&", regex("^failover:\\([^()]*\\)\\?([^#]*)(?:#.*)?$", var.jms_broker_url)[0])] : (
           one([for option in options : option if split("=", option)[0] == "updateURIsSupported"]) == "updateURIsSupported=false" &&
+          one([for option in options : option if split("=", option)[0] == "reconnectSupported"]) == "reconnectSupported=false" &&
           alltrue([
             for option in options : option == "rebalanceUpdateURIs=false"
             if split("=", option)[0] == "rebalanceUpdateURIs"
@@ -85,7 +86,7 @@ variable "jms_broker_url" {
         )
       ]), false)
     )
-    error_message = "Failover URLs must set updateURIsSupported=false once in the outer query, and must omit rebalanceUpdateURIs or set it to false."
+    error_message = "Failover URLs must set updateURIsSupported=false and reconnectSupported=false once each in the outer query, and must omit rebalanceUpdateURIs or set it to false."
   }
 
   validation {
@@ -123,7 +124,16 @@ variable "client_system_projects_url" {
       alltrue([
         for parameter in regexall("[^&;]+", try(regex("^[^?#]*\\?([^#]*)", var.client_system_projects_url)[0], "")) :
         !strcontains(split("=", parameter)[0], "%") &&
-        !can(regex("(?i)token|secret|password|passwd|pwd|apikey|api_key|key|auth|credential|signature|sig|^(user|username)$", trimspace(split("=", parameter)[0])))
+        alltrue([
+          for part in regexall("[^_.-]+", trimspace(split("=", parameter)[0])) :
+          length(setintersection(
+            concat([lower(part)], split(".", lower(replace(
+              replace(part, "/([A-Z]+)([A-Z][a-z])/", "$1.$2"),
+              "/([a-z0-9])([A-Z])/", "$1.$2"
+            )))),
+            ["token", "secret", "password", "passwd", "pwd", "apikey", "key", "auth", "credential", "signature", "sig", "user", "username"]
+          )) == 0
+        ])
       ])
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must not contain userinfo, credential query parameters, or percent-encoded parameter names."
@@ -155,6 +165,17 @@ variable "client_system_projects_url" {
       ]), false)
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and a {clientId} placeholder in its path or query. Other placeholder names are not supported."
+  }
+}
+
+variable "iap_audience" {
+  description = "IAP assertion audience for the global API backend service. Required to deploy the Cloud Run service."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.iap_audience == null || can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", var.iap_audience))
+    error_message = "iap_audience must be /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID with numeric IDs."
   }
 }
 
