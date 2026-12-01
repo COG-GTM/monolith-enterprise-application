@@ -431,7 +431,11 @@ external publisher to the payroll and invoice queues those consumers actually re
 by default) (from the producer connections on every broker serving those queues, the DC broker
 and any GCE rehost alike, and from the queue owners, not only Snowman's configuration). Each must be
 confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
-covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. For each
+covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A bridge
+must read its own copy of each send (for example an ActiveMQ composite queue that forwards every
+send to both the live queue and a bridge queue), never the live queue itself while any JMS consumer
+still reads it: consumers of one queue compete, so each message the bridge takes is one the live
+consumer never gets, and it waits in Pub/Sub until that consumer switches. For each
 bridged publisher, the production consumer of that queue must also decode a message that came
 through the bridge and match its full body to what the publisher sent over JMS, and the bridged
 message must carry the publisher's `JMSCorrelationID` as the `correlationId` attribute and each JMS
@@ -446,8 +450,8 @@ and dates included) plus the `correlationId` attribute, and `pristine=true` for 
 confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
 queue switches only once both of these hold: (1) every JMS send to that queue (Snowman's own `both`
 dual-publish included, which stops when Snowman runs `MESSAGING_PROVIDER=pubsub`) is stopped or
-bridged to the topic, and (2) the queue is empty on every broker serving it, or its remaining
-messages are bridged to the topic. Bridging the backlog does not replace (1); a message left on the
+bridged to the topic, and (2) the queue is empty on every broker serving it, or, once that last
+consumer has stopped reading JMS, its remaining messages are bridged to the topic. Bridging the backlog does not replace (1); a message left on the
 queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
