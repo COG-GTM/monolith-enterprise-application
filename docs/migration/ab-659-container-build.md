@@ -154,9 +154,28 @@ of the credential-bearing checkout after the operation.
    to 8080, configure the API settings above with the application identity and
    `SNOWMAN_SCHEDULER_ENABLED=false` and the AB-660 audience and caller roles.
    Configure a TCP startup probe on that port (e.g. one-second timeout,
-   five-second period and twelve failures maximum). Keep the revision off
-   routed traffic until startup passes and an authorized in-network runner
-   verifies `GET /health` using both AB-660 tokens. Record status and body only.
+   five-second period and twelve failures maximum). Deploy the candidate
+   with no traffic and keep it off normal service traffic until startup and
+   health pass. On the dedicated staging service, assign a revision tag
+   (`--set-tags` replaces existing tags; preserve any other required tags):
+
+   ```bash
+   gcloud run services update-traffic "$SERVICE" --region="$REGION" \
+     --set-tags="candidate=$CANDIDATE_REVISION"
+   service_json=$(gcloud run services describe "$SERVICE" --region="$REGION" --format=json)
+   service_url=$(jq -er '.status.url' <<<"$service_json")
+   candidate_url=$(jq -er --arg revision "$CANDIDATE_REVISION" \
+     '.status.traffic[] | select(.tag == "candidate" and .revisionName == $revision) | .url' \
+     <<<"$service_json")
+   ```
+
+   From an authorized in-network runner with shell tracing disabled, mint
+   both AB-660 tokens: use `$service_url` as the Cloud Run IAM token audience
+   and `SNOWMAN_TOKEN_AUDIENCE` as the application token audience. Send
+   `X-Serverless-Authorization: Bearer <IAM token>` and
+   `Authorization: Bearer <app token>` to `GET "$candidate_url/health"`.
+   Require HTTP 200 and `{"status":"UP"}`; record status and body only. Do
+   not probe the untagged service URL, which can still route to the old revision.
 3. In a disposable staging revision, repeat with invalid SQL configuration and
    verify the platform never marks it ready. Keep liveness independent of SQL
    availability. Roll back to the last approved digest and observe the outgoing
