@@ -172,8 +172,12 @@ gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
 ```
 
 If that revision cannot be reused, redeploy a prior compatible image digest
-with current runtime configuration and explicitly route traffic to the resulting
-revision. After switching traffic, verify that the public `/health` returns
+with current runtime configuration using
+`gcloud run services update --image … --no-traffic`. Confirm that the resulting
+revision is Ready and uses the intended digest before sending traffic to it.
+Set `PREVIOUS_GOOD_REVISION` to that exact revision and use the
+`update-traffic` command above, not latest-revision routing.
+After switching traffic, verify that the public `/health` returns
 HTTP 200 and `"status": "UP"`. For targets that report `K_REVISION`, require
 the response's `revision` to match the rollback target. Waive that match only
 for targets that predate the `revision` field: verify the target serves 100% in

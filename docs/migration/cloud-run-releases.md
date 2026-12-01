@@ -341,10 +341,14 @@ required ingress through GCP policy.
    creation. Keeping or reverting their values does not restore either image.
    If recovery requires restoring the previous images, first verify schema
    compatibility. Use `gcloud run jobs update --image` with the previous
-   Liquibase digest without executing the job, and `gcloud run services update
-   --image` with the previous app digest. Deliberately route traffic to the
-   known-good revision (or the resulting revision if redeploying the old app)
-   and verify it using [ADR 0002's rollback checks](../adr/0002-cloud-run-release-identity.md#operations).
+   Liquibase digest without executing the job. Reuse the known-good app
+   revision if possible. Otherwise, deploy the previous app digest using
+   `gcloud run services update --image … --no-traffic` so it does not receive
+   traffic even if the service was following `LATEST`. Verify the resulting
+   revision is Ready and uses the intended digest before routing.
+   Use `gcloud run services update-traffic --to-revisions=REVISION=100` to
+   send traffic to that exact revision, then apply
+   [ADR 0002's rollback health checks](../adr/0002-cloud-run-release-identity.md#operations).
    A failed health check blocks promotion; it does not undo a completed
    migration. Coordinate any schema rollback separately.
 
