@@ -558,12 +558,9 @@ current time. Match its Quartz ID in the logs for `API_REVISION`. If
 scaled out, verify one qualifying row per serving instance and no
 unexpected fresh rows. If the checks fail, pin traffic back to the
 named maintenance revision, leave DNS unchanged and keep routine writes
-frozen. Before moving DNS, complete the writer canary gate below. Only
-after those checks pass, remove any remaining tags from the maintenance
-revision, wait for in-flight requests to drain, then delete the revision
-and confirm it is absent from
-the live revision list and has no running instances. Only then move DNS
-and reopen routine writes.
+frozen. Complete the writer canary gate below before moving DNS. Keep
+routine writes paused and retain the maintenance revision until the
+post-DNS checks pass.
 
 For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
 DC IAP verification hostname. At the DNS move, switch those readers to
@@ -573,6 +570,31 @@ API backend before the switch. The Cloud Run API audience is already in
 the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
 API hostname; the DC verification hostname is not a fallback for reads
 while DC is in maintenance.
+
+After DNS and the signed-in checks pass, release the named revision pin.
+Terraform retains the live traffic assignment, so leaving it pinned
+would prevent later rollouts (including `IAP_AUDIENCE` changes) from
+taking traffic. Keep CI and other revision changes paused. Verify
+`status.latestCreatedRevisionName` and `status.latestReadyRevisionName`
+both equal the verified `API_REVISION`. If either differs, retain the pin
+and stop to verify the intended revision.
+
+```sh
+gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
+gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
+  --to-latest
+gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestReadyRevisionName,status.traffic)'
+```
+
+Run the update only if the first check passes. Require a single 100%
+traffic target with `latestRevision: true` resolving to `API_REVISION`,
+then recheck health and a signed-in read on the primary hostname. Only
+after these and the post-tag Quartz check pass, remove any remaining
+maintenance revision tags, wait for in-flight requests to drain, delete
+the maintenance revision, and confirm it is absent and no longer running.
+Keep routine writes and CI paused until all these checks pass.
 
 **Writer canary gate (before DNS and routine writes):** Inventory every
 production writer and the methods and routes it uses, including non-`/user`
