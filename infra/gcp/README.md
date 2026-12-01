@@ -2336,8 +2336,11 @@ backend and stop if anyone other than the canary principal has access.
    off and the canary unset. Verify the primary's HTTPS health returns
    `UP` for the normal Cloud Run revision, the primary and retained API
    hosts serve signed reads from Cloud Run, and the primary paging probe
-   passes. End both snoozes if still active before resuming staging CI and
-   writers. A failed rehearsal still blocks production failback.
+   passes. Verify the normal revision is still the latest ready revision,
+   run `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`,
+   and confirm 100% follows latest and still resolves to that revision.
+   End both snoozes if still active before resuming staging CI and writers.
+   A failed rehearsal still blocks production failback.
 
 7. Once the primary API route is verified on DC, keep routine writers
    paused. Require a signed harmless non-GET/HEAD request on the primary
@@ -2678,7 +2681,11 @@ simulated outage and stop only after the primary-host canaries and
 `LATEST` handoff pass and Cloud Run serves normal traffic. Record the
 start and end times and the route, revision, and fence evidence.
 Before injecting the outage, pause all other staging writers and verify
-their in-flight writes have drained. Write the rehearsal marker on the
+their in-flight writes have drained. In the healthy-DC rehearsal,
+stop the DC reverse-replication channel before writing the final marker,
+verify apply is stopped, and keep the channel stopped through reconciliation.
+Use a restore point before the marker so it is absent from both DC and the
+restored instance. Write the rehearsal marker on the
 Cloud SQL primary and record its acknowledgment timestamp. Keep the
 other writers paused through the outage and record evidence that the
 primary acknowledged no later write. Inject the outage immediately after
@@ -2688,6 +2695,12 @@ rehearsal RPO as the gap from the selected restore point to the marker's
 acknowledgment plus that measured elapsed time. Do not use a DC replica
 timestamp. Missing evidence, a total RPO over five minutes, or an RTO
 over one hour on either path blocks production cutover.
+For the healthy-DC drill, keep the former primary accessible for
+post-outage inspection and verify the marker's GTID appears in the final
+former-primary boundary and not in DC or the restored instance. Reconcile
+the marker from the former-primary evidence or record explicit data-owner
+approval of its loss before reseeding DC; a DC-only reconciliation is not
+sufficient to pass the drill.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
