@@ -589,6 +589,12 @@ probes, never evidence of health.
    the status job in the project and Cloud Run region. Verify log routing,
    set `liquibase_status_log_bucket_location` if the bucket is not global,
    and have the IAM owner review and remove old broad grants.
+   Before freezing, verify the same dispatch's successful staging
+   `snowman-liquibase` update used the exact digest awaiting production
+   approval. Record its execution and log evidence that repeatable 008 ran
+   and passed against the staging database. This update executes the Quartz
+   schema checks; neither `status --verbose` nor the manifest comparison
+   executes them. Stop if the update or its 008 evidence is missing.
    Check the staging database target. As the named
    cutover operator, run the status job with the
    [drift guard and checked etag](../../infra/gcp/README.md#liquibase-job-drift-gate)

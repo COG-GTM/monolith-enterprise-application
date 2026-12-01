@@ -762,8 +762,11 @@ WHERE TABLE_SCHEMA = DATABASE()
 ```
 
 Before freezing writes, use the Liquibase digest published by staging in the
-production dispatch waiting for approval. Verify that exact image against a
-staging or DC-snapshot copy (only repeatable 008 may be pending), and compare
+production dispatch waiting for approval. Require logs from that dispatch's
+successful staging Liquibase update showing that repeatable Quartz schema
+validation (008) ran and passed. A status or changelog comparison alone
+does not execute 008. Verify that exact image against a staging or
+DC-snapshot copy (only repeatable 008 may be pending), and compare
 all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 
