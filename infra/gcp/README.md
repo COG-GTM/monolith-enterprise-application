@@ -3153,6 +3153,13 @@ and verify through the primary hostname.
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.
+   Before any full apply, set `maintenance_mode = false` and
+   `quartz_enabled = true` in the Terraform inputs to match the pinned
+   recovery revision. Save an untargeted plan with `terraform plan -out=FILE`
+   and inspect it with `terraform show FILE`. Stop unless Cloud Run is a
+   no-op. Review only; do not apply the saved plan. For the full interactive
+   apply that removes the recovery deny below, again stop unless the plan
+   leaves Cloud Run unchanged.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
    verify the exact serving revision and Quartz before lifting the deny,
    then require the signed checks and cleanup before resuming. If a check
