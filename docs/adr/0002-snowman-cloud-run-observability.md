@@ -351,7 +351,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `7d64bb5` or later, with Quartz off) serves `/health` while
+revision (PR #89 `196d360` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -781,7 +781,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `c4554a4`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c4554a4)
+[#96 at `6a95e15`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a95e15)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -845,7 +845,9 @@ pair does not count. Exclude emulator, skipped or JMS-only runs. A run
 ending in an error does not qualify: in `both` mode the adapter unwraps
 and rethrows a wrapped Pub/Sub `OutOfMemoryError` instead of returning
 success. Missing confirmations block the gate; fix the failure and
-repeat the run. Measure from the start of the first qualifying run through the end
+repeat the run. Resend an unprinted fixture only under new disposable IDs;
+it may already have been sent. Measure from the start of the first qualifying
+run through the end
 of the last. After log ingestion catches up, query raw Cloud Logging entries
 by event timestamp within those exact bounds, not metric buckets. Exclude
 the control IDs and match every payroll and invoice
