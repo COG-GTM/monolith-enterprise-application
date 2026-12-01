@@ -744,12 +744,14 @@ is out of maintenance, require HTTP 200 on a signed-in
 `GET /user/{userId}` for an authorized row through the pre-DNS hostname.
 Use only approved write-canary principals for these reads; the 200
 proves the app accepts the pre-DNS assertion.
-Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
+Poll the freshness query against `QRTZ_SCHEDULER_STATE` for up to
+20 seconds (two 7.5-second check-in intervals plus a 5-second margin).
 Require exactly one fresh `snowman` row per serving Quartz-enabled
 instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
 not the current time. Match the instance IDs in the `API_REVISION`
-startup logs and require no unexpected fresh Snowman rows. If the checks fail,
-pin traffic back to the
+startup logs and require no unexpected fresh Snowman rows. Do not fail
+the Quartz gate on the first query; if the expected evidence still has
+not appeared by the end of the polling window, pin traffic back to the
 named maintenance revision, leave DNS unchanged and keep routine writes
 frozen. Complete the writer canary gate below before moving DNS. Keep
 routine writes paused and retain the maintenance revision until the
