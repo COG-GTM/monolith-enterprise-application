@@ -11,12 +11,20 @@ import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.net.SocketTimeoutException;
+import java.sql.SQLTimeoutException;
+import java.sql.SQLTransientConnectionException;
 
 @RestController
 @RequestMapping("/client")
@@ -27,7 +35,19 @@ public class ClientRestEndpoint {
 
     @RequestMapping(value = "/{clientId}", method = RequestMethod.GET)
     public ResponseEntity<ClientResource> getClientInfo(@PathVariable("clientId") Integer clientId) {
-        Client client = clientService.getClient(clientId);
+        Client client;
+        try {
+            client = clientService.getClient(clientId);
+        } catch (QueryTimeoutException | TransientDataAccessResourceException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        } catch (RuntimeException e) {
+            Throwable cause = NestedExceptionUtils.getMostSpecificCause(e);
+            if (cause instanceof SQLTimeoutException || cause instanceof SQLTransientConnectionException
+                    || cause instanceof SocketTimeoutException) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+            }
+            throw e;
+        }
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
         return ResponseEntity.ok(clientResource);
     }

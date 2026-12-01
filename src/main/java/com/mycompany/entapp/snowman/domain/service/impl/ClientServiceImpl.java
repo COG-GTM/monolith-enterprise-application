@@ -13,6 +13,7 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.db.ClientLookupDeadline;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import jakarta.annotation.PreDestroy;
@@ -45,7 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -153,13 +154,18 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private Client lookupClient(int clientId, long deadline) {
-        Future<Client> lookup;
+        var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
         try {
-            lookup = clientLookups.submit(() -> clientRepository.getClient(clientId));
-        } catch (RejectedExecutionException e) {
-            throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
-        }
-        try {
+            try {
+                clientLookups.execute(lookup);
+            } catch (RejectedExecutionException e) {
+                if (clientLookups.isShutdown()) {
+                    throw new TransientDataAccessResourceException("Client database lookup executor is shut down", e);
+                }
+                if (!clientLookups.getQueue().offer(lookup, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    throw new TimeoutException("No client database lookup worker became available");
+                }
+            }
             return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
             lookup.cancel(true);

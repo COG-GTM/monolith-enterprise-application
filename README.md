@@ -319,9 +319,13 @@ To leave time for the database read, pool acquisition is capped at 3000 ms:
 value or zero uses the 3000 ms cap. A checkout timeout fails the lookup
 without calling client-system.
 The caller also stops waiting at the six-second deadline, including if a
-transaction stalls while starting or committing. The app interrupts the
-read-only lookup; if JDBC is still blocked, the driver timeout limits
-cleanup. The lookup workers are limited to the JDBC pool size.
+transaction stalls while starting or committing. The read-only lookup sets
+a JDBC network timeout before transaction setup, capped at the remaining
+budget plus 500 ms even if the URL sets `socketTimeout=0`. The pool restores
+the normal timeout on reuse. Lookup workers are limited to the JDBC pool size.
+If they're busy, requests wait for a worker only until their existing deadline.
+The client lookup route responds with HTTP 503 if it cannot finish the database
+lookup in time.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -381,7 +385,10 @@ instances have drained, DC rejects application writes, and DMS has caught
 up through the last DC write. After promotion and before switching DNS,
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 to require **no pending changesets** from `liquibase status` on the promoted
-database and record the approved image digest. Keep DC in maintenance and
+database and record the approved image digest. Establish and verify DC reverse
+replication before switching DNS or allowing Cloud Run writes, following the
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
 `Retry-After: 60` for requests without a password query parameter.
