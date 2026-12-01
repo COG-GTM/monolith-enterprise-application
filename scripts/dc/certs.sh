@@ -1,9 +1,12 @@
 set -eu
 
-if [ -s /app-trust/cacerts ] && [ -s /client-system-tls/ca.crt ] &&
-   [ -s /client-system-tls/server.crt ] && [ -s /client-system-tls/server.key ] &&
-   openssl x509 -in /client-system-tls/ca.crt -noout -checkend 86400 &&
-   openssl x509 -in /client-system-tls/server.crt -noout -checkend 86400; then
+valid_tls() {
+    [ -s "$1/ca.crt" ] && [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] &&
+        openssl x509 -in "$1/ca.crt" -noout -checkend 86400 &&
+        openssl x509 -in "$1/server.crt" -noout -checkend 86400
+}
+
+if [ -s /app-trust/cacerts ] && valid_tls /client-system-tls && valid_tls /mysql-tls; then
     exit 0
 fi
 
@@ -13,16 +16,25 @@ cd "$(mktemp -d)"
 openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
     -subj '/CN=Snowman local DC CA' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout ca.key -out ca.crt
-openssl req -new -newkey rsa:2048 -nodes -sha256 -subj '/CN=client-system' \
-    -keyout server.key -out server.csr
-printf '%s\n' 'subjectAltName=DNS:client-system' 'extendedKeyUsage=serverAuth' > server.ext
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-    -sha256 -days 365 -extfile server.ext -out server.crt
+
+issue_server_cert() {
+    host=$1
+    directory=$2
+    owner=$3
+    openssl req -new -newkey rsa:2048 -nodes -sha256 -subj "/CN=$host" \
+        -keyout server.key -out server.csr
+    printf '%s\n' "subjectAltName=DNS:$host" 'extendedKeyUsage=serverAuth' > server.ext
+    openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+        -sha256 -days 365 -extfile server.ext -out server.crt
+    install -m 0444 ca.crt server.crt "$directory/"
+    install -m 0400 -o "$owner" -g "$owner" server.key "$directory/"
+}
+
+issue_server_cert client-system /client-system-tls 10001
+issue_server_cert mysql /mysql-tls 999
 
 cp "$JAVA_HOME/lib/security/cacerts" cacerts
 keytool -importcert -noprompt -alias snowman-local-dc-ca -file ca.crt \
     -keystore cacerts -storepass changeit
 
-install -m 0444 ca.crt server.crt /client-system-tls/
-install -m 0400 -o 10001 -g 10001 server.key /client-system-tls/
 install -m 0444 cacerts /app-trust/
