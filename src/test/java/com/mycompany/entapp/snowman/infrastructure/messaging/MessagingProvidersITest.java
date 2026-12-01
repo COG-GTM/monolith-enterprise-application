@@ -125,7 +125,7 @@ public class MessagingProvidersITest {
             "JMS_INVOICE_QUEUE", "invoice-" + suffix,
             "JMS_NOTIFICATION_TOPIC", "notification-" + suffix);
 
-        ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl);
+        ActiveMQConnectionFactory factory = BrokerConnectionFactory.create(brokerUrl, "", "");
         factory.setTrustedPackages(List.of("com.mycompany.entapp.snowman.infrastructure.messaging.dto", "java.util"));
         Connection connection = factory.createConnection();
         try {
@@ -184,7 +184,7 @@ public class MessagingProvidersITest {
         ManagedChannel channel = ManagedChannelBuilder.forTarget(emulatorHost).usePlaintext().build();
         TransportChannelProvider channelProvider =
             FixedTransportChannelProvider.create(GrpcTransportChannel.create(channel));
-        ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl);
+        ActiveMQConnectionFactory factory = BrokerConnectionFactory.create(brokerUrl, "", "");
         factory.setTrustedPackages(List.of("com.mycompany.entapp.snowman.infrastructure.messaging.dto", "java.util"));
         Connection connection = factory.createConnection();
         try (TopicAdminClient topicAdmin = TopicAdminClient.create(TopicAdminSettings.newBuilder()
