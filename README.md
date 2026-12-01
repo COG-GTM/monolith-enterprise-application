@@ -1239,8 +1239,13 @@ See [Scalability](#scalability) for more info.
 1. Failover and Recovery
 2. Disaster and Recovery
 
+For the GCP deployment, the [operations runbook](infra/gcp/README.md)
+covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
+failback to the legacy data center during the rollback window.
+
 #### Failover and Recovery
 
+The legacy standalone deployment has no built-in failover or recovery.
 Run multiple instances against the same MySQL schema and route HTTP traffic
 to healthy instances. If one instance stops, the surviving instances can
 serve new requests; an in-flight request on the stopped instance is not replayed.
@@ -1252,8 +1257,8 @@ execution is not replayed. This does not replace database failover or backups.
 
 #### Disaster and Recovery
 
-Although not specifically supported here, you can achieve this also. Manual intervention is required 
-though in order to start up the application (or group of applications) together. 
+The legacy standalone deployment requires manual intervention to restart
+the application or group of applications.
 
 To do Disaster Recovery a.k.a DR, you need to have the concept of a "Site". Commonly, use 
 multiple sites. For simplicity, assume 2 sites - 1 Primary Site and the other is Standby Site.
