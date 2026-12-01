@@ -252,7 +252,11 @@ unique index, so the original 004 seed inserts can run again. If any binding
 exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran
 when reapplied to that retained schema. Both paths keep the wider email column.
 Do not roll back through the 004 seed migration on a live database: its rollback
-truncates the user table, including all subject bindings.
+truncates the user table, including all subject bindings. If you intentionally
+roll back through 004 on a disposable database with bindings, roll back 007
+first, then drop the retained `user.iap_subject` column and its unique index
+before continuing through 004. Otherwise the original 004 inserts cannot run
+again: they expect the table to have no subject column.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
