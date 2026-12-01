@@ -33,6 +33,7 @@ terraform fmt -check -recursive
 terraform init -backend=false -lockfile=readonly
 terraform validate
 terraform test
+python -m unittest discover -s tests -v
 tflint --init
 tflint --recursive --config "$PWD/.tflint.hcl"
 ```
