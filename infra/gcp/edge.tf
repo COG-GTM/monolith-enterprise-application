@@ -41,8 +41,13 @@ resource "google_compute_region_network_endpoint_group" "predns" {
 }
 
 resource "google_compute_security_policy" "app" {
-  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"], var.predns_hostname == null ? [] : ["predns"])
-  name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
+  for_each = setunion(
+    ["app", "health"],
+    local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"],
+    local.dc_writer_domain == null ? [] : ["dc-writer"],
+    var.predns_hostname == null ? [] : ["predns"],
+  )
+  name = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
   dynamic "rule" {
     for_each = contains(["app", "predns"], each.key) && var.forced_failback_fence ? [1] : []
@@ -101,7 +106,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = contains(["app", "dc-api", "predns"], each.key) ? "allow" : "deny(403)"
+    action   = contains(["app", "dc-api", "dc-writer", "predns"], each.key) ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -126,22 +131,6 @@ resource "google_compute_security_policy" "app" {
       }
     }
 
-  }
-
-  dynamic "rule" {
-    for_each = each.key == "dc-verification" && try(var.dc_failback.enable_canary_write && !var.dc_failback.route_api, false) ? [local.dc_canary_write_path] : []
-
-    content {
-      action      = "allow"
-      priority    = 1025
-      description = "Allow the designated DC canary write on the verification host"
-
-      match {
-        expr {
-          expression = "${local.dc_verification_armor_host} && request.method == 'POST' && request.path == '${rule.value}'"
-        }
-      }
-    }
   }
 
   dynamic "rule" {
@@ -399,7 +388,7 @@ locals {
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
   retained_api_domains         = setsubtract(toset([for domain in var.additional_certificate_domains : lower(domain)]), [lower(var.domain)])
   predns_domains               = [for domain in var.predns_hostname[*] : lower(domain)]
-  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*], local.predns_domains) : lower(domain)])
+  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*], local.dc_writer_domain[*], local.predns_domains) : lower(domain)])
 }
 
 resource "google_compute_url_map" "app" {
@@ -495,17 +484,8 @@ resource "google_compute_url_map" "app" {
     for_each = local.dc_verification_domain[*]
 
     content {
-      name = "dc-verification"
-
-      default_url_redirect {
-        host_redirect = lower(var.domain)
-        strip_query   = true
-      }
-
-      path_rule {
-        paths   = concat(["/user/*", local.dc_canary_write_path], var.iap_synthetic_probe_service_account_email == null ? [] : [local.synthetic_probe_path])
-        service = google_compute_backend_service.dc_verification[0].id
-      }
+      name            = "dc-verification"
+      default_service = google_compute_backend_service.dc_verification[0].id
     }
   }
 
@@ -516,6 +496,34 @@ resource "google_compute_url_map" "app" {
       host    = test.value
       path    = "/user/1"
       service = google_compute_backend_service.dc_verification[0].id
+    }
+  }
+
+  dynamic "host_rule" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      hosts        = [host_rule.value]
+      path_matcher = "dc-writer"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      name            = "dc-writer"
+      default_service = google_compute_backend_service.dc_writer[0].id
+    }
+  }
+
+  dynamic "test" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      host    = test.value
+      path    = "/client/new"
+      service = google_compute_backend_service.dc_writer[0].id
     }
   }
 

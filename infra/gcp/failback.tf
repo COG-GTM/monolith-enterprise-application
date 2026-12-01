@@ -1,11 +1,12 @@
 locals {
   hybrid_lb_source_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
   dc_verification_domain  = try(lower(var.dc_failback.verification_domain), null)
-  dc_canary_write_path    = try(coalesce(var.dc_failback.canary_write_path, "/"), "/")
-  dc_iap_audiences = local.dc_verification_domain == null ? null : [
+  dc_writer_domain        = local.dc_verification_domain == null ? null : try(lower(var.dc_writer_replacement.hostname), null)
+  dc_writer_audience      = local.dc_writer_domain == null ? null : "/projects/${data.google_project.dc_verification[0].number}/global/backendServices/${google_compute_backend_service.dc_writer[0].generated_id}"
+  dc_iap_audiences = local.dc_verification_domain == null ? null : concat([
     for id in [google_compute_backend_service.app.generated_id, google_compute_backend_service.dc_verification[0].generated_id, google_compute_backend_service.dc_api[0].generated_id] :
     "/projects/${data.google_project.dc_verification[0].number}/global/backendServices/${id}"
-  ]
+  ], local.dc_writer_audience[*])
 }
 
 data "google_project" "dc_verification" {
@@ -201,6 +202,57 @@ resource "google_iap_web_backend_service_iam_member" "dc_api" {
   web_backend_service = google_compute_backend_service.dc_api[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
+}
+
+resource "google_compute_backend_service" "dc_writer" {
+  count                 = local.dc_writer_domain == null ? 0 : 1
+  name                  = "snowman-dc-writer"
+  protocol              = "HTTPS"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app["dc-writer"].id
+  health_checks         = [google_compute_health_check.dc[0].id]
+
+  tls_settings {
+    sni                   = local.dc_verification_domain
+    authentication_config = "//networksecurity.googleapis.com/${google_network_security_backend_authentication_config.dc_verification[0].id}"
+
+    subject_alt_names {
+      dns_name = local.dc_verification_domain
+    }
+  }
+
+  backend {
+    group                 = google_compute_network_endpoint_group.dc_health[0].id
+    balancing_mode        = "RATE"
+    max_rate_per_endpoint = 100
+  }
+
+  iap {
+    enabled = true
+  }
+
+  depends_on = [
+    google_compute_network_endpoint.dc_health,
+    google_project_service_identity.iap,
+  ]
+}
+
+resource "google_iap_web_backend_service_iam_member" "dc_writer" {
+  for_each            = local.dc_writer_domain == null ? toset([]) : var.dc_writer_replacement.iap_members
+  web_backend_service = google_compute_backend_service.dc_writer[0].name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+}
+
+resource "google_iap_settings" "dc_writer_programmatic_access" {
+  count = local.dc_writer_domain == null ? 0 : 1
+  name  = "projects/${data.google_project.dc_verification[0].number}/iap_web/compute/services/${google_compute_backend_service.dc_writer[0].generated_id}"
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.iap_programmatic_client_id]
+    }
+  }
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
