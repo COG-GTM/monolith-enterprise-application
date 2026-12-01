@@ -89,3 +89,10 @@ class LiquibaseJobTest(unittest.TestCase):
         live = deepcopy(baseline)
         live["template"]["template"]["containers"][0]["args"] = ["update"]
         self.check_gate(False, baseline, live, job=job)
+
+    def test_status_rejects_gcloud_execution_template_nonce(self):
+        job = "snowman-liquibase-status"
+        baseline = self.configuration(job)
+        live = deepcopy(baseline)
+        live["template"]["labels"] = {"client.knative.dev/nonce": "fresh_nonce_value"}
+        self.check_gate(False, baseline, live, job=job, image=self.old_image)
