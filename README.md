@@ -154,7 +154,9 @@ staging-only run is not a source for approval.
 For the first cutover, select `first_cutover` with `promote_to_production`
 and start that dispatch before freezing writes,
 leave the production job awaiting approval, and use its staging Liquibase
-image for the cutover checks. Approve only after the same digest passes
+image for the cutover checks. If registries are isolated, follow the
+[preapproval digest copy](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+before running `status` from the production job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
 listed. For this one-off job argument override, use an approved cutover

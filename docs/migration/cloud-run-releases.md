@@ -486,6 +486,26 @@ all Cloud Run services. Do not grant organization policy access to CI.
    health check fails, stop. A bootstrap pin still serves its placeholder
    page, so it cannot prove database readiness. Then follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Before running `status` or approving the production job, copy the exact
+   Liquibase digest from this dispatch's staging summary into the production
+   registry if the registries are isolated. Use an approved operator with
+   staging repository read and production repository write access; do not
+   wait for the approval-gated CI push. For example, with registry
+   authentication configured and `DIGEST` set to the staging summary's
+   `sha256:…` value:
+
+   ```sh
+   source_image="$STAGING_ARTIFACT_REGISTRY_REPOSITORY/snowman-liquibase@$DIGEST"
+   target_image="$PRODUCTION_ARTIFACT_REGISTRY_REPOSITORY/snowman-liquibase"
+   copy_tag="$target_image:cutover-${DIGEST#sha256:}"
+   crane copy "$source_image" "$copy_tag" &&
+     test "$(crane digest "$copy_tag")" = "$DIGEST"
+   ```
+
+   Stop if the copy or digest check fails. Configure the production
+   Liquibase job for `$target_image@$DIGEST` for the check, not the copy
+   tag; if both environments share the repository, use the existing
+   digest reference. Record the production digest reference with approval.
    Run the one-off `status --verbose` override under an approved cutover
    operator identity with `run.jobs.runWithOverrides` scoped to this job
    and access to monitor the execution and read its logs. Do not use the
