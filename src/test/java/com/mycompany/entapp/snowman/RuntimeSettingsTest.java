@@ -53,6 +53,14 @@ public class RuntimeSettingsTest {
     }
 
     @Test
+    public void encodesAnUnescapedClientSystemPathWithoutReencodingExistingEscapes() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("CLIENT_SYSTEM_URL", "http://client-system/café%20projects [demo]/");
+        assertEquals("http://client-system/caf%C3%A9%20projects%20%5Bdemo%5D",
+                RuntimeSettings.load(env, null).properties().get("client.system.url"));
+    }
+
+    @Test
     public void jdbcUrlRequiresMySqlHost() {
         var env = new HashMap<>(SETTINGS);
         for (String url : new String[]{"jdbc:mysql:invalid", "jdbc:mysql:///snowman", "jdbc:mysql://h1,,h2/db",

@@ -82,7 +82,7 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private ResponseEntity<String> makeRequest(int clientId) {
-        var uri = URI.create(clientSystemUrl + "/client/" + clientId + "/projects");
+        var uri = URI.create(URI.create(clientSystemUrl + "/client/" + clientId + "/projects").toASCIIString());
         return restTemplate.getForEntity(uri, String.class);
     }
 

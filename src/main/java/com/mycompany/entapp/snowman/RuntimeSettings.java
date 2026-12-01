@@ -8,9 +8,11 @@ import org.apache.activemq.util.URISupport;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.web.util.UriUtils;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -103,6 +105,12 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
 
     private static String clientUrl(Map<String, String> env) {
         String value = required(env, "CLIENT_SYSTEM_URL");
+        int authority = value.indexOf("://");
+        int path = authority < 0 ? -1 : value.indexOf('/', authority + 3);
+        if (path >= 0 && value.indexOf('?') < 0 && value.indexOf('#') < 0) {
+            value = value.substring(0, path) + UriUtils.encodePath(value.substring(path), StandardCharsets.UTF_8)
+                    .replaceAll("%25([0-9a-fA-F]{2})", "%$1");
+        }
         URI uri = uri("CLIENT_SYSTEM_URL", value);
         if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null
                 || uri.getFragment() != null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {

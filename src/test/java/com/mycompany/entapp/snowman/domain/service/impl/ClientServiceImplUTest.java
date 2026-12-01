@@ -75,7 +75,7 @@ public class ClientServiceImplUTest {
             client.setProjects(Collections.emptySet());
             Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture",
-                    Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort() + "/configured%20client-system")));
+                    Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort() + "/café%20client-system")));
             context.registerBean(PropertySourcesPlaceholderConfigurer.class);
             context.registerBean(ClientRepository.class, () -> clientRepository);
             context.registerBean(RestTemplate.class, () -> new RestTemplate());
@@ -84,7 +84,7 @@ public class ClientServiceImplUTest {
 
             context.getBean(ClientServiceImpl.class).getClient(clientId);
 
-            assertEquals("GET /configured%20client-system/client/42/projects", request.get());
+            assertEquals("GET /caf%C3%A9%20client-system/client/42/projects", request.get());
         } finally {
             server.stop(0);
         }
