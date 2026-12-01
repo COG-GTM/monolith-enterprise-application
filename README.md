@@ -63,6 +63,11 @@ backend web service.
 4. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
 5. Start the app with `./run.sh`.
 
+For local app runs, if `JDBC_URL` is unset, `run.sh` supplies the local URL and
+fills in any unset username or password with the development values above.
+An explicit URL, including a Cloud SQL IAM URL, disables these defaults.
+The packaged JAR does not supply defaults; containers launch Java directly.
+
 ### <a name="architecture"></a>Software Architecture
 
 Instead of using a Layered Architecture where you commonly have 3 layers with one directional flow, this project showcase
