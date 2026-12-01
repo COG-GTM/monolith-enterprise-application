@@ -246,7 +246,8 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
-When a client has no local projects, upstream enrichment has its own limit
+When a verified IAP caller reads a client with no local projects, upstream
+enrichment has its own limit
 (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default four per instance).
 Concurrent lookups of the same client ID share an in-flight upstream
 enrichment and use one slot; each request still has its own six-second
@@ -279,10 +280,13 @@ backend audience when configured. Missing, invalid, and wrong-audience
 assertions return HTTP 401. No owner, admin, or additional role is required.
 On Cloud Run (`K_SERVICE` set), every path except exact `/health`,
 `/health/` and `/app/info` requires a verified IAP assertion, including
-reads and even requests to unmapped paths. Other DC reads retain their
-existing behavior. This is a scope decision:
-`GET /client/{id}` can return projects from client-system that the local
-`GET /project/{id}` cannot return.
+reads and even requests to unmapped paths. On DC, an unsigned
+`GET /client/{id}` returns the legacy payload: the client and any local
+projects, or `"projects":[]` when it has none. It never calls client-system.
+An assertion, if present, must verify or the request gets HTTP 401. Only
+verified IAP callers can receive client-system enrichment, which can include
+projects that the local `GET /project/{id}` cannot return. Other DC reads
+retain their existing behavior.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or

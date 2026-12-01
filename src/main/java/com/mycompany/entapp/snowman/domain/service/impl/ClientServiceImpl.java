@@ -177,6 +177,11 @@ public class ClientServiceImpl implements ClientService {
         return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
     }
 
+    @Override
+    public Client getLocalClient(int clientId) {
+        return lookupClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
+    }
+
     Client getClient(int clientId, long deadline) {
         Client client = lookupClient(clientId, deadline);
 
