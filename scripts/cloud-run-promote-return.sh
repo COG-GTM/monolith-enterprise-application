@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 4 || "$1" != --operator-verified ]]; then
-  echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION VERIFICATION_EXECUTION" >&2
+if [[ $# != 5 || "$1" != --operator-verified ]]; then
+  echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION APP_DIGEST VERIFICATION_EXECUTION_JSON" >&2
   exit 1
 fi
 maintenance=$2
 revision=$3
-execution=$4
+digest=$4
+receipt=$5
 : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
 [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
 target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
-[[ "$execution" =~ ^snowman-return-verification-[a-z0-9]+$ ]] ||
-  { echo "Supply the execution name from the in-VPC return verification job." >&2; exit 1; }
-gcloud run jobs executions describe "$execution" "${target[@]}" --format=json |
-  jq --slurp --exit-status --arg revision "$revision" --arg execution "$execution" '
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+  { echo "Supply the approved app image digest." >&2; exit 1; }
+jq --slurp --exit-status --arg revision "$revision" '
     length == 1 and (.[0] |
-      .metadata.name == $execution and .metadata.labels["run.googleapis.com/job"] == "snowman-return-verification" and
+      (.metadata.name | test("^snowman-return-verification-[a-z0-9]+$")) and
+      .metadata.labels["run.googleapis.com/job"] == "snowman-return-verification" and
       any(.status.conditions[]?; .type == "Completed" and .status == "True") and
       any(.spec.template.spec.containers[0].env[]?; .name == "EXPECTED_REVISION" and .value == $revision))
-  ' > /dev/null || { echo "Require a successful in-VPC job execution for the exact return revision." >&2; exit 1; }
+  ' -- "$receipt" > /dev/null || { echo "Require a saved successful in-VPC job execution for the exact return revision." >&2; exit 1; }
 
 gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
   jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
@@ -32,6 +33,10 @@ gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
       length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
     all(.status.traffic[]; (.tag // "") == ""))
   ' > /dev/null || { echo "Require the verified Ready revision behind the maintenance pin, with no tags and the default URL disabled." >&2; exit 1; }
+
+image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
+[[ "${image##*@}" == "$digest" ]] ||
+  { echo "The verified Ready revision does not match the approved image digest." >&2; exit 1; }
 
 gcloud compute backend-services describe snowman --global --project "$GCP_PROJECT_ID" --format=json |
   jq --slurp --exit-status --arg project "$GCP_PROJECT_ID" '

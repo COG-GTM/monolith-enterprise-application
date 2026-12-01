@@ -134,7 +134,8 @@ Before approving a normal production release, the approver must set
 to the `sha256:…` value from that dispatch's staging job summary. Production
 uses the same build artifact and verifies both staging digests; a separate
 staging-only run is not a source for approval.
-For the first cutover, start that production dispatch before freezing writes,
+For the first cutover, select `first_cutover` with `promote_to_production`
+and start that dispatch before freezing writes,
 leave the production job awaiting approval, and use its staging Liquibase
 image for the cutover checks. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
@@ -200,8 +201,11 @@ API backend. Follow the [return procedure](docs/migration/cloud-run-releases.md#
 keep traffic pinned to the exact maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
 and an operator verifies a fresh Quartz check-in. If a new digest is needed,
-`prepare_dc_return` deploys it without shifting traffic and runs the verification
-job. Remove the tag and disable the private `run.app` URL before restoring the
+`prepare_dc_return` deploys it without shifting traffic. Configure the verifier
+through Terraform for the live tag, then dispatch with `verify_dc_return_digest`
+set to the approved digest. Keep the read-only DC app serving until Cloud Run
+passes verification and routes switch. Remove the tag and disable the private
+`run.app` URL before restoring the
 public health and API routes. The promotion helper requires the live Cloud
 Armor non-GET/HEAD deny. Keep `return_api_read_only` enabled until post-switch
 checks pass; normal releases refuse while maintenance serves traffic.
@@ -329,10 +333,15 @@ environment variables with these local development defaults:
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
+| `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; JSON and legacy user update form bodies above this size return HTTP 413 |
+| `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; time limit to read a bounded request body before HTTP 408, in addition to Jetty's idle timeout |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
+
+Terraform pins the Cloud Run enrichment cap to `4` and the request-body
+read timeout to `10000` ms. CI does not write either runtime setting.
 
 For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set
 `sslMode=VERIFY_IDENTITY`, which verifies both the CA and the hostname.
@@ -373,6 +382,9 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
+When no local projects are found, upstream enrichment has its own per-instance
+concurrency limit. Excess requests return HTTP 503 without waiting, even after a
+successful database read. Admitted enrichments share the lookup's six-second deadline.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -492,6 +504,11 @@ up through the last DC write. Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase
 on the unpromoted DMS destination.
+Before promotion, inspect every Cloud Run revision that can reach the primary,
+including tagged, prestarted, and min-instance revisions at zero traffic.
+All must have `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` until reverse
+replication is verified. Pin a safe revision, and remove traffic and tags from
+any unsafe revision and verify it is stopped and cannot restart or reach MySQL.
 After promotion and before switching DNS, check the promoted database
 against the same manifest and record the exact validated image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
@@ -503,6 +520,10 @@ Cloud Run writes, following the
 [#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 including the system-schema filter before `START REPLICA` and
 `skip_replica_start=ON` on DC MySQL.
+Before turning on Quartz via Terraform, require zero rows in the promoted
+primary's `QRTZ_SCHEDULER_STATE`, including stale rows. Keep production CI
+blocked until the operator completes the checks in the release runbook and
+sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
@@ -526,13 +547,12 @@ remove the writer's unique `iap_subject` binding. If a non-admin delete
 must be proven, sign in as a dedicated test subject and delete only the
 approved disposable row bound to that subject, never the writer's own row.
 
-Prove the IAP write path separately: use an administrator whose verified
-IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run to send
-`DELETE /user/{id}/delete` for an approved disposable user. Require HTTP
-200 and verify the row was deleted. Legacy writers that deleted arbitrary
-users also need their own verified `sub` in that allowlist; IAP access
-alone is not enough. User create and update are not implemented in this
-build. Stop the handoff if a required check fails.
+Each migrated delete writer must use its own production IAP identity on the
+primary Cloud Run API hostname to send `DELETE /user/{id}/delete` for a
+separate approved disposable user, not the row bound to that writer. Require
+HTTP 200 and confirm the row was deleted. Each writer's verified `sub` must
+be in `IAP_ADMIN_SUBJECTS`; another writer's success does not count. User create
+and update are not implemented in this build. Stop the handoff if a check fails.
 
 Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
@@ -585,7 +605,10 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
-Stop application and operator writes before rolling back changeset 007. If no
+Before rolling back changeset 007, stop application and operator writes and
+stop or replace every upgraded app instance that can reach the database.
+Pausing writes or serving maintenance alone is not enough: health checks
+and `findUser` still read `user.iap_subject`. If no
 user has a subject binding, the rollback removes `user.iap_subject` and its
 unique index, so the original 004 seed inserts can run again. If any binding
 exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran

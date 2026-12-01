@@ -25,7 +25,8 @@ projects and deployer identities so staging cannot release to production.
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
-| `APPROVED_LIQUIBASE_DIGEST` | Required for normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
@@ -39,6 +40,8 @@ endpoint must use `ssl://`). The runtime must trust the remote certificates.
 The workflow rejects missing or blank broker URLs, URI userinfo, and
 `jms.userName` or `jms.password` query keys, including percent-encoded forms.
 Terraform also rejects any `@` and percent-encoded parameter names.
+It pins `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS=4` and
+`REQUEST_BODY_READ_TIMEOUT_MS=10000`; CI does not set them.
 Supply broker credentials only
 through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWORD`.
 
@@ -186,7 +189,7 @@ required ingress through GCP policy.
    Production loads the same run's build artifact and verifies both pushed
    digests match staging before making any Cloud Run changes. Do not approve
    a digest from an earlier staging-only run: a separate dispatch builds again.
-   For the first production cutover, start the production dispatch before
+   For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
    Before dispatching, put a merge hold on `master` (for example, a branch
    protection rule or ruleset that also prevents direct updates). Keep the hold
@@ -255,6 +258,18 @@ required ingress through GCP policy.
    `liquibase status --verbose` against a fresh DC snapshot and require no
    pending changesets apart from repeatable 008. Do not promote if either
    check fails. Do not run Liquibase on the unpromoted DMS destination.
+   Before promotion, inventory **every** production Cloud Run revision that
+   can reach the promoted primary, including prestarted, tagged, and
+   min-instance revisions at 0% traffic. Apply `maintenance_mode = true` and
+   `quartz_enabled = false` through Terraform, verify those values on the
+   revision, pin 100% to its exact name, and clear all tags. Revision settings
+   are immutable. For any other unsafe revision, remove its traffic and tags,
+   eliminate its minimum instances, and verify it has stopped and cannot
+   restart or reach the primary. Do not promote if any unsafe revision can
+   still reach the primary. Keep these protections until reverse replication
+   is verified. This inventory and drain are operator gates; CI can inspect its
+   template, serving revision, and the revision it deploys, not the set of all
+   instances that can reach MySQL.
    After promotion, with writes still frozen, follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
@@ -270,16 +285,22 @@ required ingress through GCP policy.
    supplied the value. Before approving production, have a GitHub admin
    confirm the variable exists in the protected `production` environment
    and that no repository or organization variable of the same name is
-   available to this repository. CI cannot distinguish the first
-   cutover from a later release, so the approver must verify the value for
-   every normal production release and update it when the approved image changes.
+   available to this repository. The approver must verify the value for the
+   first cutover and every normal production release and update it when the
+   approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
    update and execution. For the first cutover, use an image that includes
    [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
    which requires the #90 head carrying #89 `45938be`. The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
    CI waits for the job to succeed before updating the app by digest.
-   If the job fails, stop the cutover and keep writes frozen. A normal release
+   If the job fails, stop the cutover and keep writes frozen. In first-cutover
+   mode, CI keeps the existing maintenance revision pinned, checks the
+   Terraform template again just before updating the app, and verifies the
+   new Ready revision's digest and both flags. It does not route traffic or
+   restore latest-revision routing. Do not apply concurrent Terraform
+   changes during the workflow, and fence any revision that fails these checks.
+   A normal release
    creates the new revision with `--no-traffic`, explicitly routes all traffic
    to that revision, and verifies that it is serving before probing the load
    balancer. The public `/health` response must return
@@ -320,7 +341,26 @@ required ingress through GCP policy.
    check expiry monthly and schedule rotation at least 60 days before expiry,
    outside migration or failback.
    Verify the channel is running before switching DNS or allowing Cloud Run
-   to take writes.
+   to take writes. On DC, require the I/O and SQL threads to be running without
+   replication errors and the channel to have reached the recorded position.
+   Before enabling Quartz, query the promoted primary:
+
+   ```sql
+   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
+   FROM QRTZ_SCHEDULER_STATE;
+   ```
+
+   Require zero rows, including stale rows. CI has no SQL access to this
+   database; a DBA records the result before the next step, not after Quartz
+   starts creating rows. Keep the maintenance pin and writes frozen while
+   Terraform starts the candidate with `maintenance_mode = false` and
+   `quartz_enabled = true`. Verify the Ready revision's settings and digest,
+   and one fresh `snowman` scheduler check-in per running Quartz-enabled
+   instance, matching startup logs, with no other rows. Then route to the
+   exact verified revision and require exact-revision public health and IAP
+   checks before changing DNS or reopening routine writes. After completing
+   these cutover checks, record `CLOUD_RUN_CUTOVER_COMPLETE=true` in the
+   protected production environment to allow normal production releases.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
@@ -332,6 +372,10 @@ required ingress through GCP policy.
    `/user` writers from private DC Jetty to this same Cloud Run IAP hostname
    at the cutover. Require signed-in or approved programmatic IAP credentials
    and the write endpoint's authorization; unsigned legacy writes cannot continue.
+   Before resuming routine writes, each migrated delete writer uses its own
+   production IAP identity and admin authorization to delete a separate approved
+   disposable user not bound to that writer. Require HTTP 200 and confirm
+   each row was deleted; a shared canary does not count.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in
@@ -340,7 +384,11 @@ required ingress through GCP policy.
    are records for existing workloads: Terraform ignores image changes after
    creation. Keeping or reverting their values does not restore either image.
    If recovery requires restoring the previous images, first verify schema
-   compatibility. Use `gcloud run jobs update --image` with the previous
+   compatibility. Before the reverse-replication gate, restore only revisions
+   that run with `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. For an
+   image redeploy, verify the Terraform template before updating and the
+   resulting revision before any routing. Do not reuse an older revision
+   that cannot honor both flags. Use `gcloud run jobs update --image` with the previous
    Liquibase digest without executing the job. Reuse the known-good app
    revision if possible. Otherwise, deploy the previous app digest using
    `gcloud run services update --image … --no-traffic` so it does not receive
@@ -350,7 +398,11 @@ required ingress through GCP policy.
    send traffic to that exact revision, then apply
    [ADR 0002's rollback health checks](../adr/0002-cloud-run-release-identity.md#operations).
    A failed health check blocks promotion; it does not undo a completed
-   migration. Coordinate any schema rollback separately.
+   migration. Coordinate any schema rollback separately; CI only runs
+   Liquibase `update`. Before rolling back 007, stop or replace all upgraded
+   instances that can reach the database, including tagged and warm
+   revisions. Health checks and `findUser` still read `iap_subject` while
+   writes are paused.
 
 Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
 verify 100% of traffic follows the latest ready revision, not a pin left by a
@@ -470,27 +522,29 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1483ed6c68bc35c924412412cb8f3ae276a79fcc/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
 return in staging before production. Freeze DC writes and reconcile the
 databases. Verify the Cloud Run maintenance revision targets the intended
 database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
-Keep both existing DC routes and the client write and normal CI pauses in place.
+Keep both routes on the live, read-only DC app through verification and until
+the routes switch. Keep client writes and normal releases paused.
 Set `return_api_read_only = true` in an interactive Terraform apply and verify
 the Cloud Run API's live priority-10 `deny(502)` for non-GET/HEAD requests.
 Keep it active through all post-switch checks.
 
-Provision #86's `snowman-return-verification` job with the approved
-digest-pinned `return_verification_image`. #86 grants the job identity Cloud
-Run Invoker on the app, but does not grant the #92 CI identity access to the
-job. Before using `prepare_dc_return`, grant the deploy identity
-`run.jobs.get`, `run.jobs.run`, `run.jobs.runWithOverrides`, and
-`run.executions.get` on that job and its executions. Do not grant job update
-or policy write access for this check.
+#86 grants the configured deployer policy read access
+(`compute.securityPolicies.get`, project scope because Cloud Armor does not
+support policy-level IAM) only while the write block is on. Terraform grants
+`run.jobs.get`, `run.jobs.run`, `run.executions.get` and `run.executions.list`
+on the temporary verifier job, not on other jobs. These grants do not allow
+execution overrides, job updates, or Cloud Armor list or write access.
 
 Use #86's `return_tag_access = "prepared"` to remove the public invoker.
 Verify live IAM, including inherited grants, before opening the default
-`run.app` URL. Stop the DC app and verify its scheduler and process have
-exited. Apply `maintenance_mode = false`, `quartz_enabled = true` and
+`run.app` URL. If the serving DC app runs Quartz, follow #86 to move the
+listener to a verified scheduler-off upstream on the same read-only DC
+database. Drain only the old JVM, confirm it exited with no DC Quartz run in
+flight, and leave the replacement serving. Apply `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Do not route a load-balancer hostname to the tag;
@@ -502,19 +556,41 @@ tag and job procedure. Otherwise dispatch **Cloud Run CI/CD** from `master`
 with `prepare_dc_return` selected; leave `promote_to_production` off for a
 staging rehearsal or select it for a protected production run. CI verifies
 the Terraform settings and maintenance pin, deploys the app digest with
-`--no-traffic --tag return-check`, checks the Ready revision and zero-traffic
-tag, then runs `snowman-return-verification` with `--wait` and execution
-overrides for `TAG_URL`, `SERVICE_URL`, and `EXPECTED_REVISION`. The job checks
-authenticated `/health` and `/app/info` inside the VPC; the runner never calls
-the tag. CI records the verified revision and successful execution name in
-the job summary. It does not run Liquibase, change Terraform settings, or
-move traffic; use only a schema-compatible image.
+`--no-traffic --tag return-check`, then records the Ready revision, exact
+tag URL, and resolved image digest. No return CI phase runs Liquibase,
+changes Terraform settings, or moves traffic. Use only a schema-compatible
+image.
+
+With the live tag mapped at zero traffic to the approved revision, set
+`return_verification_target` (exact tag URL, corresponding untagged service
+URL, expected revision, and approved invoker) and the digest-pinned
+`return_verification_image` in Terraform. Use #86's targeted interactive
+apply to provision the job and temporary IAM. Start a second **Cloud Run
+CI/CD** dispatch with `verify_dc_return_digest` set to the approved
+`sha256:…` from preparation (or the operator-approved digest for a
+Terraform-created revision). Select `promote_to_production` only for the
+protected production target. This dispatch does not deploy. It checks the
+live tag mapping and resolved image digest, matches the job's stored
+target to that mapping, and runs `snowman-return-verification` without
+overrides. CI waits for the exact execution to succeed and rechecks the
+mapping. The job checks authenticated `/health` and `/app/info` in the
+VPC; the runner never calls the tag. Do not modify the tag or job while
+verification is running.
 
 Verify the tagged revision's digest and runtime settings, revision-scoped
 startup and Quartz initialization logs, and a fresh `QRTZ_SCHEDULER_STATE`
-check-in attributable to the revision. If a check fails, including the job,
-remove the tag, disable private URL access as below, and keep maintenance
-pinned, the existing routes unchanged, and writes frozen.
+check-in attributable to the revision. Record the successful execution
+name from the verification summary (or operator-run job). Before cleanup,
+save the live execution result for the promotion helper:
+
+```sh
+gcloud run jobs executions describe "$VERIFICATION_EXECUTION" \
+  --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json > "$EXECUTION_JSON"
+```
+
+On success or failure, clear `return_verification_target` and remove the
+job and temporary IAM through #86's targeted cleanup. If verification fails,
+keep maintenance pinned, both DC routes unchanged, and writes frozen.
 
 Before restoring any public invoker or shifting traffic, remove the tag and
 apply `return_tag_access = "prepared"`. Verify the default URL is disabled and
@@ -528,18 +604,18 @@ A legacy maintenance UP/DOWN response without a revision is not proof of
 routing; validate the live pin and restored routes independently.
 
 Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, and `HEALTH_HOST`
-for the target. Use an operator identity that can read the verification
-execution (`run.executions.get`), backend and policy
+for the target. Use an operator identity that can read the backend and policy
 (`compute.backendServices.get`, `compute.securityPolicies.get`), inspect the
-service, and shift traffic. Supply the successful execution name from CI or
-the operator-run job:
+service and revision, and shift traffic. Supply the approved digest and the
+execution JSON captured before cleanup:
 
 ```sh
 bash scripts/cloud-run-promote-return.sh --operator-verified \
-  "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$VERIFICATION_EXECUTION"
+  "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$APP_DIGEST" "$EXECUTION_JSON"
 ```
 
-The helper verifies the successful execution belongs to the exact revision,
+The helper verifies the saved successful execution targets the exact revision
+and the live revision still has the approved digest,
 the revision is still Ready and latest-created, the service is still pinned
 with no tags and the default URL disabled, and the attached Cloud Armor
 policy is enforcing the method deny. It then moves 100% to the exact verified
@@ -547,9 +623,11 @@ revision. If the switch, HTTPS `/health` check (HTTP 200, `status: UP`, exact
 revision), or a cancellation before health succeeds fails, it re-pins to
 maintenance. Repeat the public health and signed-in IAP/read checks and
 the authenticated non-GET/HEAD deny check. If any manual check fails,
-re-pin to maintenance and leave the rule enabled. Only after #86 and #95's
+re-pin to maintenance, restore both DC routes to the still-serving read-only
+DC app, and leave the rule enabled. Only after #86 and #95's
 post-switch checks pass, confirm the verified revision is still latest-ready,
-restore latest-revision routing, and set `return_api_read_only = false` in an
+restore latest-revision routing, drain and stop the DC app, and set
+`return_api_read_only = false` in an
 interactive apply. Then resume client writes and normal CI.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`

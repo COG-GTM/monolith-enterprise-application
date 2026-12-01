@@ -6,18 +6,19 @@ import tempfile
 import textwrap
 import unittest
 
+APP_DIGEST = "sha256:" + "a" * 64
 
 class CloudRunPreflightTest(unittest.TestCase):
     def workflow_script(self, step_name):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
         step = workflow.split(f"- name: {step_name}\n", 1)[1]
-        return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
-                      event="workflow_dispatch", target="production"):
+                      event="workflow_dispatch", target="production", first_cutover=False, quartz=None):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -30,6 +31,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             settings.append({"name": "USER_OWNERSHIP_ENFORCED", "value": ownership_enforced})
         if prepare:
             settings.append({"name": "QUARTZ_ENABLED", "value": "true"})
+        if quartz is not None:
+            settings.append({"name": "QUARTZ_ENABLED", "value": quartz})
         traffic = list(traffic) if traffic is not None else [{"revisionName": "snowman-active", "percent": 100}]
         if serving_modes is None:
             serving_modes = {"snowman-active": "false"}
@@ -61,6 +64,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 ["bash", "-eo", "pipefail", "-c", mock + script],
                 env={**os.environ, "GCP_PROJECT_ID": project, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
+                     "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
                 capture_output=True, text=True,
@@ -126,6 +130,83 @@ class CloudRunPreflightTest(unittest.TestCase):
         self.assertIn("End Cloud Run maintenance mode", drained.stderr)
         active = self.run_preflight(url, maintenance="false")
         self.assertEqual(active.returncode, 0, active.stderr)
+
+    def test_first_cutover_configuration_blocks_normal_production_and_return_until_signoff(self):
+        script = self.workflow_script("Check rollout configuration")
+        for first, signed_off, prepare, event, target, expected in (
+            (True, False, False, "workflow_dispatch", "production", 0),
+            (True, True, False, "workflow_dispatch", "production", 1),
+            (True, False, True, "workflow_dispatch", "production", 1),
+            (True, False, False, "push", "production", 1),
+            (True, False, False, "workflow_dispatch", "staging", 1),
+            (False, False, False, "workflow_dispatch", "production", 1),
+            (False, False, True, "workflow_dispatch", "production", 1),
+            (False, True, True, "workflow_dispatch", "production", 0),
+            (False, True, False, "workflow_dispatch", "production", 0),
+            (False, False, False, "push", "staging", 0),
+        ):
+            with self.subTest(first=first, complete=signed_off, prepare=prepare, event=event, target=target):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", script],
+                    env={**os.environ, "FIRST_CUTOVER": str(first).lower(),
+                         "CLOUD_RUN_CUTOVER_COMPLETE": str(signed_off).lower(),
+                         "PREPARE_DC_RETURN": str(prepare).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                         "GITHUB_EVENT_NAME": event, "TARGET": target, "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "CLOUD_RUN_SERVICE": "snowman", "LIQUIBASE_JOB": "liquibase",
+                         "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
+                         "HEALTH_HOST": "release.example.test", "GCP_WIF_PROVIDER": "provider",
+                         "GCP_DEPLOY_SERVICE_ACCOUNT": "deploy@example.test"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_first_cutover_requires_safe_template_and_pinned_maintenance(self):
+        pin = {"revisionName": "snowman-maintenance", "percent": 100}
+        for maintenance, quartz, serving, traffic, expected in (
+            ("true", "false", "true", [pin], 0),
+            ("true", "true", "true", [pin], 1),
+            ("false", "false", "true", [pin], 1),
+            ("true", "false", "false", [pin], 1),
+            ("true", "false", "true", [dict(pin, latestRevision=True)], 1),
+            ("true", "false", "true", [pin, {"tag": "old", "revisionName": "snowman-old"}], 1),
+        ):
+            with self.subTest(maintenance=maintenance, quartz=quartz, serving=serving, traffic=traffic):
+                result = self.run_preflight("ssl://host:61617", maintenance=maintenance, quartz=quartz,
+                                            traffic=traffic, serving_modes={"snowman-maintenance": serving},
+                                            first_cutover=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_first_cutover_verifies_revision_settings_and_does_not_route(self):
+        script = self.workflow_script("Verify first cutover revision remains in maintenance")
+        mock = """gcloud() {
+          case "$1 $2 $3" in
+            "run revisions describe") printf '%s\\n' "$MOCK_REVISION" ;;
+            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        for maintenance, quartz, live_digest, pin, expected in (
+            ("true", "false", APP_DIGEST, "snowman-maintenance", 0),
+            ("true", "true", APP_DIGEST, "snowman-maintenance", 1),
+            ("false", "false", APP_DIGEST, "snowman-maintenance", 1),
+            ("true", "false", "sha256:" + "b" * 64, "snowman-maintenance", 1),
+            ("true", "false", APP_DIGEST, "snowman-cutover", 1),
+        ):
+            rev = {"metadata": {"name": "snowman-cutover"}, "status": {"imageDigest": "app@" + live_digest},
+                   "spec": {"containers": [{"env": [{"name": "MAINTENANCE_MODE", "value": maintenance},
+                                                  {"name": "QUARTZ_ENABLED", "value": quartz}]}]}}
+            svc = {"status": {"latestCreatedRevisionName": "snowman-cutover", "latestReadyRevisionName": "snowman-cutover",
+                              "traffic": [{"percent": 100, "revisionName": pin}]}}
+            with self.subTest(maintenance=maintenance, quartz=quartz, pin=pin), tempfile.TemporaryDirectory() as temp:
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "RELEASE_REVISION": "snowman-cutover", "RELEASE_DIGEST": APP_DIGEST,
+                         "MAINTENANCE_REVISION": "snowman-maintenance", "MOCK_REVISION": json.dumps(rev),
+                         "MOCK_SERVICE": json.dumps(svc), "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary")},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_cloud_run_requires_user_ownership(self):
         for value in (None, "true", "false", "", "invalid"):
@@ -259,10 +340,12 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_return_deploy_and_ready_check_cannot_move_traffic(self):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
-        for name in ("Run the Liquibase job before deploying the app", "Route traffic to the release revision",
+        liquibase = workflow.split("- name: Run the Liquibase job before deploying the app\n", 1)[1]
+        self.assertTrue(liquibase.startswith('        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == \'\'"\n'))
+        for name in ("Route traffic to the release revision", "Smoke-test the load balancer health route",
                      "Restore latest-revision routing after a healthy release"):
             step = workflow.split(f"- name: {name}\n", 1)[1]
-            self.assertTrue(step.startswith('        if: "!inputs.prepare_dc_return"\n'))
+            self.assertTrue(step.startswith('        if: "!inputs.first_cutover && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == \'\'"\n'))
         deploy = self.workflow_script("Update the existing Cloud Run service")
         verify = self.workflow_script("Verify the return revision is ready and traffic is still pinned")
         mock = """gcloud() {
@@ -270,33 +353,59 @@ class CloudRunPreflightTest(unittest.TestCase):
             "run services update")
               [[ "$*" == *'--no-traffic --tag return-check --revision-suffix return-12-1 '* ]] || return 1
               printf '%s\\n' snowman-return ;;
-            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run services describe")
+              if [[ -f "$MOCK_MOVED" ]]; then
+                jq '.status.traffic[1].url = "https://return-check---snowman-changed.run.app"' <<< "$MOCK_SERVICE"
+              else printf '%s\\n' "$MOCK_SERVICE"; fi ;;
+            "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
+            "run jobs describe") printf '%s\\n' "$MOCK_JOB" ;;
             "run jobs execute")
-              [[ "$*" == *'snowman-return-verification --wait --quiet --update-env-vars=TAG_URL=https://return-check---snowman-example.run.app,SERVICE_URL=https://snowman-example.run.app,EXPECTED_REVISION=snowman-return '* ]] || return 1
+              [[ "$*" == 'run jobs execute snowman-return-verification --async --quiet --project snowman-test --region us-central1 --format=value(metadata.name)' ]] || return 1
               printf '%s\\n' probe-called >&2
-              [[ "$MOCK_PROBE" == success ]] || return 1
+              if [[ "$MOCK_PROBE" == moved ]]; then touch "$MOCK_MOVED"; fi
               printf '%s\\n' snowman-return-verification-example ;;
+            "run jobs executions") printf '%s\\n' "$MOCK_EXECUTION" ;;
             *) return 1 ;;
           esac
         }
         """
+        tag = "https://return-check---snowman-example.run.app"
         for ready, tag_url, probe, expected, called in (
-            ("snowman-return", "https://return-check---snowman-example.run.app", "success", 0, True),
-            ("snowman-return", "https://return-check---snowman-example.run.app", "failure", 1, True),
+            ("snowman-return", tag, "prepare", 0, False),
+            ("snowman-return", tag, "success", 0, True),
+            ("snowman-return", tag, "failure", 1, True),
+            ("snowman-return", tag, "moved", 1, True),
+            ("snowman-return", tag, "wrong-target", 1, False),
+            ("snowman-return", tag, "wrong-digest", 1, False),
             ("snowman-return", "https://other.example.test", "success", 1, False),
-            ("snowman-maintenance", "https://return-check---snowman-example.run.app", "success", 1, False),
+            ("snowman-maintenance", tag, "success", 1, False),
         ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
                                   {"revisionName": "snowman-return", "tag": "return-check", "url": tag_url}]}
             with self.subTest(ready=ready, tag_url=tag_url, probe=probe), tempfile.TemporaryDirectory() as temp:
+                env = [{"name": "TAG_URL", "value": tag},
+                       {"name": "SERVICE_URL", "value": "https://snowman-example.run.app"},
+                       {"name": "EXPECTED_REVISION", "value": "other" if probe == "wrong-target" else "snowman-return"}]
+                task = {"spec": {"containers": [{"env": env}]}}
+                job = {"spec": {"template": {"spec": {"template": task}}}}
+                receipt = {"spec": {"template": task}, "status": {"conditions": [
+                    {"type": "Completed", "status": "False" if probe == "failure" else "True"}
+                ]}}
                 result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + deploy + "\n" + verify],
+                    ["bash", "-eo", "pipefail", "-c", mock + (deploy + "\n" if probe == "prepare" else "") + verify],
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
                          "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "RETURN_VERIFICATION_JOB": "snowman-return-verification", "MOCK_PROBE": probe,
-                         "RELEASE_REVISION": "snowman-return", "MAINTENANCE_REVISION": "snowman-maintenance",
+                         "RELEASE_REVISION": "snowman-return" if probe == "prepare" else "",
+                         "RELEASE_DIGEST": APP_DIGEST if probe == "prepare" else "",
+                         "VERIFY_DC_RETURN_DIGEST": "" if probe == "prepare" else APP_DIGEST,
+                         "MAINTENANCE_REVISION": "snowman-maintenance",
+                         "MOCK_IMAGE_DIGEST": "sha256:" + "b" * 64 if probe == "wrong-digest" else APP_DIGEST,
+                         "MOCK_JOB": json.dumps(job), "MOCK_EXECUTION": json.dumps(receipt),
+                         "MOCK_MOVED": str(Path(temp) / "moved"),
                          "MOCK_SERVICE": json.dumps({"status": status})},
                     capture_output=True, text=True,
                 )
@@ -306,12 +415,19 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("not ready", result.stdout)
                 elif probe == "failure":
                     self.assertIn("Keep maintenance pinned", result.stdout)
+                elif probe == "prepare":
+                    self.assertIn("Prepared return revision", (Path(temp) / "summary").read_text())
                 elif expected == 0:
                     self.assertIn("snowman-return-verification-example", (Path(temp) / "summary").read_text())
 
-    def test_return_requires_private_tag_settings_and_permission_to_execute_with_overrides(self):
+    def test_return_requires_private_tag_settings_and_job_scoped_permissions(self):
         script = self.workflow_script("Check release permissions")
-        mock = """gcloud() { printf '%s\\n' mock-token; }
+        mock = """gcloud() {
+          if [[ "$*" == 'auth print-access-token' ]]; then printf '%s\\n' mock-token
+          elif [[ "$1 $2 $3 $4" == 'compute security-policies describe snowman' ]]; then
+            [[ "$MOCK_POLICY_ACCESS" == true ]] && printf '%s\\n' snowman
+          else return 1; fi
+        }
         curl() {
           case "${!#}" in
             */repositories/snowman:testIamPermissions)
@@ -327,11 +443,13 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        granted = ["run.jobs.get", "run.jobs.run", "run.jobs.runWithOverrides", "run.executions.get"]
-        for disabled, permissions, expected in (
-            (False, granted, None),
-            (False, [p for p in granted if p != "run.jobs.runWithOverrides"], "execute snowman-return-verification"),
-            (True, granted, "Prepare private tag access"),
+        granted = ["run.jobs.get", "run.jobs.run", "run.executions.get", "run.executions.list"]
+        for disabled, policy, verify, permissions, expected in (
+            (False, True, True, granted, None),
+            (False, True, False, [], None),
+            (False, True, True, [p for p in granted if p != "run.jobs.run"], "job-scoped return verification grants"),
+            (False, False, True, granted, "CI policy-read grant"),
+            (True, True, True, granted, "Prepare private tag access"),
         ):
             with self.subTest(disabled=disabled, permissions=permissions):
                 result = subprocess.run(
@@ -339,7 +457,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
-                         "PREPARE_DC_RETURN": "true",
+                         "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
+                         "MOCK_POLICY_ACCESS": str(policy).lower(),
                          "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
                                                      "defaultUriDisabled": disabled,
                                                      "template": {"serviceAccount": "app@example.test"}}),
@@ -386,7 +505,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
-            "run jobs executions") printf '%s\\n' "$MOCK_EXECUTION" ;;
+            "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
             "compute backend-services describe") printf '%s\\n' "$MOCK_BACKEND" ;;
             "compute security-policies describe") printf '%s\\n' "$MOCK_POLICY" ;;
             "run services update-traffic")
@@ -435,6 +554,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "False"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"digest": "sha256:" + "b" * 64}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"default_url_disabled": "false"}),
             ("snowman-return", "snowman-return", "", "", 1, [],
              {"traffic": [pin, {"revisionName": "snowman-return", "tag": "return-check"}]}),
@@ -456,13 +576,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                        ]}]}}}}
             with (self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage,
                                overrides=overrides), tempfile.TemporaryDirectory() as temp):
+                receipt_path = Path(temp) / "receipt"
+                receipt_path.write_text(json.dumps(receipt))
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--operator-verified",
-                     "snowman-maintenance", "snowman-return", execution],
+                     "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations}, "status": status}),
-                         "MOCK_EXECUTION": json.dumps(receipt),
+                         "MOCK_IMAGE_DIGEST": overrides.get("digest", APP_DIGEST),
                          "MOCK_BACKEND": json.dumps(overrides.get(
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),

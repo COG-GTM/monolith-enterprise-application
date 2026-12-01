@@ -10,10 +10,18 @@ on:
         description: Promote this master commit to production after staging passes
         type: boolean
         default: false
+      first_cutover:
+        description: Run the first production cutover with Cloud Run kept in maintenance
+        type: boolean
+        default: false
       prepare_dc_return:
         description: Prepare tagged DC return in staging, or production if promotion is also selected
         type: boolean
         default: false
+      verify_dc_return_digest:
+        description: Verify an already tagged DC return revision using its approved sha256 digest
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -81,7 +89,10 @@ jobs:
           if-no-files-found: error
 
   staging:
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true'
+    if: |
+      github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true' &&
+      (github.event_name != 'workflow_dispatch' || !inputs.first_cutover || inputs.promote_to_production) &&
+      !(github.event_name == 'workflow_dispatch' && inputs.verify_dc_return_digest != '' && inputs.promote_to_production)
     needs: [test, smoke]
     permissions:
       contents: read
@@ -90,16 +101,22 @@ jobs:
     with:
       target: staging
       prepare_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_dc_return && !inputs.promote_to_production }}
+      verify_dc_return_digest: ${{ !inputs.promote_to_production && inputs.verify_dc_return_digest || '' }}
 
   production:
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_to_production
-    needs: staging
+    if: |
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
+      ((inputs.verify_dc_return_digest == '' && needs.staging.result == 'success') ||
+       (inputs.verify_dc_return_digest != '' && needs.test.result == 'success' && needs.smoke.result == 'success'))
+    needs: [staging, test, smoke]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: production
+      first_cutover: ${{ inputs.first_cutover }}
       prepare_dc_return: ${{ inputs.prepare_dc_return }}
+      verify_dc_return_digest: ${{ inputs.verify_dc_return_digest }}
       staging_app_digest: ${{ needs.staging.outputs.app_digest }}
       staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}

@@ -37,7 +37,7 @@ executing the job. Staging publishes the digest in the same dispatch's job
 summary before production approval. Production uses that dispatch's build
 artifact and checks both digests against staging. The approver records the
 same-run Liquibase digest before approving the protected job.
-Start the first cutover dispatch before the write freeze and keep production
+Select `first_cutover` and start the production dispatch before the write freeze. Keep production
 awaiting approval. Before freezing writes, use that exact staging-published
 candidate job image to check a staging or DC-snapshot copy for no pending
 changes except repeatable 008, and match all 14 resolved changelog filenames
@@ -55,6 +55,13 @@ cutover without running `update`. This gate requires the #90 head carrying
 #89 `45938be`. Run `update` with the approved digest.
 It must succeed against the promoted database before app rollout or
 unfreezing writes.
+First-cutover CI deploys only with Terraform maintenance on and Quartz off,
+verifies both settings on the new zero-traffic revision, and leaves the
+maintenance pin in place. Operators enforce the same settings on every
+revision that can reach the primary until reverse replication is verified.
+They require zero rows in `QRTZ_SCHEDULER_STATE` before enabling Quartz and
+record protected production cutover sign-off after the live checks. Normal
+production release and DC return require this sign-off.
 
 ## Alternatives considered
 
@@ -175,6 +182,9 @@ If that revision cannot be reused, redeploy a prior compatible image digest
 with current runtime configuration using
 `gcloud run services update --image … --no-traffic`. Confirm that the resulting
 revision is Ready and uses the intended digest before sending traffic to it.
+Before reverse replication is verified at first cutover, verify maintenance
+on and Quartz off on any reused revision or on both the Terraform template
+and the resulting revision when redeploying an image.
 Set `PREVIOUS_GOOD_REVISION` to that exact revision and use the
 `update-traffic` command above, not latest-revision routing.
 After switching traffic, verify that the public `/health` returns
@@ -182,7 +192,10 @@ HTTP 200 and `"status": "UP"`. For targets that report `K_REVISION`, require
 the response's `revision` to match the rollback target. Waive that match only
 for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
-Coordinate schema rollback with the approved cutover runbook. For DC failback,
+Coordinate schema rollback with the approved cutover runbook. Before rolling
+back 007, stop or replace upgraded instances that still read `iap_subject`
+through health checks or `findUser`; freezing writes is not sufficient.
+For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause CI releases and manual Liquibase executions against Cloud SQL, and
 confirm the authenticated synthetic probe's
@@ -223,16 +236,18 @@ maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before production failback.
-Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/1483ed6c68bc35c924412412cb8f3ae276a79fcc/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep traffic pinned to
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
 the exact maintenance revision until the tagged, zero-traffic revision passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
 and a fresh Quartz check-in. The approved `prepare_dc_return` dispatch can
-deploy a new app digest with no traffic and execute the verifier job with
-tag URL and revision overrides. Temporary private `run.app` access requires
+deploy a new app digest with no traffic. Once Terraform provisions the job
+for that live tag and revision, the separate `verify_dc_return_digest` dispatch
+validates the tag mapping and approved image digest, then executes the job
+without overrides. Temporary private `run.app` access requires
 the public invoker to be removed first; remove the tag and disable the URL
 again before restoring public health routing or shifting traffic.
 Only operators move 100% after verification. The helper checks the exact
-successful job execution and the live Cloud Armor non-GET/HEAD deny before
+successful job execution, live image digest, and Cloud Armor non-GET/HEAD deny before
 the shift. Keep the deny and client write pause through the post-switch
 health, IAP, and deny checks, and re-pin maintenance if a check fails.
 Normal CI refuses while a maintenance revision serves traffic.
