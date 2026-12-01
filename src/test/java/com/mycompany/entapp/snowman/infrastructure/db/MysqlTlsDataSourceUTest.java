@@ -42,6 +42,7 @@ public class MysqlTlsDataSourceUTest {
         when(backing.getConnection()).thenReturn(physicalConnection);
 
         try (var pool = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman?socketTimeout=0")) {
+            assertEquals(1000, pool.getValidationTimeout());
             pool.setMaximumPoolSize(1);
             pool.setDataSource(backing);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
