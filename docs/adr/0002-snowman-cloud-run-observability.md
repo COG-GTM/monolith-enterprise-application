@@ -55,6 +55,12 @@ C4Container
   The external readiness probe covers failures not seen by the container.
 - **Latency:** Provisional 95% within 1,000 ms at the container over 30 days;
   confirm the threshold with the service owner before ARB.
+- **Burn rate:** A PromQL condition per objective and tier evaluates both
+  lookback windows together. Availability compares the 5xx fraction to the
+  allowed error fraction multiplied by the burn threshold. Latency uses the
+  request histogram: the quantile at one minus the allowed slow fraction
+  must exceed the latency target in both windows. This estimates violations
+  using histogram bucket interpolation.
 - **RPO / RTO:** No change to the application/data targets in ADR 0001.
 - **Peak load and scaling:** Peak load TBD per ADR 0001; counters and alerts reuse
   managed signals across revisions without adding application instances.

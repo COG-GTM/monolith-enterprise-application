@@ -108,23 +108,23 @@ resource "google_monitoring_slo" "latency" {
 locals {
   burn_objectives = {
     availability = {
-      slo   = google_monitoring_slo.availability.id
+      goal  = google_monitoring_slo.availability.goal
       steps = "Look for Cloud Run 5xx responses, recent revisions and Cloud SQL connectivity failures. Check the HTTPS uptime signal to distinguish an edge or database failure."
     }
     latency = {
-      slo   = google_monitoring_slo.latency.id
+      goal  = google_monitoring_slo.latency.goal
       steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS transport interruptions and recoveries, and recent rollouts."
     }
   }
   burn_windows = {
     fast = {
-      long      = "3600s"
-      short     = "300s"
+      long      = "1h"
+      short     = "5m"
       threshold = 14.4
     }
     slow = {
-      long      = "21600s"
-      short     = "1800s"
+      long      = "6h"
+      short     = "30m"
       threshold = 6
     }
   }
@@ -136,26 +136,35 @@ resource "google_monitoring_alert_policy" "slo_burn" {
     join("-", pair) => {
       objective = pair[0]
       tier      = pair[1]
-      slo       = local.burn_objectives[pair[0]].slo
+      goal      = local.burn_objectives[pair[0]].goal
       steps     = local.burn_objectives[pair[0]].steps
       windows   = local.burn_windows[pair[1]]
     }
   }
 
   display_name          = "Snowman ${each.value.objective} SLO burn (${each.value.tier})"
-  combiner              = "AND"
+  combiner              = "OR"
   notification_channels = var.notification_channels
 
-  dynamic "conditions" {
-    for_each = [each.value.windows.long, each.value.windows.short]
-    content {
-      display_name = "${each.value.objective} error budget burn above ${each.value.windows.threshold}x over ${conditions.value}"
-      condition_threshold {
-        filter          = "select_slo_burn_rate(\"${each.value.slo}\", \"${conditions.value}\")"
-        comparison      = "COMPARISON_GT"
-        threshold_value = each.value.windows.threshold
-        duration        = "0s"
-      }
+  conditions {
+    display_name = "${each.value.objective} error budget burn above ${each.value.windows.threshold}x in both windows"
+    condition_prometheus_query_language {
+      query = join("\nand\n", [
+        for window in [each.value.windows.long, each.value.windows.short] :
+        each.value.objective == "availability" ? format(
+          "(%s) > %.8f",
+          format(local.server_error_ratio, window, window, window),
+          (1 - each.value.goal) * each.value.windows.threshold,
+          ) : format(
+          "histogram_quantile(%.8f, sum by (le) (rate({\"run.googleapis.com/request_latencies_bucket\", %s}[%s]))) > %g",
+          1 - (1 - each.value.goal) * each.value.windows.threshold,
+          local.run_promql_scope,
+          window,
+          var.request_latency_threshold_ms,
+        )
+      ])
+      duration            = "0s"
+      evaluation_interval = "60s"
     }
   }
 

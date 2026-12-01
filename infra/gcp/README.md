@@ -38,7 +38,8 @@ revisions in the configured region, not failures at the load balancer or IAP. Th
 is 95% of requests within `request_latency_threshold_ms` (provisional default 1,000 ms;
 confirm with the service owner). Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
-rates exceed 6x.
+rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the
+two windows don't open separate incidents.
 A separate alert covers p95 over the latency target for five minutes; the
 foundation's API backend alert detects load-balancer 5xx. The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and

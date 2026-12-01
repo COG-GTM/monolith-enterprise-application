@@ -476,22 +476,6 @@ run "cloud_run_observability" {
     }
   }
 
-  override_resource {
-    target          = google_monitoring_slo.availability
-    override_during = plan
-    values = {
-      id = "projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/availability"
-    }
-  }
-
-  override_resource {
-    target          = google_monitoring_slo.latency
-    override_during = plan
-    values = {
-      id = "projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/latency"
-    }
-  }
-
   assert {
     condition = (
       google_monitoring_slo.availability.goal == 0.995 &&
@@ -512,25 +496,17 @@ run "cloud_run_observability" {
     condition = (
       length(google_monitoring_alert_policy.slo_burn) == 4 &&
       alltrue(flatten([
-        for objective in ["availability", "latency"] : [
-          for tier, expected in {
-            fast = { windows = ["3600s", "300s"], threshold = 14.4 }
-            slow = { windows = ["21600s", "1800s"], threshold = 6 }
-          } :
-          google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].combiner == "AND" &&
-          toset([
-            for condition in google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].conditions :
-            one(condition.condition_threshold).filter
-            ]) == toset([
-            for window in expected.windows :
-            "select_slo_burn_rate(\"projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/${objective}\", \"${window}\")"
-          ]) &&
-          alltrue([
-            for condition in google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].conditions :
-            one(condition.condition_threshold).threshold_value == expected.threshold &&
-            one(condition.condition_threshold).comparison == "COMPARISON_GT" &&
-            one(condition.condition_threshold).duration == "0s"
-          ])
+        for key, expected in {
+          availability-fast = { windows = ["1h", "5m"], metric = "response_code_class=\"5xx\"", threshold = " > 0.07200000" }
+          availability-slow = { windows = ["6h", "30m"], metric = "response_code_class=\"5xx\"", threshold = " > 0.03000000" }
+          latency-fast      = { windows = ["1h", "5m"], metric = "histogram_quantile(0.28000000,", threshold = " > 800" }
+          latency-slow      = { windows = ["6h", "30m"], metric = "histogram_quantile(0.70000000,", threshold = " > 800" }
+          } : [
+          for index, window in expected.windows :
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "[${window}]") &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.metric) &&
+          endswith(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.threshold) &&
+          length(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)) == 2
         ]
       ])) &&
       alltrue([
@@ -545,7 +521,7 @@ run "cloud_run_observability" {
         length(one(policy.documentation).content) > 0
       ])
     )
-    error_message = "Both objectives need fast and slow burn policies with paired windows; policies must route to the existing channel and include triage documentation."
+    error_message = "Both objectives need one condition per tier joining the correct fast and slow windows; policies must route to the existing channel and include triage documentation."
   }
 
   assert {
