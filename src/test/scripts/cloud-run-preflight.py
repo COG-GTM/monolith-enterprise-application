@@ -2208,31 +2208,57 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
 
     def test_cross_dispatch_evidence_requires_a_successful_exact_master_run(self):
-        mock = """
+        mock = r"""
         gh() {
           case "$*" in
             *'/actions/workflows/dc-smoke.yml --jq .id') echo 51 ;;
             *'/actions/runs/42') printf '%s\n' "$MOCK_RUN" ;;
-            run\\ download\\ 42*) echo downloaded ;;
+            *'/actions/runs/42/attempts/'*)
+              jq -ce --arg attempt "${2##*/}" '.[$attempt] // empty' <<< "$MOCK_ATTEMPTS" ;;
+            'run download 42 --repo org/repo --name '*)
+              [[ "$7" == "$MOCK_ARTIFACT" ]] || return 1
+              printf '%s\n' "$7" ;;
             *) return 1 ;;
           esac
         }
         source scripts/cloud-run-download-evidence.sh "$@"
         """
-        run = {"workflow_id": 51, "head_sha": "master-sha", "head_branch": "master",
+        run = {"id": 42, "run_attempt": 1, "workflow_id": 51, "head_sha": "master-sha", "head_branch": "master",
                "head_repository": {"full_name": "ORG/REPO"}, "event": "workflow_dispatch",
                "status": "completed", "conclusion": "success"}
-        for fields in ({}, {"head_sha": "other"}, {"head_branch": "other"}, {"workflow_id": 52},
-                       {"head_repository": {"full_name": "fork/repo"}}, {"event": "pull_request"},
-                       {"status": "in_progress"}, {"conclusion": "failure"}):
-            with self.subTest(fields=fields):
+        for fields, attempts, artifact, expected in (
+            ({}, {"1": run}, "artifact-attempt-1", "artifact-attempt-1"),
+            ({"head_sha": "other"}, {"1": run}, "artifact-attempt-1", ""),
+            ({"head_branch": "other"}, {"1": run}, "artifact-attempt-1", ""),
+            ({"workflow_id": 52}, {"1": run}, "artifact-attempt-1", ""),
+            ({"head_repository": {"full_name": "fork/repo"}}, {"1": run}, "artifact-attempt-1", ""),
+            ({"event": "pull_request"}, {"1": run}, "artifact-attempt-1", ""),
+            ({"status": "in_progress"}, {"1": dict(run, status="in_progress")}, "artifact-attempt-1", ""),
+            ({"conclusion": "failure"}, {"1": dict(run, conclusion="failure")}, "artifact-attempt-1", ""),
+            ({"run_attempt": 2, "conclusion": "failure"}, {"1": run}, "artifact-attempt-1", "artifact-attempt-1"),
+            ({"run_attempt": 2, "status": "in_progress"}, {"1": run}, "artifact-attempt-1", "artifact-attempt-1"),
+            ({"run_attempt": 2}, {"1": dict(run, conclusion="failure"), "2": dict(run, run_attempt=2)},
+             "artifact-attempt-2", "artifact-attempt-2"),
+            ({"run_attempt": 2}, {"1": run, "2": dict(run, run_attempt=2)}, "artifact-attempt-1", "artifact-attempt-1"),
+            ({"run_attempt": 2}, {"1": run, "2": dict(run, run_attempt=2)}, "artifact-attempt-2", ""),
+            ({"run_attempt": 2}, {"2": dict(run, run_attempt=2)}, "artifact-attempt-2", ""),
+            ({}, {"1": dict(run, run_attempt=2)}, "artifact-attempt-1", ""),
+            ({}, {"1": dict(run, head_sha="other")}, "artifact-attempt-1", ""),
+        ):
+            with self.subTest(fields=fields, attempts=attempts, artifact=artifact):
                 result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock, "_",
                                          "42", "artifact", "output"],
                                         env={**os.environ, "GITHUB_SHA": "master-sha", "GITHUB_REPOSITORY": "org/repo",
-                                             "GITHUB_RUN_ID": "43", "MOCK_RUN": json.dumps({**run, **fields})},
+                                             "GITHUB_RUN_ID": "43", "MOCK_RUN": json.dumps({**run, **fields}),
+                                             "MOCK_ATTEMPTS": json.dumps(attempts), "MOCK_ARTIFACT": artifact},
                                         capture_output=True, text=True)
-                self.assertEqual(result.returncode, int(bool(fields)), result.stderr)
-                self.assertEqual(result.stdout, "" if fields else "downloaded\n", result.stderr)
+                self.assertEqual(result.returncode, int(not expected), result.stderr)
+                self.assertEqual(result.stdout, expected + "\n" if expected else "", result.stderr)
+
+    def test_release_evidence_upload_names_include_attempt(self):
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/cloud-run-deploy.yml").read_text()
+        for name in ("snowman-${{ inputs.target }}-publication", "snowman-staging-evidence"):
+            self.assertIn("name: " + name + "-attempt-${{ github.run_attempt }}\n", workflow)
 
     def test_resume_publication_is_bound_to_target_mode_and_approved_digests(self):
         script = self.workflow_script("Load the successful Liquibase publication record")

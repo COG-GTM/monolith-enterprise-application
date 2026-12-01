@@ -981,7 +981,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
         with:
-          name: snowman-${{ inputs.target }}-publication
+          name: snowman-${{ inputs.target }}-publication-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/publication.json
           if-no-files-found: error
           retention-days: 30
@@ -1286,7 +1286,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.staging_health_evidence.outputs.digest != ''
         with:
-          name: snowman-staging-evidence
+          name: snowman-staging-evidence-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/staging.json
           retention-days: 30
           if-no-files-found: error

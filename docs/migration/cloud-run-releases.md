@@ -357,8 +357,11 @@ The separately scoped status operator may use the
 From the same master commit, dispatch again in the same target and mode with
 `liquibase_publication_run` and the full `liquibase_execution` resource
 name printed by the executor. For production app releases use the same
-`staging_release_run` in both dispatches. CI confirms the original workflow
-completed successfully for this commit and mode, validates the reviewed
+`staging_release_run` in both dispatches. CI uses the publication and staging
+health artifacts from the first successful attempt of each selected workflow
+run on the exact master commit. Later reruns do not replace that evidence.
+If that attempt's artifact is missing or expired, start a new dispatch.
+CI checks the release mode, validates the reviewed
 baseline, and verifies that the exact execution was created after publication,
 succeeded with the approved digest and pinned update command and arguments, and
 is still the update job's latest. The operator's executor checks the live job
