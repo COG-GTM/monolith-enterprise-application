@@ -387,6 +387,15 @@ caller retry and resend the JMS message. A caller that gives up during the Pub/S
 cannot rule that out, so any replay can deliver it twice. `correlationId` names the
 employee or client, not the message, so it cannot de-duplicate: Pub/Sub consumers
 must tolerate receiving the same update twice.
+Every Pub/Sub copy that is not confirmed after ActiveMQ accepted the message is logged
+once at ERROR on the dedicated logger
+`com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed`, with `port`
+(`payroll`, `invoice` or `notification`) and `correlationId` key-value pairs and a
+message containing "delivered to ActiveMQ but not confirmed by Pub/Sub". This
+covers exceptions and errors thrown by the Pub/Sub path. Only a `VirtualMachineError`
+such as `OutOfMemoryError` still propagates, and it is logged first. On Cloud Run, count these for the rehearsal's
+zero-failure gate with a log-based metric on
+`jsonPayload.loggerName="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" AND severity=ERROR`.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when

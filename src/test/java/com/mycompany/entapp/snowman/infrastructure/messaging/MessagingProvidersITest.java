@@ -16,7 +16,12 @@ import com.google.pubsub.v1.PushConfig;
 import com.google.pubsub.v1.ReceivedMessage;
 import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualPublishFailures;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
 import io.grpc.ManagedChannel;
@@ -27,6 +32,7 @@ import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
 import org.apache.activemq.ActiveMQConnectionFactory;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
 import java.util.List;
@@ -247,6 +253,65 @@ public class MessagingProvidersITest {
         } finally {
             connection.close();
             channel.shutdownNow();
+        }
+    }
+
+    @Test
+    public void bothRecordsEveryPubSubFailureOnceActiveMqHasTheMessage() throws Exception {
+        String emulatorHost = System.getenv("PUBSUB_EMULATOR_HOST");
+        String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
+        assumeTrue("PUBSUB_EMULATOR_HOST and IT_ACTIVEMQ_BROKER_URL must both be set",
+            emulatorHost != null && !emulatorHost.isBlank() && brokerUrl != null && !brokerUrl.isBlank());
+
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, Object> properties = new java.util.HashMap<>(Map.of(
+            "MESSAGING_PROVIDER", "both",
+            "PUBSUB_PROJECT_ID", PROJECT,
+            "PUBSUB_EMULATOR_HOST", emulatorHost,
+            "PUBSUB_PAYROLL_TOPIC", "missing-payroll-" + suffix,
+            "PUBSUB_INVOICE_TOPIC", "missing-invoice-" + suffix,
+            "PUBSUB_NOTIFICATION_TOPIC", "missing-notification-" + suffix,
+            "JMS_BROKER_URL", brokerUrl,
+            "JMS_PAYROLL_QUEUE", "payroll-" + suffix,
+            "JMS_INVOICE_QUEUE", "invoice-" + suffix,
+            "JMS_NOTIFICATION_TOPIC", "notification-" + suffix));
+
+        Logger failureLogger = (Logger) LoggerFactory.getLogger(DualPublishFailures.LOGGER_NAME);
+        ListAppender<ILoggingEvent> recorded = new ListAppender<>();
+        recorded.start();
+        failureLogger.addAppender(recorded);
+        ActiveMQConnectionFactory factory = BrokerConnectionFactory.create(brokerUrl, "", "");
+        factory.setTrustedPackages(List.of("com.mycompany.entapp.snowman.infrastructure.messaging.dto", "java.util", "java.sql"));
+        Connection connection = factory.createConnection();
+        try {
+            connection.start();
+            Session session = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+            MessageConsumer notifications = session.createConsumer(session.createTopic("notification-" + suffix));
+            try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+                MessagingHarness.sendOnce(context, 42, 9);
+                context.getBean(NotificationPort.class).broadcastUpdates(client());
+            }
+
+            MessageConsumer payrollQueue = session.createConsumer(session.createQueue("payroll-" + suffix));
+            MessageConsumer invoiceQueue = session.createConsumer(session.createQueue("invoice-" + suffix));
+            assertEquals("EmployeeId-42", payrollQueue.receive(5000).getJMSCorrelationID());
+            assertEquals("ClientID-9", invoiceQueue.receive(5000).getJMSCorrelationID());
+            assertNotNull("JMS notification message", notifications.receive(5000));
+            assertNull("one JMS payroll message", payrollQueue.receive(1000));
+            assertNull("one JMS invoice message", invoiceQueue.receive(1000));
+            assertNull("one JMS notification", notifications.receive(1000));
+
+            assertEquals(List.of("payroll EmployeeId-42", "invoice ClientID-9", "notification ClientDTO"),
+                recorded.list.stream().map(event -> {
+                    assertEquals(Level.ERROR, event.getLevel());
+                    assertTrue(event.getFormattedMessage().contains(DualPublishFailures.MESSAGE));
+                    return event.getKeyValuePairs().get(0).value + " " + event.getKeyValuePairs().get(1).value;
+                }).collect(java.util.stream.Collectors.toList()));
+            System.out.println("Both with missing Pub/Sub topics: ActiveMQ delivered each message once; recorded "
+                + recorded.list.size() + " unconfirmed Pub/Sub copies on " + DualPublishFailures.LOGGER_NAME);
+        } finally {
+            failureLogger.detachAppender(recorded);
+            connection.close();
         }
     }
 
