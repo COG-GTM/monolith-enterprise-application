@@ -100,6 +100,25 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void springWebHonorsRootLevelsAboveInfo() {
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Logger springWeb = (Logger) LoggerFactory.getLogger("org.springframework.web.test");
+        Level originalLevel = root.getLevel();
+        try {
+            root.setLevel(Level.INFO);
+            assertTrue(springWeb.isInfoEnabled());
+            root.setLevel(Level.WARN);
+            assertFalse(springWeb.isInfoEnabled());
+            assertTrue(springWeb.isWarnEnabled());
+            root.setLevel(Level.OFF);
+            assertFalse(springWeb.isInfoEnabled());
+            assertFalse(springWeb.isErrorEnabled());
+        } finally {
+            root.setLevel(originalLevel);
+        }
+    }
+
+    @Test
     public void deniesMissingForgedExpiredAndWrongAudienceAssertions() throws Exception {
         mvc.perform(get("/user/1").header("X-Goog-Authenticated-User-Email", OWNER))
             .andExpect(status().isUnauthorized());

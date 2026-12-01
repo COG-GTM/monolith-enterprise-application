@@ -6,7 +6,7 @@
             <withArguments>false</withArguments>
         </encoder>
     </appender>
-    <logger name="org.springframework.web" level="INFO"/>
+    <turboFilter class="com.mycompany.entapp.snowman.infrastructure.rest.SpringWebLoggingFilter"/>
     <root level="${LOG_LEVEL:-INFO}">
         <appender-ref ref="STDOUT"/>
     </root>
