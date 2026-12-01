@@ -42,18 +42,28 @@ class PitrHealthPlanTest(unittest.TestCase):
             for event in events if event["type"] == "diagnostic"
         ]
         self.assertEqual(result.returncode, 0, "\n".join([result.stderr, *diagnostics]))
-        plans = [
-            event["test_plan"]
-            for event in events
-            if event["type"] == "test_plan"
-            and event["@testrun"] == "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr"
-        ]
-        self.assertEqual(len(plans), 1)
-        changes = {
-            resource["address"]: resource["change"]["actions"]
-            for resource in plans[0]["resource_changes"]
-            if resource["mode"] == "managed"
-        }
+        def managed_changes(run):
+            plans = [
+                event["test_plan"]
+                for event in events
+                if event["type"] == "test_plan" and event["@testrun"] == run
+            ]
+            self.assertEqual(len(plans), 1)
+            return {
+                resource["address"]: resource["change"]["actions"]
+                for resource in plans[0]["resource_changes"]
+                if resource["mode"] == "managed"
+            }
+
+        pending = managed_changes("inspect_pending_workload_grant_removals")
+        self.assertEqual(
+            {address: actions for address, actions in pending.items() if actions != ["no-op"]},
+            {
+                f'google_project_iam_member.cloud_sql["{role}"]': ["delete"]
+                for role in ("app_connect", "app_login", "liquibase_connect", "liquibase_login")
+            },
+        )
+        changes = managed_changes("return_health_to_cloud_run_before_enabling_cloud_run_only_pitr")
         self.assertEqual(changes.get("google_cloud_run_v2_service.app"), ["no-op"])
         self.assertEqual(
             {address: actions for address, actions in changes.items() if actions != ["no-op"]},

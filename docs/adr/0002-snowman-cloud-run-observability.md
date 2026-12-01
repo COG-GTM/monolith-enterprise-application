@@ -151,14 +151,21 @@ detect a check that has never emitted a result.
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC
 app until the freeze. Remove any optional DC IAP writer route before
-capturing the DMS boundary. Stage the staging-verified production digest
-without traffic, with maintenance on and Quartz off. Verify the Ready
+capturing the DMS boundary. Before freezing writes, copy the approved
+staging digest to the production registry if separate, without retagging.
+Verify the same digest resolves in production. Stage that production
+reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
 DNS still points to DC. Pre-DNS canaries cover only programmatic writers.
 On the final hostname, verify browser reads and the expected write-deny
 502 from each writer's real origin before lifting the deny. Then verify
 authorized browser operations before resuming writers or retiring the
-legacy listener; a 403 blocks sign-off.
+legacy listener; an unexpected 403 blocks sign-off. Step 5 delete canaries
+are programmatic only. Browser admins delete their disposable row in step 7
+from the real origin on the primary hostname. Owner-only browser writers
+prove self-delete with a dedicated non-admin identity in isolated staging;
+in production require an authorized read and an application 403 for a
+delete of a different disposable row, then verify that row is intact.
 
 Before the first cutover freeze, require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
@@ -316,6 +323,9 @@ tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
 Start its staging drill with health on DC; when the listener fails, move
 health back with an untargeted health-only saved plan and inspect the live URL map.
+Move health before the forced deny when possible. If the targeted deny is
+already live, complete pending former-primary workload IAM deletions in a
+separate apply first, leaving the deny and both routes unchanged.
 Keep the API on Cloud Run and use the same snooze. Only after the verified
 drain, stage the recovery revision with maintenance off and Quartz on.
 Verify primary-host health,
@@ -503,10 +513,16 @@ for that hostname while varying the HTTP Host independently. The
 verification backend stays read-only regardless of API routing.
 If failback health verification fails before the maintenance pin or fence,
 pause CI and drain deploys. Use an untargeted health-only saved plan to
-return health to Cloud Run, verify the live URL map and stop failback.
-In the write-capable staging drill, pin Quartz-off maintenance and remove
-old tags before recording the exact Cloud SQL fired-trigger row and killing
-its sole remaining Quartz-enabled owner. Verify the same row on DC before
+return health to Cloud Run and verify the live URL map. For planned
+failback, probe live `/health` on the primary and any configured pre-DNS
+hostname with `curl --resolve` and `--noproxy '*'`. Require HTTP 200,
+`status: UP`, and the Cloud Run health-origin header. Stop failback.
+In the write-capable staging drill, pin Quartz-off maintenance, remove old
+tags, and verify older revisions have drained. Use a private staging-only
+service as the sole Quartz-enabled instance. Record its exact Cloud SQL
+fired-trigger row, then use the specified one-shot in-process halt keyed
+to that row. The hook is a staging requirement, not implemented here.
+Verify the same row on DC before
 revoking grants, removing the reverse channel or starting DC Quartz; rerun
 the drill if the row is missing or differs. For the second kill,
 stop only a DC Quartz instance that is not the TLS listener's upstream.
