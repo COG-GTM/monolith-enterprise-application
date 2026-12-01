@@ -117,19 +117,26 @@ against a deployed database.
 
 ### Rollback to Liquibase 3.0.5
 
-The legacy plugin cannot use the version 9 checksums written by AB-659.
-From the legacy checkout (under JDK 8), set the JDBC variables for the
-rollback database and run the legacy plugin's checksum reset **before** its
-normal migration. Do this only after taking the rollback snapshot and
-confirming the schema and changelog are compatible; clearing checksums does
-not roll back schema or data.
+No `clearCheckSums` step is required: a local Liquibase 3.0.5 `update`
+succeeded on a MySQL database with all 10 checksums already at version 9,
+without rerunning changesets.
+
+After taking the rollback snapshot and confirming schema compatibility, use
+a private, disposable checkout of the legacy release under JDK 8. Restrict
+`src/main/resources/db/liquibase.properties` to owner-only access
+(`chmod 600`). Set that file's `url` to the intended rollback database and
+its `username` and `password` to the release identity; do not put credentials
+on the command line or commit the file. Confirm the database in `url` before
+running the configured legacy plugin:
 
 ```bash
-mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:clearCheckSums \
-  "-Dliquibase.url=$JDBC_URL" "-Dliquibase.username=$JDBC_USERNAME" \
-  "-Dliquibase.password=$JDBC_PASSWORD" \
+mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
   -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
 ```
+
+Use the changelog for the rollback target (the legacy local-demo changelog
+only for a disposable demo database, if that release provides it). Dispose
+of the credential-bearing checkout after the operation.
 
 ## Cloud Run validation (not executed: requires GCP project)
 
