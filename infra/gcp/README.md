@@ -9,6 +9,22 @@ images, or secret values are provisioned by the PR checks.
 ARB review must include the DC verification IAP inheritance preflight below:
 broader IAM grants can bypass the dedicated migration-operator allowlist.
 
+## Residual authorization risk
+
+IAP access is the only caller authorization gate for `/client` and
+`/project` writes. There is no separate write role or per-operation
+allowlist. When a backend permits writes, any principal admitted by its
+IAP policy, including through group membership, can invoke any
+`/client` or `/project` write operation, including client deletion, which
+cascades to associated projects. This also applies to the temporary DC
+writer route and pre-DNS canary backend when they permit writes. The DC
+verification hostname remains read-only.
+
+The failback write canary's limits are procedural, not enforced by IAP:
+send one recorded disposable `POST /client/new` and clean up only the
+exact row after verifying its identity, as specified in the
+[DC failback procedure](#verify-dc-failback-before-shifting-api-traffic).
+
 ## Credential-free verification
 
 From `infra/gcp`, using Terraform 1.11.4, TFLint 0.58.1, and Node.js 22:
@@ -294,6 +310,10 @@ DNS/TLS, app, database and Slack destination are ready:
    not on the canary backend must get HTTP 403 with
    `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
    following redirects, before the freeze and again before writer canaries.
+   Rehearse the pre-DNS maintenance check: an approved signed-in read
+   receives 503 with `Retry-After: 60`; in isolated staging, the same
+   protected path without an IAP assertion receives 401 if it reaches
+   the app.
    Confirm the monitors do not switch to that hostname. Probe exact
    `/health` using `curl --resolve` against the new load balancer IP and
    match the request in the DC listener log before removing the Cloud Run
@@ -348,7 +368,8 @@ DNS/TLS, app, database and Slack destination are ready:
    [foundation fence](#outage-forced-failback-fence) with
    `forced_failback_fence = true`. Record HTTP 502 without
    `Retry-After` on each Cloud Run API hostname. For planned failback,
-   verify the named maintenance revision serves HTTP 503 on the API
+   verify that a signed-in API request to the named maintenance revision
+   returns HTTP 503 with `Retry-After: 60` and `{"status":"DRAINED"}`
    without the Cloud Armor 502 rule. Keep verified public health on DC
    throughout the drain and Cloud SQL workload revocation.
    For both paths, rehearse restoring the exact DC app and Liquibase
@@ -926,6 +947,8 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
+Use the changelog from PR #89 commit `5479dc1` or later: changeset 008
+rejects undersized Quartz JobStore columns. Stop if validation fails.
 Backfill `user.iap_subject` on DC MySQL using each
 caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
@@ -995,6 +1018,9 @@ The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
 hardened app does not evict the old instance's cached clients and projects.
 Keep legacy writers, including direct `/user` writers, on the legacy DC app
 until the production write freeze, even if their replacements are ready.
+If an early-handoff canary fails before the freeze, stop the handoff and
+keep the legacy DC app as the only writer until cutover. Do not move writers
+to the hardened app or retire the old listener.
 Never route unauthenticated writers to hardened Jetty. The optional DC writer
 route is only for already IAP-backed replacements; it does not move legacy
 production writers before the freeze. To prepare the optional route, set
@@ -1016,6 +1042,11 @@ ID; callers use the programmatic OAuth client ID for their caller token,
 not that backend JWT audience. Prove an unapproved caller is denied by
 IAP and that the hardened app rejects writes without a valid IAP JWT in
 staging before allowing any use of the optional route.
+
+For write canaries and programmatic writer calls, do not send
+`Sec-Fetch-Site`: the hardened app rejects signed writes with
+`Sec-Fetch-Site: cross-site` or `Sec-Fetch-Site: same-site` with HTTP 403
+before the write handler.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
@@ -1059,8 +1090,9 @@ Inspect broader
 IAP grants and group memberships for inherited access; do not continue
 if ordinary users can reach this backend.
 
-Use a Cloud Run image containing PR #89 commit `20f290a` or later with
-comma-separated IAP audience support. Before using #92 to release with
+Use a Cloud Run image containing PR #89 commit `5479dc1` or later with
+comma-separated IAP audience support and IAP checked before maintenance
+draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
 is present and permit the explicitly configured second audience. A
 singleton-only release check will reject this configuration.
@@ -1104,9 +1136,15 @@ unauthenticated API request is rejected or sent to sign-in, and that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
 pre-DNS API. From an approved write-canary identity, send a signed-in
-`GET /user/{userId}` on pre-DNS. Require HTTP 503 and correlate the request
-with a 503 in the intended Cloud Run maintenance revision's request log.
-This proves routing, not application acceptance of the assertion.
+`GET /user/{userId}` on pre-DNS without following redirects. Require
+HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
+the intended Cloud Run maintenance revision's request log. This verifies
+that the revision accepted the IAP assertion before draining the request;
+it does not verify access to the requested row. In isolated Cloud Run
+staging, verify that the same protected path without an IAP assertion
+returns HTTP 401 rather than 503 when the request reaches the app. The
+public pre-DNS endpoint can reject or redirect an unsigned request at IAP
+before it reaches Cloud Run; do not bypass the production ingress policy.
 Require the signed-in HTTP 200 with the expected authorized row after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
@@ -1708,6 +1746,11 @@ If failback is aborted, end it before the route rollback. A later
    canary and cannot waive a check for an operation that works in either
    build.
 
+   Signed `/employee` create and update calls return HTTP 500 on both the
+   hardened build and legacy main. Record these as pre-existing failures,
+   not successful writes or cutover regressions. Apply the evidence and
+   notification requirements above before marking either operation unsupported.
+
    Each cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
    Require HTTP 200 and confirm deletion. For each owner-only `/user`
@@ -2153,7 +2196,8 @@ image digests before resuming CI.
    **Snowman signed-in IAP read** result on the main hostname. If a Cloud Run
    outage forces failback, skip only the Cloud Run read and fresh main-host
    result, and record why. Do not probe the maintenance revision, which
-   returns HTTP 503 on `/app/info`. If any required preflight check fails, stop before
+   returns HTTP 503 with `Retry-After: 60` on `/app/info`. If any required
+   preflight check fails, stop before
    creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. **In both paths, move public health to the verified read-only DC app
    before applying either fence.** Require the DC preflight in step 3
@@ -2185,7 +2229,7 @@ image digests before resuming CI.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `6149715` or later that retains the maintenance and
+   from PR #89 commit `5479dc1` or later that retains the maintenance and
    Quartz switches.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
@@ -2200,8 +2244,10 @@ image digests before resuming CI.
    still match the recorded digests and that the latest ready revision has
    `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`, record it as
    `MAINTENANCE_REVISION`, then pin 100% of Cloud Run traffic to it by name.
-   On maintenance the main API temporarily rejects reads and
-   writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
+   In maintenance, Cloud Run checks IAP assertions on protected paths
+   before draining requests; missing assertions that reach the app get
+   HTTP 401. Requests that reach the drain get HTTP 503 with
+   `Retry-After: 60` and `{"status":"DRAINED"}`, while `/health` still
    checks the database. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
 

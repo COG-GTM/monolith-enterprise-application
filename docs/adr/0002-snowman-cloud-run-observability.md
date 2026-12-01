@@ -148,7 +148,7 @@ each writer's authorized primary IAP call before retiring the legacy
 listener.
 
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
-revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
+revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -168,7 +168,8 @@ If Cloud Run cannot deploy maintenance, use the foundation's
 [outage-forced failback fence](../../infra/gcp/README.md#outage-forced-failback-fence).
 The Cloud Run API returns HTTP 502 without `Retry-After`; that response
 does not prove the database fence. Planned failback uses the named Cloud
-Run maintenance revision (HTTP 503), not the edge deny. In both paths,
+Run maintenance revision (HTTP 503 with `Retry-After: 60` once the request
+passes IAP on protected paths), not the edge deny. In both paths,
 follow the [shared Cloud SQL database fence](../../infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
 Keep DC read-only: revoke workload IAM
 roles and drain sessions before catching up to the GTID boundary and stopping
