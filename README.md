@@ -208,8 +208,11 @@ against CI's rollout budget.
 At first cutover, promote Cloud SQL before registering the workload IAM
 database users and applying and verifying their grants. Verify both IAM
 logins before enabling the fixed Liquibase jobs on the promoted instance.
-The scoped operator runs `snowman-liquibase-status` before approving
-production publication. Once publication succeeds, the named operator
+The scoped operator runs `snowman-liquibase-status` before production
+publication is approved. After status passes, set the protected production
+`APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
+resume summary (`sha256:` plus 64 lowercase hex digits), then approve.
+Once publication succeeds, the named operator
 runs the guarded `snowman-liquibase` update and verifies that only the
 already-recorded repeatable 008 reran. Record the publication run ID and
 attempt. For the pinned workflow, pass only the numeric run ID as
