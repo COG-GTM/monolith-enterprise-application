@@ -793,7 +793,12 @@ backends cannot be fenced independently.
 Before moving production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Before DNS, require HTTP 200 for an authorized
 `GET /user/{userId}` on `predns_hostname` from approved write-canary
-principals only; this verifies app acceptance of the assertion. After DNS,
+principals only; this verifies app acceptance of the assertion. Also
+require every production employee reader to use its own IAP credential
+for a signed `GET /employee/{id}` through the primary hostname pinned to
+the new load balancer IP, with TLS verification intact. Missing HTTP 200
+with the expected record blocks DNS; keep those readers out of the
+canary allowlist. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the verified writer replacements to the primary Cloud Run

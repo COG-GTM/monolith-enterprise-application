@@ -808,7 +808,7 @@ jobs:
             { echo "::error::The new revision is not using the approved digest with maintenance on and Quartz off. Keep writes frozen and stop the cutover."; exit 1; }
           gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
             jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" \
-              --arg bootstrap "\${STAGING_BOOTSTRAP:-}" --arg cutover "\${FIRST_CUTOVER:-}" '
+              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg cutover "${FIRST_CUTOVER:-}" '
               ($revision != $maintenance or ($bootstrap == "true" and $cutover == "false")) and
               .status.latestReadyRevisionName == $revision and
               .status.latestCreatedRevisionName == $revision and
@@ -906,7 +906,8 @@ jobs:
               ' <<< "$receipt" > /dev/null; then
               jq -e '.taskCount == 1 and .succeededCount == 1 and
                 any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
-              ' <<< "$receipt" > /dev/null || break
+              ' <<< "$receipt" > /dev/null ||
+                { echo "::error::The exact in-VPC verification execution failed. Keep maintenance pinned. For a confirmed HTTP 503, see the runbook for starting a fresh verification within the deadline."; exit 1; }
               image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
               execution_container=$(jq -e '.template' <<< "$receipt" | "${verifier[@]}") &&
                 [[ "$(jq -r '.image' <<< "$execution_container")" == "$(jq -r '.image' <<< "$verifier_container")" ]] &&
@@ -919,7 +920,7 @@ jobs:
             fi
             if [[ "$attempt" != 18 ]]; then sleep 5; fi
           done
-          echo "::error::The in-VPC job did not succeed. Keep maintenance pinned and follow the runbook for cleanup."
+          echo "::error::The in-VPC execution did not reach terminal status in time. Keep maintenance pinned and confirm that execution is no longer running before any fresh verification."
           exit 1
       - name: Route traffic to the release revision
         if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"

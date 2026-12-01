@@ -1258,6 +1258,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "propagation", 0, True),
             ("snowman-return", tag, "wrong-execution", 1, True),
             ("snowman-return", tag, "failure", 1, True),
+            ("snowman-return", tag, "app-info-503", 1, True),
             ("snowman-return", tag, "moved", 1, True),
             ("snowman-return", tag, "wrong-target", 1, False),
             ("snowman-return", tag, "wrong-verifier-identity", 1, False),
@@ -1297,10 +1298,11 @@ class CloudRunPreflightTest(unittest.TestCase):
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
                 execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
                 job = {"name": job_name, "template": {"template": task}}
+                failed = probe in ("failure", "app-info-503")
                 receipt = {"name": execution, "template": task, "completionTime": "2026-01-01T00:00:00Z",
-                           "taskCount": 1, "succeededCount": int(probe != "failure"), "conditions": [
+                           "taskCount": 1, "succeededCount": int(not failed), "conditions": [
                                {"type": "Completed", "state":
-                                "CONDITION_FAILED" if probe == "failure" else "CONDITION_SUCCEEDED"}]}
+                                "CONDITION_FAILED" if failed else "CONDITION_SUCCEEDED"}]}
                 if probe == "changed-execution-identity":
                     receipt["template"] = dict(task, serviceAccount="unexpected@example.test")
                 if probe == "changed-execution-script":
@@ -1340,8 +1342,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("refusing to route traffic", result.stdout)
                 if ready != "snowman-return":
                     self.assertIn("not ready", result.stdout)
-                elif probe == "failure":
+                elif failed:
                     self.assertIn("Keep maintenance pinned", result.stdout)
+                    self.assertEqual(result.stderr.count("probe-called"), 1)
+                    self.assertFalse((Path(temp) / "summary").exists())
                 elif probe == "prepare":
                     self.assertIn("Prepared return revision", (Path(temp) / "summary").read_text())
                 elif expected == 0:

@@ -841,6 +841,12 @@ probes, never evidence of health.
    including the pre-DNS backend's audience on that hostname. Missing,
    invalid, or wrong-audience assertions return HTTP 401; a valid assertion
    does not require admin membership for `/client`, `/employee`, or `/project`.
+   Before submitting DNS, require each production employee reader to use
+   its own production IAP credential for `GET /employee/{id}` on the
+   primary hostname, pinned to the new load balancer IP with TLS/SNI
+   intact (`curl --noproxy '*'` with `--resolve`). Require HTTP 200 and the
+   expected employee record. Missing or failed checks block DNS; do not
+   add readers to the separate writer-canary allowlist.
    Do not send `Sec-Fetch-Site` in programmatic writes or canary commands.
    The hardened build with #89 `5479dc1` returns HTTP 403 for signed writes
    with `cross-site` or `same-site` before the write handler. Signed
@@ -1079,9 +1085,13 @@ save and review the API fence plan targeting only
 `google_compute_security_policy.app["predns"]`. Reject any other resource
 changes before applying that exact saved plan.
 Set `cloud_sql_failback_fence = true` and, with DC still read-only, follow
-[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
-finish Liquibase runs, revoke workload connection and write privileges as
-directed, drain Cloud SQL sessions and verify DC applied the captured
+[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
+finish any in-flight Liquibase runs and require the configured, rehearsed
+`api_rate_limit` before the targeted
+`google_project_iam_member.cloud_sql` apply. Without it, the targeted
+plan does not revoke the workload IAM grants. Stop unless the plan
+shows exactly those revocations and the live fence is verified. Revoke
+workload database privileges as directed, drain Cloud SQL sessions and verify DC applied the captured
 boundary. Stop the replica channel without resetting it and audit the
 binlog interval and final Cloud SQL state before removing the channel or
 letting DC accept writes. Stop if the fence, catch-up or audit cannot be
@@ -1444,11 +1454,22 @@ Terraform requires `dc_failback.route_health = true` for both
 and the public invoker has been restored.
 Before opening the default `run.app` URL, #86 checks the live service IAM
 policy against its direct-binding allowlist. An authorized operator must
-also follow #86's organization-scoped analysis of effective `run.routes.invoke`
-access, including inherited grants, conditions, and group membership.
-Stop if `roles/run.invoker` includes
-`allUsers` or `allAuthenticatedUsers` or if another unapproved principal
-can invoke the service. Only after the check passes, set
+also follow [#86 at `ba245d1`](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/README.md#rebuild-reverse-replication-for-the-return-target)'s
+organization-scoped analysis of effective `run.routes.invoke`, including
+expanded roles, conditions and groups. Archive the complete result and
+run #86's `return-tag-inherited-invokers.jq` on every effective inherited
+grant using the live project number. Only these inherited grants may pass,
+and only when attached to that same project:
+
+| Service account (`NUMBER` is the live project number) | Role |
+| --- | --- |
+| `service-NUMBER@gcf-admin-robot.iam.gserviceaccount.com` | `roles/cloudfunctions.serviceAgent` |
+| `service-NUMBER@serverless-robot-prod.iam.gserviceaccount.com` | `roles/run.serviceAgent` |
+| `service-NUMBER@gcp-sa-monitoring-notification.iam.gserviceaccount.com` | `roles/monitoring.notificationServiceAgent` |
+
+Block all other inherited invocation grants, including parent attachments,
+and stop on incomplete evidence. Do not grant these roles for the procedure
+or relax the direct-service allowlist. Only after both checks pass, set
 `CLOUD_RUN_RETURN_IAM_VERIFIED` to `PROJECT_ID/REGION/SERVICE` in the target
 GitHub environment for this rehearsal or return. Clear it on an IAM change
 or after the return. The CI role lacks `run.services.getIamPolicy`, so CI
@@ -1534,8 +1555,8 @@ target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
 mapping and digest. CI sends an empty body object to the v2 job run endpoint
 and polls the exact execution through v2, not the regional operation. The
-fixed job in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/run.tf#L238-L278)
-issues only authenticated `GET /health` and `GET /app/info` to the exact
+fixed job in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/run.tf#L294-L331)
+issues only Cloud Run invoker-authenticated `GET /health` and `GET /app/info` to the exact
 tag origin without redirects, and job-scoped IAM does not grant execution
 overrides. The job reaches the writable revision outside Cloud Armor.
 Keep its dedicated `snowman-return-verifier` account and subject out of
@@ -1554,6 +1575,17 @@ These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
 accepts a string or null `version`.
+The fixed job sends one `/app/info` read with no IAP assertion. With the
+#89 `f301969` application behavior, it uses one slot from the shared `API_UNSIGNED_MAX_CONCURRENT_READS` limit
+(default four, shared with unsigned `/project` reads); `/health` and
+signed reads do not use a slot. Run only one verifier execution at a time.
+HTTP 503 fails the execution; the pinned verifier does not retry the
+request. If logs confirm a 503, leave the tag, public routes and write
+fences unchanged, confirm the execution has finished, and let competing
+unsigned reads drain. Within the verification deadline, redispatch the
+same verify-only inputs to start a fresh execution of the same fixed job
+without overrides. Require its new successful receipt for the same
+candidate. Do not retry indefinitely or reuse the failed receipt.
 
 Verify the tagged revision's digest and runtime settings, revision-scoped
 startup and Quartz initialization logs, and fresh `QRTZ_SCHEDULER_STATE`
@@ -1568,7 +1600,8 @@ jq -n --arg name "$VERIFICATION_EXECUTION" '{name: $name}' > "$EXECUTION_JSON"
 
 Use the full execution resource name reported by verification. Keep the job
 and execution available until the helper checks it live and confirms the exact
-API revision has 100% traffic. If verification fails, keep maintenance pinned,
+API revision has 100% traffic. If verification fails and no fresh execution
+is allowed or succeeds by the deadline, keep maintenance pinned,
 both DC routes unchanged, and writes frozen; clear
 `return_verification_target` and remove the job and temporary IAM through
 #86's targeted cleanup.
