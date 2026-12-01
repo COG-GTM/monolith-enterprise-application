@@ -1218,9 +1218,16 @@ After the fence and drain are verified, capture the complete
 Keep the DC write fence in place through the return, including the final
 app drain.
 
-Before taking the Cloud SQL seed, rebuilding DC reverse replication, or
-returning traffic, reconcile DC's final writes to Cloud SQL and prove
-both of the following against that recorded DC boundary:
+The Cloud SQL-to-DC channel was reset during failback; it cannot carry
+later DC writes back to Cloud SQL. Rehearse a forward DMS migration
+from DC MySQL to Cloud SQL before production return. With DC
+authoritative and Cloud SQL app and Liquibase writes fenced, use DC as
+the source for a fresh full load plus CDC into a prepared Cloud SQL
+destination. Do not reuse the stale Cloud SQL data as a seed or mark
+unreplayed GTIDs as executed. After the final DC fence and drain, let
+forward CDC apply through the captured boundary. Before taking a
+Cloud SQL seed, rebuilding DC reverse replication, or returning traffic,
+prove both of the following against that recorded DC boundary:
 
 - On Cloud SQL, run
   `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
@@ -1231,7 +1238,9 @@ both of the following against that recorded DC boundary:
   through those coordinates.
 
 Record both results and recheck that the DC boundary has not moved
-before using the Cloud SQL seed. If either check fails, the evidence
+before completing the forward migration and promoting Cloud SQL.
+Recheck the captured boundary on the promoted destination before
+using it as a seed or serving traffic. If either check fails, the evidence
 is unavailable, or the DC boundary changed, keep writes frozen and do
 not proceed.
 
