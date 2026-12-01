@@ -823,7 +823,9 @@ the applicable checks pass, unless it has already expired.
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
-   image inputs unset. Follow the IAP audience setup above. Review the full
+   image inputs unset. Set `notification_channels = []` for this first full
+   apply so the placeholder deployment cannot page on-call. Follow the IAP
+   audience setup above. Review the full
    plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
@@ -852,7 +854,10 @@ the applicable checks pass, unless it has already expired.
    must be ready before CI releases the app.
 4. Run the CI release to publish both images, update and execute the Liquibase
    job, then deploy the app. Confirm the job succeeds before admitting traffic;
-   verify VPN, DNS, HTTPS and IAP. Do not run these staging bootstrap steps
+   verify VPN, DNS, HTTPS and IAP. After the real app returns HTTP 200 with
+   `{"status":"UP"}` at public HTTPS `/health` and the uptime monitor has a
+   fresh passing result, populate `notification_channels` and apply to enable
+   paging. Do not run these staging bootstrap steps
    against the reserved DMS destination.
 
 ### Verify DC failback before shifting API traffic
