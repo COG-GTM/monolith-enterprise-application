@@ -374,19 +374,22 @@ these readers have moved.
 Keep unauthenticated legacy writers writing on the legacy DC app until
 the production freeze, then drain them there. Do not send any
 unauthenticated writer to hardened DC, including `/user` writers. Before
-starting cutover,
-verify an IAP-backed replacement for every writer and method/route in
-the inventory. Use a programmatic IAP client for noninteractive writers,
-with their intended credentials, and rehearse on the matching IAP-protected
-staging API with disposable data. Verify that missing or invalid assertions
-cannot write on the protected routes and that valid calls produce the
-expected database result. Keep the production canary evidence
-requirements below. If any caller has no verified replacement, block
-retirement and cutover. An early handoff is allowed only if every writer
-has already moved to a verified production IAP-backed path that serves its
-writes; the read-only DC verification hostname does not qualify. Verify
-reader replacements too, and stop and drain legacy writes before permitting
-any write on a hardened instance sharing the same DC database.
+the switch, verify an IAP-backed replacement for every writer and
+method/route in the inventory. Check production IAP access and audience
+with read-only requests or rehearse the matching path on the IAP-protected
+staging API. Use the writer's intended credentials, including a programmatic
+IAP client for noninteractive writers. Use disposable staging data to verify
+that missing or invalid assertions cannot write on protected routes and
+valid calls produce the expected database result. Verify reader replacements
+too. Keep the production canary requirements below. If any caller has no
+verified replacement, block the switch.
+
+Verification does not move writers or enable production writes. Switch
+writers once, at cutover or at a separately planned early handoff freeze.
+In either case, pause and drain legacy writes before opening writes on the
+replacement path. The read-only DC verification hostname is not a writer
+destination. If there is no verified early writer path, keep legacy writers
+on DC until the production freeze below.
 
 The legacy app remains the only Quartz scheduler until its JVMs have
 drained and exited. If all callers move early and the legacy app is
