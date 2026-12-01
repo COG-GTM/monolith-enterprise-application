@@ -560,10 +560,13 @@ directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers o
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively, through IAP. Hardened
-`/client`, `/employee`, and `/project` writes require a verified IAP JWT for a configured
-audience in every mode; missing, invalid, or wrong-audience assertions
-return HTTP 401. A valid non-admin assertion is sufficient. Reads on
-these resources are unchanged in DC mode. On Cloud Run, every path except
+`/employee` reads and writes and `/client` and `/project` writes require a
+verified IAP JWT for a configured audience in every mode; missing, invalid,
+or wrong-audience assertions return HTTP 401. A valid non-admin assertion
+is sufficient. Legacy unauthenticated `/employee` readers will receive
+HTTP 401 after the hardened DC switch. Move them to verified IAP-backed
+access or drain them before switching. `/client` and `/project` reads
+are unchanged in DC mode. On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
