@@ -26,9 +26,15 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | Output `liquibase_job` (`snowman-liquibase` after enabling the job). |
 | `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
-| `JMS_BROKER_URL` | A reachable `ssl://` broker endpoint or a fixed `failover:(ssl://broker1:61617,ssl://broker2:61617)` list. The runtime must trust each certificate. Keep credentials in the Terraform-managed `JMS_USERNAME` and `JMS_PASSWORD` secret references. |
-| `CLIENT_SYSTEM_PROJECTS_URL` | Reachable `https://` endpoint template including `{clientId}`. |
 | `IAP_AUDIENCE` | IAP JWT audience for the protected load balancer backend service. |
+
+Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+requires `client_system_projects_url` at deployment (HTTPS except for HTTP on
+loopback) and `jms_broker_url` (a single endpoint or fixed failover list; every
+remote endpoint must use `ssl://`). The runtime must trust the remote
+certificates. Do not put credentials in the broker URL. Supply credentials
+only through the pinned Secret Manager references for `JMS_USERNAME` and
+`JMS_PASSWORD`.
 
 Ticket 0 must bind `roles/iam.workloadIdentityUser` on each deployer account
 to its corresponding GitHub identity. Restrict the provider and binding to
@@ -67,10 +73,10 @@ does not change ingress; enforce the required ingress through GCP policy.
    Terraform changes such as secret rotations can roll out. If the tested
    revision is no longer the latest ready revision, the release fails and
    leaves traffic pinned. Avoid concurrent Terraform applies during releases.
-4. The workflow changes image digests and the three rollout environment
-   variables; the existing network, runtime accounts, database config and
-   secret references are preserved. Reconcile the digests from the run
-   summary with Terraform before the next apply and review the plan so it
-   doesn't remove the rollout configuration. An unsuccessful health check
+4. The workflow changes image digests and `IAP_AUDIENCE`; it preserves the
+   Terraform-managed URLs, secret references, network, runtime accounts and
+   database config. Reconcile the digests from the run summary before the
+   next Terraform apply. Until the foundation declares `IAP_AUDIENCE`, review
+   the plan so it doesn't remove that setting. An unsuccessful health check
    fails the workflow and blocks promotion; it does not roll back a revision
    or a completed schema change.
