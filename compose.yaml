@@ -1,5 +1,5 @@
 x-snowman-database: &snowman-database
-  JDBC_URL: &jdbc-url jdbc:mysql://mysql:3306/snowman?sslMode=VERIFY_IDENTITY&socketTimeout=30000
+  JDBC_URL: jdbc:mysql://mysql:3306/snowman?sslMode=VERIFY_IDENTITY&socketTimeout=30000
   JDBC_USERNAME: &jdbc-user snowman
   JDBC_PASSWORD: &jdbc-password snowman-local
 
@@ -102,7 +102,7 @@ services:
       context: .
       target: liquibase
     environment:
-      LIQUIBASE_COMMAND_URL: *jdbc-url
+      LIQUIBASE_COMMAND_URL: jdbc:mysql://mysql:3306/snowman?sslMode=VERIFY_IDENTITY
       LIQUIBASE_COMMAND_USERNAME: *jdbc-user
       LIQUIBASE_COMMAND_PASSWORD: *jdbc-password
       JAVA_TOOL_OPTIONS: *java-tls
