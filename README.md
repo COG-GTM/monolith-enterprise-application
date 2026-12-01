@@ -127,18 +127,24 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
 to execute them in order to 'patch' up the database.
 
-To run, execute the maven liquibase plugin by...
+With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md#database-migration),
+set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
+`JDBC_PASSWORD` before running local Maven Liquibase. Do not set
+`liquibase.password`, which Maven can log with `-X`. The Maven Liquibase
+driver reads `JDBC_PASSWORD` literally, and the packaged app reads
+`JDBC_PASSWORD` and `JMS_PASSWORD` literally; values such as `${x}` are not
+expanded as Spring placeholders.
 
-Running update patches:
+Compile first so Maven Liquibase can load the project’s JDBC driver:
 
-```xml
-mvn liquibase:update
+```bash
+mvn compile liquibase:update
 ```
 
 To roll back those patches on a local or disposable database only:
 
-```xml
-mvn liquibase:rollback -Dliquibase.rollbackCount=1
+```bash
+mvn compile liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
 If changeset 004 was applied last, a rollback count of 1 truncates the entire
@@ -149,6 +155,13 @@ from backup instead.
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
+
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md#L520-L615),
+choose authentication per JDBC URL for both `status --verbose` and `update`.
+For `enableIamAuth=true`, leave `LIQUIBASE_COMMAND_PASSWORD` unset and bind-mount
+only the `LIQUIBASE_ADC_FILE` read-only, pointing `GOOGLE_APPLICATION_CREDENTIALS`
+at that mount. For a password-authenticated URL, pass the exported
+`LIQUIBASE_COMMAND_PASSWORD` by name instead and do not mount ADC.
 
 Before the first staging publication, rehearse the Liquibase drift guard with
 CI disabled. Set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` in the protected
@@ -217,6 +230,18 @@ See [Scalability](#scalability) for more info.
 For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/608fc8bb5b5f902ea68cc38faa6d9e0c1bad0fec/infra/gcp/README.md)
 covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
 failback to the legacy data center during the rollback window.
+
+For post-DNS browser writer canaries, keep `cutover_api_read_only = true`:
+ordinary writes via public DNS must still receive HTTP 502. After DNS and
+public read checks pass, open only the isolated `snowman-browser-canary`
+listener. Approved browser profiles use the final hostname with a local
+override to `browser_writer_canary_endpoint.ip_address`; never publish that
+IP in DNS. Before opening the listener, verify that the serving revision’s
+`IAP_AUDIENCE` includes the exact `browser_writer_canary_endpoint.iap_audience`.
+Before lifting the public fence, close the isolated listener in a separate
+apply (`browser_writer_canary_enabled = false`), verify the forwarding rule
+is gone and the isolated policy denies all requests, then remove the browser
+overrides and verify normal DNS.
 
 #### Failover and Recovery
 
