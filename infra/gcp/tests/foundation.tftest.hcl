@@ -116,7 +116,7 @@ run "exclude_request_logs_with_password_query" {
       google_logging_project_exclusion.password_query_requests.project == var.project_id &&
       !google_logging_project_exclusion.password_query_requests.disabled &&
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
-        ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
+        ((resource.type="http_load_balancer" AND resource.labels.url_map_name=("${google_compute_url_map.app.name}" OR "snowman-browser-canary")) OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
              ((httpRequest.requestMethod="GET" OR httpRequest.requestMethod="HEAD") AND
@@ -1649,6 +1649,122 @@ run "allow_nonproduction_fence_without_paging_channels" {
     condition     = length(google_monitoring_alert_policy.health_uptime.notification_channels) == 0
     error_message = "Nonproduction can leave paging channels empty."
   }
+}
+
+run "stage_closed_browser_canary_listener" {
+  command = plan
+
+  variables {
+    browser_writer_canary_members = ["user:canary@example.org"]
+  }
+
+  assert {
+    condition = (
+      length(google_compute_global_forwarding_rule.browser_canary) == 0 &&
+      length(google_compute_backend_service.browser_canary) == 1 &&
+      one([for rule in google_compute_security_policy.app["browser-canary"].rule :
+      rule.action == "deny(502)" && one(one(rule.match).expr).expression == "true" if rule.priority == 0])
+    )
+    error_message = "Preparing the isolated backend must not create a reachable listener."
+  }
+}
+
+run "open_only_isolated_browser_listener_during_cutover" {
+  command = plan
+
+  variables {
+    browser_writer_canary_enabled             = true
+    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
+    cutover_api_read_only                     = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.browser_canary[0]
+    override_during = plan
+    values          = { generated_id = 12345, id = "isolated-browser-backend" }
+  }
+
+  assert {
+    condition = (
+      output.browser_writer_canary_endpoint.iap_audience == var.browser_writer_canary_iap_audience &&
+      one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "IAP_AUDIENCE"]) == join(",", [var.iap_audience, var.browser_writer_canary_iap_audience]) &&
+      length(google_compute_global_forwarding_rule.browser_canary) == 1 &&
+      one(google_compute_url_map.browser_canary).default_service == "isolated-browser-backend" &&
+      google_compute_url_map.app.default_service != "isolated-browser-backend" &&
+      alltrue([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service != "isolated-browser-backend"]) &&
+      one(google_compute_backend_service.browser_canary).iap[0].enabled &&
+      toset(keys(google_iap_web_backend_service_iam_member.browser_canary)) == var.browser_writer_canary_members &&
+      google_iap_web_backend_service_iam_member.browser_canary["user:canary@example.org"].web_backend_service == "snowman-browser-canary" &&
+      one([for rule in google_compute_security_policy.app["app"].rule : rule.action if rule.priority == 10]) == "deny(502)" &&
+      one([for rule in google_compute_security_policy.app["browser-canary"].rule :
+        one(one(rule.match).expr).expression if rule.priority == 0
+      ]) == "!has(request.headers['host']) || request.headers['host'].lower() != \"snowman.example.org\""
+    )
+    error_message = "Only the separate IAP listener may accept canary writes; the public priority-10 deny must remain."
+  }
+}
+
+run "keep_public_and_predns_fenced_during_browser_recutover" {
+  command = plan
+
+  variables {
+    browser_writer_canary_enabled             = true
+    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    predns_hostname                           = "predns.snowman.example.org"
+    predns_iap_access_members                 = ["user:predns@example.org"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/54321"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.browser_canary[0]
+    override_during = plan
+    values          = { generated_id = 12345 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 54321 }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_global_forwarding_rule.browser_canary) == 1 &&
+      alltrue([for key in ["app", "predns"] :
+        one([for rule in google_compute_security_policy.app[key].rule : rule.action if rule.priority == 10]) == "deny(502)"
+      ]) &&
+      toset(keys(google_iap_web_backend_service_iam_member.browser_canary)) == var.browser_writer_canary_members &&
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members
+    )
+    error_message = "Re-cutover must preserve both return denies and keep the pre-DNS and browser IAP allowlists separate."
+  }
+}
+
+run "reject_open_browser_canary_without_write_fence" {
+  command = plan
+
+  variables {
+    browser_writer_canary_enabled             = true
+    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+  }
+
+  expect_failures = [var.browser_writer_canary_enabled]
 }
 
 run "reject_retired_production_without_paging_channels" {

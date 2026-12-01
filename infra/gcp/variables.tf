@@ -192,6 +192,52 @@ variable "cutover_api_read_only" {
   nullable    = false
 }
 
+variable "browser_writer_canary_members" {
+  description = "Individual IAP users approved for the isolated final-hostname browser canary listener."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for member in var.browser_writer_canary_members : can(regex("^user:[^@[:space:]]+@[^@[:space:]]+$", member))])
+    error_message = "Use only individually approved user: principals for browser writer canaries."
+  }
+}
+
+variable "browser_writer_canary_enabled" {
+  description = "Open the isolated final-hostname browser canary listener while the public API write fence remains active."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.browser_writer_canary_enabled || (
+      length(var.browser_writer_canary_members) > 0 &&
+      (var.cutover_api_read_only || var.return_api_read_only) &&
+      !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
+      !var.maintenance_mode && var.return_tag_access == "disabled" &&
+      !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
+    )
+    error_message = "Enable the browser canary listener only with named users, writable Cloud Run serving both routes, private tag access disabled, and a public priority-10 fence without a forced or SQL fence."
+  }
+}
+
+variable "browser_writer_canary_iap_audience" {
+  description = "Numeric IAP JWT audience of the provisioned browser canary backend, added to the app before opening the listener."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.browser_writer_canary_iap_audience == null ? !var.browser_writer_canary_enabled : (
+      length(var.browser_writer_canary_members) > 0 &&
+      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", var.browser_writer_canary_iap_audience)) &&
+      var.browser_writer_canary_iap_audience != var.iap_audience &&
+      var.browser_writer_canary_iap_audience != var.predns_iap_audience
+    )
+    error_message = "Before opening the browser canary listener, set its distinct numeric IAP audience and configure its approved users."
+  }
+}
+
 locals {
   api_cutover_controls_enabled = (
     var.cutover_reverse_replication_verified || var.cutover_api_read_only ||

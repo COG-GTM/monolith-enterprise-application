@@ -52,7 +52,7 @@ Commands labeled `bash` require Bash, not POSIX `sh`.
 
 ## IAP inheritance preflight
 
-Before opening the pre-DNS, DC verification, or temporary DC writer
+Before opening the pre-DNS, browser canary, DC verification, or temporary DC writer
 backend, and after any change to its IAP access, have an operator with
 organization-wide IAM and group visibility review each backend separately.
 Perform the review before enabling its host mapping or publishing DNS;
@@ -82,6 +82,7 @@ scope; move needed grants to their intended individual backends.
 
 Compare applicable inherited access, including expanded groups, against
 the backend's intended access: `predns_iap_access_members` for pre-DNS;
+`browser_writer_canary_members` for the isolated browser listener;
 `dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
 the probe's exact-path grant for DC verification; and
 `dc_writer_replacement.iap_members` for the temporary writer route.
@@ -285,7 +286,8 @@ never use those values to bypass the production gate.
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification and,
   when pre-DNS is enabled, appends `predns_iap_audience` as a second,
-  comma-separated value. Use the numeric project number and backend IDs,
+  comma-separated value. If configured, Terraform appends the isolated
+  browser writer canary audience after those values. Use the numeric project number and backend IDs,
   not an OAuth client ID or a backend name. DMS and staging bootstrap plans
   that omit the app do not need this input.
   Cloud Run pins `REQUEST_BODY_MAX_BYTES=65536`. On `/user` routes, method
@@ -940,11 +942,9 @@ reach the IPv4-only staging load balancer. Record the DNS results, verified
 NAT64 peer address, and successful authorized read. Do not freeze
 production writes if any required check fails or a candidate digest changes.
 
-**Cutover with browser writers is blocked.** The primary Cloud Armor
-priority-10 rule cannot distinguish browser-canary identities from other
-IAP users. Do not start the freeze until a principal-scoped control on the
-final primary hostname is implemented and passes the staging rehearsal in
-step 7. A pre-DNS write does not substitute for that evidence.
+**Cutover with browser writers is blocked until the staging rehearsal
+passes.** Use the [isolated final-hostname browser listener](#isolated-final-hostname-browser-writer-canaries).
+A pre-DNS write does not substitute for that evidence.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1054,7 +1054,8 @@ gcloud run services update snowman --image="$APPROVED_APP_IMAGE" --no-traffic \
 Verify the new revision is Ready, its resolved image digest is the
 approved digest, `MAINTENANCE_MODE=true`, `QUARTZ_ENABLED=false`, and its
 `IAP_AUDIENCE` contains the verified main and pre-DNS audiences in that
-order. Record it as `MAINTENANCE_REVISION`, then pin 100% of Cloud Run
+order, followed by the isolated browser audience if configured. Record it
+as `MAINTENANCE_REVISION`, then pin 100% of Cloud Run
 traffic to that exact revision and clear stale revision tags:
 
 ```sh
@@ -1976,20 +1977,9 @@ writes fenced; do not grant execution back to CI.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   If there are browser writers, do not clear `cutover_api_read_only` to
-   start their canaries. Before allowing a production freeze, rehearse the
-   replacement control in staging on the final hostname. With the full
-   deny in place, confirm an ordinary signed-in user's disposable write
-   receives HTTP 502 and the matching primary priority-10 deny log. Switch
-   to the scoped control without an unrestricted interval and repeat that
-   probe before and during the approved browser canaries. Require the same
-   HTTP 502, matching priority-10 deny log and no database change. Require
-   the approved browser write to succeed, with a matching backend-response
-   log and the expected disposable database change. Also verify that
-   ordinary identities cannot gain write access via canary egress, and
-   retained hostnames and default routes remain fenced. Keep the normal WAF
-   and pre-DNS IAP isolation unchanged. Neither a client-supplied identity
-   header nor an IP allowlist alone proves the writer's identity.
+   If there are browser writers, keep `cutover_api_read_only = true`.
+   Open only the isolated listener as described below and collect evidence
+   from both listeners while production browser canaries run.
 
    Under that scoped control, require each browser writer's supported operations on
    approved disposable data to pass from the same real origin and
@@ -2015,8 +2005,8 @@ writes fenced; do not grant execution back to CI.
    cookies or tokens. A 403 alone is not a pass. Together with the
    successful staging self-delete, these checks satisfy this route's gate.
    Never delete or change the binding of the writer's live row.
-   If any check fails, immediately restore and
-   verify the primary write deny and keep routine writers and CI paused.
+   If any check fails, close the isolated listener, verify the public
+   write deny remains active, and keep routine writers and CI paused.
    Only after all applicable production writer canaries and post-DNS
    checks pass, set `cutover_api_read_only = false` in a separate
    interactive apply. Verify the temporary deny is gone and the normal
@@ -2028,6 +2018,61 @@ writes fenced; do not grant execution back to CI.
    verified, pause the affected writer; do not fall back to the old listener.
    Permanently retire it only after all callers pass these checks and the
    old DNS TTL has expired. Resume CI after the cutover checks pass.
+
+#### Isolated final-hostname browser writer canaries
+
+Keep public DNS pointed at the ordinary load balancer after the switch.
+Its priority-10 policy remains unchanged; Cloud Armor evaluates before
+IAP and cannot match the authenticated user. The isolated listener uses
+a separate IPv4 address, frontend and IAP backend for the same
+`https://PRIMARY_HOST` origin. Only approved browser profiles override
+resolution of that hostname to the isolated IP. Never publish the
+isolated IP in DNS. The IP is not a credential: IAP on that backend,
+not DNS, egress IP or a caller-controlled header, admits the named users.
+Application IAP JWT and route authorization checks still apply.
+
+1. Before the freeze, provision with individually approved
+   `browser_writer_canary_members` and `browser_writer_canary_enabled = false`.
+   Confirm no forwarding rule exists and its policy denies all requests.
+   Run the IAP inheritance preflight on this backend before opening
+   it and after any access change. Verify full request logging and the
+   password-query exclusion on all applicable sinks. Record the isolated
+   address and numeric audience from `browser_writer_canary_endpoint`;
+   independently verify the live backend ID, project number, IAP policy,
+   and trusted certificate for the final hostname. Set
+   `browser_writer_canary_iap_audience` to that value through Terraform
+   before verifying the serving revision; confirm its `IAP_AUDIENCE`
+   contains exactly the configured audiences. Keep the listener closed.
+2. After the writable revision is serving, DNS and public read checks pass,
+   and the ordinary priority-10 fence is live, apply a saved plan that sets
+   `browser_writer_canary_enabled = true` without changing public routing,
+   IAP grants, the serving revision, or any public policy. Do not open it
+   under the priority-0 forced deny or while DC still serves either route.
+   Use a clean browser profile with a local hostname-to-IP override that
+   bypasses DNS-over-HTTPS and proxies. Keep the URL, TLS verification,
+   real application origin and browser-generated `Sec-Fetch-Site`
+   unchanged. Verify the browser connected to the isolated IP.
+3. Before and during the approved canaries, send a signed ordinary-user
+   disposable write via normal DNS. Require HTTP 502 with the matching
+   `snowman` priority-10 `DENY` and `denied_by_security_policy` log and
+   no data change. Repeat for retained hostnames and verify the public
+   default route cannot reach the isolated backend. Through the isolated
+   IP, repeat as an authenticated ordinary, unapproved user: require an
+   IAP denial with matching IAP/load balancer evidence, not a priority-10
+   deny, no backend write and no data change. Verify a non-primary host
+   on that listener is denied by its host fence. Require each approved
+   browser's supported write to succeed with a matching isolated backend
+   response log and the expected disposable data change; observe the
+   separate authorization-denial cases for operations the writer cannot
+   perform. Record results without cookies or assertions.
+
+Before freezing production, rehearse this sequence end to end in staging
+for both first cutover and return from DC, using the staging final hostname.
+For re-cutover, start with both routes on DC; rehearse the forced fence
+handoff where applicable, route back to Cloud Run, and repeat the probes
+while `return_api_read_only = true`. A configured pre-DNS route must still
+return its priority-10 denial during the return rehearsal. Missing proof,
+an unexpected allow, or any public fence change blocks production.
 
 ### First staging rollout after ARB approval
 
@@ -2372,8 +2417,9 @@ backend and stop if anyone other than the canary principal has access.
    support (at least `72e3419`) on the DC app. This is the DC app's list,
    not Cloud Run's: the Cloud Run service uses `iap_audience` alone when
    pre-DNS is disabled, or `iap_audience,predns_iap_audience` in that order
-   when pre-DNS is configured. The Cloud Run pre-DNS audience does not
-   belong in the DC app's list.
+   when pre-DNS is configured, followed by the isolated browser audience
+   if configured. Neither temporary Cloud Run audience belongs in the
+   DC app's list.
 3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
    deployed value as `dc_failback.configured_iap_audience`. The Terraform
    check warns on an unset or stale recorded value; it does not read the
@@ -3579,7 +3625,9 @@ window outside migration or failback.
 ### Return traffic to Cloud Run
 
 Rehearse the `return-check` sequence below in staging before production
-return. Do not start an outage-forced return until Cloud Run can create
+return. For a return with browser writers, also require the passing
+[isolated browser listener rehearsal](#isolated-final-hostname-browser-writer-canaries)
+before pausing production writes. Do not start an outage-forced return until Cloud Run can create
 revisions again. While waiting, leave both public routes on DC and keep
 the Cloud Run API and former database fences in place. After verifying
 and pinning a maintenance revision as described below, keep 100% of Cloud
@@ -4241,7 +4289,9 @@ DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
 
 For a return from DC, keep `return_api_read_only = true` through this
-check. Only after it passes, set
+check. If browser writers are in scope, run their production canaries
+using the isolated final-hostname listener after this check passes and
+before clearing the public fence. Only after all applicable canaries pass, set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume

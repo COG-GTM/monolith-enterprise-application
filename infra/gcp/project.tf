@@ -88,7 +88,7 @@ resource "google_logging_project_exclusion" "password_query_requests" {
   disabled    = false
 
   filter = <<-EOT
-    ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${local.snowman_name}") OR
+    ((resource.type="http_load_balancer" AND resource.labels.url_map_name=("${local.snowman_name}" OR "snowman-browser-canary")) OR
      (resource.type="cloud_run_revision" AND resource.labels.service_name="${local.snowman_name}" AND log_id("run.googleapis.com/requests")))
     AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
          ((httpRequest.requestMethod="GET" OR httpRequest.requestMethod="HEAD") AND
