@@ -123,7 +123,9 @@ retain these entries. Before first apply, verify the [README's logging gate](../
 for both load-balancer and Cloud Run request entries, including no-status
 entries and keys decoded by either application decoding pass. Bare or
 empty password keys remain logged. The exclusion applies to the request
-URL at every method and to the Referer only for GET and HEAD.
+URL at every method and to the Referer only for GET and HEAD. Accepted
+risk: a caller-set Referer that matches the exclusion can suppress a
+read request log.
 
 Set `USER_OWNERSHIP_ENFORCED=true` on hardened DC.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -1096,16 +1098,37 @@ of the HTTP host.
 Before production failback, pass and record
 [#86's staging Quartz rehearsal](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 After the DC scheduler clears the trigger stranded by the Cloud Run
-instance, kill one of two clustered DC schedulers mid-execution in staging.
-Record the owning instance, fired entry ID and scheduled fire time. Require
-the surviving peer to clear that exact row without replaying that scheduled
-run; a later normal fire does not count as a replay.
-Also rehearse read-only API routing in staging with Quartz off, writers
-paused, `dc_failback.api_read_only = true` and `dc_writer_replacement = null`.
-Verify primary and retained API reads and the primary paging probe on DC,
-and require Cloud Armor HTTP 502 for a harmless signed non-GET/HEAD request
-on each API hostname. Restore the staging API route to Cloud Run without
-running the writer canary, before rehearsing write-capable failback.
+instance, kill a clustered DC scheduler mid-execution in staging only
+if it is not the TLS listener's active upstream. Poll public
+`GET /health` on the primary hostname through the listener before, during,
+and after recovery; require HTTP 200 and `status: UP` throughout. Record the
+owning instance, fired entry ID and scheduled fire time from
+`QRTZ_FIRED_TRIGGERS`. Require the surviving peer to clear that exact row
+without replaying that scheduled run; a later normal fire is not a replay.
+
+For the separate read-only staging rehearsal, start with both routes on
+Cloud Run and record its normal revision, digest and Quartz setting.
+Pause CI and routine writers and use the planned Cloud Run maintenance
+pin with Quartz off. Keep `cloud_sql_failback_fence = false`,
+`forced_failback_fence = false`, `dc_failback.api_read_only = true`,
+`dc_failback.write_canary_verified = false` and
+`dc_writer_replacement = null`. Keep DC MySQL read-only and the DC app
+in normal mode with Quartz off. Leave reverse replication and its
+attestation unchanged. Skip
+DC write grants, the Cloud SQL fence, DC promotion and the writer canary.
+Follow #86's read-only staging steps for the signed reads, paging probe
+and signed write-deny checks on DC.
+
+Whether the read-only rehearsal passes or is aborted, leave CI and
+writers paused. With Cloud Run still pinned to maintenance and the
+routes unchanged, restore normal mode and the recorded Quartz setting.
+Verify the Ready revision uses the recorded digest and Quartz setting,
+pin it by name at 100%, then return both routes to Cloud Run in one
+interactive apply. Verify exact-revision public health, signed primary
+and retained API reads, and the paging probe on Cloud Run. Only then
+restore `LATEST` and confirm all traffic still resolves to the verified
+revision. End any active failback snoozes before resuming CI and writers.
+A failed rehearsal still blocks production failback.
 The canary-host checks below apply only to write-capable failback.
 Pass the [API rate-limit preflight](#api-rate-limit-preflight) before
 freezing writes or switching the API to DC.
@@ -1535,10 +1558,10 @@ Before reconciliation, calculate the rehearsal RPO as the gap from the
 restore-point timestamp to that last acknowledged primary write **plus**
 the measured delay from acknowledgement to outage injection. Record the
 restore-point timestamp; do not substitute the DC replica's timestamp.
-In the healthy-DC drill, record the marker transaction's GTID and verify
-it is in the former primary's
-final post-drain GTID set but absent from both DC and the restored
-instance. Require the primary-only GTID reconciliation to find that
+In the healthy-DC drill, keep the fenced former primary accessible for
+post-outage inspection. Record the marker transaction's GTID and verify
+it is in the former primary's final post-drain GTID set but absent from
+both DC and the restored instance. Require the primary-only reconciliation to find that
 transaction in the preserved evidence, recover the marker on the restored
 instance, and verify the exact row before reseeding DC.
 Missing evidence, RPO over five minutes, or RTO over one hour on either

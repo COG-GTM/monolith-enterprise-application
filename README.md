@@ -986,6 +986,8 @@ needed, apply `google_logging_project_exclusion.password_query_requests`
 first. Verify exclusions for both load-balancer and Cloud Run request
 entries regardless of response status, including entries without a status.
 Match request URLs at every method and Referer only for GET and HEAD.
+Accepted risk: a caller-set Referer that matches the exclusion can
+suppress a read request log.
 A password-bearing Referer on a write can remain in the logs to preserve
 the write audit trail. This is an accepted risk; callers should not send
 password-bearing page URLs.
@@ -1112,9 +1114,13 @@ configure at least one minimum instance so jobs can run without HTTP traffic.
 During failback:
 
 Before production failback, pass the [staging rehearsals](docs/migration/cloud-run-releases.md#dc-failback):
-the read-only API switch uses no writer backend, and a Quartz peer must
-clear the exact fired-trigger row stranded by a mid-execution kill without
-replaying the interrupted scheduled run.
+the read-only API switch uses no writer backend and skips DC write
+grants, the Cloud SQL fence, DC promotion and Quartz on DC. Verify the
+normal Cloud Run revision and restore both routes and `LATEST` before
+resuming staging CI. In the write-capable rehearsal, kill only a
+non-upstream Quartz instance mid-execution. Public `/health` must remain
+HTTP 200 `UP` while the surviving peer clears the exact stranded
+fired-trigger row without replaying the interrupted run.
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the
