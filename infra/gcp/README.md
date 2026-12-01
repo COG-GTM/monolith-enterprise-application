@@ -2264,12 +2264,13 @@ Use the restored instance as the target for the import, IAM and connector,
 and maintenance revision steps only; do not run the DMS promotion or DC
 route-switch steps. Set `cloud_sql_instance_name` and import the restored
 instance into the existing Terraform resource address. Recreate or import
-the app and Liquibase IAM database users and restore their recorded MySQL
-grants. Repoint both connectors and verify the workload IAM grants allow
-connector and login access to the restored instance alone, not the former
-primary. Before serving traffic, verify and pin a new Cloud Run maintenance
-revision with Quartz off that targets the restored instance, and verify
-both workloads can connect and log in to it with writers still paused.
+the app and Liquibase IAM database users. Repoint both connectors.
+Before serving traffic, verify and pin a new Cloud Run maintenance
+revision with Quartz off that targets the restored instance. Restore and
+verify workload IAM using step 1 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
+and any forced deny still live. Verify both workloads can connect and log
+in to the restored instance.
 
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
@@ -2305,11 +2306,9 @@ to DC before this fresh attestation. Keep fences in place if any check fails.
 
 After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
-place, verify the restored workload IAM and MySQL grants and establish
-the live `return_api_read_only` deny before replacing any unconditional
-Cloud Armor deny. If `forced_failback_fence` was set, verify the
-method-specific rule is live before clearing the forced deny; do not
-open writes in that apply. Keep public health on the verified read-only
+place, complete steps 2 and 3 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
+either route or opening writes. Keep public health on the verified read-only
 DC listener during private tag verification. Adapt the
 [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
@@ -2382,7 +2381,9 @@ pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
-1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
+1. Set `forced_failback_fence = true` and
+   `restore_workload_iam_under_forced_deny = false` in the environment's
+   Terraform inputs.
    With both routes unchanged, save a refreshed plan targeting only the
    primary Cloud Run API policy. If pre-DNS is configured, add
    `-target='google_compute_security_policy.app["predns"]'` to the same
@@ -2831,33 +2832,58 @@ is ready and inspect its live `JDBC_URL` against the promoted instance's
 name, pin it to 100% of Cloud Run traffic, clear older tags, and verify the
 live pin and that older revisions and Quartz work have drained as in the
 planned failback. Stop if the new revision cannot be deployed, verified or
-pinned. With DC writes
-frozen and the databases reconciled, have the DBA restore the recorded workload
-MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
-Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive
-`terraform apply -target=google_project_iam_member.cloud_sql` to restore only
-the four workload IAM grants; the edge deny stays in place. Verify all four
-grant conditions name only the promoted instance. Wait for IAM propagation
-and verify both workloads can connect and log in to the promoted instance
-but neither retains effective connector or login access to the former
-primary through another direct, inherited, or group grant. Keep Liquibase
-runs and client writes paused. Do not run an
-unrestricted apply until the maintenance revision has been verified.
+pinned.
+Complete the API fence handoff below before continuing.
 
-Verify the Cloud Run maintenance revision targets the intended database
-and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
-DC routes in place. Enable `return_api_read_only = true`
-with an interactive apply. Verify the priority-10 Cloud Run API rule is
-live on the primary Cloud Run policy and on the pre-DNS policy if
-configured: non-GET/HEAD requests receive HTTP 502. Keep both rules live
-even after the public routes move off DC. On a forced return this
-apply can replace the unconditional deny with the method-specific deny,
-but only after the maintenance revision is verified. Keep the new deny
-active through the shift and post-switch checks.
+#### Hand off the Cloud Run API fence
+
+Keep the verified maintenance pin, Quartz off, both routes unchanged,
+and routine Liquibase runs, client writes and CI paused. For each step,
+save a fresh plan with `terraform plan -out=FILE`, inspect it with
+`terraform show FILE`, and apply only the reviewed file with
+`terraform apply FILE`. Use separate files, store them securely and stop
+if a plan or live check does not match the step.
+
+1. **Restore workload IAM.** Have the DBA restore the recorded workload
+   MySQL grants at their original scopes and verify them with
+   `SHOW GRANTS`. Clear `cloud_sql_failback_fence`. If the forced deny
+   is active, keep `forced_failback_fence = true` and set
+   `restore_workload_iam_under_forced_deny = true`. Save a plan with
+   `-target=google_project_iam_member.cloud_sql`. The only permitted
+   resource changes are restoring the four workload IAM grants. Verify
+   any priority-0 forced deny remains live on the primary and configured
+   pre-DNS policies. After IAM propagates, verify all four grant
+   conditions name only the adopted instance and both workloads can
+   connect and log in there, with no effective access to the former
+   primary through any direct, inherited or group grant.
+2. **Install and verify the method-specific deny.** Set
+   `return_api_read_only = true` without changing the forced fence or
+   IAM restoration input. The only permitted changes are adding the
+   priority-10 rule on the primary and configured pre-DNS policies and
+   adding the temporary CI policy-read access if configured. Describe
+   each live policy, confirm any forced deny is unchanged, and record the
+   non-preview `deny(502)` with
+   `request.method != 'GET' && request.method != 'HEAD'`. Verify it
+   matches writes and leaves GET/HEAD to the normal policy; while the
+   priority-0 rule is present it still denies all methods, so a request
+   cannot prove enforcement of priority 10 yet.
+3. **Remove only the forced edge deny, if active.** After recording step
+   2, set `forced_failback_fence = false` and reset
+   `restore_workload_iam_under_forced_deny = false`. In the saved plan,
+   require the verified priority-10 rule to exist both before and after
+   on every affected policy. Reject a plan that installs it while removing
+   the priority-0 rule, or changes IAM, routing, or anything else. After
+   applying, confirm the priority-0 rule is absent and the priority-10
+   rule is unchanged. Once a hostname reaches the Cloud Run API policy,
+   confirm an authorized write receives the rule's 502 and GET/HEAD are
+   not blocked by that rule; a hostname still routed to DC cannot
+   exercise it. Keep the return deny active through all shift and
+   post-switch checks.
 
 #### Rebuild reverse replication for the return target
 
-While both API write denies are live and before starting Cloud Run Quartz,
+While the method-specific API deny is live on each configured Cloud Run
+API policy and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Confirm DC local and operator writes
 remain frozen and DC Quartz is still off. Recreate or verify the
 dedicated Cloud SQL replication account, Secret Manager version and grants,
@@ -2871,7 +2897,7 @@ same version-specific channel configuration, system-schema filter, GTID
 auto-position and verified TLS. Require both threads running without
 errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
 and zero lag. If any evidence is missing, stop and keep writes frozen.
-When a CI deploy account is configured, this apply also grants it
+When a CI deploy account is configured, installing the method-specific deny grants it
 `compute.securityPolicies.get` while the return write block is enabled.
 Cloud Armor policies do not expose resource-level IAM or a supported
 resource-name condition for policy gets, so this one read permission is
