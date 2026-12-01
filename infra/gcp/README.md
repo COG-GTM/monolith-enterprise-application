@@ -231,8 +231,9 @@ DNS/TLS, app, database and Slack destination are ready:
    retained hostnames reach the DC API backend. Return traffic to Cloud Run
    before the maintenance rehearsal. In production, repeat the DC API reads
    immediately after the API switch. Before the write canary, rehearse the
-   separate removal of temporary verification readers and confirm the live
-   policy as described in the failback procedure. Verify the verification
+   separate removal of temporary verification reader grants and confirm the
+   live policy retains only approved operators and the dedicated probe,
+   as described in the failback procedure. Verify the verification
    canary POST is disabled after the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
@@ -242,8 +243,9 @@ DNS/TLS, app, database and Slack destination are ready:
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
-   traffic pinned to maintenance while verifying startup and Quartz on the
-   zero-traffic revision. Keep public uptime active and require a fresh
+   the default URL disabled and traffic pinned to maintenance until the
+   zero-traffic revision starts and records a fresh Quartz check-in.
+   Keep public uptime active and require a fresh
    main-host probe pass only after the verified revision takes 100% of traffic.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
