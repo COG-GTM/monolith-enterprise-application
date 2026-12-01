@@ -933,9 +933,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    and job name. Stop if any grant is missing. Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. Run the CI release to publish both images, update and execute the Liquibase
-   job, then deploy the app. Confirm the job succeeds before admitting traffic;
-   verify VPN, DNS, HTTPS and IAP. The default revision serves only health.
+4. Run an actual staging CI release authenticated by WIF as the configured
+   CI deploy service account, without broader Cloud Run roles or an operator
+   completing any release step. From the workflow logs, verify that identity
+   publishes both images, updates and executes the Liquibase job, polls it
+   to success, and deploys the app and polls its update to completion. Confirm
+   it can read the resulting revision and verify traffic. Save the workflow
+   run link as evidence. If deploy or polling is denied, stop production
+   rollout and investigate the denied permission and scope; an IAM policy
+   read or mocked plan alone is not a pass. Verify VPN, DNS, HTTPS and IAP.
+   The default revision serves only health.
    For app and Quartz tests, first verify reverse replication and zero
    fresh scheduler rows in the staging cutover rehearsal, then set the cutover
    attestation and explicitly enable normal mode and Quartz in staging.
