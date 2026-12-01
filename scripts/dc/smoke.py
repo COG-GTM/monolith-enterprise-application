@@ -81,6 +81,18 @@ def expect_stub_project(client, client_id):
     print(f"Client-system received bound client ID {client_id}; Snowman attached the stub project", flush=True)
 
 
+def check_busy_client_lookup():
+    subprocess.run(["docker", "compose", "pause", "mysql"], check=True)
+    try:
+        start = time.monotonic()
+        expect("GET", "/client/1", 503)
+        elapsed = time.monotonic() - start
+        check(elapsed < 8, f"Busy client lookup took {elapsed:.2f}s (6s deadline plus 2s margin)")
+    finally:
+        subprocess.run(["docker", "compose", "unpause", "mysql"], check=True)
+    print(f"Busy client lookup returned 503 in {elapsed:.2f}s", flush=True)
+
+
 @contextmanager
 def clean_up_row(table, predicate):
     try:
@@ -178,6 +190,7 @@ def main():
     check(cache == {"statusCode": 200, "description": "Client lookup cache is disabled; nothing to clear"},
           f"Unexpected cache-clear response: {cache!r}")
 
+    check_busy_client_lookup()
     client = json.loads(expect("GET", "/client/1", 200))
     check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
           "Client 1 did not include its seeded project")
