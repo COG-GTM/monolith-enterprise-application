@@ -159,6 +159,11 @@ Enabling the DC verification hostname requires both Terraform inputs:
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
 `GET /app/info` on the main API host only before the write freeze and on the
 DC verification host only after reopening DC, before moving public `/health`.
+Before moving API routes, match a public `GET /health` to a fresh entry in
+the DC listener access log. Set `dc_failback.serve_api = true` during the
+health switch to allow normal IAP callers on the primary hostname once
+the API routes move. It defaults to false; turn it off when restoring
+routes to Cloud Run on return or after a failed switch.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -501,8 +506,9 @@ stop Quartz on older revisions. During failback:
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
 4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
-   and DC replication has caught up through the last Cloud Run write. Then restart
-   the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   and DC replication has caught up through the last Cloud Run write. Remove
+   the reverse-replication channel as directed by #86 before allowing DC
+   writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
    and `QUARTZ_ENABLED=true` to start the DC scheduler.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
@@ -511,7 +517,9 @@ stop Quartz on older revisions. During failback:
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC API backend and the signed-in canary before shifting
-   traffic to DC. Leave Cloud Run in maintenance during and after the shift.
+   traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
+   for the DC access-log proof and `dc_failback.serve_api` gate before moving
+   API routes. Leave Cloud Run in maintenance during and after the shift.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL

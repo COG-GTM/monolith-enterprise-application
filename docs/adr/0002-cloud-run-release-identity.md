@@ -145,15 +145,19 @@ route Cloud Run to the resulting revision to freeze writes. After older instance
 drain and DC replication catches up, drop the Cloud SQL replication channel
 from DC before reopening the DC app for direct health, the
 signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host only. Move public `/health` only after these checks pass, then verify
-it reaches DC before moving the API routes.
+host only. After these checks pass, set `dc_failback.route_health = true`
+and `dc_failback.serve_api = true`; the latter defaults to false and grants
+normal IAP callers access on the primary hostname. Require a matching DC
+listener access log entry for the public `GET /health` before moving API
+routes separately.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
-If a post-switch check fails, set `dc_failback.route_health = false` and apply
-immediately. If API routes moved, freeze DC writes and restore those routes
-separately to Cloud Run in maintenance mode using the Ticket 9 runbook.
-On return, restore public `/health` and any moved API routes to Cloud Run,
-verify health, and require HTTP 503 with `{"status":"DRAINED"}` from a
+If a post-switch check fails, freeze DC writes and restore any moved API
+routes separately to Cloud Run in maintenance mode using the Ticket 9
+runbook, then immediately apply `dc_failback.route_health = false` and
+`dc_failback.serve_api = false`. On return, likewise restore any moved API
+routes first and apply both flags as false. Verify public health and require
+HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before
 production failback.

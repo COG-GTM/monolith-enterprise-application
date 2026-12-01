@@ -142,7 +142,8 @@ required ingress through GCP policy.
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion).
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
-   on DC MySQL before deploying the hardened DC build. DMS copies those changes.
+   on DC MySQL before the DMS full dump starts and before deploying the
+   hardened DC build. DMS copies those changes.
    Require `liquibase status` on the promoted database to show **no pending
    changesets**. If status fails or anything is pending, stop the cutover;
    do not run `update`. Before approving the deployment, the approver records
@@ -215,10 +216,11 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
-Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/67ad8be/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
-for the temporary `require_cloud_sql_connector = false` opt-out while the
-native MySQL replication channel is active. Verify any in-flight Liquibase
-executions have finished before recording the final Cloud SQL GTID set and
+Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
+to create the built-in `snowman_reverse_replica` user after promotion. A DBA
+must revoke `cloudsqlsuperuser` and confirm only the required replication
+privileges before the temporary `require_cloud_sql_connector = false` opt-out.
+Verify any in-flight Liquibase executions have finished before recording the final Cloud SQL GTID set and
 confirm DC has applied it. Before allowing writes on DC, follow #86's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
@@ -227,20 +229,30 @@ probe must also receive HTTP 200 and app-info JSON without redirects from
 `GET /app/info` on the DC verification host only. Keep Cloud Run in
 maintenance during the switch.
 
-After the DC checks pass, follow #86 to move public `/health` and restore
-`require_cloud_sql_connector = true`. Confirm public health reaches DC
-before moving API routes separately. If
-any post-switch check fails, immediately set `dc_failback.route_health = false`
-and apply to restore public `/health` to Cloud Run. If API routes moved,
-freeze DC writes and restore those routes to the Cloud Run maintenance
-revision using the separate Ticket 9 routing procedure; `route_health` does
-not change API routing. Verify public health and the maintenance response on
-restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
+After the DC checks pass, follow #86 to set `dc_failback.route_health = true`
+and `dc_failback.serve_api = true`, restore `require_cloud_sql_connector = true`,
+and clear `reverse_replication_host` to remove the user and its secret now
+that the channel is gone. `dc_failback.serve_api` defaults to false and
+allows normal IAP callers on the primary hostname without broadening access
+to the verification hostname. The Terraform apply must not change API
+routing. Before moving API routes separately through Ticket 9, require
+a successful public `GET /health` and match its unique, non-secret
+User-Agent, primary Host, and exact path in a fresh DC listener access log
+entry. A passing uptime check alone does not prove DC served it.
+If post-switch verification fails, freeze DC writes and restore any moved
+API routes to the Cloud Run maintenance revision through Ticket 9 first.
+Immediately apply `dc_failback.route_health = false` and
+`dc_failback.serve_api = false` to restore public health and disable normal
+IAP access to the DC API; the apply must not change API routing. Verify
+public health and the maintenance response on restored API routes, then
+stop the cutover. Do not reopen Cloud Run writes.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
-configured for the intended database before routing traffic. Restore public
-`/health` and any moved API routes to Cloud Run. Verify public health and,
+configured for the intended database before routing traffic. Restore any
+moved API routes to Cloud Run first, then apply `dc_failback.route_health = false`
+and `dc_failback.serve_api = false` to restore public health and disable
+normal IAP access to the DC API. Verify public health and,
 if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored route before stopping the DC app.
 After the DC app and scheduler stop, set `maintenance_mode = false` and
