@@ -116,8 +116,9 @@ pricing. Estimate from one existing public probe, the optional signed-in
 synthetic function for the main hostname (one run per minute, with an alert),
 and, when the signed-in probe and DC verification are both enabled, a second
 function for the DC hostname (one run per minute, without an alert). Also
-include two SLOs, seven other policies (including the foundation's API
-backend 5xx policy), one dashboard
+include two SLOs, seven other policies (including the foundation's Cloud Run
+API backend 5xx policy), a separate DC API 5xx policy during routed failback,
+one dashboard
 and three project log-based counters; check pricing for condition evaluation and
 time series volume using expected log and request rates. No extra Snowman app instances or log sinks are introduced by observability.
 Budget separately for the foundation's Cloud Run baseline: one minimum
@@ -144,7 +145,9 @@ health, canary write, and the runbook's signed-in checks. After moving
 `/health`, match a public request to the DC listener access log before moving
 the API. A green public probe alone proves neither the backend nor API readiness.
 
-Confirm a fresh passing main-host read before the freeze. Do not repeat the
+Before the freeze, verify the paging probe already has the exact `/app/info`
+IAP grant on the DC API backend and confirm a fresh passing main-host read.
+Do not repeat the
 manual `GET /app/info` on the main host during maintenance. The DC app also
 returns HTTP 503 `DRAINED` in maintenance. Require the direct signed-in read
 on the DC verification hostname only after DC reopens and before routing
@@ -158,17 +161,23 @@ and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result from the paging monitor
 against the primary hostname now served by DC. End the snooze only after those checks
 pass on the serving API, on cutover or rollback, unless it has expired. Public
-uptime and the independent API backend 5xx policy remain unsnoozed.
+uptime and both independent API backend 5xx policies remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
 the availability SLO and can fire the backend 5xx policy. IAP grants for
 ordinary callers exist on both backends before routing changes.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
-outside the Cloud Run SLOs and burn alerts. The foundation's unsnoozed API
-5xx policy then adds a DC API condition. The paging monitor stays on the
+outside the Cloud Run SLOs and burn alerts. The foundation creates a
+separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the
 primary hostname, and the non-paging monitor stays on the DC verification
 hostname. Both mint tokens for the shared programmatic OAuth client; each
 backend sends a distinct IAP assertion audience to the app. The paging probe
 does not substitute for an ordinary caller's primary-host IAP check.
+
+The DC backends authenticate TLS against `dc_failback.verification_domain`,
+independent of the public Host header. Changes into or out of Cloud SQL
+client-certificate mode require a separate database-only apply, a restart,
+and a connector connectivity check before any routing apply. The DC replica
+also verifies the Cloud SQL server CA.
 
 The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the
