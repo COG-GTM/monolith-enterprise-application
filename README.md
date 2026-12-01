@@ -223,7 +223,8 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
-| `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` | `2`; separate per-subject limits on concurrent project enrichments and shared-enrichment waiters per instance |
+| `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` | `0` (global limits only); positive values cap concurrent project enrichments and shared-enrichment waiters separately per verified IAP subject per instance |
+| `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` | `0` (global limits only); a positive value caps the total running and queued client DB lookups per verified IAP subject per instance |
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
@@ -285,9 +286,10 @@ only when no callers are still waiting. A new enrichment returns HTTP 503
 immediately if no slot is available, even after a successful database read.
 At most eight requests can wait on the same client's shared enrichment,
 including the first caller. Further callers receive HTTP 503 immediately.
-Per instance, each verified IAP subject can start up to two concurrent
-enrichments and join up to two already-running enrichments. These separate
-fairness limits also return HTTP 503 without changing authorization.
+By default, only the instance-wide and per-flight limits apply. Operators
+can opt in to separate per-subject limits on starting and joining
+enrichments, and to a combined per-subject limit on running and queued DB
+lookups. An excess request receives HTTP 503 without changing authorization.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -659,9 +661,13 @@ backend or DC. Do not proceed until #86 provides that separate backend
 and IAP policy; a distinct hostname or URL-map matcher alone is not
 isolation. #86 provides this backend as `snowman-predns`.
 
-Set `predns_iap_access_members` to only approved programmatic write-canary
-principals or vetted groups containing only those principals. Do not add read-only
-testers, copy the primary backend's `iap_access_members`, or allow
+Set `predns_iap_access_members` to only approved programmatic read-probe
+principals or vetted groups containing only those principals. For a
+browser-only inventory, include only #86's designated, individually
+approved read-only verifier; no programmatic write-canary principal is
+required. Set `predns_read_probe_paths` to the exact numeric fixture
+paths, including the `/user/{userId}` used below. Do not add ordinary
+readers, copy the primary backend's `iap_access_members`, or allow
 equivalent access through project-level or inherited grants or groups.
 IAP access is not method-scoped, and Cloud Armor evaluates the request
 before IAP, so an email header is not a trusted way to restrict writes.
@@ -677,8 +683,9 @@ browser credentials, cookies, or `Sec-Fetch-Site` in approved canary requests.
 Using a signed-in ordinary production user who is allowed on the primary
 backend but not approved for canaries, require an **IAP HTTP 403** on the
 canary hostname's `GET /app/info`; do not follow redirects or count an
-application-level denial. As an approved write-canary principal, send a
-programmatically authenticated `GET /user/{userId}` to the pre-DNS hostname.
+application-level denial. As an approved programmatic probe principal
+(the designated read-only verifier for a browser-only inventory), send
+a programmatically authenticated `GET /user/{userId}` to the pre-DNS hostname.
 Require HTTP 503
 with `Retry-After: 60` from the Cloud Run maintenance revision and
 correlate it with that revision's request log. A request that reaches
@@ -1064,8 +1071,9 @@ SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms
 Verify health and, now that Cloud SQL is promoted and the API revision
 is out of maintenance, require HTTP 200 on a programmatically authenticated
 `GET /user/{userId}` for an authorized row through the pre-DNS hostname.
-Use only approved write-canary principals for these reads; the 200
-proves the app accepts the pre-DNS assertion.
+Use the approved programmatic read-probe principal, including the
+designated read-only verifier for a browser-only inventory. The 200
+proves the app accepts the pre-DNS assertion and authorizes the fixture read.
 Poll the freshness query against `QRTZ_SCHEDULER_STATE` for up to
 20 seconds (two 7.5-second check-in intervals plus a 5-second margin).
 Require exactly one fresh `snowman` row per serving Quartz-enabled
@@ -1103,10 +1111,11 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
   --to-latest
 gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
-  --format='yaml(status.latestReadyRevisionName,status.traffic)'
+  --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
 ```
 
-Run the update only if the first check passes. Require a single 100%
+Run the update only if the first check passes. Recheck both revision fields
+and require a single 100%
 traffic target with `latestRevision: true` resolving to `API_REVISION`,
 then recheck health and a signed-in read on the primary hostname. Keep
 the primary write block in place through these checks and the post-tag
@@ -1587,8 +1596,11 @@ Keep `dc_failback.api_read_only = true`,
    revision, signed reads and the primary paging probe pass through Cloud
    Run, and DC replication, both read-only settings and disabled Quartz
    are unchanged. If staging originally followed latest, restore that
-   traffic policy only after confirming this normal revision is still
-   the latest ready revision; verify it still receives 100% afterward.
+   traffic policy only if both `status.latestCreatedRevisionName` and
+   `status.latestReadyRevisionName` equal the verified normal revision.
+   If either differs, keep the named revision pinned and leave staging CI
+   and writers paused. After restoring LATEST, verify it still resolves to
+   that revision with 100% of traffic.
    End both rehearsal snoozes and verify monitoring is active
    before resuming staging CI or writers. If cleanup cannot be verified,
    keep them paused. This branch ends here; a failed rehearsal blocks
