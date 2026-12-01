@@ -254,10 +254,14 @@ Both jobs pin the entrypoint and arguments in
 Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays
-unsnoozed during maintenance. CI requires elapsed deploy time, task timeout and
-reserve to total strictly less than 1,500 seconds. Reserve 320 seconds for
-normal releases or staging bootstrap, and 90 seconds for `first_cutover`
-or `update_dc_return`.
+unsnoozed during maintenance. With
+[#92 at `ad41446`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ad41446),
+resume rejects an execution whose environment, including the changelog
+file, differs from the reviewed baseline. The operator's Liquibase timeout
+is outside the CI rollout budget. The resumed dispatch's elapsed time and
+reserve must total strictly less than 1,500 seconds. Reserve 320 seconds for
+normal releases or staging bootstrap, and 90 seconds for `first_cutover`.
+The Liquibase-only `update_dc_return` does not roll out the app.
 To roll back a Cloud SQL schema change, use a reviewed forward changeset
 via the guarded update job run by the separate Liquibase executor; CI
 publishes the reviewed image by digest only. If data was lost, use the
@@ -426,6 +430,9 @@ on the isolated IAP listener using the final primary hostname while the
 public priority-10 deny stays live. Close the isolated listener, verify
 that following latest still serves the verified revision, and repeat
 health, the signed read, and the public deny evidence before lifting the deny.
+Before the probe DNS handoff, verify the recovered revision with the
+signed primary-host read pinned to the Cloud Run load balancer rather
+than requiring the configured main-host monitor to pass over legacy DNS.
 If DC cannot serve health, do not move public health to DC or open private
 tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
@@ -769,7 +776,9 @@ The deployed app does not call these messaging ports. Run
 rehearsal project's Cloud Logging, and set
 `dual_publish_harness_resource_type` to match those entries. Supply the
 exact `dual_publish_harness_job_name` for `cloud_run_job` or numeric
-`dual_publish_harness_instance_id` for `gce_instance`. Without a configured
+`dual_publish_harness_instance_id` for `gce_instance`. Also set
+`dual_publish_harness_location` to the exact Cloud Run region or GCE zone.
+Without a configured
 harness, Terraform omits the two counters, dashboard chart, and alert.
 Restrict rehearsal-project log write access and use the approved harness's
 exact `logName`, resource labels and, where available, writer identity
@@ -789,8 +798,9 @@ the rehearsal cannot pass. Restore the valid topic and run with
 runs that print the rehearsal Google Cloud project as the Pub/Sub target,
 both payroll and invoice fixtures, and the topics their consumers subscribe
 to. Each consumer's subscription must exist before the harness run and
-before any bridge first publishes to its topic. A later subscription does
-not receive those earlier messages, and seeking cannot recover them.
+before any publisher first publishes directly or any bridge first
+publishes to its topic. A later subscription does not receive those
+earlier messages, and seeking cannot recover them.
 Check each printed topic against the corresponding subscription; a swapped
 pair does not count. Exclude emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end

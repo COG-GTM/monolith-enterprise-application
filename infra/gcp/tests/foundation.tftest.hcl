@@ -4872,6 +4872,7 @@ run "cloud_run_observability" {
     request_latency_threshold_ms       = 800
     dual_publish_harness_resource_type = "gce_instance"
     dual_publish_harness_instance_id   = "1234567890"
+    dual_publish_harness_location      = "us-central1-a"
   }
 
   override_resource {
@@ -4967,7 +4968,7 @@ run "cloud_run_observability" {
   assert {
     condition = alltrue([
       for metric in [google_logging_metric.integration_events["dual_publish_unconfirmed"]] :
-      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
+      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND resource.labels.zone = \"us-central1-a\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
       one(metric.metric_descriptor).metric_kind == "DELTA" &&
       one(metric.metric_descriptor).value_type == "INT64" &&
       one(one(metric.metric_descriptor).labels).key == "port" &&
@@ -4976,7 +4977,7 @@ run "cloud_run_observability" {
         for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
         widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter
         if widget.title == "Pub/Sub dual publishes unconfirmed (5m count)"
-      ]) == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND project = \"snowman-test\"" &&
+      ]) == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND resource.label.zone = \"us-central1-a\" AND project = \"snowman-test\"" &&
       alltrue([
         for alert in [one(google_monitoring_alert_policy.dual_publish_unconfirmed)] :
         alert.enabled &&
@@ -4984,7 +4985,7 @@ run "cloud_run_observability" {
         length(output.maintenance_snooze_policy_names) == 5 &&
         alltrue([
           for threshold in one(alert.conditions).condition_threshold :
-          threshold.filter == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND project = \"snowman-test\"" &&
+          threshold.filter == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND resource.label.zone = \"us-central1-a\" AND project = \"snowman-test\"" &&
           threshold.comparison == "COMPARISON_GT" &&
           threshold.threshold_value == 0 &&
           threshold.duration == "0s" &&
@@ -4999,7 +5000,7 @@ run "cloud_run_observability" {
   assert {
     condition = alltrue([
       for metric in [google_logging_metric.integration_events["dual_publish_confirmed"]] :
-      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishConfirmed\" AND severity = INFO" &&
+      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND resource.labels.zone = \"us-central1-a\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishConfirmed\" AND severity = INFO" &&
       one(metric.metric_descriptor).metric_kind == "DELTA" &&
       one(metric.metric_descriptor).value_type == "INT64" &&
       one(one(metric.metric_descriptor).labels).key == "port" &&
@@ -5084,15 +5085,16 @@ run "scope_dual_publish_metrics_to_cloud_run_job" {
   variables {
     dual_publish_harness_resource_type = "cloud_run_job"
     dual_publish_harness_job_name      = "snowman-harness"
+    dual_publish_harness_location      = "us-central1"
   }
 
   assert {
     condition = alltrue([
       for key in ["dual_publish_confirmed", "dual_publish_unconfirmed"] :
-      startswith(google_logging_metric.integration_events[key].filter, "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"snowman-harness\" AND ")
+      startswith(google_logging_metric.integration_events[key].filter, "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"snowman-harness\" AND resource.labels.location = \"us-central1\" AND ")
       ]) && strcontains(
       one(one(one(google_monitoring_alert_policy.dual_publish_unconfirmed).conditions).condition_threshold).filter,
-      "resource.label.job_name = \"snowman-harness\""
+      "resource.label.job_name = \"snowman-harness\" AND resource.label.location = \"us-central1\""
     )
     error_message = "Dual-publish metrics and paging must only match the configured Cloud Run job."
   }
@@ -5103,6 +5105,7 @@ run "reject_cloud_run_harness_without_job_name" {
 
   variables {
     dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_location      = "us-central1"
   }
 
   expect_failures = [var.dual_publish_harness_job_name]
@@ -5113,9 +5116,32 @@ run "reject_gce_harness_without_instance_id" {
 
   variables {
     dual_publish_harness_resource_type = "gce_instance"
+    dual_publish_harness_location      = "us-central1-a"
   }
 
   expect_failures = [var.dual_publish_harness_instance_id]
+}
+
+run "reject_cloud_run_harness_without_location" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_job_name      = "snowman-harness"
+  }
+
+  expect_failures = [var.dual_publish_harness_location]
+}
+
+run "reject_gce_harness_without_zone" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "gce_instance"
+    dual_publish_harness_instance_id   = "1234567890"
+  }
+
+  expect_failures = [var.dual_publish_harness_location]
 }
 
 run "omit_dual_publish_monitoring_without_harness" {

@@ -35,6 +35,21 @@ variable "dual_publish_harness_instance_id" {
   }
 }
 
+variable "dual_publish_harness_location" {
+  description = "Exact Cloud Run location or Compute Engine zone resource label, required when a messaging harness is configured."
+  type        = string
+  default     = null
+
+  validation {
+    condition = (
+      var.dual_publish_harness_resource_type == "cloud_run_job" ? can(regex("^[a-z]+-[a-z]+[0-9]+$", var.dual_publish_harness_location)) :
+      var.dual_publish_harness_resource_type == "gce_instance" ? can(regex("^[a-z]+-[a-z]+[0-9]+-[a-z]$", var.dual_publish_harness_location)) :
+      var.dual_publish_harness_location == null
+    )
+    error_message = "Set dual_publish_harness_location to the Cloud Run region or GCE zone for the configured harness."
+  }
+}
+
 variable "startup_maintenance_pending_snooze_policies" {
   description = "Temporarily create these missing first-cutover policies disabled, then clear the set once the live policies are covered by the maintenance snooze."
   type        = set(string)

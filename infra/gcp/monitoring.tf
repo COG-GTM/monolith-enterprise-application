@@ -24,12 +24,20 @@ locals {
   dual_publish_harness_label   = var.dual_publish_harness_resource_type == "cloud_run_job" ? "job_name" : "instance_id"
   dual_publish_harness_value   = var.dual_publish_harness_resource_type == "cloud_run_job" ? var.dual_publish_harness_job_name : var.dual_publish_harness_instance_id
   dual_publish_harness_scope   = local.dual_publish_harness_enabled ? "resource.type = ${jsonencode(var.dual_publish_harness_resource_type)}" : null
-  dual_publish_harness_metric = local.dual_publish_harness_enabled ? join(" AND ", [
+  dual_publish_harness_labels = {
+    (local.dual_publish_harness_label)                                                = local.dual_publish_harness_value
+    (var.dual_publish_harness_resource_type == "cloud_run_job" ? "location" : "zone") = var.dual_publish_harness_location
+  }
+  dual_publish_harness_log_scope = local.dual_publish_harness_enabled ? join(" AND ", concat(
+    [local.dual_publish_harness_scope],
+    [for label, value in local.dual_publish_harness_labels : "resource.labels.${label} = ${jsonencode(value)}"],
+  )) : null
+  dual_publish_harness_metric = local.dual_publish_harness_enabled ? join(" AND ", concat([
     "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\"",
     local.dual_publish_harness_scope,
-    "resource.label.${local.dual_publish_harness_label} = ${jsonencode(local.dual_publish_harness_value)}",
+    ], [for label, value in local.dual_publish_harness_labels : "resource.label.${label} = ${jsonencode(value)}"], [
     "project = \"${var.project_id}\"",
-  ]) : null
+  ])) : null
   requests          = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
   request_latencies = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
   uptime_result     = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
@@ -362,7 +370,7 @@ resource "google_logging_metric" "integration_events" {
 
   name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${try(each.value.harness, false) ? "${local.dual_publish_harness_scope} AND resource.labels.${local.dual_publish_harness_label} = ${jsonencode(local.dual_publish_harness_value)}" : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
+  filter      = "${try(each.value.harness, false) ? local.dual_publish_harness_log_scope : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
 
   label_extractors = try(each.value.harness, false) ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
 

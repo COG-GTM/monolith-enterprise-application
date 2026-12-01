@@ -269,7 +269,9 @@ to the monitored resource type on those entries: use `cloud_run_job` with
 `dual_publish_harness_job_name` equal to the exact `job_name` label, or
 `gce_instance` (a VM exporting structured logs with the Ops Agent) with
 `dual_publish_harness_instance_id` equal to the numeric `instance_id`
-label. With no harness scope configured, Terraform omits the dual-publish
+label. Set `dual_publish_harness_location` to the exact Cloud Run
+`location` (region) or Compute Engine `zone` label. With no harness scope
+configured, Terraform omits the dual-publish
 counters, chart and alert. Configure the harness before the positive control.
 If upgrading from the previous type-only filter, set the matching resource
 label before applying to keep the existing dual-publish metrics and alert.
@@ -305,8 +307,9 @@ with the actual rehearsal project ID, the payroll and invoice topics their
 consumers subscribe to, and both fixtures. Verify each printed topic against
 the corresponding consumer subscription; swapped topics do not qualify.
 Each consumer's subscription must exist before the harness run and before
-any bridge first publishes to its topic. A later subscription does not
-receive those earlier messages, and seeking cannot recover them.
+any publisher first publishes directly or any bridge first publishes to
+its topic. A later subscription does not receive those earlier messages,
+and seeking cannot recover them.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
@@ -1520,14 +1523,14 @@ follow redirects.
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
   1,080 seconds (18 minutes) by default for both the update and status jobs.
-  Before starting Liquibase, CI requires elapsed deploy time (including image
-  publish and job update), the task timeout, and the post-Liquibase reserve
-  to total strictly less than 1,500 seconds. The reserve is 320 seconds
+  The operator runs Liquibase outside CI; Terraform caps the task timeout
+  at 1,180 seconds. Neither CI publication nor resume charges the
+  operator's task timeout to its 1,500-second budget. On resume, elapsed
+  CI time plus the rollout reserve must total strictly less than 1,500
+  seconds. The reserve is 320 seconds
   for a normal release or staging bootstrap (90 for rollout and 230 for
-  the health probe), and 90 seconds for `first_cutover` and
-  `update_dc_return`. Terraform caps the task timeout at 1,180 seconds.
-  CI always refuses that maximum with the 320-second reserve. With the
-  90-second reserve, it fits only if elapsed time is under 230 seconds.
+  the health probe), and 90 seconds for `first_cutover`.
+  The Liquibase-only `update_dc_return` does not roll out the app.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
@@ -2782,7 +2785,9 @@ baseline, outside the CI writer's control. Reapprove the baseline after
 any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
-Before enabling Liquibase releases, require #92 to separate publishing
+Before enabling Liquibase releases, require
+[#92 at `ad41446`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ad41446)
+to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
 
@@ -2824,7 +2829,9 @@ write access.
    release environment and digest. Fetch the exact named execution from
    Cloud Run v2 under that environment's `snowman-liquibase` job, require
    terminal success and confirm its container image matches the reviewed
-   digest. Verify the record is from this release, not an earlier execution
+   digest. Resume rejects an execution whose container environment,
+   including the changelog file, differs from the reviewed baseline.
+   Verify the record is from this release, not an earlier execution
    of the same digest. Missing, stale, unreadable or mismatched evidence
    blocks the app rollout. The second dispatch verifies execution; it
    does not update or run a Liquibase job. Only after verification does
@@ -4633,7 +4640,13 @@ with no referencing projects. If identity or uniqueness is uncertain,
 stop without deleting anything. Keep the PITR snooze active through the
 drain, lookup and cleanup while recovery continues within the approved
 window. After the canary, cleanup and handoff checks pass, require a fresh
-passing main-host monitor result if configured. Clear `pitr_healthy_dc`
+passing main-host monitor result if configured and the probe DNS handoff
+is attested. Before DNS handoff, the monitor still follows primary DNS and
+does not verify the recovered Cloud Run revision. Instead, repeat the
+signed primary-host read pinned to the Cloud Run load balancer IP with
+`--resolve` and `--noproxy '*'`, and require HTTP 200 with the expected
+record and evidence that the verified recovery revision served the read.
+Clear `pitr_healthy_dc`
 only after those checks pass, then
 [end the PITR snooze](#end-the-freeze-snooze). Then resume routine writes
 and CI. If PITR is aborted instead, keep the applicable fences in place
