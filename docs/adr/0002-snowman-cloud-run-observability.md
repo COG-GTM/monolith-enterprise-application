@@ -20,7 +20,8 @@ We will use the foundation's existing HTTPS probe and the HTTPS load balancer's
 Cloud Run API backend metrics for request SLOs and burn alerts. We will route
 incidents to existing approved notification channels and use log-based
 counters and a Cloud Monitoring dashboard to assist
-triage. When a programmatic OAuth client is configured, a Cloud Monitoring
+triage. When both `iap_programmatic_client_id` and
+`iap_synthetic_probe_service_account_email` are configured, a Cloud Monitoring
 synthetic monitor also checks a signed-in read through IAP. The Cloud Run
 function mints a Google-signed OIDC ID token from the metadata server using its
 dedicated same-project runtime identity supplied through the foundation's
