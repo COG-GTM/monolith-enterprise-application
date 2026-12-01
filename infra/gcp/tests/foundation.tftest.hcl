@@ -1718,10 +1718,38 @@ run "stage_closed_browser_canary_listener" {
     condition = (
       length(google_compute_global_forwarding_rule.browser_canary) == 0 &&
       length(google_compute_backend_service.browser_canary) == 1 &&
+      length(google_compute_backend_service_iam_member.browser_canary_ci) == 0 &&
       one([for rule in google_compute_security_policy.app["browser-canary"].rule :
       rule.action == "deny(502)" && one(one(rule.match).expr).expression == "true" if rule.priority == 0])
     )
-    error_message = "Preparing the isolated backend must not create a reachable listener."
+    error_message = "Preparing the isolated backend must not open its listener or grant CI access without a deployer."
+  }
+}
+
+run "grant_ci_backend_reader_on_configured_browser_canary" {
+  command = plan
+
+  variables {
+    browser_writer_canary_members   = ["user:canary@example.org"]
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).name == one(google_compute_backend_service.browser_canary).name &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).name == "snowman-browser-canary" &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the CI deployer only backendServices.get on the configured canary backend, even with its listener closed."
   }
 }
 
@@ -2599,7 +2627,8 @@ run "empty_dms_destination" {
       one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
       one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
       one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
-      length(google_compute_backend_service_iam_member.predns_ci) == 0
+      length(google_compute_backend_service_iam_member.predns_ci) == 0 &&
+      length(google_compute_backend_service_iam_member.browser_canary_ci) == 0
     )
     error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }

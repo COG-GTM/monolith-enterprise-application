@@ -1580,8 +1580,9 @@ polling, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
 enabled. It also grants the `snowmanCiBackendReader` custom role, containing
 only `compute.backendServices.get`, on the main Snowman load-balancer
-backend and on `snowman-predns` when configured. These backend-level grants
-let #92 verify live IAP audiences and that IAP is enabled. The app deployer
+backend and on each configured optional backend (`snowman-predns` or
+`snowman-browser-canary`). These grants let #92 verify live IAP audiences
+and that IAP is enabled. The app deployer
 gets no Liquibase job grants or `actAs` on the Liquibase runtime account.
 Set `ci_liquibase_publisher_service_account_email` to a separate existing
 WIF service account. #92 must use that identity only to verify execution.
@@ -2287,8 +2288,9 @@ for another rehearsal, leave its configured audiences in place.
    `snowmanCiAppDeployer` on the app service,
    `roles/iam.serviceAccountUser` on the app runtime account only, and the
    `snowmanCiBackendReader` custom role on the main backend and, if configured,
-   on `snowman-predns`. Verify the dedicated CI publisher has only
-   `snowmanCiLiquibaseExecutionReader` on both Liquibase jobs.
+   on each optional backend (`snowman-predns` or `snowman-browser-canary`).
+   Verify the dedicated CI publisher has only `snowmanCiLiquibaseExecutionReader`
+   on both Liquibase jobs.
    Check effective IAM and WIF, including inherited grants, before proceeding.
    Verify that the
    backend role contains only `compute.backendServices.get`. Verify the app
@@ -2324,6 +2326,10 @@ for another rehearsal, leave its configured audiences in place.
    `gcloud compute backend-services get-iam-policy snowman-predns --global --project=PROJECT_ID`
    and verify that `projects/PROJECT_ID/roles/snowmanCiBackendReader` is
    bound to the exact `serviceAccount:CI_DEPLOY_EMAIL`.
+
+   If the browser canary backend is configured, also run
+   `gcloud compute backend-services get-iam-policy snowman-browser-canary --global --project=PROJECT_ID`
+   and verify the same binding, even if the isolated listener is closed.
 
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
    and job name. Stop if any grant is missing.
