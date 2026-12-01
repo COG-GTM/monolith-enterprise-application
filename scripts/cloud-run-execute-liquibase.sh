@@ -9,7 +9,7 @@ job=$4
 image=$5
 baseline=$6
 [[ "$project" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && "$number" =~ ^[1-9][0-9]*$ &&
-  "$region" =~ ^[a-z]+-[a-z]+[0-9]+$ && ( "$job" == snowman-liquibase || "$job" == snowman-liquibase-status ) &&
+  "$region" =~ ^[a-z]+-[a-z]+[0-9]+$ && "$job" == snowman-liquibase &&
   "$image" == "$region-docker.pkg.dev/$project/snowman/snowman-liquibase@"* &&
   "$image" =~ @sha256:[0-9a-f]{64}$ ]] ||
   { echo "Require the reviewed target job and Liquibase image digest." >&2; exit 1; }
@@ -19,8 +19,8 @@ job_suffix="locations/$region/jobs/$job"
 job_resource="projects/$project/$job_suffix"
 numeric_job="projects/$number/$job_suffix"
 api=https://run.googleapis.com/v2
-token=$(gcloud auth print-access-token --impersonate-service-account \
-  "snowman-liquibase-executor@$project.iam.gserviceaccount.com")
+executor="snowman-liquibase-executor@$project.iam.gserviceaccount.com"
+token=$(gcloud auth print-access-token --impersonate-service-account "$executor")
 [[ -n "$token" ]]
 run_api() {
   curl --fail --silent --show-error --max-time 30 --header @- "$@" <<< "Authorization: Bearer $token"
@@ -38,10 +38,16 @@ while :; do
   page_token=$next
 done
 
-live=$(run_api "$api/$job_resource")
-{ cat "$baseline"; printf '\n%s\n' "$live"; } |
-  jq -es --arg job "$job" --arg image "$image" -f "$root/infra/gcp/liquibase-job.jq" > /dev/null ||
-  { echo "Guard rejected the stored job or reviewed digest. Do not execute." >&2; exit 1; }
+guard_job() {
+  live=$(run_api "$api/$job_resource")
+  { cat "$baseline"; printf '\n%s\n' "$live"; } |
+    jq -es --arg job "$job" --arg image "$1" -f "$root/infra/gcp/liquibase-job.jq" > /dev/null ||
+    { echo "Guard rejected the stored job or reviewed digest. Do not execute." >&2; exit 1; }
+}
+guard_job ""
+gcloud run jobs update "$job" --image "$image" --project "$project" --region "$region" \
+  --impersonate-service-account "$executor" --quiet >&2
+guard_job "$image"
 etag=$(jq -er --arg job "$job_resource" --arg numeric "$numeric_job" '
   select(.name == $job or .name == $numeric) | .etag | strings | select(length > 0)
 ' <<< "$live")

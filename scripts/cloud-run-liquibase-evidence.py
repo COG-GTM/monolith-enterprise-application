@@ -31,12 +31,14 @@ def verify_execution(requested, job, numeric_job, image, published, response, li
     latest_id = latest if re.fullmatch(r"[a-z0-9-]+", latest) else execution_id(latest, job, numeric_job)
     if latest_id != requested_id:
         raise ValueError("The supplied execution is not the latest on the expected job")
-    if timestamp(live_job["updateTime"]) != timestamp(published):
-        raise ValueError("The Liquibase job changed after publication")
-    if any(timestamp(response[field]) <= timestamp(published) for field in ("createTime", "startTime")):
-        raise ValueError("The execution did not start after publication")
+    published_at = timestamp(published)
+    updated_at = timestamp(live_job["updateTime"])
+    created_at = timestamp(response["createTime"])
+    started_at = timestamp(response["startTime"])
+    if not published_at < updated_at <= created_at <= started_at:
+        raise ValueError("The execution did not start after publication and the latest job update")
     if (
-        timestamp(response["completionTime"]) < timestamp(response["startTime"])
+        timestamp(response["completionTime"]) < started_at
         or response["taskCount"] != 1
         or response["succeededCount"] != 1
         or [condition["state"] for condition in response["conditions"]

@@ -23,11 +23,12 @@ We will build and test without GCP credentials, then use per-environment
 federated identities from `master` to publish the production app and Liquibase
 images by digest. The simulated DC uses a separate test-only app image.
 Each normal release uses a publish and a resume dispatch. CI can publish the
-reviewed image but has no Liquibase run, override or executor impersonation
-grant. The independent named operator uses the executor's job-scoped role to
-check the reviewed baseline with `liquibase-job.jq`, run against the checked
-etag without overrides, and poll the exact result. CI can only get and list
-executions on the two Liquibase jobs. Resume requires the verified same-commit
+reviewed image to Artifact Registry and record its digest, but cannot update
+or run the job, use overrides, act as its runtime account or impersonate
+the executor. The named operator uses the executor identity to update only
+the image, guard the resulting job with `liquibase-job.jq`, run against the
+checked etag without overrides, and poll the exact result. CI can read the
+update job and get and list executions on the two jobs. Resume requires the verified same-commit
 publication record, matching environment and digest, and the latest exact
 successful execution started after publication. See the
 [operator procedure](../migration/cloud-run-releases.md#liquibase-publication-and-resume).
@@ -144,9 +145,9 @@ environment; deployer and workload identities are distinct. Terraform in #86
 uses `ci_deploy_service_account_email` to grant `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When enabled, the Liquibase job gets `snowmanCiLiquibaseDeployer` and its runtime account gets the corresponding
-bindings `google_cloud_run_v2_job_iam_member.liquibase_ci` and
-`google_service_account_iam_member.liquibase_ci`.
+When enabled, Liquibase grants CI only the job and execution reads above.
+Only the executor gets the release-time update grant and Liquibase runtime
+`actAs`.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
@@ -277,8 +278,8 @@ for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 For Cloud SQL, use a reviewed forward changeset through the Liquibase
 `update` job. Terraform owns the command and args and alerts on drift.
-CI updates only the approved image digest, rejects command or args drift
-or other non-image drift against a reviewed baseline before the update
+The executor updates only the approved image digest, rejects command or args
+drift or other non-image drift against a reviewed baseline before the update
 and before execution, and runs with the checked etag and without overrides.
 Liquibase releases stay disabled until the guard passes in staging. If
 data was lost, follow the PITR runbook

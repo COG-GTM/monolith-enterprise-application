@@ -227,14 +227,13 @@ input `ci_deploy_service_account_email` to the same ticket 0 deploy service
 account email. Terraform grants that account `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When the Liquibase job is enabled, Terraform grants `snowmanCiLiquibaseDeployer`
-and the corresponding runtime account role
-through `google_cloud_run_v2_job_iam_member.liquibase_ci`
-and `google_service_account_iam_member.liquibase_ci`.
+When Liquibase is enabled, Terraform grants CI `run.jobs.get` on the update
+job to check its configuration. No CI principal gets `iam.serviceAccounts.actAs`
+on the Liquibase runtime account.
 The separate [job-scoped execution-reader role](infra/gcp/identity.tf) grants
 only `run.executions.get` and `run.executions.list` on the two Liquibase jobs.
-Do not grant project-wide permissions or Liquibase execution, overrides, or
-executor impersonation to CI.
+Do not grant project-wide permissions or Liquibase job updates, execution,
+overrides, or executor impersonation to CI.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.
@@ -1241,11 +1240,12 @@ Liquibase run.
 
 <a name="liquibase-job"></a>
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
-Java connector. Terraform owns the update job's command and args. CI guards
-the image-only update and publishes the approved digest. Then the named
+Java connector. Terraform owns the update job's command and args. CI pushes
+the image to Artifact Registry and records its digest without updating the job. Then the named
 operator uses [the guarded executor](docs/migration/cloud-run-releases.md#liquibase-publication-and-resume)
-outside CI: it checks `infra/gcp/liquibase-job.jq`, runs the job with the
-checked etag and without overrides, and polls the exact operation. Restore
+outside CI: it sets only the job image to the recorded digest, checks the
+result with `infra/gcp/liquibase-job.jq`, runs with the checked etag and
+without overrides, and polls the exact operation. Restore
 drift through Terraform; CI does not repair drift or execute Liquibase.
 Keep Liquibase releases disabled until the drift guard passes in staging.
 Record the reviewed job baseline and staging evidence in the protected

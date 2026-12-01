@@ -220,14 +220,15 @@ creates these bindings for the ticket 0 account rather than requiring manual gra
 
 When the Liquibase job is also enabled, the same input adds these bindings:
 
-- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
-  `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
-  and `run.operations.get`. The separate execution-reader role grants only
+- `snowmanCiLiquibaseJobReader` grants only `run.jobs.get` on the update
+  job. The separate execution-reader role grants only
   `run.executions.get` and `run.executions.list` on the two Liquibase jobs.
   Verify effective IAM, including inherited and group grants: CI may publish
-  and read, but may not run either job, use overrides, or impersonate the executor.
-  The update permission is not field-scoped; the independent executor guard and
-  Terraform drift alert are separate controls.
+  to Artifact Registry and read, but may not update or run either job, use
+  overrides, act as the Liquibase runtime account, or impersonate the executor.
+  Only the executor gets the release-time update grant (on the update job)
+  and `actAs` on the Liquibase runtime account. Update permission is not
+  field-scoped; the executor guard and Terraform drift alert are separate controls.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,080 seconds
   for both the update and status jobs, configurable up to 1,180 seconds.
 
@@ -236,8 +237,8 @@ Before setting `LIQUIBASE_GUARD_STAGING_VERIFIED`, follow the
 in staging. With CI paused, record the reviewed Terraform baseline, successful
 guard checks before and after an approved image-only update, and delivery
 of the drift alert. Leave the gate unset if any evidence is missing.
-  CI checks the live single-task, no-retry update job before and after publication,
-  then again on resume. Normal releases and staging
+  CI checks the live single-task, no-retry update job before recording
+  publication and again on resume. Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
   waits). The 1,080-second default leaves 100 seconds for earlier steps
@@ -251,13 +252,9 @@ of the drift alert. Leave the gate unset if any evidence is missing.
   revision's traffic pin. First cutover and Liquibase-only DC return
   do not run that health probe and keep the 90-second margin. At the
   1,180-second cap they must reach the Liquibase gate in under 230 seconds.
-- `google_service_account_iam_member.liquibase_ci` grants Service Account User
-  (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
-  `iam.serviceAccounts.actAs`.
-
 Before pushing images, the read-only preflight checks those service grants,
-checks the custom grants on the Liquibase job, and verifies
-`iam.serviceAccounts.actAs` on the runtime account configured on each workload.
+checks the Liquibase job grants, and verifies `iam.serviceAccounts.actAs`
+only on the Snowman app runtime account.
 
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` to `ci_deploy_service_account_email` on the
@@ -324,10 +321,11 @@ probes, never evidence of health.
 Keep other releases, job executions, and Terraform changes paused from
 publication through resume. GitHub's per-environment concurrency covers a
 dispatch, not the gap between dispatches. Publish in the protected target
-environment without resume inputs. The release checks the job and idle
-execution list, updates only the image by reviewed digest, rechecks the job,
-and writes the environment, image, publication time and run ID to the
-summary. It stops before starting a job, changing the app or moving traffic.
+environment without resume inputs. CI pushes the images to Artifact Registry
+and records the environment, digest, publication time and run ID after
+checking the job and idle execution list. For a DC return update it confirms
+the approved image is already in the registry instead of pushing it again.
+It stops before updating or starting the job, changing the app or moving traffic.
 
 After successful publication, a named operator in
 `liquibase_executor_impersonators` uses a reviewed checkout and the approved
@@ -339,7 +337,8 @@ bash scripts/cloud-run-execute-liquibase.sh "$PROJECT_ID" "$PROJECT_NUMBER" \
 ```
 
 The helper impersonates `snowman-liquibase-executor@$PROJECT_ID.iam.gserviceaccount.com`,
-rejects unfinished executions, reads fresh v2 job JSON, runs
+rejects unfinished executions, and checks the baseline before setting only
+the update job image to the recorded digest. It reads fresh v2 job JSON, runs
 `infra/gcp/liquibase-job.jq` with the reviewed digest, submits only the
 checked etag (no overrides), and polls the exact operation. Treat a drift,
 etag or polling failure as a stop; do not retry an unverified execution.
@@ -352,8 +351,9 @@ name printed by the executor. For production app releases use the same
 `staging_release_run` in both dispatches. CI confirms the original workflow
 completed successfully for this commit and mode, checks the live job against
 the reviewed configuration and publication, and verifies the exact execution
-was created and started after publication, succeeded with the approved digest,
-and is still the job's latest. An execution can use either the project ID or
+was created after publication and after the operator's update, succeeded
+with the approved digest, and is still the job's latest. A job change after
+execution creation blocks resume. An execution can use either the project ID or
 the corresponding project number. Do not proceed unless resume succeeds.
 
 ## First rollout and ongoing releases

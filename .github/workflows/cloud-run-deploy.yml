@@ -334,25 +334,19 @@ jobs:
             exit 0
           fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
-          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.jobs.runWithOverrides","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
+          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.jobs.runWithOverrides","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
             { echo "::error::Cannot verify Liquibase job permissions."; exit 1; }
           jq -e '(.permissions // []) | index("run.executions.list") != null' <<< "$job_permissions" > /dev/null ||
             { echo "::error::Missing run.executions.list on the Liquibase job. Verify the job-scoped execution-reader grant."; exit 1; }
           jq --exit-status '(.permissions // []) as $granted |
-              (["run.jobs.get","run.jobs.update","run.operations.get","run.executions.get"] - $granted | length) == 0 and
-              all($granted[]; . != "run.jobs.run" and . != "run.jobs.runWithOverrides")' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::CI needs the Liquibase publisher and execution-reader grants, but must not be able to execute Liquibase."; exit 1; }
+              (["run.jobs.get","run.executions.get"] - $granted | length) == 0 and
+              all($granted[]; . != "run.jobs.update" and . != "run.jobs.run" and . != "run.jobs.runWithOverrides")' <<< "$job_permissions" > /dev/null ||
+            { echo "::error::CI needs Liquibase job and execution reads, but must not be able to update or execute Liquibase."; exit 1; }
           job=$(google_api "$job_url")
           jq -e '.template.template.containers[0]' <<< "$job" |
             jq -e --arg connection "$connection" --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
               --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase -f scripts/cloud-run-check-database.jq > /dev/null ||
             { echo "::error::The Liquibase connector and IAM database user must match the active Cloud SQL instance. Require the Cloud SQL socket factory and, without a nonempty literal password, enableIamAuth=true."; exit 1; }
-          runtime_sa=$(jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)' <<< "$job") ||
-            { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
-          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
-            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$runtime_sa:testIamPermissions" |
-            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
-            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Liquibase runtime service account for the deploy identity."; exit 1; }
       - name: Check Terraform-managed release settings
         id: settings
         shell: bash
@@ -855,7 +849,6 @@ jobs:
             echo "::error::Require a digest-pinned Liquibase image." >&2
             exit 1
           fi
-          target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
           job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
           set +x
           token=$(gcloud auth print-access-token)
@@ -911,12 +904,7 @@ jobs:
           }
           if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
             require_migration_slot ""
-            previous_update=$(jq -er '.updateTime | strings | select(length > 0)' <<< "$checked_job")
-            gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" "${target[@]}" --quiet
-            require_migration_slot "$LIQUIBASE_IMAGE"
-            published=$(jq -er '.updateTime | strings | select(test("^[0-9TZ:.\\-]+\\z"))' <<< "$checked_job")
-            [[ "$published" != "$previous_update" ]] ||
-              { echo "::error::The Liquibase job did not report a new publication timestamp." >&2; exit 1; }
+            published=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
             jq -n --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
               --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg published "$published" \
               --arg digest "${LIQUIBASE_IMAGE##*@}" --arg app "$APP_DIGEST" \
@@ -927,7 +915,7 @@ jobs:
                 return_update:$return_update, staging_run:$staging}' > "$RUNNER_TEMP/publication.json"
             printf 'Liquibase published for %s: %s at %s (run %s).\n' \
               "$TARGET" "$LIQUIBASE_IMAGE" "$published" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-            printf 'Next: the named operator runs the guarded executor outside CI, then dispatches resume with this run ID and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
+            printf 'Next: the named operator uses the guarded executor outside CI to set this image by digest and run against the checked etag, then dispatches resume with this run ID and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           job_resource="${job_url#https://run.googleapis.com/v2/}"
