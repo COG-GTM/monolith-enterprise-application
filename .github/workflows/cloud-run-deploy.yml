@@ -81,6 +81,17 @@ jobs:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Check the Terraform-managed client-system URL template
+        shell: bash
+        run: |
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq --exit-status '
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "CLIENT_SYSTEM_PROJECTS_URL" and
+                ((.value // "") | test("^[^:/?#]+://[^/?#]*[/?][^#]*\\{clientId\\}")))
+            ' > /dev/null ||
+            { echo "::error::Set the Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with a literal {clientId} in its path or query before releasing."; exit 1; }
       - name: Push the tested images to Artifact Registry
         id: publish
         shell: bash

@@ -29,12 +29,23 @@ projects and deployer identities so staging cannot release to production.
 | `IAP_AUDIENCE` | IAP JWT audience for the protected load balancer backend service. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
-requires `client_system_projects_url` at deployment (HTTPS except for HTTP on
-loopback) and `jms_broker_url` (a single endpoint or fixed failover list; every
-remote endpoint must use `ssl://`). The runtime must trust the remote
+requires `client_system_projects_url` at deployment. Use an HTTPS endpoint
+with a literal `{clientId}` in the path or query. HTTP is accepted only on
+loopback and is not supported for the DC rollout. The workflow checks the
+existing Cloud Run service for the placeholder before pushing images or
+running migrations; it does not rewrite the URL. Terraform also requires
+`jms_broker_url` (a single endpoint or fixed failover list; every remote
+endpoint must use `ssl://`). The runtime must trust the remote
 certificates. Do not put credentials in the broker URL. Supply credentials
 only through the pinned Secret Manager references for `JMS_USERNAME` and
 `JMS_PASSWORD`.
+
+Terraform supplies the Cloud SQL connector URL for both the app and
+Liquibase. That URL is exempt from the direct MySQL TLS startup rule because
+the connector supplies TLS and server authentication. For direct non-loopback
+MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
+(recommended) or `sslMode=VERIFY_CA` and configure Connector/J to trust the
+database CA.
 
 Ticket 0 must bind `roles/iam.workloadIdentityUser` on each deployer account
 to its corresponding GitHub identity. Restrict the provider and binding to
