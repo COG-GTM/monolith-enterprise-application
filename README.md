@@ -382,8 +382,9 @@ rollback window, while payroll, invoice and notification consumers stay subscrib
 on JMS. If ActiveMQ fails, the error propagates and nothing is sent to Pub/Sub. If
 Pub/Sub fails or does not confirm in time after ActiveMQ accepted the message, the
 app logs an error and the call still succeeds, so a retry cannot send the JMS message
-twice. A timed-out publish may still reach Pub/Sub, so check the subscription before
-replaying it.
+twice. A timed-out publish may still reach Pub/Sub later, and a subscription check
+cannot rule that out, so any replay can duplicate it: Pub/Sub consumers should
+de-duplicate on the `correlationId` attribute.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
