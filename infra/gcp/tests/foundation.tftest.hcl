@@ -5961,6 +5961,7 @@ run "configure_separate_iap_dc_writer_replacements" {
   command = plan
 
   variables {
+    cutover_api_read_only                     = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true
@@ -6037,11 +6038,11 @@ run "configure_separate_iap_dc_writer_replacements" {
   }
 }
 
-run "reject_dc_writer_replacements_at_cutover" {
+run "reject_dc_writer_replacements_during_return" {
   command = plan
 
   variables {
-    cutover_api_read_only                     = true
+    return_api_read_only                      = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true

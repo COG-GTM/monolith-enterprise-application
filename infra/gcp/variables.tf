@@ -1036,7 +1036,6 @@ variable "dc_writer_replacement" {
       var.manage_dc_iap_settings && (var.dc_writer_replacement.failback_canary || (
         var.maintenance_mode && !var.pitr_cloud_run_only &&
         !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
-        !var.cutover_api_read_only &&
         !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
         !var.dc_failback.route_api && !var.dc_failback.route_health
       )), false

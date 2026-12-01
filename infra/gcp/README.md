@@ -878,6 +878,8 @@ production writers before the freeze. To prepare the optional route, set
 `dc_writer_replacement = { hostname = "writers.example.org", iap_members = [...] }`
 using only explicit programmatic IAP principals from the caller inventory.
 Leave Cloud Run in maintenance and both DC failback route flags off.
+Keep the primary Cloud Run cutover write deny active after writer sign-off;
+it does not open or route any requests to this separate DC listener.
 Review the plan for a distinct `snowman-dc-writer` HTTPS backend over the
 existing authenticated hybrid NEG and verify that the DC TLS listener
 forwards that hostname only to the hardened app. Do not open private
@@ -1015,8 +1017,9 @@ dedicated host mapping, backend and IAP grants, and remove its DNS record.
 Remove the temporary writer JWT audience from the live hardened DC app and
 `dc_failback.configured_iap_audience`. Verify the former writer hostname
 can no longer reach DC, including with pinned DNS, before capturing the
-database boundary. Terraform rejects the temporary route with the
-cutover or failback fences or after reverse-replication sign-off.
+database boundary. Terraform rejects this pre-cutover route with return
+or failback fences, outside Cloud Run maintenance, or after
+reverse-replication sign-off.
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
