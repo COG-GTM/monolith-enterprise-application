@@ -346,7 +346,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 ### First staging rollout after ARB approval
 
-1. In the staging project and state, plan and apply only the bootstrap targets:
+1. In the staging project and state, set `enable_liquibase_job = true` together
+   with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
+   account email. Keep this first apply targeted: the job and its deployer
+   grants are provisioned by the full apply in step 3. Plan and apply only
+   the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
    `google_project_iam_member.cloud_sql`,
@@ -383,9 +387,22 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
-3. Set `enable_liquibase_job=true` and leave the optional initial image inputs
-   unset. Follow the IAP audience setup above and review and apply a full
-   plan without targets. Leave traffic off the service until CI deploys the real
+3. Keep both Liquibase inputs from step 1 set and leave the optional initial
+   image inputs unset. Follow the IAP audience setup above. Review the full
+   plan for both `liquibase_ci` IAM grants, then apply without targets.
+   Before CI runs, verify that both policies list the exact ticket 0 account
+   as `serviceAccount:CI_DEPLOY_EMAIL`, with `roles/run.developer` on the job
+   and `roles/iam.serviceAccountUser` on the Liquibase runtime account:
+
+   ```sh
+   gcloud run jobs get-iam-policy "$(terraform output -raw liquibase_job)" \
+     --project=PROJECT_ID --region=REGION
+   gcloud iam service-accounts get-iam-policy \
+     snowman-liquibase@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
+   ```
+
+   Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
+   and job name. Stop if either grant is missing. Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
 4. Run the CI release to publish both images, update and execute the Liquibase
