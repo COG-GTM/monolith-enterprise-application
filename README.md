@@ -448,19 +448,20 @@ programmatic IAP credentials) before sending writes. Cloud Run enforces
 the endpoint's owner-or-admin or admin requirements; direct unauthenticated
 writes cannot continue there.
 
-Before handing off routine writes, have each migrated writer use its real
-IAP identity on that Cloud Run hostname to perform an approved canary
-write it is authorized to make. Require HTTP 200, not 403, and
-verify the intended database change. Writers that deleted arbitrary users
-in legacy DC mode must have their verified IAP `sub` in
-`IAP_ADMIN_SUBJECTS` on Cloud Run; IAP access alone is not enough.
-For an administrator, confirm that allowlist entry and use
-`DELETE /user/{id}/delete` on a designated disposable user, not a live user.
-For a non-admin, use an approved owner-only write against its own test data.
-User create and update are not implemented in this build; do not use an
-update as the canary. An owner delete is suitable only if the writer's
-own bound row is designated disposable. If no safe, supported write exists,
-or if the canary fails, do not hand off that writer.
+Before handing off routine writes, have each non-admin writer sign in on
+the Cloud Run hostname as itself and verify that `GET /user/{id}` returns
+HTTP 200 and its own row. Never delete that row as a canary: this would
+remove the writer's unique `iap_subject` binding. If a non-admin delete
+must be proven, sign in as a dedicated test subject and delete only the
+approved disposable row bound to that subject, never the writer's own row.
+
+Prove the IAP write path separately: use an administrator whose verified
+IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run to send
+`DELETE /user/{id}/delete` for an approved disposable user. Require HTTP
+200 and verify the row was deleted. Legacy writers that deleted arbitrary
+users also need their own verified `sub` in that allowlist; IAP access
+alone is not enough. User create and update are not implemented in this
+build. Stop the handoff if a required check fails.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
