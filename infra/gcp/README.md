@@ -438,6 +438,11 @@ DNS/TLS, app, database and Slack destination are ready:
    In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
+   For forced failback, if Cloud SQL is unreachable for the final
+   GTID/binlog audit and source recheck, keep DC read-only, the API off
+   DC, and any active fences in place. Recover in GCP with Cloud SQL HA
+   failover or PITR. Unaudited DC promotion requires an explicit owner
+   decision and has no runbook procedure.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured

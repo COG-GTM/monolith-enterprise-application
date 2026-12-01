@@ -223,6 +223,10 @@ workload processlist is empty, and audit the Cloud SQL binlog.
 Only audited revoke GTIDs are allowed in the delta. A late commit or
 missing audit evidence blocks promotion. Reset the channel only after
 the audit passes; recheck the source immediately before making DC writable.
+If Cloud SQL is unreachable during forced failback, keep DC read-only,
+the API off DC, and any active write fences in place. Recover in GCP
+with Cloud SQL HA failover or PITR. Unaudited DC promotion requires an
+explicit owner decision and is outside the runbook.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
