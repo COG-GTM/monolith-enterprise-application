@@ -83,6 +83,11 @@ the implicit table name `Client` from the `@Entity` without a `@Table`,
 while Liquibase creates lowercase `client`. The controlled fixture uses
 `lower_case_table_names=1` at database initialization.
 
+**2026-12-01 — superseded by AB-659 for the packaged app:** its Hibernate
+mappings match the lowercase changelog tables and were verified on case-sensitive
+MySQL. The flag is required for this historical baseline, not for AB-659
+staging, pilot or restore targets.
+
 ## Integrations and state
 
 | Destination | Producer and intent | Ownership and discovery |
@@ -101,6 +106,10 @@ Both resolved dependency trees include `activemq-client:5.10.0` via
 `JmsProbe.java` connects only to the disposable local broker the harness
 starts, not to a staging or shared broker. Upgrade and verify the client
 before shared staging; the application POM is unchanged here.
+
+**2026-12-01 — superseded by AB-659 for the packaged app:** it pins
+`activemq-client:6.2.10` and exercises OpenWire against a disposable broker.
+The historical harness still uses 5.10.0 and must not target shared brokers.
 
 Quartz uses a 1 s initial delay and 5 s repeat interval via
 `application-context-scheduling.xml`; default in-process RAM job store.
@@ -229,6 +238,8 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    initialization. Verify it before connecting workloads. Alternatively,
    correct the Hibernate naming and verify schema validation on case-sensitive
    MySQL before using the corrected mapping on any instance without the flag.
+   **2026-12-01 — superseded by AB-659:** when staging the AB-659 image,
+   use the verified lowercase mappings instead of requiring the flag.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the specific private
