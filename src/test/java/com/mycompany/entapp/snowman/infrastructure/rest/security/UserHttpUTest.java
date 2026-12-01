@@ -659,7 +659,16 @@ public class UserHttpUTest {
         return assertion(OWNER_SUBJECT, email, audience, issuer, issuedAt, key);
     }
 
-    private String assertion(String subject, String email, String audience, String issuer, Instant issuedAt, ECKey key)
+    public record SignedFixture(CloudRunIapFilter filter, String token) {}
+
+    public static SignedFixture signedFixture() throws JOSEException {
+        var key = new ECKeyGenerator(Curve.P_256).keyID("maintenance-fixture").generate();
+        var identity = new IapIdentity(AUDIENCE, "", new ImmutableJWKSet<>(new JWKSet(key.toPublicJWK())));
+        return new SignedFixture(new CloudRunIapFilter(identity),
+            assertion(OWNER_SUBJECT, OWNER, AUDIENCE, ISSUER, Instant.now(), key));
+    }
+
+    private static String assertion(String subject, String email, String audience, String issuer, Instant issuedAt, ECKey key)
             throws JOSEException {
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(),
             new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject(subject).claim("email", email)

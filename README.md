@@ -492,9 +492,11 @@ backend but not approved for canaries, require an **IAP HTTP 403** on the
 canary hostname's `GET /app/info`; do not follow redirects or count an
 application-level denial. As an approved write-canary principal, send a
 signed-in `GET /user/{userId}` to the pre-DNS hostname. Require HTTP 503
-from the Cloud Run maintenance revision and correlate it with that
-revision's request log. This proves routing, not application acceptance
-of the IAP assertion. Record hostname, TLS, routing, audience and
+with `Retry-After: 60` from the Cloud Run maintenance revision and
+correlate it with that revision's request log. A request that reaches
+that revision without a valid IAP assertion returns 401 instead. The 503
+proves routing and acceptance of the assertion, not authorization for the
+user row or a successful API read. Record hostname, TLS, routing, audience and
 allow/deny evidence; do not freeze writes until these checks pass.
 
 Before the initial DMS load, have the DBA create
@@ -872,9 +874,13 @@ Cloud Run IAP path and the old DNS TTL has expired, remove the legacy
 listener, DNS and firewall entries. Legacy Jetty already stopped at the
 production freeze; do not restart it as a fallback. Keep the separate
 hardened DC maintenance endpoint listening through the old DNS TTL so
-cached-DNS clients cannot write to DC. In maintenance mode all routes except
-`/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
-`Retry-After: 60` for requests without a password query parameter.
+cached-DNS clients cannot write to DC. For requests without a password
+query parameter, Cloud Run maintenance checks IAP first: protected paths
+return HTTP 401 without a valid assertion, or HTTP 503 with
+`{"status":"DRAINED"}` and `Retry-After: 60` with a valid assertion.
+`/app/info` is exempt from IAP and returns the drain response without an
+assertion. DC maintenance returns the drain response on all non-health
+paths without requiring IAP.
 `GET /health` still uses the normal read-only database probe and returns 200
 when it succeeds or 503 when it fails. Only the health context starts; the
 application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
