@@ -2169,13 +2169,19 @@ for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
 alerts. Keep public uptime and DC alerts active, and continue checking
 signed-in reads while the main hostname still serves DC. End both snoozes
 if return is abandoned, before any route rollback.
-If the forced fence is active, keep DC routes and the API deny in place
-while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
-and `quartz_enabled = false`. Review the interactive plan and reject unrelated
-changes. Pin all Cloud Run traffic to that revision, clear older tags, and verify
-older revisions and Quartz work have drained as in the planned failback.
-Stop if Cloud Run still cannot roll maintenance. In both paths, verify the
-maintenance revision is pinned at 100%, with no older tags. With DC writes
+In both planned and forced return, keep both DC routes and any active
+API deny in place while deploying a **new** Cloud Run maintenance revision
+with `maintenance_mode = true` and `quartz_enabled = false`. The revision
+previously pinned during planned failback still points to the former
+database, even after the state import. Review the interactive plan and
+reject unrelated changes or changes to the fences. Confirm the new revision
+is ready and inspect its live `JDBC_URL` against the promoted instance's
+`cloud_sql_connection_name`; require `MAINTENANCE_MODE=true` and
+`QUARTZ_ENABLED=false`. Replace `MAINTENANCE_REVISION` with that revision's
+name, pin it to 100% of Cloud Run traffic, clear older tags, and verify the
+live pin and that older revisions and Quartz work have drained as in the
+planned failback. Stop if the new revision cannot be deployed, verified or
+pinned. With DC writes
 frozen and the databases reconciled, have the DBA restore the recorded workload
 MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
 Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive
