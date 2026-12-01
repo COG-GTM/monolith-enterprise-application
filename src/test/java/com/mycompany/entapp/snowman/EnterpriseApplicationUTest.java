@@ -169,7 +169,7 @@ public class EnterpriseApplicationUTest {
             context.setConfigLocation("classpath:META-INF/application-context-maintenance.xml");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("maintenanceHealthFixture",
                 Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url, "jdbc.username", "sa",
-                    "jdbc.password", "fixture")));
+                    "jdbc.password", "fixture", "K_REVISION", "")));
             context.refresh();
 
             MockMvcBuilders.webAppContextSetup(context).build().perform(get("/health/"))
