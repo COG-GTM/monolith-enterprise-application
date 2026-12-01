@@ -114,7 +114,7 @@ C4Container
 ## Consequences
 
 - Positive: DC exit, managed DB/backup, reproducible build and CI/CD, IaC.
-- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore to prevent concurrent execution of a tick across replicas, including overlapping revisions. A tick may rerun after a worker dies (`requestsRecovery=true`); the snapshot is read-only.
+- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore to prevent concurrent execution of a tick across replicas, including overlapping revisions. Set `requestsRecovery=false`: skip a tick lost to worker failure and run the next 5-second tick as scheduled. A peer cannot distinguish a dead worker from one that lost DB connectivity, so recovery could overlap the original execution.
 - Follow-ups: GCP section in `approved-infra.yaml`; Pub/Sub contract with payroll/invoice owners.
 
 ## Open questions

@@ -40,7 +40,7 @@ flowchart LR
 | Concern | Choice | Why |
 | --- | --- | --- |
 | Compute | Cloud Run service, `min-instances=1`, CPU always allocated | Fat JAR already self-hosts Jetty; no cluster to run. Quartz needs an always-on instance |
-| Scheduler | Quartz clustered JDBC JobStore in Cloud SQL (`isClustered=true`), keeping the 5 s trigger | Row locks prevent concurrent execution of a tick across replicas, including overlapping revisions; with `requestsRecovery=true`, a tick may run again after a worker dies, which is acceptable because the snapshot is read-only; Cloud Scheduler is rejected because its 1-minute minimum breaks the 5 s cadence |
+| Scheduler | Quartz clustered JDBC JobStore in Cloud SQL (`isClustered=true`), keeping the 5 s trigger | Row locks coordinate trigger acquisition across replicas, including overlapping revisions. Set `requestsRecovery=false`: skip the tick if a worker dies and run the next 5-second tick as scheduled. A peer cannot distinguish a dead worker from one that lost DB connectivity, so recovery could overlap the original execution; Cloud Scheduler is rejected because its 1-minute minimum breaks the 5 s cadence |
 | Database | Cloud SQL for MySQL 8.0, private IP, regional HA, PITR | Same engine as today; no SQL changes |
 | Data move | Database Migration Service (continuous MySQL replication), then cutover | Near-zero-downtime cutover with a rollback window |
 | Schema | Liquibase as a Cloud Run job per release | Decouples schema from `mvn` builds |
