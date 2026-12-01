@@ -90,11 +90,16 @@ required ingress through GCP policy.
 ## First rollout and ongoing releases
 
 1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
-   For bootstrap, build the `app` and `liquibase` targets from the reviewed
-   commit and publish both images using an approved identity. Use their digests
-   as `app_image` and `liquibase_image`. This pipeline updates existing
-   resources; it does not provision the service or job. The staging database
-   must be separate from the empty DMS destination.
+   Use a staging database separate from the empty DMS destination. After
+   provisioning the staging database and workload access, enable the Liquibase
+   job and leave `app_image` and `liquibase_image` unset when applying Terraform
+   to create the service and job with #86's placeholder image. Do not execute
+   the placeholder job or send application traffic to the placeholder service.
+   Finish configuring the service and its real IAP audience, and make the
+   load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
+   release updates the existing job to the real Liquibase image, runs it, and
+   waits for success before switching the service to the real app image. No
+   manual migration or separate `app_image` apply is needed.
 2. Once staging is provisioned and configured, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. A push to `master` deploys staging; a manual
    run with production promotion disabled can also deploy staging. If a newer
