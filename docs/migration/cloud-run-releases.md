@@ -172,6 +172,10 @@ apply, confirm the new revision receives 100% of traffic.
 Follow [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
+Enabling the DC verification hostname requires both
+`iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
+Before freezing writes, verify the probe has access and the shared client is
+registered on both IAP backends, as described by #86.
 Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
 changes before starting failback. The ordinary release workflow does not
 detect active failback: it can run migrations, update the service and change

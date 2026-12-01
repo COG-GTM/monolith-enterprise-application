@@ -137,6 +137,8 @@ the DC app. Keep public `/health` on Cloud Run until the DC app passes its direc
 health check, canary write, and IAP checks, and the authenticated synthetic
 probe's `GET /app/info` returns HTTP 200 and app-info JSON on both the main API
 and DC verification hosts.
+Terraform requires both `iap_synthetic_probe_service_account_email` and
+`iap_programmatic_client_id` to enable the DC verification hostname.
 If a post-switch check fails, restore public `/health` to Cloud Run immediately.
 On return, restore and verify public `/health` and any moved API routes on
 Cloud Run before stopping the DC app. A staging rehearsal must pass before

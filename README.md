@@ -146,6 +146,8 @@ ID check.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Enabling the DC verification hostname requires both Terraform inputs:
+`iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Before moving public `/health` to DC, require the synthetic probe's
 authenticated `GET /app/info` to return HTTP 200 and app-info JSON on both
 the main API and DC verification hosts.
