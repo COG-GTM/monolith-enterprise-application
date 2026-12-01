@@ -164,8 +164,11 @@ legacy listener; an unexpected 403 blocks sign-off. Step 5 delete canaries
 are programmatic only. Browser admins delete their disposable row in step 7
 from the real origin on the primary hostname. Owner-only browser writers
 prove self-delete with a dedicated non-admin identity in isolated staging;
-in production require an authorized read and an application 403 for a
-delete of a different disposable row, then verify that row is intact.
+in production require an authorized read and a signed DELETE of a
+different disposable row on the final hostname. Require exactly one
+unmodified browser-generated `Sec-Fetch-Site: same-origin` header, a
+matching load balancer log showing Cloud Run returned the HTTP 403,
+and the row still intact.
 
 Before the first cutover freeze, require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
@@ -516,7 +519,9 @@ pause CI and drain deploys. Use an untargeted health-only saved plan to
 return health to Cloud Run and verify the live URL map. For planned
 failback, probe live `/health` on the primary and any configured pre-DNS
 hostname with `curl --resolve` and `--noproxy '*'`. Require HTTP 200,
-`status: UP`, and the Cloud Run health-origin header. Stop failback.
+`status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run` header
+on each. If the build reports its revision, confirm it matches a revision
+serving traffic in the Cloud Run service's live status. Stop failback.
 In the write-capable staging drill, pin Quartz-off maintenance, remove old
 tags, and verify older revisions have drained. Use a private staging-only
 service as the sole Quartz-enabled instance. Record its exact Cloud SQL
