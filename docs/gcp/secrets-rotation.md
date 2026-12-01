@@ -26,5 +26,6 @@ Rollback, before revoking the old credential: route service traffic to the previ
 
 ## Adding a secret
 
-Add the ID to `runtime_secret_ids` or `migration_secret_ids` in the environment root; the accessor
-grant is created per secret, never at project level.
+Pass `runtime_secret_ids` / `migration_secret_ids` to the `foundation` module call in
+`infra/terraform/envs/<env>/main.tf` (the module defaults list the secrets above). The module creates the
+container and a per-secret accessor grant, never a project-level grant.
