@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -67,6 +68,33 @@ class ReturnVerificationJobTest(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), expected)
+
+    def test_runbook_captures_execution_names_from_jobs_run(self):
+        root = Path(__file__).resolve().parents[1]
+        readme = (root / "README.md").read_text()
+        snippet = readme.split("After the gate passes:\n\n```sh\n", 1)[1].split("\n```", 1)[0]
+        setup = """
+PROJECT_ID=snowman-test
+PROJECT_NUMBER=123456789012
+REGION=us-central1
+RUN_API=https://run.googleapis.com/v2
+JOB_RESOURCE=projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification
+RUN_BODY='{"etag":"checked-version"}'
+run_api() {
+  [[ "$1" == --json && "$2" == "$RUN_BODY" && "$3" == "$RUN_API/$JOB_RESOURCE:run" ]] || return 1
+  printf '%s\\n' "$JOBS_RUN_RESPONSE"
+}
+"""
+        for project, source in (("snowman-test", "response"), ("123456789012", "metadata")):
+            with self.subTest(project=project, source=source):
+                name = f"projects/{project}/locations/us-central1/jobs/snowman-return-verification/executions/snowman-01234"
+                script = "set -e\n" + setup + snippet + '\nprintf "%s\\n" "$EXECUTION"\n'
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=root, text=True, capture_output=True,
+                    env={**os.environ, "JOBS_RUN_RESPONSE": json.dumps({source: {"name": name}})}, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), name)
 
     def test_stored_revision_must_match_intended_tagged_revision(self):
         self.check_gate(True)

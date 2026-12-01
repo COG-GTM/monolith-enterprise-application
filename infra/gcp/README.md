@@ -4525,7 +4525,7 @@ After the gate passes:
 ```sh
 set -o pipefail
 EXECUTION=$(run_api --json "${RUN_BODY:?Read and verify the current job first}" "$RUN_API/$JOB_RESOURCE:run" |
-  jq -er --arg project_id "$PROJECT_ID" --arg project_number "$PROJECT_NUMBER" +    --arg region "$REGION" -f return-verification-execution.jq)
+  jq -er --arg project_id "$PROJECT_ID" --arg project_number "$PROJECT_NUMBER" --arg region "$REGION" -f return-verification-execution.jq)
 ```
 
 Use the live numeric `PROJECT_NUMBER` verified above. The response may name
