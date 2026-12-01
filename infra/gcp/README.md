@@ -1873,17 +1873,21 @@ logging owner check routing and view access before proceeding.
 ### Verify DC failback before shifting API traffic
 
 **Production prerequisite:** rehearse failback in staging with a stranded
-Quartz trigger in the staging database. Record that every older Cloud Run
+Quartz trigger in the staging database. In staging, stop the owning Cloud
+Run instance abruptly while the reporting job is executing to strand the
+first trigger. Record that every older Cloud Run
 revision stopped before DC started, and that the DC scheduler removed the old
-fired-trigger row and fired the reporting job as described below. After the
+fired-trigger row and fired the reporting job as described below. Require
+the second, mid-execution kill and peer recovery in step 5 to pass. After the
 staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend
-with `dc_failback.api_read_only = true`, Quartz off, and writers paused.
-Require a signed-in API read through
-the primary and each retained hostname, and the primary-host paging probe,
-all reaching the DC app with HTTP 200. Restore staging API routing to Cloud
-Run after that check, before rehearsing the maintenance and write transition.
+with `dc_failback.api_read_only = true`, Quartz off, writers paused, and
+`dc_writer_replacement = null`. Require a signed-in API read through the
+primary and each retained hostname, and the primary-host paging probe,
+all reaching the DC app with HTTP 200. Verify the public DC API write
+deny as described in step 6, then restore staging API routing to Cloud Run
+before rehearsing the maintenance and write transition.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
@@ -2176,6 +2180,19 @@ backend and stop if anyone other than the canary principal has access.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    keep the existing health route; do not move API traffic.
 
+   **Staging only:** After the first recovery succeeds, run two clustered
+   DC Quartz instances against the same staging MySQL JobStore with distinct
+   scheduler instance IDs. Keep routine writers paused. Wait until one
+   instance is executing a reporting job, record its instance ID, fired
+   entry ID and scheduled fire time from `QRTZ_FIRED_TRIGGERS`
+   (`SCHED_NAME = 'snowman'`), then kill that instance mid-execution.
+   Keep it stopped and verify its fired row was stranded. Require the
+   surviving peer to clear that exact row. Use the peer's execution
+   evidence to verify it did not replay the interrupted scheduled run;
+   distinguish that fire time from a later normal scheduled fire. Record
+   the row and execution evidence, and stop the rehearsal if either
+   recovery check fails.
+
    Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
    Before applying the removals, use an authorized test credential for
@@ -2213,10 +2230,11 @@ backend and stop if anyone other than the canary principal has access.
    Recheck the admin subjects if the list or process changed since the
    health switch. Keep routine writers paused. Verify the live priority-10
    HTTP 502 deny for non-GET/HEAD on `snowman-dc-api` before switching.
-   Require the canary principal's signed read to succeed and an ordinary
-   API caller's signed read to receive an IAP-generated 403 on the canary
-   host. Stop if either the fence or the isolation fails. Then set
-   `dc_failback.route_api = true` and apply in Terraform.
+   Stop if the fence is not live. For the write-capable rehearsal and
+   production failback only, also require the canary principal's signed
+   read to succeed and an ordinary API caller's signed read to receive an
+   IAP-generated 403 on the canary host. Stop if that isolation fails.
+   Then set `dc_failback.route_api = true` and apply in Terraform.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary and configured
@@ -2284,6 +2302,11 @@ backend and stop if anyone other than the canary principal has access.
    on forced failback. Cloud Run health may be down without database access.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+
+   For the read-only staging rehearsal, require a signed harmless non-GET/HEAD
+   request on the primary and each retained API hostname to receive the Cloud
+   Armor HTTP 502. After these checks and the signed reads and paging probe
+   pass, restore staging API routing to Cloud Run without running step 7.
 
 7. Once the primary API route is verified on DC, keep routine writers
    paused. Require a signed harmless non-GET/HEAD request on the primary
