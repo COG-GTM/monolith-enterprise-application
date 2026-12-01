@@ -1153,11 +1153,25 @@ record does not replace the in-VPC production tag check.
 Before freezing writes, verify the **live** Cloud Run service template
 uses the full approved target-registry image reference by digest. Seeing
 the digest only on a serving revision is not sufficient. Terraform ignores
-`app_image` changes on an existing service. If it differs, pause CI and
+`app_image` changes on an existing service. Pause CI and, if the live
+template or the pin has the wrong digest,
 have the authorized release operator [stage the approved image](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/README.md#return-traffic-to-cloud-run)
-with no traffic or tags, maintenance on and Quartz off. Verify the new
-revision is Ready at the approved resolved digest, traffic stays pinned
-by name, and both DC routes and the write fence remain unchanged.
+with `--no-traffic`, no tag, `MAINTENANCE_MODE=true`, and `QUARTZ_ENABLED=false`.
+Keep any existing maintenance pin in place while staging. After
+[outage-forced failback](https://github.com/COG-GTM/monolith-enterprise-application/blob/9779784305dcb70a88afe570fc3418f16c61d637/docs/adr/0001-migrate-snowman-to-gcp.md),
+there may be no verified pin. In that case, stage the maintenance
+revision this way even if the template digest already matches. Before
+staging it, verify that the unconditional priority-0 `deny(502)` is live
+on the primary and any configured pre-DNS policy attached to Cloud Run.
+Keep it in force, along with the former database fence and both DC routes.
+
+Verify the maintenance revision is Ready at the approved resolved digest
+and that maintenance is on and Quartz off. Record its exact name as
+`MAINTENANCE_REVISION`, pin 100% of Cloud Run traffic to that name (not
+`LATEST`), and clear old tags. Verify the live pin, both DC routes and the
+unchanged fences. If creation or verification fails, stop the return and
+leave DC serving; do not stage the return candidate.
+
 Inspect the image in a refreshed saved Terraform plan, even if no staging
 update was needed. Record the live template digest and passing plan check
 with the approval. The plan is evidence only; keep it secure and do not
@@ -1190,13 +1204,15 @@ workload IAM users target the promoted instance before restoring access.
 Update the protected environment's `CLOUD_SQL_INSTANCE_NAME` from the
 new Terraform output.
 
-Deploy a **new** Cloud Run maintenance revision with
+Deploy a **new** Cloud Run maintenance revision from the same approved
+digest with no traffic or tag and with
 `maintenance_mode=true` and `quartz_enabled=false`. The previous pin
 still points to the former database after the state import. Require the
-new revision to be Ready, check its live JDBC URL against the promoted
+new revision to be Ready at the approved resolved digest with both safe
+settings. Check its live JDBC URL against the promoted
 `cloud_sql_connection_name`, set `MAINTENANCE_REVISION` to its name, pin
 100% to it (not `LATEST`), clear old tags, and verify older revisions and
-Quartz work have drained. Stop if any check fails.
+Quartz work have drained. Stop and leave DC serving if any check fails.
 Keep both routes on the live, read-only DC app through verification and until
 the routes switch. Keep client writes and normal releases paused.
 Have the DBA restore the recorded workload MySQL grants and verify them
@@ -1218,6 +1234,10 @@ Set `return_api_read_only = true` in an interactive Terraform apply and verify
 the live priority-10 `deny(502)` for non-GET/HEAD requests on both Cloud Run
 API backends (`snowman` and `snowman-predns` when enabled). The primary-only
 `cutover_api_read_only` setting is not sufficient for return.
+On a forced return, only this apply may replace the live unconditional
+deny, and only after verifying the new pin. Reject any plan that removes
+the unconditional deny without installing the replacement on both
+configured API backends.
 Keep it active through all post-switch checks.
 
 Before enabling the return candidate or starting Quartz, follow

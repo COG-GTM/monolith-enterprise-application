@@ -389,6 +389,11 @@ jobs:
             ' <<< "$serving_revision" > /dev/null ||
               { echo "::error::Serving revision $revision does not match the requested release mode. Complete the operator-led return before a normal release." >&2; exit 1; }
             if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+              jq -e --arg digest "$APPROVED_RETURN_APP_DIGEST" '
+                any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+                (.status.imageDigest | if type == "string" then (split("@") | last) == $digest else false end)
+              ' <<< "$serving_revision" > /dev/null ||
+                { echo "::error::Require the pinned maintenance revision to be Ready at the approved return digest. Leave both DC routes in place."; exit 1; }
               jq -e '.spec.containers[0]' <<< "$serving_revision" |
                 jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:${CLOUD_SQL_INSTANCE_NAME:-}" \
                   --arg url JDBC_URL --arg user JDBC_USERNAME --arg password JDBC_PASSWORD --arg account snowman-app \

@@ -133,7 +133,10 @@ jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintena
 script_dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
 check_database() {
   gcloud run revisions describe "$1" "${target[@]}" --format=json |
-    jq -e --arg maintenance "$2" '
+    jq -e --arg maintenance "$2" --arg digest "$digest" '
+      select($maintenance != "true" or (
+        any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+        (.status.imageDigest | if type == "string" then (split("@") | last) == $digest else false end))) |
       .spec.containers[0] |
       select([.env[]? | select(.name == "MAINTENANCE_MODE") | .value] == [$maintenance] and
         [.env[]? | select(.name == "QUARTZ_ENABLED") | .value] ==
@@ -144,7 +147,7 @@ check_database() {
       -f "$script_dir/cloud-run-check-database.jq" > /dev/null
 }
 check_database "$maintenance" true && check_database "$revision" false ||
-  { echo "Require a redeployed maintenance pin and the return revision to target the promoted Cloud SQL instance. Require the Cloud SQL socket factory and enableIamAuth=true for passwordless login." >&2; exit 1; }
+  { echo "Require a Ready maintenance pin at the approved digest and both revisions to target the promoted Cloud SQL instance. Require the Cloud SQL socket factory and enableIamAuth=true for passwordless login." >&2; exit 1; }
 
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")

@@ -448,7 +448,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
-                      return_predns="absent", update=False, serving_instance=SQL_INSTANCE):
+                      return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
+                      serving_digest=APP_DIGEST, serving_ready="True"):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -479,6 +480,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         for revision in revisions.values():
             revision["spec"]["containers"][0]["image"] = serving_image
+            revision["status"] = {"imageDigest": serving_digest,
+                                  "conditions": [{"type": "Ready", "status": serving_ready}]}
         service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}},
                    "status": {"traffic": traffic}}
         if project_number is not None:
@@ -521,6 +524,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "UPDATE_DC_RETURN": str(update).lower(),
+                     "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                      "MOCK_PREDNS": json.dumps({"id": predns_id, "iap": {"enabled": predns_iap}}) if predns_id else "",
@@ -646,6 +650,21 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             serving_instance=instance)
                 self.assertEqual(result.returncode, int(bool(error)), result.stderr)
                 self.assertIn(error, result.stdout + result.stderr)
+
+    def test_return_requires_a_ready_maintenance_pin_at_the_approved_digest(self):
+        for update in (False, True):
+            for digest, ready in ((APP_DIGEST, "True"), (None, "True"),
+                                  ("sha256:" + "b" * 64, "True"), (APP_DIGEST, "False")):
+                with self.subTest(update=update, digest=digest, ready=ready):
+                    result = self.run_preflight("ssl://host:61617", update=update, prepare=not update,
+                                                maintenance=str(update).lower(), quartz="false" if update else None,
+                                                traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
+                                                serving_modes={"snowman-maintenance": "true"},
+                                                serving_digest=digest, serving_ready=ready)
+                    accepted = digest == APP_DIGEST and ready == "True"
+                    self.assertEqual(result.returncode, int(not accepted), result.stderr)
+                    if not accepted:
+                        self.assertIn("Leave both DC routes in place", result.stdout)
 
     def test_maintenance_mode_blocks_releases(self):
         url = "ssl://host:61617"
@@ -1614,6 +1633,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_volume": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_mount": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db": "old-instance"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_digest": "sha256:" + "b" * 64}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_ready": "False"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db_query": "&enableIamAuth=true"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_db_query": f"&{SQL_SOCKET_FACTORY}"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db_query": "", "db_password": "fixture-password"}),
@@ -1671,7 +1692,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "APPROVED_RETURN_VERIFIER_DIGEST": VERIFIER_DIGEST,
                          "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE,
-                         "MOCK_MAINTENANCE_DB": json.dumps({"spec": {"containers": [{"env": [
+                         "MOCK_MAINTENANCE_DB": json.dumps({"status": {
+                             "imageDigest": overrides.get("maintenance_digest", APP_DIGEST),
+                             "conditions": [{"type": "Ready", "status": overrides.get("maintenance_ready", "True")}],
+                         }, "spec": {"containers": [{"env": [
                              {"name": "MAINTENANCE_MODE", "value": "true"}, {"name": "QUARTZ_ENABLED", "value": "false"},
                          ] + database_env(overrides.get("maintenance_db", SQL_INSTANCE),
                                           query=overrides.get("maintenance_db_query", SQL_IAM_QUERY),
