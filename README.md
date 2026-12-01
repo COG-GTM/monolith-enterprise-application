@@ -222,9 +222,8 @@ Rolling back changeset 007 intentionally keeps `user.iap_subject`, its unique
 index, and the wider email column. Roll back the application without removing
 these objects. If permanent schema removal is required, have a DBA first back up
 and verify the user-to-subject mappings, then remove the subject index and column
-manually; do not narrow the email column. If Liquibase has marked 007 rolled back
-while its objects remain, have the DBA verify the schema and reconcile the
-changeset history before running it again.
+manually; do not narrow the email column. When reapplied to the retained schema,
+Liquibase marks 007 as ran without altering its columns, index, or bindings.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
