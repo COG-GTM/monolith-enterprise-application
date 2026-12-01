@@ -2201,8 +2201,16 @@ backend and stop if anyone other than the canary principal has access.
    routing and its URL-map tests. Use
    `gcloud compute url-maps describe snowman --global --project=PROJECT_ID`
    to verify the configured public health rules point to `snowman-health`
-   and the API still points to Cloud Run. No maintenance pin exists to
-   clean up. Stop the failback and investigate. If verification succeeds,
+   and the API still points to Cloud Run. Before declaring rollback
+   complete, send an unauthenticated HTTPS `GET /health` through the
+   primary hostname without following redirects. Require HTTP 200, JSON
+   `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
+   response header. For a build that supports revision-aware health,
+   require the JSON `revision` to match a revision currently serving
+   traffic, as shown by the Cloud Run service's live `status.traffic`.
+   If the live probe fails, treat rollback as incomplete even if the URL
+   map is correct. No maintenance pin exists to clean up. Stop the failback
+   and investigate. If the original DC health verification succeeds,
    keep health on DC for the remainder of failback; fenced Cloud Run cannot
    reliably serve database-backed health.
 
