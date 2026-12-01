@@ -202,7 +202,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
-| `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC client, project, and app-info reads, capped to one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
+| `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before Spring MVC route and method matching (including 405); DC matches first. On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
@@ -247,8 +247,8 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
-Unsigned DC client, project, and app-info reads share one budget so they
-cannot occupy every lookup worker or API DB connection. Excess unsigned
+Unsigned DC project and app-info reads share one budget so they
+cannot occupy every API DB connection. Excess unsigned
 reads get HTTP 503 with `Retry-After: 1`. Verified IAP reads, Cloud Run
 `/app/info`, and `/health` do not use this budget. With a one-connection API
 pool, the budget admits none of those unsigned DC reads.
@@ -279,19 +279,17 @@ local client result unchanged.
 
 On IAP-protected API hostnames, the approved IAP group is the only access
 gate for `/client`, `/project` and `/employee` in this rollout. In all deployment
-modes, `/employee` reads and writes and `/client` and `/project` writes require a
+modes, `/employee` and `/client` reads and writes and `/project` writes require a
 verified `X-Goog-IAP-JWT-Assertion` for one of the comma-separated
 `IAP_AUDIENCE` values, including the pre-DNS
 backend audience when configured. Missing, invalid, and wrong-audience
 assertions return HTTP 401. No owner, admin, or additional role is required.
 On Cloud Run (`K_SERVICE` set), every path except exact `/health`,
 `/health/` and `/app/info` requires a verified IAP assertion, including
-reads and even requests to unmapped paths. On DC, an unsigned
-`GET /client/{id}` returns the client and its local projects when it has
-local projects. When it has none, an unsigned read returns HTTP 401 with no
-client data. Unsigned reads never call client-system. An assertion, if
-present, must verify or the request gets HTTP 401. Only verified IAP
-callers can receive client-system enrichment, which can include
+reads and even requests to unmapped paths. On DC, `GET` and `HEAD`
+on `/client/{id}` return HTTP 401 without a verified IAP JWT, whether or
+not the client has local projects. A verified caller gets HTTP 404 for an
+unknown client. Verified callers can receive client-system enrichment, which can include
 projects that the local `GET /project/{id}` cannot return. Other DC reads
 retain their existing authentication rules.
 
@@ -315,10 +313,10 @@ shared for one second.
 `/health` requests arriving during an active probe return the last result
 without waiting, or HTTP 503 if no probe has finished yet.
 `GET /health` and `GET /health/` return HTTP 200 with `"status":"UP"` when the
-probe succeeds and HTTP 503 with `"status":"DOWN"` when it fails. On Cloud Run,
-both responses also include `"revision"` set to the exact nonblank `K_REVISION`
-value of the serving instance, in normal and maintenance modes. The field is
-omitted off Cloud Run or if `K_REVISION` is unset or blank. The server drains
+probe succeeds and HTTP 503 with `"status":"DOWN"` when it fails. In normal
+and maintenance modes, both responses include `"revision"` set to the exact
+`K_REVISION` value only when both `K_SERVICE` and `K_REVISION` are set and
+nonblank. Otherwise the field is omitted. The server drains
 in-flight HTTP requests on SIGTERM, then closes the application context, scheduler and connection
 pools. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
@@ -921,7 +919,10 @@ Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values a
 
 All `/user` reads require a verified Google-signed IAP assertion. With
 `USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
-before request bodies are parsed. When enforcement applies, reads, updates,
+before request bodies are parsed. On DC with enforcement disabled, an
+unsigned, valid `POST /user/update` returns HTTP 500 without looking up
+the user, matching the legacy status for both existing and missing IDs.
+When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.

@@ -38,22 +38,32 @@ public class NormalHealthPoolUTest {
 
     @Test
     public void healthChecksTheDatabaseWhileTheOnlyApiConnectionIsHeld() throws Exception {
-        runNormalHealthProbe(null);
+        runNormalHealthProbe("snowman", null, null);
     }
 
     @Test
     public void normalHealthReportsRevisionOnSuccessAndFailure() throws Exception {
-        runNormalHealthProbe("snowman-00042-normal");
+        runNormalHealthProbe("snowman", "snowman-00042-normal", "snowman-00042-normal");
     }
 
-    private void runNormalHealthProbe(String revision) throws Exception {
+    @Test
+    public void normalHealthOmitsRevisionWithoutANonblankService() throws Exception {
+        runNormalHealthProbe(null, "snowman-00042-normal", null);
+        runNormalHealthProbe(" ", "snowman-00042-normal", null);
+    }
+
+    private void runNormalHealthProbe(String service, String revision, String expectedRevision) throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path output = files.newFile().toPath();
-        var command = new ProcessBuilder(java, "-cp", classpath, NormalHealthProbe.class.getName())
+        var command = new ProcessBuilder(java, "-cp", classpath, NormalHealthProbe.class.getName(),
+            expectedRevision == null ? "" : expectedRevision)
             .redirectErrorStream(true).redirectOutput(output.toFile());
         var env = command.environment();
-        env.put("K_SERVICE", "snowman");
+        env.remove("K_SERVICE");
+        if (service != null) {
+            env.put("K_SERVICE", service);
+        }
         env.put("MAINTENANCE_MODE", "false");
         env.remove("K_REVISION");
         if (revision != null) {
@@ -70,7 +80,7 @@ public class NormalHealthPoolUTest {
 
     public static class NormalHealthProbe {
         public static void main(String[] args) throws Exception {
-            checkNormalHealthPool(System.getenv("K_REVISION"));
+            checkNormalHealthPool(args[0].isEmpty() ? null : args[0]);
         }
     }
 

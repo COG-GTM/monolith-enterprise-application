@@ -1,12 +1,10 @@
 package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
 
-import com.mycompany.entapp.snowman.domain.exception.UnsignedClientReadLimitException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.repository.impl.ClientRepositoryImpl;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
-import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
@@ -14,7 +12,6 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -143,13 +140,8 @@ public class ClientDaoImplTransactionUTest {
         }
 
         @Bean
-        UnsignedApiReadBudget unsignedApiReadBudget(@Value("${jdbc.maximumPoolSize}") int maximumPoolSize) {
-            return new UnsignedApiReadBudget(UnsignedApiReadBudget.DEFAULT_LIMIT, maximumPoolSize);
-        }
-
-        @Bean
-        ClientService clientService(UnsignedApiReadBudget budget) {
-            return new ClientServiceImpl(budget);
+        ClientService clientService() {
+            return new ClientServiceImpl();
         }
     }
 
@@ -285,8 +277,6 @@ public class ClientDaoImplTransactionUTest {
                 return CompletableFuture.completedFuture(response);
             });
 
-        assertThrows(UnsignedClientReadLimitException.class, () -> clientService.getLocalClient(client.getId()));
-        verifyNoInteractions(httpClient);
         assertEquals("Remote project", clientService.getClient(client.getId()).getProjects().iterator().next().getProjectTitle());
         verify(httpClient).sendAsync(any(HttpRequest.class), any());
     }

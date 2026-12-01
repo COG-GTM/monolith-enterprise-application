@@ -18,10 +18,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class HealthCheckRestEndpoint {
 
-    private final String revision = System.getenv("K_SERVICE") == null ? null : System.getenv("K_REVISION");
+    private final String revision = servingRevision();
 
     @Autowired
     private HealthCheck healthCheck;
+
+    private static String servingRevision() {
+        String service = System.getenv("K_SERVICE");
+        String revision = System.getenv("K_REVISION");
+        return service == null || service.isBlank() || revision == null || revision.isBlank() ? null : revision;
+    }
 
     @RequestMapping(value = "/health", method = RequestMethod.GET)
     public ResponseEntity<StatusResource> checkStatus() {
@@ -29,7 +35,7 @@ public class HealthCheckRestEndpoint {
 
         StatusResource statusResource = new StatusResource();
         statusResource.setStatus(healthStatus.getStatusString());
-        if (revision != null && !revision.isBlank()) {
+        if (revision != null) {
             statusResource.setRevision(revision);
         }
 

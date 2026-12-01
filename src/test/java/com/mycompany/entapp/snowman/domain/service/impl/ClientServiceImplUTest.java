@@ -14,11 +14,8 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
-import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -62,7 +59,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -147,7 +143,7 @@ public class ClientServiceImplUTest {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("client-system-test", settings));
         context.registerBean(HttpClient.class, () -> clientSystemHttpClient);
         context.registerBean(ClientRepository.class, () -> clientRepository);
-        context.register(UnsignedApiReadBudget.class, ClientServiceImpl.class);
+        context.register(ClientServiceImpl.class);
         return context;
     }
 
@@ -381,7 +377,6 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
-            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
             .build();
         var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
         var callers = Executors.newFixedThreadPool(5);
@@ -417,43 +412,6 @@ public class ClientServiceImplUTest {
         }
     }
 
-    @Test
-    public void unsignedOverloadDoesNotConsumeReservedLookupCapacity() throws Exception {
-        classUnderTest = new ClientServiceImpl(new UnsignedApiReadBudget(4, 2));
-        ReflectionTestUtils.setField(classUnderTest, "clientRepository", clientRepository);
-        ReflectionTestUtils.setField(classUnderTest, "clientSystemHttpClient", clientSystemHttpClient);
-        classUnderTest.setLookupWorkers(2);
-        var workerEntered = new CountDownLatch(1);
-        var releaseWorker = new Semaphore(0);
-        var client = getClient();
-        client.setProjects(Set.of(new Project()));
-        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> {
-            workerEntered.countDown();
-            releaseWorker.acquireUninterruptibly();
-            return client;
-        });
-        Mockito.when(clientRepository.getClient(2)).thenReturn(client);
-        var endpoint = new ClientRestEndpoint();
-        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
-        var callers = Executors.newSingleThreadExecutor();
-        try {
-            var unsigned = callers.submit(() -> mvc.perform(get("/client/1")).andExpect(status().isOk()));
-            assertTrue("Unsigned lookup never entered its worker", workerEntered.await(2, TimeUnit.SECONDS));
-            mvc.perform(get("/client/2")).andExpect(status().isServiceUnavailable())
-                .andExpect(header().string("Retry-After", "1"));
-            Mockito.verify(clientRepository, Mockito.never()).getClient(2);
-            mvc.perform(get("/client/2").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
-                .andExpect(status().isOk());
-            releaseWorker.release();
-            unsigned.get(2, TimeUnit.SECONDS);
-            Mockito.verifyNoInteractions(clientSystemHttpClient);
-        } finally {
-            releaseWorker.release();
-            callers.shutdownNow();
-            classUnderTest.stopClientLookups();
-        }
-    }
 
     @Test
     public void rejectsExcessProjectEnrichmentsImmediatelyWhileAdmittedRequestsComplete() throws Exception {
@@ -485,7 +443,6 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
-            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
             .build();
         var callers = Executors.newFixedThreadPool(limit);
         try {
@@ -603,7 +560,6 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
-            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
             .build();
         var callers = Executors.newFixedThreadPool(limit + 1);
         try {

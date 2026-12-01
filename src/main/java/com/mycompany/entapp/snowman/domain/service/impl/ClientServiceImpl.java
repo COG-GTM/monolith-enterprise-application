@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
-import com.mycompany.entapp.snowman.domain.exception.UnsignedClientReadLimitException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
@@ -88,7 +87,6 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
-    private final UnsignedApiReadBudget unsignedApiReads;
     private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
     private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
         Thread worker = new Thread(task, "snowman-project-enrichment");
@@ -103,12 +101,6 @@ public class ClientServiceImpl implements ClientService {
         });
 
     public ClientServiceImpl() {
-        this(new UnsignedApiReadBudget(UnsignedApiReadBudget.DEFAULT_LIMIT, DEFAULT_DB_LOOKUP_WORKERS));
-    }
-
-    @Autowired
-    public ClientServiceImpl(UnsignedApiReadBudget unsignedApiReads) {
-        this.unsignedApiReads = unsignedApiReads;
         clientLookups.allowCoreThreadTimeOut(true);
     }
 
@@ -185,17 +177,8 @@ public class ClientServiceImpl implements ClientService {
         return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
     }
 
-    @Override
-    public Client getLocalClient(int clientId) {
-        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
-        if (!unsignedApiReads.tryAcquire()) {
-            throw new UnsignedClientReadLimitException();
-        }
-        return lookupClient(clientId, deadline, unsignedApiReads::release);
-    }
-
     Client getClient(int clientId, long deadline) {
-        Client client = lookupClient(clientId, deadline, () -> {});
+        Client client = lookupClient(clientId, deadline);
 
         LOG.info("Retrieved client: {}", client);
 
@@ -300,32 +283,20 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private Client lookupClient(int clientId, long deadline, Runnable release) {
+    private Client lookupClient(int clientId, long deadline) {
         var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
-        Runnable work = () -> {
-            try {
-                lookup.run();
-            } finally {
-                release.run();
-            }
-        };
         try {
-            clientLookups.execute(work);
+            clientLookups.execute(lookup);
             return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (RejectedExecutionException e) {
-            release.run();
             throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
         } catch (TimeoutException e) {
             lookup.cancel(true);
-            if (clientLookups.remove(work)) {
-                release.run();
-            }
+            clientLookups.remove(lookup);
             throw new QueryTimeoutException("Client database lookup exceeded its deadline", e);
         } catch (InterruptedException e) {
             lookup.cancel(true);
-            if (clientLookups.remove(work)) {
-                release.run();
-            }
+            clientLookups.remove(lookup);
             Thread.currentThread().interrupt();
             throw new TransientDataAccessResourceException("Client database lookup interrupted", e);
         } catch (ExecutionException e) {
