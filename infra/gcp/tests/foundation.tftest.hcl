@@ -120,6 +120,7 @@ run "allow_programmatic_iap_on_the_api_backend" {
       one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
+      one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
     )
     error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
@@ -1262,17 +1263,20 @@ run "configure_signed_in_dc_verification" {
     condition = (
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-verification"]) == "verify.snowman.example.org" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "dc-verification"]) == google_compute_backend_service.dc_verification[0].id &&
-      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create"]) &&
+      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create", "/app/info"]) &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(one(matcher.path_rule).paths) if matcher.name == "snowman"]) == "/health" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.default_url_redirect).host_redirect if matcher.name == "dc-verification"]) == var.domain &&
       contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
-      one([
+      toset([
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
-      ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')"
+        ]) == toset([
+        "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')",
+        "request.method == 'GET' && request.path == '/app/info'",
+      ])
     )
-    error_message = "Only signed-in user lookups and the exact POST canary path may reach the DC verification service; the public health route must remain exact."
+    error_message = "Only the signed-in reads and exact POST canary may reach the DC verification service; the public health route must remain exact."
   }
 
   assert {
@@ -1319,6 +1323,7 @@ run "configure_signed_in_dc_verification" {
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).web_backend_service == google_compute_backend_service.dc_verification[0].name &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
+      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member)
     )
     error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
@@ -1501,6 +1506,22 @@ run "reject_wildcard_dc_canary_path" {
       zone                = "us-central1-a"
       verification_domain = "verify.snowman.example.org"
       canary_write_path   = "/project/*"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
+run "reject_canary_on_synthetic_probe_read_path" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/app/info"
     }
   }
 

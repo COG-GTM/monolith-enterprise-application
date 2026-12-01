@@ -217,7 +217,10 @@ or test real service behavior.
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
-  backend so the probe can continue after failback. Do not add the probe
+  backend so the probe can continue after failback. Both grants are restricted
+  to exact `/app/info`, the synthetic GET implemented by #95. IAP matches the
+  path, not the method. The app's endpoint is read-only, and the DC verification
+  Cloud Armor rule admits only GET on that path. Do not add the probe
   account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
@@ -465,8 +468,10 @@ traffic switch to provision the verification hostname.
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
    the literal path of the agreed canary POST on the DC app. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
-   when enabled it can reach only `GET /user/{numeric userId}` and that exact
+   when enabled it can reach only `GET /user/{numeric userId}`,
+   `GET /app/info` if the synthetic probe account is configured, and that exact
    POST on the separate IAP-protected DC backend when explicitly enabled.
+   The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals and explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant

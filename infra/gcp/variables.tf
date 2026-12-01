@@ -431,10 +431,11 @@ variable "dc_failback" {
       ) : (
       can(regex("^(/[a-zA-Z0-9_-]+)+$", var.dc_failback.canary_write_path)) &&
       var.dc_failback.canary_write_path != "/health" &&
+      var.dc_failback.canary_write_path != local.synthetic_probe_path &&
       var.dc_failback.canary_write_path != "/user" &&
       !startswith(coalesce(var.dc_failback.canary_write_path, "/"), "/user/")
     )
-    error_message = "Set a literal canary POST path outside /health and /user when enabling the DC verification domain."
+    error_message = "Set a literal canary POST path distinct from /health, /app/info, and /user or its subpaths when enabling DC verification."
   }
 
   validation {
