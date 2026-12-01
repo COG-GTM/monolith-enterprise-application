@@ -72,6 +72,13 @@ variable "forced_failback_fence" {
   nullable    = false
 }
 
+variable "cloud_sql_failback_fence" {
+  description = "Remove Cloud SQL access for app and Liquibase during planned failback without enabling the forced API deny."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "return_api_read_only" {
   description = "Deny non-GET/HEAD requests on the Cloud Run API backend during the return from DC."
   type        = bool

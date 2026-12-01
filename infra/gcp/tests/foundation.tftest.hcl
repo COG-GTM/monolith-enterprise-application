@@ -782,6 +782,23 @@ run "forced_failback_fence_is_off_by_default" {
   }
 }
 
+run "planned_failback_fences_sql_without_forced_api_deny" {
+  command = plan
+
+  variables {
+    cloud_sql_failback_fence = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 0 &&
+      toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"]) &&
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "deny(502)"])
+    )
+    error_message = "Planned failback must revoke workload Cloud SQL IAM access without deleting users or applying the forced API deny."
+  }
+}
+
 run "return_safeguards_are_off_by_default" {
   command = plan
 

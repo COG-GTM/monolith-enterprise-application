@@ -524,7 +524,19 @@ Use an approved read-only MySQL login profile for the DC query:
 ```
 
 Stop before freezing writes if status fails, any other changeset is pending,
-or the comparison fails. Once writes are frozen and DMS has drained, recheck
+or the comparison fails. At the write freeze, enable `super_read_only` on
+DC MySQL or verify equivalent database write fences for the app, Liquibase,
+and operator accounts. Drain and disconnect all non-replication sessions
+other than the DBA's read-only fence-check session. Verify there are no
+unresolved transactions and no new non-replication sessions. Do not
+interrupt the DMS replication connection. Only then record the source
+`Executed_Gtid_Set` and binlog coordinates with `SHOW MASTER STATUS;`.
+Keep the fence active, verify DMS applied through that boundary using the
+source GTID set and DMS replication status, and re-read the source GTID set
+before promotion; require exact equality using `GTID_SUBSET` in both
+directions. Stop if the fence, drain, catch-up, or boundary check fails.
+
+Once writes are fenced and DMS has drained, recheck
 the final DC changelog against the same manifest **before promotion**. Re-run
 status with the same image against a fresh DC-snapshot copy; require **no
 pending changesets apart from repeatable 008**. Do not run Liquibase on the
@@ -1293,28 +1305,30 @@ traffic switch to provision the verification hostname.
    maintenance revision, a failed Cloud Run-side probe does not replace
    any of the DC checks; all DC checks must still pass.
 4. If Cloud Run cannot roll a maintenance revision, use the
-   [outage-forced fence](#outage-forced-failback-fence) below instead of the
-   planned drain and replication catch-up. Otherwise pause CI deployments and use a Snowman image built
+   [outage-forced fence](#outage-forced-failback-fence) below instead of
+   the maintenance rollout and drain; still use the shared database fence
+   in step 5. Otherwise pause CI deployments and use a Snowman image built
    from PR #89 commit `6149715` or later that retains the maintenance and
    Quartz switches.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    then apply with `dc_failback.route_health = false` and the DC canary still
    disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
-   and `QUARTZ_ENABLED=false`, then send 100% of Cloud Run traffic to it.
+   and `QUARTZ_ENABLED=false`, record it as `MAINTENANCE_REVISION`, then
+   pin 100% of Cloud Run traffic to it by name.
    This starts the write freeze: the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
    checks the database. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
 
    ```sh
-   gcloud run services update-traffic snowman --to-latest --clear-tags \
+   gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISION}=100" --clear-tags \
      --project=PROJECT_ID --region=REGION
    gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
      --format='yaml(status.latestReadyRevisionName,status.traffic)'
    ```
 
-   Confirm a single 100% traffic target following the latest ready revision
-   (`latestRevision: true`), the maintenance revision with Quartz off.
+   Confirm a single 100% traffic target pinned to the named maintenance
+   revision with Quartz off, not following latest.
    Keep the main API and public `/health` on Cloud Run. Before promoting DC
    MySQL to writable or enabling Quartz on DC, confirm older Cloud Run
    revisions have drained and no Quartz run remains in flight:
@@ -1334,18 +1348,12 @@ traffic switch to provision the verification hostname.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. For a planned failback, pause all Liquibase runs against Cloud SQL, including CI and manual job
-   runs, and verify any in-flight executions have finished before recording
-   Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
-   With Cloud Run drained, confirm there are no other writers to
-   Cloud SQL and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
-   set. After reverse replication catches up, run `STOP REPLICA FOR CHANNEL '';`
-   then `RESET REPLICA ALL FOR CHANNEL '';` on DC MySQL. Substitute the
-   configured Cloud SQL channel name if not using the default (`''`).
-   Do not allow DC writes until that channel is removed. Leave
-   connector enforcement and SSL mode unchanged during the route cutover.
-   For a forced failback, complete the entire fence below, including the
-   GTID audit before channel removal and the final Cloud SQL recheck.
+5. In both paths, complete the [Cloud SQL database
+   fence](#cloud-sql-database-fence-for-both-failback-paths), including the
+   binlog/GTID audit before channel removal and the final Cloud SQL recheck.
+   Keep the applicable API fence active throughout: the named maintenance
+   pin for planned failback, or the verified Cloud Armor deny for forced.
+   Leave connector enforcement and SSL mode unchanged during route cutover.
    Only then, in either path, make DC MySQL writable and start or restart
    the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
@@ -1441,10 +1449,10 @@ traffic switch to provision the verification hostname.
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
    Apply to restore public `/health` and any moved API traffic to Cloud Run.
-   For a planned failback, confirm the public uptime probe passes on Cloud
-   Run and the restored API returns the maintenance response. For a forced
-   failback, leave the fence in place: the restored API returns HTTP 502
-   and Cloud Run health may be down without database access. Do not reopen
+   Keep the Cloud SQL database fence in place for either path. The restored
+   API must return the maintenance response on planned failback or HTTP 502
+   on forced failback. Cloud Run health may be down without database access.
+   Do not reopen
    Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
 
@@ -1460,16 +1468,11 @@ traffic switch to provision the verification hostname.
 
 ### Outage-forced failback fence
 
-Rehearse this path and its return in staging. Use it only if Cloud Run
-cannot roll a maintenance revision. The database fence, not Cloud Run
-readiness or instance counts, is the evidence that Cloud Run cannot write.
-Keep DC MySQL read-only throughout this procedure. Pause CI deployments
-and all Cloud SQL Liquibase executions
-before applying the fence. Before an outage, rehearse reading and decoding
-Cloud SQL binary logs with an approved audit connection and the MySQL 8.0
-`mysqlbinlog` client. Do not repurpose the reverse-replication user. Stop if
-Cloud Armor, Cloud SQL controls, or binary-log evidence needed to prove the
-fence is unavailable.
+Rehearse this path and its return in staging. Use this API fence only if
+Cloud Run cannot roll a maintenance revision. Keep DC MySQL read-only and
+pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
+Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
+deny.
 
 1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
    With the routes unchanged, run this interactive apply first:
@@ -1483,7 +1486,20 @@ fence is unavailable.
    caller through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
    separate health and DC backend policies do not change.
-2. With the same input value, apply the workload IAM revocations separately:
+
+### Cloud SQL database fence for both failback paths
+
+With either API fence verified, keep DC MySQL read-only and keep CI and
+Cloud SQL Liquibase paused. Verify in-flight Liquibase runs have finished.
+Rehearse the database fence, binary-log audit, and return in staging with
+an approved TLS audit connection and the MySQL 8.0 `mysqlbinlog` client.
+Do not repurpose the reverse-replication user. Stop if any required Cloud
+SQL control or audit evidence is unavailable.
+
+1. For planned failback, set `cloud_sql_failback_fence = true` and leave
+   `forced_failback_fence = false`; preserve the verified maintenance pin.
+   For outage-forced failback, keep `forced_failback_fence = true`.
+   Apply the workload IAM revocations separately:
 
    ```sh
    terraform apply -target=google_project_iam_member.cloud_sql
@@ -1495,7 +1511,7 @@ fence is unavailable.
    connector enforcement, or routes. Wait for IAM propagation and confirm
    neither workload retains equivalent access through other grants,
    including inherited grants or group memberships.
-3. As DBA on Cloud SQL, identify the two exact MySQL accounts and record
+2. As DBA on Cloud SQL, identify the two exact MySQL accounts and record
    their `SHOW GRANTS` output securely for restoration. Inspect all
    sessions, including sleeping ones:
 
@@ -1517,9 +1533,12 @@ fence is unavailable.
    Cloud Run instance does not count as drained, and the fence does not
    stop any in-flight non-database work; verify no conflicting external
    work remains before starting the DC scheduler.
-4. With the API and IAM fences active and the workload sessions gone,
-   confirm there are no other writers and keep them paused through
-   promotion. On Cloud SQL, use `SHOW MASTER STATUS;` to record the
+3. With the API and IAM fences active and the workload sessions gone,
+   fence direct operator and other non-replication writers, and verify
+   they have disconnected with no open or prepared transactions. Keep
+   only the required read-only inspection and replication sessions
+   before the intentional DBA revokes below. On Cloud SQL, use
+   `SHOW MASTER STATUS;` to record the
    current binary-log file and position together with its
    `Executed_Gtid_Set` as the candidate boundary. Wait for
    `GTID_SUBSET('<BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1` on DC.
@@ -1537,7 +1556,7 @@ fence is unavailable.
    processlist is still empty. If any check fails, do not proceed to
    revokes. **Do not reset the channel yet.** Retain its configuration for
    investigation or recovery if the next checks fail.
-5. **With the channel stopped and DC still read-only**, revoke the
+4. **With the channel stopped and DC still read-only**, revoke the
    app IAM database user's write privileges and the Liquibase IAM database
    user's write and schema-change privileges on Cloud SQL. This
    procedure treats grant changes as logged; it does not depend on disabling
@@ -1552,7 +1571,7 @@ fence is unavailable.
    changelog writes. Remove write-capable role memberships and verify that
    neither account retains a direct or inherited way to write. Do not
    change privileges or sessions for the reverse-replication user.
-6. Confirm zero workload connections again and no unresolved transactions.
+5. Confirm zero workload connections again and no unresolved transactions.
    On Cloud SQL, capture `SHOW MASTER STATUS;` again. On the source,
    compare the two captured sets:
 
@@ -1581,7 +1600,7 @@ fence is unavailable.
    promotion. Keep DC read-only and leave the channel stopped but intact
    on failure. Reconcile the missing writes before attempting promotion;
    do not blindly resume replication over the revoke transactions.
-7. Verify Cloud SQL's live executed set still equals the audited
+6. Verify Cloud SQL's live executed set still equals the audited
    post-revoke set (use `GTID_SUBSET` in both directions) and the processlist
    still shows zero workload connections. Only then remove the stopped
    channel on DC:
@@ -1702,10 +1721,11 @@ while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
 and `quartz_enabled = false`. Review the interactive plan and reject unrelated
 changes. Pin all Cloud Run traffic to that revision, clear older tags, and verify
 older revisions and Quartz work have drained as in the planned failback.
-Stop if Cloud Run still cannot roll maintenance. With DC writes frozen and
-the databases reconciled, have the DBA restore the recorded workload
+Stop if Cloud Run still cannot roll maintenance. In both paths, verify the
+maintenance revision is pinned at 100%, with no older tags. With DC writes
+frozen and the databases reconciled, have the DBA restore the recorded workload
 MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
-Then set `forced_failback_fence = false` and use an interactive
+Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive
 `terraform apply -target=google_project_iam_member.cloud_sql` to restore only
 the four workload IAM grants; the edge deny stays in place. Wait for IAM
 propagation. Keep Liquibase runs and client writes paused. Do not run an
