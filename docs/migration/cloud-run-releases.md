@@ -26,7 +26,7 @@ projects and deployer identities so staging cannot release to production.
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER`, `GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT` | Independent WIF provider and existing service account for the Liquibase execution reader, matching Terraform's `ci_liquibase_publisher_service_account_email`. Used only on resume. Do not use the deployer, executor, or runtime account. |
-| `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. When retiring the backend, remove its audience from the service through Terraform and unset this variable in the corresponding GitHub environment before resuming CI. If only closing the listener and keeping its backend and audience, leave the variable set. |
+| `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. See [isolated browser canary backend retirement](#retire-the-isolated-browser-canary-backend). |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
@@ -1278,9 +1278,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    Reconcile disposable writes and follow the [failback procedure](#dc-failback);
    do not reopen the legacy listener.
    Only after all applicable post-DNS checks pass, including browser canaries,
-   close and verify the isolated listener. If retiring the backend, remove
-   its Terraform audience and unset `BROWSER_WRITER_CANARY_IAP_AUDIENCE`
-   before resuming CI. Then lift the public fence with a
+   close and verify the isolated listener. If retiring the backend, follow
+   the [retirement steps](#retire-the-isolated-browser-canary-backend).
+   Then lift the public fence with a
    separate reviewed interactive apply and have
    an authorized operator remove any remaining maintenance revision tags,
    wait for in-flight requests to drain, delete the maintenance revision,
@@ -1336,6 +1336,14 @@ verify 100% of traffic follows the latest ready revision, not a pin left by a
 failed release or rollback. Restore latest-revision routing only after verifying
 the latest ready revision is the one intended to serve. After the Terraform
 apply, confirm the new revision receives 100% of traffic.
+
+### Retire the isolated browser canary backend
+
+Follow the [foundation's listener closure and retirement steps](../../infra/gcp/README.md#close-the-isolated-browser-listener).
+After retiring the backend and removing its audience from the service through
+Terraform, unset `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the corresponding
+GitHub environment before resuming CI. If only closing the listener and keeping
+the backend and its audience, leave the variable set.
 
 ### Verify digests after a database-only apply
 
@@ -2637,7 +2645,8 @@ For browser writers, use the [isolated final-hostname listener](../../infra/gcp/
 after public DNS and reads are verified. Keep `return_api_read_only = true`
 and require the ordinary user's HTTP 502 and priority-10 deny log while
 the isolated listener is open. Close it and verify it is unreachable before
-clearing the public fence; on failure keep or restore the full block. The
+clearing the public fence; on failure keep or restore the full block. If
+retiring the backend, follow the [retirement steps](#retire-the-isolated-browser-canary-backend). The
 helper only checks that the isolated forwarding rule is absent during
 traffic handoff and does not manage the listener. Its operator needs
 `compute.globalForwardingRules.list` to make that check.
