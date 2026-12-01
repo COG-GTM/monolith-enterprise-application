@@ -178,14 +178,19 @@ Before freezing writes, verify the exact `/app/info` grant and the shared
 client registration on all three IAP backends, including the DC API backend
 before it serves traffic.
 
-The DC backends authenticate TLS against `dc_failback.verification_domain`,
-independent of the public Host header. The direct listener check uses that
-domain for TLS SNI and certificate validation while varying the HTTP Host.
-Entering or leaving Cloud SQL client-certificate mode requires a separate
-database-only apply, a restart, and an IAM-authenticated connector
-connectivity check. During failback, restore connector enforcement only
-after public health and API traffic have moved to DC and passed verification.
-The DC replica also verifies the Cloud SQL server CA.
+Terraform requires `dc_failback.verification_domain` for either DC route.
+Before routing changes, verify the private listener's trusted certificate
+for that hostname while varying the HTTP Host independently. The
+verification canary POST is blocked whenever `dc_failback.route_api` is on.
+Follow the foundation's
+[reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
+the replica verifies the Cloud SQL shared CA chain and the private
+`*.sql-psa.goog` hostname, a DBA attests to the verified superuser revoke
+before connector enforcement is relaxed, and the saved-plan gate blocks
+replication credential changes while enforcement is relaxed. Restore
+connector enforcement in a separate database-only apply, and verify IAM
+connector access after the restart, only after health and API traffic are
+verified on DC.
 
 The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the

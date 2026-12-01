@@ -794,11 +794,11 @@ run "allow_direct_tls_for_dc_reverse_replication" {
     condition = (
       google_sql_database_instance.snowman.settings[0].connector_enforcement == "NOT_REQUIRED" &&
       !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
-      google_sql_database_instance.snowman.settings[0].ip_configuration[0].server_ca_mode == "GOOGLE_MANAGED_INTERNAL_CA" &&
+      google_sql_database_instance.snowman.settings[0].ip_configuration[0].server_ca_mode == "GOOGLE_MANAGED_CAS_CA" &&
       google_sql_database_instance.snowman.settings[0].ip_configuration[0].ssl_mode == "TRUSTED_CLIENT_CERTIFICATE_REQUIRED" &&
       one(google_sql_database_instance.snowman.settings[0].ip_configuration[0].authorized_networks).value == "100.64.10.20/32"
     )
-    error_message = "Reverse replication must use a per-instance server CA and require a trusted client certificate over private TLS."
+    error_message = "Reverse replication must use the shared CA for PSA DNS identity verification and require a trusted client certificate over private TLS."
   }
 }
 
