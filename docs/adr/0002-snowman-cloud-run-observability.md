@@ -228,9 +228,12 @@ the load balancer IP. Require unsigned `GET /client/{id}` on the hardened
 DC app to return 401 without expanding the verification route's allowlist.
 At the DNS handoff, replace stale A records with the load balancer A
 record and remove legacy AAAA records. Before sending IAP credentials to
-the DNS-resolved hostname, verify that authoritative DNS and the resolvers
-used by the probe and migrated readers return only the load balancer IPv4
-address and no AAAA answers. Wait out cached legacy answers and recheck.
+the DNS-resolved hostname, verify that authoritative DNS and client
+resolvers return only the load balancer's IPv4 in A answers. Authoritative
+DNS and the managed probes' resolver must return no AAAA answers. Operator
+and reader clients may accept only DNS64-synthesized AAAA answers that
+encode the same IPv4 under their resolver's NAT64 prefix per RFC 6052.
+Wait out cached legacy answers and recheck.
 End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the
@@ -338,6 +341,10 @@ revision and repeat health and the signed read before declaring recovery.
 If DC cannot serve health, do not move public health to DC or open private
 tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
+Stop the shared adoption steps at the verified maintenance pin and
+workload logins, without completing the edge handoff. Keep priority 0
+live through reconciliation and verification of the pinned recovery
+revision.
 Start its staging drill with health on DC; when the listener fails, move
 health back with an untargeted health-only saved plan and inspect the live URL map.
 Move health before the forced deny when possible. If the targeted deny is
