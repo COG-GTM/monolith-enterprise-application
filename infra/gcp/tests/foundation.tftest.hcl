@@ -82,13 +82,12 @@ run "protected_foundation" {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
       google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
-      google_cloud_run_v2_service.app.launch_stage == "BETA" &&
       google_cloud_run_v2_service.app.default_uri_disabled &&
       !google_cloud_run_v2_service.app.invoker_iam_disabled &&
       google_cloud_run_v2_service_iam_member.iap.role == "roles/run.invoker" &&
       google_cloud_run_v2_service_iam_member.iap.member == "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
     )
-    error_message = "The application backend must require IAP, and Cloud Run must use load-balancer-restricted ingress and the beta default URL disablement."
+    error_message = "The application must not expose an unauthenticated load balancer or direct Cloud Run URL."
   }
 
   assert {
