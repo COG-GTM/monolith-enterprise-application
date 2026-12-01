@@ -966,8 +966,9 @@ If the backend is in maintenance, require the IAP allow and matching
 backend HTTP 503 instead; this proves IAP access, not a successful read.
 Never disable maintenance for this check. Confirm a disposable write
 probe gets HTTP 502 with the matching priority-10 Cloud Armor deny log.
-Record every writer's result. Pre-DNS access does not count and missing
-primary access blocks the freeze. Run separate production
+Record every writer's result. Neither staging rehearsal nor pre-DNS
+access substitutes for this production primary-host proof; missing proof
+blocks the freeze. Run separate production
 writer canaries only once the writable Cloud Run API is serving after
 promotion. Use the isolated pre-DNS hostname before moving DNS for
 programmatic canaries only. Run browser write canaries on the final
@@ -1242,7 +1243,11 @@ writes if any of those checks fails.
 
 Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
-on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
+on DC MySQL. Stop if either is not `ON`. Before freezing production
+writes, rehearse the reverse channel in staging with the approved
+Cloud SQL certificate hostname and pinned CA. Require the
+[channel TLS metadata check](#check-reverse-channel-tls) and the
+negative hostname and CA cases below to pass. Record the app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
 using `SHOW GRANTS`. Before freezing production writes, rehearse these
 exact forward revokes with equivalent accounts and grants on the same
@@ -1477,7 +1482,9 @@ an operator from bypassing the saved-plan workflow.
    from the DC replica. Confirm the name resolves to that IP from DC before
    starting the channel. Install the root and matching region's shared
    [Cloud SQL CA bundles](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#download-root-regional-ca-bundles)
-   together as one PEM file on the replica.
+   together as one pinned PEM file on the replica. Record its absolute path
+   and verify its SHA-256 against the approved PEM before each channel
+   configuration; do not substitute the host's general trust store.
 
    Retrieve the password and client key through the approved secret-handling
    procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with that exact
@@ -1498,6 +1505,26 @@ an operator from bypassing the saved-plan workflow.
    Do not paste the
    password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs.
+
+   <a id="check-reverse-channel-tls"></a>
+   On DC MySQL, check the live channel configuration in the staging
+   rehearsal, after configuring the promoted Cloud SQL source, and when
+   rebuilding for return. Substitute the configured channel name if it
+   is not the default (`''`):
+
+   ```sql
+   SELECT CHANNEL_NAME, HOST, SSL_ALLOWED, SSL_CA_FILE, SSL_VERIFY_SERVER_CERTIFICATE
+   FROM performance_schema.replication_connection_configuration
+   WHERE CHANNEL_NAME = '';
+   ```
+
+   Require exactly one row for the intended channel, with `HOST` equal
+   to the exact Cloud SQL certificate hostname, `SSL_ALLOWED = 'Yes'`,
+   `SSL_CA_FILE` equal to the absolute path of the verified pinned PEM,
+   and `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`. In staging, record the
+   passing check for the restored correct channel after the negative
+   tests. Stop and keep writes frozen if any production check fails or
+   evidence is missing; encryption without server verification does not pass.
 
    Before starting replication, configure and verify a filter on the stopped
    reverse-replication channel to exclude MySQL and Cloud SQL system
@@ -4114,8 +4141,11 @@ After reconciliation and account grant changes, capture the executed GTID
 set of a consistent Cloud SQL application-data seed as the return boundary.
 Restore or reconcile DC to that seed and verify the baseline; do not reuse
 the previous cutover GTIDs or mark unreconciled GTIDs as executed. Use the
-same version-specific channel configuration, system-schema filter, GTID
-auto-position and verified TLS. Require both threads running without
+same version-specific channel configuration, system-schema filter and GTID
+auto-positioning. Use the return target's exact Cloud SQL certificate
+hostname and verified pinned CA, and pass the
+[channel TLS metadata check](#check-reverse-channel-tls)
+before starting the rebuilt channel. Require both threads running without
 errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
 and zero lag. If any evidence is missing, stop and keep writes frozen.
 When a CI deploy account is configured, installing the priority-10 deny grants it
@@ -4441,7 +4471,9 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
 #### Verify live reverse replication
 
 For either return or PITR, keep routine writes frozen and use
-`snowman_replication_probe.markers`. Verify it is present on both Cloud
+`snowman_replication_probe.markers`. Repeat the
+[channel TLS metadata check](#check-reverse-channel-tls) on the live DC
+channel before this marker test. Verify the table is present on both Cloud
 SQL and DC MySQL and is not excluded by the live reverse channel's
 filters using the version-specific status command above.
 Confirm a run-specific marker is absent
