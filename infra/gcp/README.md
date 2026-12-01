@@ -116,11 +116,13 @@ replace the in-VPC exact-revision check on the production tag.
   Secret Manager. Review existing settings before using a non-dedicated project.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Terraform creates the service
-  and enabled Liquibase job with the digest-pinned
+  and enabled Liquibase jobs with the digest-pinned
   `us-docker.pkg.dev/cloudrun/container/hello` in `cloud_run_bootstrap_image`
   unless their optional initial image inputs are pinned by digest (`image@sha256:…`).
-  CI publishes and rolls out the real images; Terraform ignores image updates
-  on both workloads. Do not execute the placeholder job or admit application
+  CI publishes and rolls out the real images for the service and update job;
+  Terraform ignores subsequent image updates on those two workloads. Terraform
+  manages the status job's image through `liquibase_image`. Do not execute a
+  placeholder job or admit application
   traffic to the placeholder service. The service still needs its rollout
   configuration, even when bootstrapped before the app image is published.
   The image input only controls creation, not whether CI has since deployed
@@ -131,11 +133,12 @@ replace the in-VPC exact-revision check on the production tag.
   deployed after planning. The only saved-plan exception is the targeted
   reverse-replication database workflow below. For Cloud Run or routing, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
-  digest for the service and, if enabled, the Liquibase job. Run
+  digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
   in one invocation; review its plan at the approval prompt. Before resuming
-  CI, verify the Cloud Run service and job still reference the recorded
-  digests (or the intended initial digests on first creation).
+  CI, verify the Cloud Run service and update job still reference the
+  recorded digests, and the status job references its intended Terraform
+  digest (or the intended initial digests on first creation).
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
@@ -891,8 +894,8 @@ procedure is the targeted outage-forced API fence below. Do not use
 `-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
-and record the live image digests for the Cloud Run service and enabled
-Liquibase job (or record that a workload does not yet exist). Keep CI paused
+and record the live image digests for the Cloud Run service and both enabled
+Liquibase jobs (or record that a workload does not yet exist). Keep CI paused
 through planning, apply, and the digest checks below.
 
 Review the saved plan and run this gate before applying that same file.
@@ -911,7 +914,7 @@ terraform show -json reverse-replication.tfplan | jq -e -f reverse-replication-p
 
 Stop if the gate exits nonzero. Otherwise apply only the checked file with
 `terraform apply reverse-replication.tfplan`. Before resuming CI, verify
-that the live service and job still reference the recorded digests and that
+that the live service and jobs still reference the recorded digests and that
 any previously absent workload is still absent. If a check fails, keep
 CI paused and investigate. Terraform cannot inspect MySQL grants or prevent
 an operator from bypassing the saved-plan workflow.
@@ -1103,16 +1106,21 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
    the runtime DML and Liquibase DDL/DML grants described above on that instance.
-   Verify workload IAM login before enabling and provisioning
-   the Liquibase job in the same project and Terraform state that created
-   the DMS destination. Check that the `cloudSqlInstance` parameter in the
-   job's `LIQUIBASE_COMMAND_URL` equals `terraform output -raw
+   Verify workload IAM login before enabling both Liquibase jobs with
+   `enable_liquibase_job = true` in the project and Terraform state that
+   created the DMS destination. If registries are separate, follow #92's
+   digest-verified copy from the same-run staging summary to the production
+   repository before approval. Pin `liquibase_image` to that exact digest
+   reference (not the copy tag) and set `liquibase_status_operator_member`
+   to the named cutover operator, distinct from CI. Check that the
+   `cloudSqlInstance` parameter in each job's `LIQUIBASE_COMMAND_URL`
+   equals `terraform output -raw
    cloud_sql_connection_name` in that state and matches the promoted instance
-   in DMS. Do not use the separate staging database or run the job if the
-   target differs. Verify the job references the intended Liquibase image digest. If it
-   already exists with the placeholder or another image, update its image
-   without executing it (Terraform ignores image changes). Do not trigger
-   a release that runs `update` automatically before this gate.
+   in DMS. Do not use the separate staging database or run either job if its
+   target differs. Verify the live status job uses the approved digest and
+   the image entrypoint and fixed args `["status", "--verbose"]`. Verify the update job uses the
+   fixed args `["update"]`; CI sets its image to the same approved digest
+   before executing it. Do not approve production CI before the status gate.
    From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
 
@@ -1120,19 +1128,17 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
    ```
 
-2. Run `liquibase status --verbose` with the same job, image and promoted
-   database connection intended for releases. Use an approved cutover
-   operator identity with `run.jobs.runWithOverrides` for this status
-   check and `run.jobs.run` for the plain update in step 3, both on this
-   Liquibase job. The operator also needs access to monitor the executions
-   and read their logs. Do not use
-   the CI deploy identity or grant it overrides. Override the args for
-   this execution only, then read the logs. Require **no pending changesets
-   apart from repeatable 008**:
+2. As the cutover operator, run the fixed status job without overrides.
+   The job-scoped role grants `run.jobs.run` and execution-monitoring
+   permissions; use existing authorized log access to read its output.
+   Verify effective IAM on both jobs, including inherited and group grants.
+   Before proceeding, remove any old `run.jobs.runWithOverrides` grants
+   for the operator or CI on either job and any operator execution grant
+   on the update job. The operator must not be able to modify either job.
+   Require **no pending changesets apart from repeatable 008**:
 
    ```sh
-   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
-     --args=status,--verbose --wait
+   gcloud run jobs execute snowman-liquibase-status --project=PROJECT_ID --region=REGION --wait
    ```
 
 3. Stop cutover if status fails or any changeset other than repeatable 008
@@ -1141,17 +1147,20 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    differing filename for an already-applied changeset can indicate path
    drift. Reconcile the discrepancy and rerun status. Do not run
    `liquibase update` to work around an unexpected pending changeset or
-   backfill `user.iap_subject` on Cloud SQL at cutover. Once the checks pass,
-   verify the same job still has `["update"]` as its configured args, then
-   execute it without overrides against promoted Cloud SQL while writes
-   remain frozen so repeatable 008 validates Quartz JobStore:
-
-   ```sh
-   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION --wait
-   ```
-
-   Require a successful execution, including repeatable 008's JobStore
-   validation, before enabling Quartz. Confirm reverse replication has
+   backfill `user.iap_subject` on Cloud SQL at cutover. Confirm 008 is
+   recorded as `EXECUTED` or `RERAN`; the status job does not run its
+   validation. Before approval, verify that 100% of traffic is pinned to the
+   named `MAINTENANCE_REVISION` recorded in production's
+   `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and that the service template is in
+   maintenance with Quartz disabled. Record the tested digest as production's
+   `APPROVED_LIQUIBASE_DIGEST` and approve #92's `first_cutover` workflow
+   from the same dispatch that produced the staging evidence. Keep writes
+   frozen and pause other deploys, executions and Terraform changes. Only CI runs
+   `snowman-liquibase` with its fixed `update` args. Require the CI execution
+   to succeed and verify in its logs that repeatable 008 ran and validated
+   Quartz JobStore. CI stages the approved app image without shifting traffic;
+   do not enable Quartz or deploy the normal-mode candidate until these
+   checks and the scheduler handoff below pass. Confirm reverse replication has
    passed the canary gate above. Confirm every DC JVM that ran Quartz has
    drained and exited and cannot restart with Quartz enabled. Record the
    legacy scheduler's configured JobStore. The legacy RAMJobStore does not
@@ -1172,7 +1181,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    A check-in newer than 22.5 seconds blocks startup. Leave older DC rows
    for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
-   stopped. Keep CI and other revision changes paused through cutover.
+   stopped. Keep other CI releases paused through cutover.
    Record the verified `MAINTENANCE_REVISION` and pin 100% of traffic to
    that named revision before deploying the API revision. Add only the
    verified IAP `sub` of approved cross-user delete writers to
@@ -1419,7 +1428,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
-   account email. Keep this first apply targeted: the job and CI deployer
+   account email. Keep this first apply targeted: the jobs and CI deployer
    grants are provisioned by the full apply in step 3. Keep
    `register_iam_db_users = true`. Plan and apply only
    the bootstrap targets:

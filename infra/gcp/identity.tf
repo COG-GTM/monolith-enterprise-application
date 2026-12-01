@@ -12,6 +12,7 @@ resource "google_service_account" "run" {
 locals {
   grant_ci_deploy_access                 = var.ci_deploy_service_account_email != null
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
+  grant_liquibase_status_access          = var.enable_liquibase_job && var.liquibase_status_operator_member != null
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
   verifier_operator_is_ci                = local.grant_ci_return_verification_access ? try(lower(var.return_verification_target.invoker_member) == "serviceaccount:${var.ci_deploy_service_account_email}", false) : false
   return_verifier_account_id             = "snowman-return-verifier"
@@ -131,6 +132,31 @@ resource "google_service_account_iam_member" "liquibase_ci" {
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
+resource "google_project_iam_custom_role" "liquibase_status_operator" {
+  count   = local.grant_liquibase_status_access ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanLiquibaseStatusOperator"
+  title   = "Snowman Liquibase status operator"
+  permissions = [
+    "run.executions.get",
+    "run.executions.list",
+    "run.jobs.get",
+    "run.jobs.run",
+    "run.operations.get",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "liquibase_status_operator" {
+  count    = local.grant_liquibase_status_access ? 1 : 0
+  project  = var.project_id
+  location = one(google_cloud_run_v2_job.liquibase_status).location
+  name     = one(google_cloud_run_v2_job.liquibase_status).name
+  role     = one(google_project_iam_custom_role.liquibase_status_operator).name
+  member   = var.liquibase_status_operator_member
 }
 
 resource "google_project_iam_member" "cloud_sql" {

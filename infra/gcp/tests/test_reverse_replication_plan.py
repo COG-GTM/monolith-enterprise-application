@@ -91,11 +91,16 @@ class ReverseReplicationPlanTest(unittest.TestCase):
         ])
 
     def test_rejects_cloud_run_update_mixed_with_connector_change(self):
-        address = "google_cloud_run_v2_service.app"
-        self.check_gate(REQUIRED, RELAXED, [
-            change(DATABASE, "update"),
-            change(address, "update"),
-        ], f"Changes outside the reverse-replication allowlist: {address}")
+        for address in (
+            "google_cloud_run_v2_service.app",
+            "google_cloud_run_v2_job.liquibase[0]",
+            "google_cloud_run_v2_job.liquibase_status[0]",
+        ):
+            with self.subTest(address=address):
+                self.check_gate(REQUIRED, RELAXED, [
+                    change(DATABASE, "update"),
+                    change(address, "update"),
+                ], f"Changes outside the reverse-replication allowlist: {address}")
 
     def test_rejects_deletes_and_replacements_of_workload_sql_access(self):
         for workload in ("app", "liquibase"):

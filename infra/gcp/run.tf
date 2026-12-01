@@ -6,6 +6,14 @@ data "google_cloud_run_v2_service_iam_policy" "return_tag_access" {
 }
 
 locals {
+  liquibase_job_image = coalesce(var.liquibase_image, var.cloud_run_bootstrap_image)
+  liquibase_job_env = [
+    { name = "LIQUIBASE_COMMAND_URL", value = local.liquibase_jdbc_url },
+    { name = "LIQUIBASE_COMMAND_USERNAME", value = google_service_account.run["liquibase"].account_id },
+    { name = "LIQUIBASE_COMMAND_CHANGELOG_FILE", value = "src/main/resources/db/liquibase-changelog-schema.xml" },
+    { name = "LIQUIBASE_SEARCH_PATH", value = "/liquibase/changelog" },
+  ]
+
   return_tag_allowed_service_members = merge(
     {
       "roles/run.invoker" = concat(
@@ -220,27 +228,60 @@ resource "google_cloud_run_v2_job" "liquibase" {
       }
 
       containers {
-        image = coalesce(var.liquibase_image, var.cloud_run_bootstrap_image)
+        image = local.liquibase_job_image
         args  = ["update"]
 
-        env {
-          name  = "LIQUIBASE_COMMAND_URL"
-          value = local.liquibase_jdbc_url
+        dynamic "env" {
+          for_each = local.liquibase_job_env
+          content {
+            name  = env.value.name
+            value = env.value.value
+          }
         }
+      }
+    }
+  }
 
-        env {
-          name  = "LIQUIBASE_COMMAND_USERNAME"
-          value = google_service_account.run["liquibase"].account_id
+  depends_on = [
+    google_project_service.foundation["run.googleapis.com"],
+    google_compute_router_nat.snowman,
+    google_project_iam_member.cloud_sql,
+  ]
+}
+
+resource "google_cloud_run_v2_job" "liquibase_status" {
+  count               = var.enable_liquibase_job ? 1 : 0
+  name                = "snowman-liquibase-status"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      max_retries     = 0
+      timeout         = "${var.liquibase_task_timeout_seconds}s"
+      service_account = google_service_account.run["liquibase"].email
+
+      vpc_access {
+        egress = "ALL_TRAFFIC"
+        network_interfaces {
+          network    = google_compute_network.snowman.name
+          subnetwork = google_compute_subnetwork.run["liquibase"].name
         }
+      }
 
-        env {
-          name  = "LIQUIBASE_COMMAND_CHANGELOG_FILE"
-          value = "src/main/resources/db/liquibase-changelog-schema.xml"
-        }
+      containers {
+        image = local.liquibase_job_image
+        args  = ["status", "--verbose"]
 
-        env {
-          name  = "LIQUIBASE_SEARCH_PATH"
-          value = "/liquibase/changelog"
+        dynamic "env" {
+          for_each = local.liquibase_job_env
+          content {
+            name  = env.value.name
+            value = env.value.value
+          }
         }
       }
     }

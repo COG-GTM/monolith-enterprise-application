@@ -1541,7 +1541,12 @@ run "empty_dms_destination" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_job.liquibase) == 0 && output.liquibase_job == null
+    condition = (
+      length(google_cloud_run_v2_job.liquibase) == 0 &&
+      length(google_cloud_run_v2_job.liquibase_status) == 0 &&
+      length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
+      output.liquibase_job == null
+    )
     error_message = "Before migration the default configuration must not even provision the Liquibase job."
   }
 
@@ -1639,8 +1644,15 @@ run "grant_ci_access_to_liquibase" {
   command = plan
 
   variables {
-    enable_liquibase_job            = true
-    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    enable_liquibase_job             = true
+    ci_deploy_service_account_email  = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    liquibase_status_operator_member = "user:operator@example.com"
+  }
+
+  override_resource {
+    target          = google_sql_database_instance.snowman
+    override_during = plan
+    values          = { connection_name = "snowman-test:us-central1:snowman-mysql" }
   }
 
   override_resource {
@@ -1657,6 +1669,7 @@ run "grant_ci_access_to_liquibase" {
     override_during = plan
     values = {
       name   = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      email  = "snowman-liquibase@snowman-test.iam.gserviceaccount.com"
       member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
     }
   }
@@ -1665,6 +1678,39 @@ run "grant_ci_access_to_liquibase" {
     target          = google_project_iam_custom_role.ci_liquibase_deployer[0]
     override_during = plan
     values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseDeployer" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.liquibase_status_operator[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanLiquibaseStatusOperator" }
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].args == tolist(["update"]) &&
+      one(google_cloud_run_v2_job.liquibase_status).name == "snowman-liquibase-status" &&
+      one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].args == tolist(["status", "--verbose"]) &&
+      one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].image == var.liquibase_image &&
+      { for e in one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].env : e.name => e.value } ==
+      { for e in one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].env : e.name => e.value } &&
+      one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].service_account == one(google_cloud_run_v2_job.liquibase).template[0].template[0].service_account
+    )
+    error_message = "Liquibase jobs must share their database configuration and run only their respective fixed commands."
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.liquibase_status_operator).permissions == toset([
+        "run.executions.get", "run.executions.list", "run.jobs.get", "run.jobs.run", "run.operations.get"
+      ]) &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).name == "snowman-liquibase-status" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).role == one(google_project_iam_custom_role.liquibase_status_operator).name &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).member == var.liquibase_status_operator_member
+    )
+    error_message = "The operator must receive only execution and monitoring permissions on the status job, without overrides."
   }
 
   assert {

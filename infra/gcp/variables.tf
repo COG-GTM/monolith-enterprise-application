@@ -250,7 +250,7 @@ variable "cloud_run_bootstrap_image" {
 }
 
 variable "liquibase_image" {
-  description = "Optional digest-pinned Liquibase image to use on job creation instead of the placeholder. CI owns image updates."
+  description = "Digest-pinned Liquibase image. Terraform manages it on the status job and uses it to seed the update job; CI owns subsequent update job image changes."
   type        = string
   default     = null
 
@@ -953,9 +953,24 @@ variable "reverse_replica_retired" {
 }
 
 variable "enable_liquibase_job" {
-  description = "Provision the on-demand Liquibase job. Enable only for staging or once the separate DMS destination has been promoted."
+  description = "Provision the on-demand Liquibase status and update jobs. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
   default     = false
+}
+
+variable "liquibase_status_operator_member" {
+  description = "Optional named user or service account allowed to run the fixed Liquibase status job without overrides."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.liquibase_status_operator_member == null ? true : (
+      var.enable_liquibase_job && var.liquibase_image != null &&
+      can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", var.liquibase_status_operator_member)) &&
+      lower(var.liquibase_status_operator_member) != "serviceaccount:${lower(coalesce(var.ci_deploy_service_account_email, "-"))}"
+    )
+    error_message = "Configure a named Liquibase status operator distinct from CI only when the jobs are enabled and the Liquibase image is pinned."
+  }
 }
 
 variable "ci_deploy_service_account_email" {
