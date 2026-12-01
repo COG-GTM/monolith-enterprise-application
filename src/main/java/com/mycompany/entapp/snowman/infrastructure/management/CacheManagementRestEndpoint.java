@@ -26,10 +26,12 @@ public class CacheManagementRestEndpoint {
 
     @RequestMapping("/{cacheName}/clear")
     public ResponseEntity<CacheManagementResource> clearClientCache(@PathVariable String cacheName){
-        LOGGER.info("About to clear {} cache", cacheName);
-        clientCacheService.clearCache();
+        String description = clientCacheService.clearCache()
+            ? "Client lookup cache cleared"
+            : "Client lookup cache is disabled; nothing to clear";
+        LOGGER.info("{}", description);
         return ResponseEntity.ok(
-            new CacheManagementResource(HttpStatus.OK.value(), cacheName + " have been cleared"));
+            new CacheManagementResource(HttpStatus.OK.value(), description));
     }
 
     /**
