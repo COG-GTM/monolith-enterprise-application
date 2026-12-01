@@ -1202,8 +1202,18 @@ backends deny non-GET/HEAD requests with HTTP 502. It is not the primary-only
 `cutover_api_read_only` fence used for initial cutover. Keep both return
 denies active through the route shift and post-switch verification.
 
-If returning within the rollback window, keep DC fenced against local
-writes and rebuild its reverse replication from Cloud SQL before starting
+Before reconciliation or moving either public route, pause routine
+writers and Liquibase, block direct DC writers, and fence DC MySQL
+writes with `read_only = ON` and `super_read_only = ON`. Confirm the
+global settings, drain in-flight writes and transactions, and verify
+DC Quartz has drained and is off. Keep only a verified read-only DC
+app serving health and reads while the DC routes are still in use.
+After the fence and drain are verified, capture DC's final executed
+GTID set and binlog file and position. Keep the DC write fence in place
+through the return, including the final app drain.
+
+If returning within the rollback window, rebuild DC reverse replication
+from Cloud SQL before starting
 Cloud Run Quartz or permitting Cloud Run writes. Recreate the dedicated
 Cloud SQL replication account and secret, reconcile the databases, and
 record the Cloud SQL GTID set for the consistent application-data seed.
@@ -1216,10 +1226,11 @@ If any return check fails, keep the denies active and follow #86's
 rollback steps. Before clearing `return_api_read_only`, recheck within
 the rollback window that DC reverse replication is running with zero lag
 and no replication errors. If rebuilding or verification fails, keep
-the denies active and routine writes frozen. After all checks pass,
-clear `return_api_read_only`, verify the lift on both configured Cloud Run
-API backends, then drain and stop the DC app and confirm its JVM has
-exited before resuming writes and CI.
+the denies active and routine writes frozen. After the routes are on
+Cloud Run, drain and stop the DC app, confirm its JVM has exited and
+verify that DC MySQL is still write-fenced. Require the recorded final
+DC GTID boundary before clearing `return_api_read_only`. Verify the lift
+on both configured Cloud Run API backends before resuming writes and CI.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
