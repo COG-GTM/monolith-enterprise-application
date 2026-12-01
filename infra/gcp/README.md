@@ -728,6 +728,20 @@ column set from changeset 008, require 13 matching rows on each database,
 and stop if any column is missing, signed with the wrong type, or has a
 different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
+Before backfilling any `user.iap_subject`, inventory the legacy listener's
+direct readers and writers and notify them that legacy `/user` deletes
+are being disabled. Have the DC listener owner block DELETE requests under
+`/user` before they reach legacy Jetty on every legacy hostname and port.
+Match the normalized request path and prevent callers from bypassing the
+listener to reach Jetty directly. From a legacy caller network, send an
+unauthenticated `DELETE /user/{id}/delete` for an approved disposable row
+through each legacy entry point. Require a listener rejection, a matching
+listener deny log, no forwarding to Jetty, and an unchanged row. Stop if
+any check is missing or fails. Keep this block active through the freeze
+and do not reopen the legacy listener afterward. Do not move writers
+early; legacy deletes remain unavailable until their verified replacement
+is opened at cutover.
+
 Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
 using their verified IAP subjects. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
@@ -778,8 +792,11 @@ Using the DC verification
 preparation below, point the single shared hybrid NEG endpoint at the
 private DC TLS listener on `dc_failback.tls_port`. Configure that listener
 to forward the verification hostname to `http://127.0.0.1:<upstream-port>`. Do not add
-another NEG endpoint or change the old direct-Jetty listener. Keep both DC
-route flags off and the verification hostname read-only.
+another NEG endpoint or change the old direct-Jetty routing. Keep the
+legacy delete block in place, both DC route flags off, and the verification
+hostname read-only. Verify that the hybrid listener never falls back to
+legacy Jetty for the verification, API failback, or optional writer
+hostname, including when hardened Jetty is unavailable.
 
 For every hostname routed to hardened Jetty, the TLS listener must overwrite,
 not append to, `X-Forwarded-Proto` with `https` and `X-Forwarded-Host` with the
@@ -886,11 +903,9 @@ including successful and error responses and project reads. These are app
 behaviors, not permission to
 expand the DC verification route's allowlist or bypass edge IAP.
 
-Legacy unsigned DC `DELETE /user/{id}/delete` is intentionally narrow:
-it can delete only a user with no IAP binding. Verify one approved
-disposable unbound user is deleted, then verify an approved bound user
-receives HTTP 401 and its `user.iap_subject` binding remains unchanged.
-Do not treat an unsigned delete as a general reader or writer canary.
+Never exercise a successful unsigned delete against legacy DC after the
+delete block is enabled. The legacy handler deletes by ID without checking
+`iap_subject`; protection depends on the listener block, not the legacy app.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
 window to affected readers, prepare the production DNS change for
