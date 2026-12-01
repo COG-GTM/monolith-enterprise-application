@@ -456,10 +456,12 @@ queue with no Pub/Sub copy is never read. While publishers send to both, each co
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
 (`gcloud pubsub subscriptions seek <subscription> --time=<time>`), which acknowledges those older
-copies. Seek no later than the earliest of three times: when the consumer stopped reading JMS, the
-first publish to the topic by any bridge (a bridged publisher or the queue's backlog), and the
-first publish to the topic by any publisher sending straight to Pub/Sub. No consumer read bridged
-or direct-only messages over JMS, so seeking past them would acknowledge them unread. Copies
+copies. Seek no later than the earlier of when the consumer stopped reading JMS and the first
+publish to the topic by any publisher sending straight to Pub/Sub. A bridge reads a copy of each
+send, so until the consumer stopped reading JMS its bridged messages are, like Snowman's
+dual-publish copies, ones the consumer already processed, and the backlog is bridged only after it
+stopped. No consumer read direct-only messages over JMS, so seeking past them would acknowledge
+them unread. Copies
 published after the seek time arrive again, which consumers already tolerate. The seek can only
 replay messages the subscription still retains, so each consumer subscription must retain
 messages from that earliest time until the consumer switches: create it with
