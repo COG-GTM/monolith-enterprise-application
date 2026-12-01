@@ -407,6 +407,13 @@ all Cloud Run services. Do not grant organization policy access to CI.
    `gcloud run revisions delete REVISION --project PROJECT --region REGION`.
    Before DMS promotion, wait until each deleted revision is absent from the
    live revision list and instance metrics show no unsafe instances running.
+   Check the pinned image's immutable digest and test its `/health` on the
+   live Cloud Run health route. Verify the live URL map points to the Cloud
+   Run health backend, not DC, and correlate the request with Cloud Run
+   request logs for that pin. Require HTTP 200 and `UP`; if the legacy image
+   reports only status (no revision field), record that evidence with the
+   pin. Only the first-cutover pre-migration check permits this legacy
+   response; the newly deployed revision must report its exact name.
    Do not promote if either check fails. Record the named maintenance pin
    in `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` in the protected production
    environment. First-cutover CI refuses to proceed unless the live pin

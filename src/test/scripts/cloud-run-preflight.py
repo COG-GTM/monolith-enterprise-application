@@ -615,6 +615,48 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   "not an IAP-protected additional_certificate_domains alias",
                                   result.stderr)
 
+    def test_first_cutover_accepts_only_an_attested_safe_legacy_maintenance_pin(self):
+        script = self.workflow_script("Check the release health route reaches Cloud Run")
+        mock = """gcloud() {
+          case "$1 $2 $3" in
+            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run revisions describe")
+              [[ "$4" == legacy-maintenance ]] || return 1
+              if [[ "${!#}" == --format=json ]]; then printf '%s\\n' "$MOCK_REVISION"
+              else jq -r '.spec.containers[0].image' <<< "$MOCK_REVISION"; fi ;;
+            *) return 1 ;;
+          esac
+        }
+        curl() {
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s' "$MOCK_BODY" > "$2"
+          printf '200'
+        }
+        """
+        for first, pin, latest, image, quartz, body, expected in (
+            (True, "legacy-maintenance", False, "snowman@" + APP_DIGEST, "false", {"status": "UP"}, 0),
+            (False, "legacy-maintenance", False, "snowman@" + APP_DIGEST, "false", {"status": "UP"}, 1),
+            (True, "other", False, "snowman@" + APP_DIGEST, "false", {"status": "UP"}, 1),
+            (True, "legacy-maintenance", True, "snowman@" + APP_DIGEST, "false", {"status": "UP"}, 1),
+            (True, "legacy-maintenance", False, "snowman:latest", "false", {"status": "UP"}, 1),
+            (True, "legacy-maintenance", False, "snowman@" + APP_DIGEST, "true", {"status": "UP"}, 1),
+            (True, "legacy-maintenance", False, "snowman@" + APP_DIGEST, "false", {"status": "UP", "revision": "other"}, 1),
+        ):
+            with self.subTest(first=first, pin=pin, latest=latest, image=image, quartz=quartz, body=body):
+                traffic = [{"revisionName": "legacy-maintenance", "percent": 100, "latestRevision": latest}]
+                revision = {"metadata": {"name": "legacy-maintenance"}, "spec": {"containers": [{
+                    "image": image, "env": [{"name": "MAINTENANCE_MODE", "value": "true"},
+                                            {"name": "QUARTZ_ENABLED", "value": quartz}]}]}}
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "FIRST_CUTOVER": str(first).lower(), "MAINTENANCE_REVISION": "legacy-maintenance",
+                         "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": pin, "MOCK_BODY": json.dumps(body),
+                         "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}}),
+                         "MOCK_REVISION": json.dumps(revision), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
     def test_return_requires_manual_dispatch_and_exact_maintenance_pin(self):
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
         for traffic, mode, event, target, expected in (
