@@ -202,9 +202,9 @@ for backend in "${backends[@]}"; do
     ' > /dev/null || { echo "Enable the live priority-10 return API write block on $backend through Terraform before shifting traffic." >&2; exit 1; }
 done
 
-read -r -p "Confirm the pre-start Quartz checks passed and the rebuilt DC reverse channel passed GTID and zero-lag checks. Require Terraform to have applied cutover_reverse_replication_verified=true and reverse_replica_retired=false. Enter return-gates-verified: " answer
-[[ "$answer" == return-gates-verified ]] ||
-  { echo "Tagged return requires live reverse replication; Terraform prohibits tagged return with reverse_replica_retired=true." >&2; exit 1; }
+read -r -p "Confirm the pre-start Quartz checks passed and the rebuilt DC reverse channel passed GTID and zero-lag checks. Require Terraform to have applied cutover_reverse_replication_verified=true and reverse_replica_retired=false. Enter the applied cutover_reverse_replication_instance_name: " answer
+[[ "$answer" == "$CLOUD_SQL_INSTANCE_NAME" ]] ||
+  { echo "Tagged return requires a live reverse-replication attestation for $CLOUD_SQL_INSTANCE_NAME; a different instance or retired replica cannot qualify." >&2; exit 1; }
 
 check_route() {
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |

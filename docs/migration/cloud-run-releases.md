@@ -228,27 +228,36 @@ not copy inherited or `allServices` exemptions into this input.
 
 ### API rate-limit preflight
 
-[#86 at `0664981`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#api-rate-limit-preflight)
+[#86 at `3646ed7`](https://github.com/COG-GTM/monolith-enterprise-application/blob/3646ed73486334fca161cafe2d97e3f62cd846fa/infra/gcp/README.md#api-rate-limit-preflight)
 defines `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`,
 off by default. Rehearse representative peaks, bursts and retries in
 staging, counting callers behind a shared NAT or proxy together. Require
 no HTTP 429s at expected traffic and record the combined peak, headroom,
 chosen threshold and staging result.
+Configure a separate `api_rate_limit` in staging tfvars and first apply it
+without attesting, fencing, or routing to DC. The configured threshold and
+shared-NAT no-429 evidence are prerequisites for any staging apply that
+attests cutover readiness, applies a cutover, failback or return fence, or
+routes the API to DC.
 
 Before freezing production writes, apply the rehearsed threshold separately
 and verify the live priority-2000 source-IP throttle on the primary, pre-DNS,
-DC failback API and temporary DC writer policies wherever provisioned. Require
+DC failback API, DC verification and temporary DC writer policies wherever provisioned. Require
 the rehearsed count and interval and no preview mode. Collect evidence of
 HTTP 429 above the threshold on an unfenced backend (in staging, a routed
 rehearsal, or before applying the forced-return fence). Fenced requests
 return HTTP 502 before reaching the throttle and cannot supply that
 evidence. For the DC API, verify 429 during a routed staging failback or
 immediately after switching the API to DC, with routine writers still
-paused; the read-only verification host uses a different policy.
-Health and read-only DC verification policies are unchanged. Missing
+paused; the read-only verification host uses a different policy. For
+post-switch evidence record the test source IP, request count and interval,
+and HTTP results below (success) and above (429) the threshold before
+resuming writers. DC API backend logging stays off; logs are not required
+as evidence. Permitted DC verification reads and the configured synthetic
+probe share that backend's optional per-source-IP throttle. Missing
 staging evidence or a missing or different live rule blocks the freeze.
 Terraform rejects `cutover_reverse_replication_verified`,
-`cutover_api_read_only`, `return_api_read_only`, and
+`cutover_api_read_only`, the failback fences, `return_api_read_only`, and
 `dc_failback.route_api` without a threshold; it cannot verify the staging
 evidence or prevent a manual freeze. A 429 is retryable by the release health
 probes, never evidence of health.
@@ -336,6 +345,7 @@ probes, never evidence of health.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
+   Require a passing [timed staging PITR rehearsal](#pitr-during-the-rollback-window).
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
    Require the same dispatch's staging summary to record HTTP 200, `UP`,
    and the serving staging revision for the exact approved app digest.
@@ -747,9 +757,11 @@ probes, never evidence of health.
    `cutover_reverse_replication_verified = true` only after verifying
    the approved post-promotion Liquibase `update` actually ran and passed
    repeatable 008, reverse replication, the DC Quartz stop, and the
-   zero-fresh-row gate. The workflow summary confirms successful execution
+   zero-fresh-row gate. Set `cutover_reverse_replication_instance_name` to
+   the active `cloud_sql_instance_name`. The workflow summary confirms successful execution
    of the approved image; check the job logs for 008 before enabling Quartz.
-   Reset the attestation before a new DMS promotion. Keep the maintenance pin and writes
+   Reset the boolean to false and the instance name to null before a new
+   DMS promotion or PITR adoption. Keep the maintenance pin and writes
    frozen while Terraform creates the
    candidate with `maintenance_mode = false`, `quartz_enabled = true`,
    instance-based billing, and a revision-level minimum of one instance.
@@ -1080,6 +1092,39 @@ recovery into a fresh instance. Promotion without the audit requires an
 explicit owner decision outside this runbook; there is no unaudited
 promotion procedure here. The separate return-to-Cloud-Run path below still
 uses its own write block.
+
+### PITR during the rollback window
+
+HA failover preserves the instance and connection name. For PITR, follow
+[#86's recovery procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/3646ed73486334fca161cafe2d97e3f62cd846fa/infra/gcp/README.md#outage-forced-failback-fence).
+Before adopting the fresh restore, set
+`cutover_reverse_replication_verified = false` and
+`cutover_reverse_replication_instance_name = null`. Keep writers paused,
+DC read-only, and the API off DC. Import the restored instance as the
+active `cloud_sql_instance_name`, restore app and Liquibase database users,
+grants and connector access for that instance only, and verify both can
+connect to it. Verify and pin a maintenance revision with Quartz off
+before serving from the restored instance; do not run the DMS promotion
+or DC routing steps.
+
+Before leaving maintenance or enabling Quartz, reconcile DC to a consistent
+seed and fresh GTID boundary from the restored instance, not the old channel.
+Require both replication threads healthy, the new boundary applied, zero lag,
+the DC scheduler stopped, and no Quartz check-ins on the restored instance
+newer than 22.5 seconds. Only then set
+`cutover_reverse_replication_verified = true` and name the restored instance
+in `cutover_reverse_replication_instance_name`. Do not start DC failback
+before that fresh attestation; keep fences in place if any check fails.
+
+Before production cutover, rehearse this in staging using a restore point
+behind transactions already applied on DC. Time from the simulated outage
+through restore, adoption, verification, reverse-replication reconciliation,
+and the resumption of normal Cloud Run traffic. Record the restore point,
+proof DC was ahead, start and end times, and normal-traffic checks. Missing
+evidence or taking over one hour blocks production cutover.
+
+### Continue the audited failback
+
 After the audit and channel removal, keep API routing and the canary off,
 `read_only = ON`, and all non-DBA writers blocked and drained. Temporarily
 turn `super_read_only` off only for the DBA to restore the exact DC app
@@ -1266,6 +1311,8 @@ does not prove application through that position. Record both checks and
 recheck that the DC boundary has not moved. If either check fails or
 cannot be verified, or the boundary changed, keep writes frozen and stop.
 Keep the DC fence in place through the final app drain.
+Before adopting the promoted target, clear both reverse-replication
+attestation inputs (`false` and `null`).
 After promotion, recheck the MySQL versions before configuring reverse
 replication. Confirm Terraform, app and Liquibase connector URLs, and
 workload IAM users target the promoted instance before restoring access.
@@ -1395,7 +1442,9 @@ the channel. Record DC's pre-start `@@GLOBAL.gtid_executed` and its
 return boundary and has zero lag.
 After the rebuilt channel passes those checks and the pre-start Quartz
 checks pass, set `cutover_reverse_replication_verified = true` again for
-the promoted return instance. In the same interactive Terraform apply set
+the promoted return instance and set
+`cutover_reverse_replication_instance_name` to its `cloud_sql_instance_name`.
+In the same interactive Terraform apply set
 `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. Check the image
 again in a refreshed saved plan with those inputs, then use a fresh
@@ -1516,8 +1565,10 @@ on the configured Cloud Run API backends enforce the method deny. Before
 shifting traffic, the helper requires the operator to confirm the pre-start
 Quartz and reverse-channel checks, and that Terraform applied
 `cutover_reverse_replication_verified = true` with
-`reverse_replica_retired = false` (`return-gates-verified`). It rejects
-the retired-replica attestation in this tagged procedure.
+`reverse_replica_retired = false`. Enter the applied
+`cutover_reverse_replication_instance_name` at the prompt. The helper
+compares it to `CLOUD_SQL_INSTANCE_NAME`, already checked against the live
+revision database settings. It cannot read Terraform inputs independently.
 It then moves 100% to the exact verified
 revision. At its first prompt, clear `return_verification_target` and
 remove the temporary verifier and grants through #86's targeted cleanup,
@@ -1594,7 +1645,8 @@ on restart. Remove reverse-replication access and clear its host and grant
 inputs. After restoring Cloud Run API and health routing and clearing
 cutover, failback and return controls (including direct tag access), use a
 separate reviewed apply with `rollback_window_open = false`,
-`cutover_reverse_replication_verified = false`, and
+`cutover_reverse_replication_verified = false`,
+`cutover_reverse_replication_instance_name = null`, and
 `reverse_replica_retired = true`. That permits normal API and Quartz;
 it does not permit tagged return or failback. Reset the input before a new
 migration. If an already verified normal API revision is pinned after

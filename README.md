@@ -674,9 +674,14 @@ approved app digest. Repeat the rehearsal and do not freeze if the evidence
 is missing or the digest changes.
 Also pass the [API rate-limit preflight](docs/migration/cloud-run-releases.md#api-rate-limit-preflight):
 record staging evidence that representative callers sharing a NAT receive
-no HTTP 429s and verify the rehearsed per-source-IP threshold is live before
-freezing writes. #86 blocks cutover attestation, the cutover and return
-write fences, and switching the API to DC until a threshold is configured.
+no HTTP 429s. Configure staging's own `api_rate_limit` and collect that
+evidence before any staging apply that attests, fences, or routes the API
+to DC. Verify the rehearsed per-source-IP threshold is live before
+freezing writes. #86 blocks attestation, the write fences, and switching
+the API to DC until a threshold is configured. DC verification reads
+and the synthetic probe share that backend's optional per-source throttle.
+Use the runbook's source IP, count, interval, and below/above-threshold
+HTTP results as DC switch evidence; DC API backend logging stays off.
 
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
 restart, and verify every writable DC JVM has exited. Keep the hardened
@@ -763,8 +768,15 @@ via Terraform. Leave stale DC
 rows for Quartz to clean up. #86 defaults to maintenance on and Quartz off;
 only set Terraform's `cutover_reverse_replication_verified` after the
 approved post-promotion Liquibase update runs and passes repeatable 008,
-reverse replication is verified, and both Quartz checks pass. Reset it
-before a new DMS promotion.
+reverse replication is verified, and both Quartz checks pass. Set
+`cutover_reverse_replication_instance_name` to the active
+`cloud_sql_instance_name`; clear both attestation inputs before a new
+DMS promotion or PITR adoption. After PITR, rebuild reverse replication
+from the restored instance and reattest only after the GTID, zero-lag and
+Quartz checks. No DC failback before reattestation. A
+[timed staging PITR rehearsal](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
+with DC ahead of the restore point must recover normal service within one
+hour or production cutover is blocked.
 Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.

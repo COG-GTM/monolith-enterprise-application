@@ -1716,6 +1716,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "reverse-replica-retired"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "not-verified"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "old-instance"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
             ("snowman-return", "snowman-other", "", "", 1, [shift, remove_tag, restore], {}),
@@ -1833,7 +1834,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_SIGNAL_STAGE": signal_stage,
                          "MOCK_TAG_REMAINS": str(overrides.get("tag_remains", False)).lower(),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
-                    input=overrides.get("return_gates", "return-gates-verified") +
+                    input=overrides.get("return_gates", SQL_INSTANCE) +
                           "\nverifier-removed\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
                     capture_output=True, text=True,
                 )
