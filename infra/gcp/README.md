@@ -258,6 +258,10 @@ pausing writers.
   `/liquibase/changelog` and `LIQUIBASE_COMMAND_CHANGELOG_FILE` to
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
+  To roll back a Cloud SQL schema change, ship a reviewed forward changeset
+  through CI's fixed Liquibase `update` job. If data was lost, follow the
+  [Cloud SQL PITR procedure](#outage-forced-failback-fence) instead.
+  `liquibase:rollback` is for local and legacy DC databases only.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
   credentials. For the app and Liquibase, do not put userinfo or `user`,
