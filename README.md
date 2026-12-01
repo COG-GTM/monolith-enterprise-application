@@ -370,11 +370,14 @@ does not reschedule an already registered trigger.
 The flag is read when each instance starts; deploying a new revision does not
 stop Quartz on older revisions. During failback:
 
-1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
-   serving HTTP without creating a scheduler or accessing the Quartz tables.
+1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
+   `QUARTZ_ENABLED=false`. Moving traffic to it freezes application writes,
+   with a short API outage: health still responds, but ordinary API requests
+   return 503. Keep DC in maintenance until the freeze and replication
+   catch-up are confirmed.
 2. Route 100% of Cloud Run traffic to that revision. Remove every traffic tag
-   pointing to a Quartz-enabled revision; a tagged URL can start an instance
-   even when its revision receives 0% of ordinary traffic:
+   pointing to any older revision; a tagged URL can bypass the write freeze
+   or start Quartz even when its revision receives 0% of ordinary traffic:
 
    ```sh
    gcloud run services update-traffic SERVICE --region REGION --remove-tags OLD_TAG_1,OLD_TAG_2
@@ -382,14 +385,15 @@ stop Quartz on older revisions. During failback:
    ```
 
    Use `--clear-tags` instead to remove all tags if none are needed. Confirm
-   that only the `QUARTZ_ENABLED=false` revision is routable by percentage or
-   tag, and that no older revision has running instances (set their minimum
-   instances to zero if needed).
+   that only the maintenance revision is routable by percentage or tag. Wait
+   for in-flight requests and writes to finish and confirm no older revision
+   has running instances (set their minimum instances to zero if needed).
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. Once Cloud Run Quartz is inactive and replication has caught up, restart the
-   DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+4. With Cloud Run writes frozen and Quartz inactive, wait for DC replication
+   to catch up through the last Cloud Run write. Then restart the DC app
+   against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `IAP_AUDIENCE` set to both the Cloud Run and DC API backend audiences
    (comma-separated), and `QUARTZ_ENABLED=true` to start the DC scheduler.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
@@ -398,6 +402,8 @@ stop Quartz on older revisions. During failback:
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC API backend before shifting application traffic to DC.
+   Leave Cloud Run in maintenance during and after the shift so callers still
+   reaching it cannot write to Cloud SQL.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
