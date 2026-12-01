@@ -529,22 +529,28 @@ all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
-Use #86's dedicated `snowman-predns` backend with grants only for approved
-write-canary principals in
-`predns_iap_access_members` on `predns_hostname`;
+Use #86's dedicated `snowman-predns` backend on `predns_hostname`. Limit
+`predns_iap_access_members` to approved write-canary principals or vetted
+groups containing only those principals. Do not add read-only testers:
+IAP grants are not method-scoped and Cloud Armor evaluates requests before
+IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
 The placeholder can prove IAP routing only. Prove that Snowman accepts both
 JWT audiences in staging before the production freeze if the placeholder
 still serves production; repeat the check on the first production Snowman
 API revision before writer canaries or DNS cutover.
 
-Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
-restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
-instances have drained, fence DC MySQL writes and drain non-replication
-sessions before recording the GTID/binlog boundary. Rehearse the gate in
-staging. Before promotion require fresh zero DMS lag and no errors, prove
-the unpromoted Cloud SQL destination executed the captured DC GTID set,
-and verify the DC source GTID set remains unchanged.
+Before freezing production writes, record the DC app and Liquibase accounts,
+hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
+revokes and DMS boundary checks in staging as described in the
+[release runbook](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
+At the freeze, restart the DC app with `MAINTENANCE_MODE=true`, drain
+writable instances, revoke the recorded write grants while preserving
+health reads, and verify `super_read_only` before recording the GTID/binlog
+boundary. Before promotion require fresh zero DMS lag and no errors,
+destination-side evidence that DMS applied through the fenced position,
+and proof that unpromoted Cloud SQL executed the captured DC GTID set.
+Verify the DC source GTID set remains unchanged.
 Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase
@@ -717,6 +723,14 @@ with HTTP 400 before routing, including case and percent-encoded variants.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.
+
+#86 enables primary load-balancer request logging on its first apply.
+Before that apply, install and verify the `_Default` sink exclusion and
+equivalent exclusions on any other sinks retaining these entries. If
+needed, apply `google_logging_project_exclusion.password_query_requests`
+first. Exclude Snowman 4xx/5xx requests with a non-empty `password` query
+value, including case and encoded variants. Keep logs for bare or empty
+keys, successful requests, and entries without a status.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
