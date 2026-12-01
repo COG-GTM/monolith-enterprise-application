@@ -223,6 +223,18 @@ run "bootstrap_dms_without_app_inputs" {
     values          = { peering = "servicenetworking-googleapis-com" }
   }
 
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition = (
       google_sql_database_instance.snowman.name == "snowman-mysql" &&
@@ -262,9 +274,15 @@ run "bootstrap_dms_without_app_inputs" {
         app_login         = "roles/cloudsql.instanceUser"
         liquibase_connect = "roles/cloudsql.client"
         liquibase_login   = "roles/cloudsql.instanceUser"
+      }) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.member }) == tomap({
+        app_connect       = google_service_account.run["app"].member
+        app_login         = google_service_account.run["app"].member
+        liquibase_connect = google_service_account.run["liquibase"].member
+        liquibase_login   = google_service_account.run["liquibase"].member
       })
     )
-    error_message = "The targeted DMS bootstrap must plan both workload service accounts and their Cloud SQL IAM roles."
+    error_message = "The targeted DMS bootstrap must grant each workload service account both Cloud SQL IAM roles."
   }
 }
 
@@ -287,6 +305,18 @@ run "reconcile_dms_backups_without_app_inputs" {
     client_system_projects_url = null
   }
 
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition = (
       google_sql_database_instance.snowman.settings[0].backup_configuration[0].enabled &&
@@ -304,9 +334,15 @@ run "reconcile_dms_backups_without_app_inputs" {
         app_login         = "roles/cloudsql.instanceUser"
         liquibase_connect = "roles/cloudsql.client"
         liquibase_login   = "roles/cloudsql.instanceUser"
+      }) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.member }) == tomap({
+        app_connect       = google_service_account.run["app"].member
+        app_login         = google_service_account.run["app"].member
+        liquibase_connect = google_service_account.run["liquibase"].member
+        liquibase_login   = google_service_account.run["liquibase"].member
       })
     )
-    error_message = "The targeted post-DMS plan must plan both workload service accounts and their Cloud SQL IAM roles."
+    error_message = "The targeted post-DMS plan must grant each workload service account both Cloud SQL IAM roles."
   }
 }
 
