@@ -221,7 +221,7 @@ resource "google_monitoring_alert_policy" "uptime" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check application readiness and database connectivity on the backend currently serving /health. If failback moved /health to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
+    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check readiness and database connectivity on the backend serving /health. During failback, /health stays on Cloud Run until the DC direct health, canary write and IAP checks pass. If it has moved, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
   }
 }
 

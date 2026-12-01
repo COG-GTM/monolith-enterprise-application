@@ -33,9 +33,10 @@ remains behind IAP. The health alert opens when two or more checker locations fa
 for two minutes. During health-only failback the probe follows the same URL to
 the DC while the Quartz-off Cloud Run revision still serves protected traffic.
 During drain and DC startup, `/health` stays on Cloud Run. Move it only after
-DC passes its health check, without pausing uptime paging. A green DC probe
-does not prove that the Cloud Run API is healthy. The signed-in read, API burn alerts, and Cloud Run p95
-alert remain active during the health route move; the p95-by-revision chart
+DC passes its direct health, canary write, and IAP checks, without pausing
+uptime paging. A green DC probe does not prove that the Cloud Run API is
+healthy. The signed-in read, API burn alerts, and Cloud Run p95 alert remain
+active during the health route move; the p95-by-revision chart
 includes the Quartz-off revision without configuration changes. An
 independent load-balancer 5xx alert scoped to the Cloud Run API backend uses
 the same notification channels. It requires API traffic and defaults to a 5xx
