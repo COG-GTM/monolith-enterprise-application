@@ -132,6 +132,28 @@ resource "google_service_account_iam_member" "liquibase_ci" {
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {
+  count   = local.grant_ci_liquibase_access ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanCiLiquibaseExecutionReader"
+  title   = "Snowman CI Liquibase execution reader"
+  permissions = [
+    "run.executions.get",
+    "run.executions.list",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "ci_liquibase_execution_reader" {
+  for_each = local.grant_ci_liquibase_access ? toset(["update", "status"]) : toset([])
+  project  = var.project_id
+  location = var.region
+  name     = each.key == "update" ? one(google_cloud_run_v2_job.liquibase).name : one(google_cloud_run_v2_job.liquibase_status).name
+  role     = one(google_project_iam_custom_role.ci_liquibase_execution_reader).name
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
 resource "google_service_account" "liquibase_executor" {
   count        = var.enable_liquibase_job ? 1 : 0
   account_id   = local.liquibase_executor_account_id

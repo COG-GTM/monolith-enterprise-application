@@ -2324,6 +2324,8 @@ run "empty_dms_destination" {
     condition = (
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
+      length(google_project_iam_custom_role.ci_liquibase_execution_reader) == 0 &&
+      length(google_cloud_run_v2_job_iam_member.ci_liquibase_execution_reader) == 0 &&
       length(google_service_account.liquibase_executor) == 0 &&
       length(google_project_iam_custom_role.liquibase_executor) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_executor) == 0 &&
@@ -2478,6 +2480,12 @@ run "grant_ci_access_to_liquibase" {
   }
 
   override_resource {
+    target          = google_project_iam_custom_role.ci_liquibase_execution_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseExecutionReader" }
+  }
+
+  override_resource {
     target          = google_project_iam_custom_role.liquibase_status_operator[0]
     override_during = plan
     values          = { name = "projects/snowman-test/roles/snowmanLiquibaseStatusOperator" }
@@ -2574,6 +2582,22 @@ run "grant_ci_access_to_liquibase" {
       one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
     error_message = "CI must have only the job read, update, and polling permissions and runtime actAs needed to publish the Liquibase digest."
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_liquibase_execution_reader).permissions == toset([
+        "run.executions.get", "run.executions.list"
+      ]) &&
+      toset([for grant in google_cloud_run_v2_job_iam_member.ci_liquibase_execution_reader : grant.name]) == toset(["snowman-liquibase", "snowman-liquibase-status"]) &&
+      alltrue([
+        for grant in google_cloud_run_v2_job_iam_member.ci_liquibase_execution_reader :
+        grant.project == var.project_id && grant.location == var.region &&
+        grant.role == one(google_project_iam_custom_role.ci_liquibase_execution_reader).name &&
+        grant.member == "serviceAccount:${var.ci_deploy_service_account_email}"
+      ])
+    )
+    error_message = "CI must be able to read executions only, scoped to the two Liquibase jobs."
   }
 
   assert {
