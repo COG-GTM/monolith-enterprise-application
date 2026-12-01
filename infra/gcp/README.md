@@ -661,7 +661,10 @@ Retry with an authorized staging apply identity: increment
 `reverse_replication_password_version` again, generate a fresh gated plan,
 and apply both targets together with the channel still stopped and connectors
 still required. Do not retry the failed plan or reuse its version. Repeat
-the DBA grant check and follow the TLS setup below. From the staging replica,
+the DBA grant check, then follow step 3 of the reverse-replication setup
+below: switch to direct TLS in a separate gated, database-only apply
+targeting only `google_sql_database_instance.snowman`. Wait for readiness
+and verify connector access as described there. Only then, from the staging replica,
 require a successful login as `snowman_reverse_replica` using the password
 from the latest Secret Manager version. Record the version numbers and
 login result, never the secret value. Missing evidence or a failed login
@@ -781,17 +784,20 @@ not that backend JWT audience. Prove an unapproved caller is denied by
 IAP and that the hardened app rejects writes without a valid IAP JWT in
 staging before allowing any use of the optional route.
 
-For write canaries and programmatic writer calls, do not send
-`Sec-Fetch-Site`: the hardened app rejects signed writes with
+For browser writers, run the canary from the writer's real application
+origin, targeting the approved IAP endpoint. Leave the browser-generated
+`Sec-Fetch-Site` unchanged. The hardened app rejects signed writes with
 `Sec-Fetch-Site: cross-site` or `Sec-Fetch-Site: same-site` with HTTP 403
-before the write handler.
+before the write handler. A 403 or a canary that needs a different origin
+or a modified header blocks that writer's verification. Headerless CLI
+canaries (omit `Sec-Fetch-Site`) cover only programmatic writers.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
 `/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
 caller and route verify a replacement that actually serves it. Every
-writer must have a verified programmatic IAP client that authenticates as
-its production identity and is authorized for each supported write route.
+writer must authenticate to IAP as its production identity and verify
+each supported write route using its actual browser or programmatic client.
 Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
@@ -1164,8 +1170,15 @@ an operator from bypassing the saved-plan workflow.
    use a consistent Cloud SQL application-data seed with its recorded GTID
    set and restore or reconcile DC MySQL to that seed before starting GTID
    auto-position. Do not import the Cloud SQL system schemas or accounts. Verify
-   the DC's executed set contains that verified baseline so the source's
-   Cloud SQL–specific account changes are not replayed on DC. Do not mark
+   DC's executed set contains that verified seed baseline so neither seed
+   transactions nor Cloud SQL–specific account changes are replayed on DC.
+   Before starting the channel, run on DC and require a result of `1`:
+
+   ```sql
+   SELECT GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) AS seed_applied;
+   ```
+
+   Do not mark
    unreconciled GTIDs as executed or reuse a baseline taken before the account
    changes. Stop if the baseline cannot be verified.
 3. Have a DBA issue a dedicated Cloud SQL client certificate for the DC
@@ -1211,11 +1224,12 @@ an operator from bypassing the saved-plan workflow.
    procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with that exact
    certificate DNS name (not an IP or alias) as `SOURCE_HOST`, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
-   GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
+   `SOURCE_AUTO_POSITION=1`, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
    of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
    On MySQL 8.0.17–8.0.22, use `CHANGE MASTER TO` and the corresponding
-   `MASTER_*` options; use `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
+   `MASTER_*` options, including `MASTER_AUTO_POSITION=1`; use
+   `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
    from 8.0.23 onwards. End either statement with `FOR CHANNEL ''`, using
    the configured channel name if it is not the default.
    MySQL must verify both the CA chain and the certificate hostname. In
@@ -1528,7 +1542,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    canaries on the writable Cloud Run API. Each writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
-   an authorized call for each supported method and route it uses. Use
+   an authorized call for each supported method and route it uses. Apply
+   the browser-origin and programmatic canary rules above. Use
    approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
@@ -1875,7 +1890,10 @@ logging owner check routing and view access before proceeding.
 **Production prerequisite:** rehearse failback in staging with a stranded
 Quartz trigger in the staging database. In staging, stop the owning Cloud
 Run instance abruptly while the reporting job is executing to strand the
-first trigger. Record that every older Cloud Run
+first trigger. Before stopping it, record the exact Cloud SQL
+`QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including
+`ENTRY_ID`, `INSTANCE_NAME`, `FIRED_TIME`, `SCHED_TIME`, and the trigger
+name and group. Record that every older Cloud Run
 revision stopped before DC started, and that the DC scheduler removed the old
 fired-trigger row and fired the reporting job as described below. Require
 the second, mid-execution kill and peer recovery in step 5 to pass. After the
@@ -2174,7 +2192,12 @@ backend and stop if anyone other than the canary principal has access.
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
    Confirm Cloud SQL remains fenced and the stopped DC reverse channel
-   was reset. Keep DC API traffic off and routine writers paused. Only then
+   was reset. Keep DC API traffic off and routine writers paused.
+   In the write-capable staging drill, query **DC MySQL** while DC Quartz
+   is still off and require the exact first fired-trigger row recorded on
+   Cloud SQL. If it is absent or differs, do not start DC Quartz; rerun
+   the drill with a new stranded row.
+   Only then
    set DC MySQL `super_read_only = OFF` and `read_only = OFF`, and verify
    `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
    either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
@@ -2202,15 +2225,23 @@ backend and stop if anyone other than the canary principal has access.
    through the listener before the kill, during recovery, and after the peer
    clears the row. Require HTTP 200 with `status: UP` throughout and record
    the probe results. Wait until the non-upstream instance is executing a
-   reporting job, record its instance ID, fired entry ID and scheduled fire
-   time from `QRTZ_FIRED_TRIGGERS`
-   (`SCHED_NAME = 'snowman'`), then kill that instance mid-execution.
-   Keep it stopped and verify its fired row was stranded. Require the
-   surviving peer to clear that exact row. Use the peer's execution
-   evidence to verify it did not replay the interrupted scheduled run;
-   distinguish that fire time from a later normal scheduled fire. Record
-   the row and execution evidence, and stop the rehearsal if health or
-   either recovery check fails.
+   reporting job. Before killing it, record the exact fired row from
+   `QRTZ_FIRED_TRIGGERS` (`SCHED_NAME = 'snowman'`), including
+   `ENTRY_ID`, `INSTANCE_NAME`, `FIRED_TIME`, `SCHED_TIME`, and the job
+   and trigger names and groups. Record `PREV_FIRE_TIME` and
+   `NEXT_FIRE_TIME` on the reporting job's matching `QRTZ_TRIGGERS` row.
+   Record a DC row-based binlog position before the kill and verify the
+   binlog captures changes to both tables with those fields. Kill the
+   non-upstream instance mid-execution and keep it stopped. Verify its
+   fired row was stranded and the surviving peer clears that exact row.
+   Review the binlog from the recorded position through row cleanup and
+   a subsequent normal fire, so short-lived fired rows are not missed.
+   Require no new fired row for the interrupted job at the original
+   `SCHED_TIME`, no fired row for that job in the Quartz recovery trigger
+   group, and no regression of the reporting trigger's recorded fire
+   times. Confirm the subsequent normal fire has a later
+   `SCHED_TIME`. Record the database evidence and stop if health, row
+   cleanup, or no-replay verification fails or the evidence is incomplete.
 
    Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
