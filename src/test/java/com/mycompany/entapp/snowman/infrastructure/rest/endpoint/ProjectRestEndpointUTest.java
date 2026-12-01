@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.net.URI;
 
 import static org.junit.Assert.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -52,6 +53,18 @@ public class ProjectRestEndpointUTest {
         Mockito.verify(projectService).deleteProject(1);
         Mockito.verify(projectService).createProject(ArgumentMatchers.any(Project.class));
         Mockito.verify(projectService).updateProject(ArgumentMatchers.any(Project.class));
+    }
+
+    @Test
+    public void projectReadAndDeleteUseSpringIntegerConversion() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(classUnderTest).build();
+        Mockito.when(projectService.getProject(1)).thenReturn(new Project());
+        for (String id : new String[]{"1", "0x1", "0X1", "%231", "%201%20", "+1"}) {
+            mvc.perform(get(URI.create("/project/" + id))).andExpect(status().isOk());
+            mvc.perform(delete(URI.create("/project/" + id + "/delete"))).andExpect(status().isOk());
+        }
+        Mockito.verify(projectService, Mockito.times(6)).getProject(1);
+        Mockito.verify(projectService, Mockito.times(6)).deleteProject(1);
     }
 
     @Test
