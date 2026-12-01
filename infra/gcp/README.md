@@ -2504,7 +2504,19 @@ and verify through the primary hostname.
    evidence is unavailable, record explicit data-owner approval for the
    accepted loss. Keep writes fenced and stop unless each delta is
    reconciled or covered by that recorded approval.
-4. With the write deny still live, stage the approved digest with normal
+4. Before deploying any revision with `QUARTZ_ENABLED=true`, clear all
+   tags pointing to revisions that use the former primary. Remove their
+   traffic and minimum instances, or delete the revisions. Inventory
+   all former-primary revisions, including ones that were never tagged.
+   Require zero active and idle instances per revision in
+   `run.googleapis.com/container/instance_count` after the drain. Check
+   former-primary app logs for no new Quartz starts. On the former
+   primary, confirm `QRTZ_SCHEDULER_STATE` has no fresh `snowman`
+   check-ins and `QRTZ_FIRED_TRIGGERS` has no live `snowman` executions.
+   A stale row is not a live execution only if its owning instance is
+   confirmed stopped. Keep writes fenced and Quartz off if drain evidence
+   is missing or any former scheduler could still be running.
+5. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.
