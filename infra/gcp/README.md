@@ -2405,8 +2405,9 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    A signed primary API GET must still be denied with HTTP 502.
    Follow steps 3 and 4 of
    [post-retirement PITR](#recover-with-pitr-after-dc-retirement) to
-   account for valid post-restore commits and drain former-primary Quartz
-   revisions. Use any available DC evidence without overwriting DC.
+   account for valid post-restore commits, drain former-primary Quartz
+   revisions, and verify reconciliation through the final post-drain
+   commit boundary. Use any available DC evidence without overwriting DC.
    Do not set `reverse_replica_retired` or perform the retirement path's
    IAM restore. Workload IAM was already restored under the forced deny.
 3. Install and verify the priority-10 write deny in
@@ -2579,6 +2580,18 @@ and verify through the primary hostname.
    only to the restored instance with no equivalent inherited access, or
    the former primary is stopped. Keep writes fenced and Quartz off
    unless the applicable drain evidence is complete.
+
+   After the drain, confirm no other writers can still commit on the former
+   primary and record its final executed GTID set or committed binlog
+   position. If the former primary is unreachable, use preserved logs only
+   if they establish the final committed boundary. Compare this boundary
+   with the restore point and the reconciliation record. Account for every
+   commit through the final boundary, including any late Quartz commit
+   missed by the first pass. Verify that each valid change is reconciled
+   or covered by recorded data-owner approval for its loss. If coverage is
+   incomplete, reconcile again and recheck; if you cannot establish the
+   final boundary or account for the delta, stop. Do not enable Quartz or
+   serve normal traffic until the final check passes.
 5. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
