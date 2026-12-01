@@ -354,9 +354,13 @@ run "allow_programmatic_iap_on_the_api_backend" {
       one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
       one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
-      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
+      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com") &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.action == "deny(403)" && rule.priority == 1020
+      ]) == "request.path == '/app/info' && request.method != 'GET' && request.method != 'HEAD'"
     )
-    error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
+    error_message = "The primary probe may reach only exact /app/info via IAP and only with GET or HEAD through Cloud Armor."
   }
 
   assert {
@@ -2526,11 +2530,24 @@ run "allow_production_cutover_fence_with_paging_channels" {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members                        = ["user:writer@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
   }
 
   assert {
     condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_iap_web_backend_service_iam_member.access)) == var.iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.access :
+        grant.web_backend_service == google_compute_backend_service.app.name &&
+        grant.role == "roles/iap.httpsResourceAccessor"
+      ]) &&
+      length(google_iap_web_backend_service_iam_member.predns) == 0
+    )
+    error_message = "Configured writers must have primary backend IAP access without needing pre-DNS grants to sign off."
   }
 
   assert {
@@ -6009,10 +6026,10 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
       length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
       toset(google_compute_security_policy.app["predns"].rule) == toset([
-        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 10
+        for rule in google_compute_security_policy.app["app"].rule : rule if !contains([10, 1020], rule.priority)
       ])
     )
-    error_message = "Log every primary request and enforce the temporary write deny only on the primary policy, preserving all baseline WAF rules on pre-DNS."
+    error_message = "Log every primary request and keep the primary-only write and probe denies separate from the baseline pre-DNS WAF rules."
   }
 
   assert {
@@ -7589,6 +7606,7 @@ run "configure_separate_iap_dc_writer_replacements" {
   command = plan
 
   variables {
+    cutover_api_read_only                     = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true
@@ -7665,11 +7683,11 @@ run "configure_separate_iap_dc_writer_replacements" {
   }
 }
 
-run "reject_dc_writer_replacements_at_cutover" {
+run "reject_dc_writer_replacements_during_return" {
   command = plan
 
   variables {
-    cutover_api_read_only                     = true
+    return_api_read_only                      = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true

@@ -106,7 +106,12 @@ channel IDs, not credentials. Notifications carry service identifiers and triage
 steps, not request bodies or client data. The dedicated probe identity has
 backend-scoped IAP grants limited to exact `/app/info` on the main API and,
 when configured, the DC verification and DC API backends. The DC API grant
-is provisioned before routing moves. No new public path, log export or retention policy
+is provisioned before routing moves. Cloud Armor permits only GET and HEAD
+on that path; the synthetic sends only `GET /app/info`, without a trailing slash.
+The [operator isolation check](../../infra/gcp/README.md#paging-probe-isolation-check)
+requires GET and HEAD to pass, POST and `/app/info/` to be denied, and an
+IAP-denied business read to reach neither the app nor the DC listener.
+No new public path, log export or retention policy
 is introduced. With the probe enabled, the Terraform applying identity needs project Role Administrator
 (`roles/iam.roleAdmin`) or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the probe's custom build
@@ -181,6 +186,11 @@ their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
 `--noproxy '*'`. Keep the write deny active. A missing or failed read
 blocks cutover; the pre-DNS hostname is for canaries only.
+Before freezing writes, each writer must also sign off using its own
+production identity and existing primary IAP grant for a read-only GET on
+the primary hostname pinned to the load balancer IP. Keep the priority-10
+write deny active. An authenticated maintenance 503 corroborated by the
+revision log proves IAP access only, not route authorization.
 Cutover with browser writers is blocked until the separate
 [isolated IAP browser listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries)
 passes staging rehearsal for first cutover and re-cutover. It uses the
@@ -202,6 +212,9 @@ different disposable row on the final hostname. Require exactly one
 unmodified browser-generated `Sec-Fetch-Site: same-origin` header, a
 matching load balancer log showing Cloud Run returned the HTTP 403,
 and the row still intact.
+When retiring the temporary listener, remove
+`BROWSER_WRITER_CANARY_IAP_AUDIENCE` from the CI environment and verify it is
+absent before resuming CI.
 
 Before the first cutover freeze, require the
 [Liquibase executor preflight](../../infra/gcp/README.md#production-liquibase-executor-preflight):
