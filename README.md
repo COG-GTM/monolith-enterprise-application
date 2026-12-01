@@ -154,7 +154,7 @@ Before the first staging publication, rehearse the Liquibase drift guard with
 CI disabled. Set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` in the protected
 `staging` GitHub environment only after reviewing passing rehearsal evidence.
 Store the independently reviewed Cloud Run v2 update-job baseline there as
-`LIQUIBASE_REVIEWED_JOB_JSON`. Omit password entries for IAM authentication;
+`LIQUIBASE_REVIEWED_JOB_JSON` as one compact JSON line. Omit password entries for IAM authentication;
 any password entry must be a Secret Manager reference, never a literal.
 
 CI publishes the reviewed image to Artifact Registry and records the digest
