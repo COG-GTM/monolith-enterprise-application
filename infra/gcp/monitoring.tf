@@ -201,7 +201,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 resource "google_monitoring_alert_policy" "uptime" {
   display_name          = "Snowman HTTPS health probe failed"
   combiner              = "OR"
-  enabled               = !var.pause_uptime_alert_for_dc_startup
+  enabled               = true
   notification_channels = var.notification_channels
 
   conditions {

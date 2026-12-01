@@ -23,8 +23,10 @@ counters and a Cloud Monitoring dashboard to assist
 triage. When a programmatic OAuth client is configured, a Cloud Monitoring
 synthetic monitor also checks a signed-in read through IAP. The Cloud Run
 function mints a Google-signed OIDC ID token from the metadata server using its
-dedicated runtime identity and the foundation's `iap_programmatic_client_id`
-output as the audience. The identity has access only to the main IAP backend.
+dedicated runtime identity supplied through the foundation's
+`iap_synthetic_probe_service_account_email` input, and the foundation's
+`iap_programmatic_client_id` output as the audience. Foundation grants the
+identity access to the main IAP backend.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
@@ -108,9 +110,9 @@ delivery without changing application traffic or the existing probe, remove the
 channel IDs and review the resulting policy-only plan.
 
 During health-only failback the public probe reports DC readiness, while the
-IAP-protected API still goes to the Quartz-off Cloud Run revision. Only public
-uptime paging is paused for planned DC startup; the probe still runs, and
-responders re-enable paging once DC readiness is verified. The IAP synthetic
+IAP-protected API still goes to the Quartz-off Cloud Run revision. Public
+uptime paging stays enabled during drain and DC startup: `/health` still
+uses Cloud Run until the DC app passes its own health check. The IAP synthetic
 read, API burn alerts, and Cloud Run p95 alert stay active. A green public probe
 does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
 to the same on-call channels. It depends on API traffic, not on the probe, and

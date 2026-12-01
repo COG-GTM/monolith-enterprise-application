@@ -1,5 +1,5 @@
 locals {
-  iap_probe           = var.iap_programmatic_client_id == null ? toset([]) : toset(["read"])
+  iap_probe           = var.iap_programmatic_client_id == null || var.iap_synthetic_probe_service_account_email == null ? toset([]) : toset(["read"])
   iap_probe_read_path = "/app/info"
   iap_probe_name      = "snowman-iap-probe"
 }
@@ -13,21 +13,6 @@ resource "google_project_service" "iap_probe" {
 
   service            = each.key
   disable_on_destroy = false
-}
-
-resource "google_service_account" "iap_probe" {
-  for_each     = local.iap_probe
-  account_id   = local.iap_probe_name
-  display_name = "Snowman signed-in synthetic read"
-
-  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
-}
-
-resource "google_iap_web_backend_service_iam_member" "iap_probe" {
-  for_each            = local.iap_probe
-  web_backend_service = google_compute_backend_service.app.name
-  role                = "roles/iap.httpsResourceAccessor"
-  member              = google_service_account.iap_probe[each.key].member
 }
 
 resource "google_service_account" "iap_probe_build" {
@@ -89,7 +74,7 @@ resource "google_cloudfunctions2_function" "iap_probe" {
   }
 
   service_config {
-    service_account_email = google_service_account.iap_probe[each.key].email
+    service_account_email = var.iap_synthetic_probe_service_account_email
     available_memory      = "2Gi"
     max_instance_count    = 1
     timeout_seconds       = 20
@@ -121,7 +106,7 @@ resource "google_monitoring_uptime_check_config" "iap_probe" {
 
   depends_on = [
     google_iap_settings.app_programmatic_access,
-    google_iap_web_backend_service_iam_member.iap_probe,
+    google_iap_web_backend_service_iam_member.synthetic_probe,
     google_project_service.foundation["monitoring.googleapis.com"],
     google_compute_global_forwarding_rule.https,
   ]

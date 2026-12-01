@@ -252,6 +252,22 @@ variable "iap_access_members" {
   }
 }
 
+variable "iap_synthetic_probe_service_account_email" {
+  description = "Existing service account email used by the authenticated synthetic probe on the main API backend."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.iap_synthetic_probe_service_account_email))
+    error_message = "Set iap_synthetic_probe_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
+    error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
+  }
+}
+
 variable "manage_app_iap_settings" {
   description = "Explicitly take full ownership of the main API backend's IAP settings when a programmatic OAuth client is configured."
   type        = bool
@@ -363,7 +379,7 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write. Set verification_domain to opt into the IAP-protected DC user check."
+  description = "Optional private DC app endpoint for failback. Set route_health only after older Cloud Run revisions and Quartz executions drain and the DC app passes its health check. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
     ip_address              = string
     port                    = number
@@ -464,6 +480,13 @@ variable "app_max_instances" {
     condition     = var.app_max_instances >= 1 && floor(var.app_max_instances) == var.app_max_instances
     error_message = "The app instance cap must be a positive integer."
   }
+}
+
+variable "quartz_enabled" {
+  description = "Whether to start Quartz on the Snowman Cloud Run revision. Disable it during DC failback."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "enable_liquibase_job" {

@@ -7,7 +7,7 @@ resource "google_cloud_run_v2_service" "app" {
   provider             = google-beta
 
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, scaling]
+    ignore_changes = [template[0].containers[0].image]
 
     precondition {
       condition     = var.broker_secret_versions != null
@@ -86,6 +86,11 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "IAP_AUDIENCE"
         value = var.iap_audience
+      }
+
+      env {
+        name  = "QUARTZ_ENABLED"
+        value = tostring(var.quartz_enabled)
       }
 
       dynamic "env" {

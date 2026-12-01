@@ -32,9 +32,9 @@ requires a successful HTTP response with JSON status `UP`. The rest of the app
 remains behind IAP. The health alert opens when two or more checker locations fail
 for two minutes. During health-only failback the probe follows the same URL to
 the DC while the Quartz-off Cloud Run revision still serves protected traffic.
-The probe continues to record results while public uptime paging is paused
-for the planned DC startup. A green DC probe does not prove that the Cloud
-Run API is healthy. The signed-in read, API burn alerts, and Cloud Run p95
+During drain and DC startup, `/health` stays on Cloud Run. Move it only after
+DC passes its health check, without pausing uptime paging. A green DC probe
+does not prove that the Cloud Run API is healthy. The signed-in read, API burn alerts, and Cloud Run p95
 alert remain active during the health route move; the p95-by-revision chart
 includes the Quartz-off revision without configuration changes. An
 independent load-balancer 5xx alert scoped to the Cloud Run API backend uses
@@ -64,17 +64,18 @@ Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
 The dashboard also shows uptime and client-system retry and JMS transport
 event counts.
 
-When `iap_programmatic_client_id` is configured, **Snowman signed-in IAP
+When `iap_programmatic_client_id` and `iap_synthetic_probe_service_account_email`
+are configured, **Snowman signed-in IAP
 read** runs a Cloud Monitoring synthetic monitor every minute. A private Cloud
 Run function uses its dedicated service account to obtain a Google-signed OIDC
 ID token from the metadata server with the same OAuth client ID exported by
 the foundation. It sends the token on HTTPS `GET /app/info` through the main
 IAP-protected backend and checks for a 200 application-info response without
-following redirects. The account is granted IAP access to the main API backend
-only; do not add a duplicate binding for it to `iap_access_members`. There
+following redirects. Foundation grants the configured account IAP access to
+the main API backend only; do not add it to `iap_access_members`. There
 is no service account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
-runtime and build service accounts. Without a client ID, only the existing
+runtime and build service accounts. Without both inputs, only the existing
 `/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it
@@ -361,7 +362,12 @@ DNS/TLS, app, database and Slack destination are ready:
   `prevent_destroy` blocks an accidental settings reset when removing the
   client or replacing the backend; review any intentional removal or
   replacement separately before lifting that guard.
-  Add each authorized caller as `serviceAccount:EMAIL` in `iap_access_members`.
+  Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
+  For the authenticated synthetic read probe, instead set
+  `iap_synthetic_probe_service_account_email` to the dedicated account's bare
+  email. Terraform grants that account `roles/iap.httpsResourceAccessor`
+  separately on the main API backend only. The DC verification caller still
+  needs its own explicit grant through `dc_verification_iap_members`.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
@@ -660,26 +666,35 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-4. Freeze writes to Cloud SQL and pause automated deployments. Deploy the
-   cloud-ready Cloud Run revision with Quartz auto-start disabled using the
-   migration runbook, shift 100% of Cloud Run traffic to it, and remove
-   any traffic tags that still address older Quartz-on revisions. Do not
-   scale Cloud Run to zero. Verify the signed-in read still succeeds through
-   IAP, and use the p95-by-revision chart to compare the rollout.
-5. Route exact `/health` to DC **before** starting the DC app. First apply
-   `pause_uptime_alert_for_dc_startup = true` and confirm the public uptime
-   policy is disabled and API alerting is still enabled. Then apply
-   `dc_failback.route_health = true`. The uptime
-   check still runs against `/health` and may fail until DC starts; monitor the
-   results directly. The DC health backend still has IAP off and uses the same
-   Cloud Armor policy. All other main-host paths still reach the Cloud Run
-   API backend.
+4. Freeze application writes to Cloud SQL and pause CI deployments. Use
+   a Snowman image that supports `QUARTZ_ENABLED=false` (#89). In Terraform
+   set `quartz_enabled = false` and apply with `route_health` still false.
+   This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
+   CI-owned image. Verify that setting on the new ready revision, then send
+   100% of Cloud Run traffic to it. Record and remove old revision tags so
+   tagged URLs cannot restart old instances:
 
-   Before starting the DC app, verify from Cloud Run logs or
-   `QRTZ_SCHEDULER_STATE` that the Cloud Run reporting job no longer runs and
-   verify that DC MySQL has executed Cloud SQL's final GTID, as required by
-   the migration runbook. Quartz locks do not coordinate across the databases.
-   After starting the DC app, set `dc_failback.enable_canary_write = true`
+   ```sh
+   gcloud run services update-traffic snowman --clear-tags \
+     --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
+   ```
+
+   Keep the main API on Cloud Run throughout verification. Wait for all older
+   revisions to drain (zero active **and** idle instances). In Metrics Explorer, check
+   `run.googleapis.com/container/instance_count` for the project, region and
+   `snowman` service by revision; allow for monitoring lag and confirm the
+   data is from after the traffic shift.
+5. Keep `quartz_enabled = false` and `/health` on Cloud Run during drain and
+   DC startup. Verify the public and signed-in probes still pass.
+   **Do not start the DC app** until no older Cloud Run instance remains,
+   no `QRTZ_FIRED_TRIGGERS` rows remain for Cloud Run scheduler instances,
+   and Cloud Run logs show no new `ReportingSnapshotJob` executions. Missing
+   or stale telemetry is not proof of drain. Quartz cannot coordinate across
+   the databases. Verify DC MySQL has executed Cloud SQL's final GTID before
+   making it writable and starting the DC app.
+
+   After DC starts and its exact `/health` passes from the ops host, set
+   `dc_failback.enable_canary_write = true`
    and apply. From the ops host, verify that exact `/health` succeeds and a
    non-health API request is denied. Through the verification hostname,
    sign in with IAP, confirm the canary write succeeds and is recorded,
@@ -690,7 +705,11 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   The main API route still points to the Quartz-off Cloud Run revision.
+   After the DC app passes its ops-host health check and the signed-in and
+   canary checks pass, set `dc_failback.route_health = true` and apply. Leave
+   public uptime paging on; the check follows the same URL to the now-ready
+   DC backend. The main API and signed-in synthetic read still use Cloud Run
+   until the separate ticket 9 API switch.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -708,10 +727,7 @@ traffic switch to provision the verification hostname.
    time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
-   only if both pass. If either fails, stop the traffic switch. After DC health
-   is verified, set `pause_uptime_alert_for_dc_startup = false` and apply to
-   resume paging on the DC health route. Also clear the pause if rolling back
-   the health route to Cloud Run.
+   only if both pass. If either fails, stop the traffic switch.
 6. **Do not shift API traffic** until the browser and service-caller DC checks,
    the canary write, and the public uptime probe have passed.
    To reuse the verified backend ID for the separate API switch, replace
@@ -724,9 +740,17 @@ traffic switch to provision the verification hostname.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Stop the DC app and confirm its process has exited and its Quartz reporting job
-is no longer running **before** restoring a Quartz-enabled Cloud Run revision.
-Verify Cloud Run is configured for the intended database first.
+is no longer running **before** restoring a Cloud Run revision with Quartz
+enabled. Verify Cloud Run is configured for the intended database, set
+`quartz_enabled = true` in Terraform, and apply to deploy a revision with
+`QUARTZ_ENABLED=true`. When it is ready, move all Cloud Run traffic to it:
+
+```sh
+gcloud run services update-traffic snowman \
+  --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
+```
 
 Verify Cloud Run health and IAP, restore the main API and public health routes
-to Cloud Run, and resume writes and CI only after the checks pass. Restore any
+to Cloud Run (`dc_failback.route_health = false` for health), and resume
+writes and CI only after the checks pass. Restore any
 needed revision tags only after verifying which revisions they expose.

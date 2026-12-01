@@ -89,10 +89,14 @@ run "programmatic_iap_is_opt_in" {
       length(google_monitoring_uptime_check_config.iap_probe) == 0 &&
       length(google_monitoring_alert_policy.iap_probe) == 0 &&
       length(google_cloudfunctions2_function.iap_probe) == 0 &&
-      length(google_iap_web_backend_service_iam_member.iap_probe) == 0 &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
     error_message = "Without a programmatic client, keep the public health check and omit the signed-in probe."
+  }
+
+  assert {
+    condition     = length(google_iap_web_backend_service_iam_member.synthetic_probe) == 0
+    error_message = "Do not grant IAP access for an unconfigured synthetic probe."
   }
 }
 
@@ -100,8 +104,9 @@ run "allow_programmatic_iap_on_the_api_backend" {
   command = plan
 
   variables {
-    manage_app_iap_settings    = true
-    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members = [
       "group:snowman@example.org",
       "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
@@ -119,24 +124,47 @@ run "allow_programmatic_iap_on_the_api_backend" {
     )
     error_message = "Register the custom client and authorize the configured service caller only on the main API backend."
   }
+
+  assert {
+    condition = (
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
+      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
+    )
+    error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
+  }
+}
+
+run "reject_duplicate_synthetic_probe_grant" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_invalid_synthetic_probe_email" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "probe@example.org"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
 run "monitor_signed_in_iap_read" {
   command = plan
 
   variables {
-    manage_app_iap_settings    = true
-    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
-    notification_channels      = ["projects/snowman-test/notificationChannels/12345"]
-  }
-
-  override_resource {
-    target          = google_service_account.iap_probe["read"]
-    override_during = plan
-    values = {
-      email  = "snowman-iap-probe@snowman-test.iam.gserviceaccount.com"
-      member = "serviceAccount:snowman-iap-probe@snowman-test.iam.gserviceaccount.com"
-    }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
   }
 
   override_resource {
@@ -159,10 +187,10 @@ run "monitor_signed_in_iap_read" {
     condition = (
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
-      one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == google_service_account.iap_probe["read"].email &&
-      google_iap_web_backend_service_iam_member.iap_probe["read"].member == google_service_account.iap_probe["read"].member &&
-      google_iap_web_backend_service_iam_member.iap_probe["read"].web_backend_service == google_compute_backend_service.app.name &&
-      google_iap_web_backend_service_iam_member.iap_probe["read"].role == "roles/iap.httpsResourceAccessor"
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:${var.iap_synthetic_probe_service_account_email}" &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor"
     )
     error_message = "Use the foundation OAuth audience and grant the probe account access to the protected API backend."
   }
@@ -363,6 +391,14 @@ run "protected_foundation" {
   assert {
     condition     = !google_cloud_run_v2_job.liquibase[0].deletion_protection
     error_message = "An enabled Liquibase job must be removable when it is disabled later."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "QUARTZ_ENABLED"
+    ]) == "true"
+    error_message = "Start Quartz on Cloud Run by default."
   }
 
   assert {
@@ -1201,6 +1237,10 @@ run "failback_prepares_dc_without_switching_health" {
   command = plan
 
   variables {
+    quartz_enabled                            = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address = "10.80.2.25"
       port       = 8090
@@ -1233,12 +1273,22 @@ run "failback_prepares_dc_without_switching_health" {
     )
     error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
   }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
+    )
+    error_message = "Keep the public uptime and signed-in API alerts enabled during Quartz-off drain and DC startup."
+  }
 }
 
 run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
+    quartz_enabled                   = false
     notification_channels            = ["projects/snowman-test/notificationChannels/123"]
     app_backend_5xx_ratio_threshold  = 0.1
     app_backend_5xx_duration_seconds = 600
@@ -1292,6 +1342,14 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "QUARTZ_ENABLED"
+    ]) == "false"
+    error_message = "Keep Quartz disabled on Cloud Run while the uptime route points to the DC."
+  }
+
+  assert {
     condition = (
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
@@ -1332,17 +1390,18 @@ run "failback_switches_only_the_existing_uptime_route" {
 
   assert {
     condition     = google_monitoring_alert_policy.uptime.enabled
-    error_message = "Public uptime paging must resume on the DC health route when the startup pause is cleared."
+    error_message = "Public uptime paging must stay enabled after the health route switches to DC."
   }
 }
 
-run "keep_api_alerting_during_dc_startup" {
+run "keep_alerting_after_dc_health_handoff" {
   command = plan
 
   variables {
-    pause_uptime_alert_for_dc_startup = true
-    manage_app_iap_settings           = true
-    iap_programmatic_client_id        = "123456789012-fixture.apps.googleusercontent.com"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    quartz_enabled                            = false
     dc_failback = {
       ip_address   = "10.80.2.25"
       port         = 8090
@@ -1361,13 +1420,13 @@ run "keep_api_alerting_during_dc_startup" {
 
   assert {
     condition = (
-      !google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       google_monitoring_alert_policy.latency.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
-      google_iap_web_backend_service_iam_member.iap_probe["read"].web_backend_service == google_compute_backend_service.app.name &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
       length(google_monitoring_alert_policy.slo_burn) == 4 &&
       alltrue([
         for policy in google_monitoring_alert_policy.slo_burn :
@@ -1375,7 +1434,7 @@ run "keep_api_alerting_during_dc_startup" {
       ]) &&
       strcontains(google_monitoring_dashboard.snowman.dashboard_json, "resource.label.revision_name")
     )
-    error_message = "Pause only public uptime paging during DC startup; keep the probe, IAP synthetic, Cloud Run API alerts, and revision diagnostics."
+    error_message = "Keep public uptime and Cloud Run API alerting enabled after DC takes the health route, with revision diagnostics intact."
   }
 }
 

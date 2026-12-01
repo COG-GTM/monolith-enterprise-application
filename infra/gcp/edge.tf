@@ -134,6 +134,13 @@ resource "google_iap_web_backend_service_iam_member" "access" {
   member              = each.value
 }
 
+resource "google_iap_web_backend_service_iam_member" "synthetic_probe" {
+  count               = var.iap_synthetic_probe_service_account_email == null ? 0 : 1
+  web_backend_service = google_compute_backend_service.app.name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = "serviceAccount:${var.iap_synthetic_probe_service_account_email}"
+}
+
 data "google_project" "iap_programmatic_access" {
   count      = var.iap_programmatic_client_id == null ? 0 : 1
   project_id = var.project_id
