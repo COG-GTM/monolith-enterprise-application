@@ -2,8 +2,11 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.pubsub;
 
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -22,5 +25,11 @@ public class PubSubTopicPublisherUTest {
         publisher.destroy();
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertTrue("destroy took " + elapsedMs + " ms", elapsedMs < 2_000);
+    }
+
+    @Test
+    public void javaTimePayloadsSerializeAsIsoStrings() {
+        String json = new String(PubSubTopicPublisher.toJson(Instant.parse("2026-12-01T05:00:00Z")), StandardCharsets.UTF_8);
+        assertEquals("\"2026-12-01T05:00:00Z\"", json);
     }
 }

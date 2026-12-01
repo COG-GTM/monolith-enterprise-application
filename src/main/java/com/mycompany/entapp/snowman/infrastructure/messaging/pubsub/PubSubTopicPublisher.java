@@ -3,6 +3,7 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.pubsub;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcTransportChannel;
 import com.google.api.gax.retrying.RetrySettings;
@@ -28,6 +29,7 @@ public class PubSubTopicPublisher implements DisposableBean {
     static final String JSON_CONTENT_TYPE = "application/json";
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+        .registerModule(new JavaTimeModule())
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private static final Duration MIN_RETRY_BUDGET = Duration.ofSeconds(10);
