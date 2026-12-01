@@ -441,8 +441,10 @@ consumer must also, before it switches, pull the rehearsal harness message from 
 subscription (created before the harness run; a subscription created afterward never receives it), decode the JSON body and match every field of the printed fixture (nested projects
 and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
 confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
-queue switches only once that queue is empty on every broker serving it, or its remaining messages
-are bridged to the topic; a message left on the queue with no Pub/Sub copy is never read.
+queue switches only once every JMS send to that queue (Snowman's own `both` dual-publish included,
+which stops when Snowman runs `MESSAGING_PROVIDER=pubsub`) is stopped or bridged to the topic, and
+the queue is then empty on every broker serving it, or its remaining messages are bridged to the
+topic; a message left on the queue with no Pub/Sub copy is never read.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
