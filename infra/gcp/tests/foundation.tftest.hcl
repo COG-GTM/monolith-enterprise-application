@@ -168,6 +168,23 @@ run "monitor_signed_in_iap_read" {
   }
 
   override_resource {
+    target          = google_project_iam_custom_role.iap_probe_build["read"]
+    override_during = plan
+    values = {
+      name = "projects/snowman-test/roles/snowmanIapProbeBuilder"
+    }
+  }
+
+  override_resource {
+    target          = google_service_account.iap_probe_build["read"]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
     target          = google_cloudfunctions2_function.iap_probe["read"]
     override_during = plan
     values = {
@@ -186,6 +203,22 @@ run "monitor_signed_in_iap_read" {
   assert {
     condition     = google_project_service.iap_probe["pubsub.googleapis.com"].service == "pubsub.googleapis.com"
     error_message = "Enable the Pub/Sub API required by Cloud Monitoring synthetic monitors."
+  }
+
+  assert {
+    condition = (
+      toset(google_project_iam_custom_role.iap_probe_build["read"].permissions) == toset([
+        "artifactregistry.repositories.downloadArtifacts",
+        "artifactregistry.repositories.uploadArtifacts",
+        "logging.logEntries.create",
+        "source.repos.get",
+        "storage.objects.get",
+      ]) &&
+      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build["read"].name &&
+      google_project_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
+      one(google_cloudfunctions2_function.iap_probe["read"].build_config).service_account == google_service_account.iap_probe_build["read"].name
+    )
+    error_message = "Use a dedicated build account and grant the build permissions without Artifact Registry deletion."
   }
 
   assert {

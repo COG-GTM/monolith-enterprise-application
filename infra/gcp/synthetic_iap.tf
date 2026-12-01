@@ -24,10 +24,26 @@ resource "google_service_account" "iap_probe_build" {
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]
 }
 
+resource "google_project_iam_custom_role" "iap_probe_build" {
+  for_each = local.iap_probe
+  project  = var.project_id
+  role_id  = "snowmanIapProbeBuilder"
+  title    = "Snowman IAP probe builder"
+  permissions = [
+    "artifactregistry.repositories.downloadArtifacts",
+    "artifactregistry.repositories.uploadArtifacts",
+    "logging.logEntries.create",
+    "source.repos.get",
+    "storage.objects.get",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
 resource "google_project_iam_member" "iap_probe_build" {
   for_each = local.iap_probe
   project  = var.project_id
-  role     = "roles/run.builder"
+  role     = google_project_iam_custom_role.iap_probe_build[each.key].name
   member   = google_service_account.iap_probe_build[each.key].member
 }
 
