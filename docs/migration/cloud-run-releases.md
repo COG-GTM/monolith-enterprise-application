@@ -94,9 +94,11 @@ does not change ingress; enforce the required ingress through GCP policy.
    leaves traffic pinned. Avoid concurrent Terraform applies during releases.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
-   references. Before the next Terraform apply, reconcile both digests from the
-   run summary only if the release succeeded, including the Liquibase job and
-   the health probe. For a failed release, keep the previous known-good app and
-   Liquibase digests in Terraform; do not adopt the failed run's digests.
+   references. Before the next Terraform apply, check each environment's deploy
+   job (`staging` or `production`), not the overall workflow result. Use both
+   digests from that environment's job summary only if the job succeeded,
+   including its Liquibase execution and health probe. Otherwise, keep that
+   environment's previous known-good app and Liquibase digests. If staging
+   succeeds but production fails, update only staging's digests.
    An unsuccessful health check fails the workflow and blocks promotion; it
    does not roll back a revision or a completed schema change.
