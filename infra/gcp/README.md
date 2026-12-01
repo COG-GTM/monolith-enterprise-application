@@ -1629,8 +1629,7 @@ image digests before resuming CI.
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
-   the literal path of the agreed canary POST on the DC app, for example
-   `/project/create`. The hostname is off by default;
+   `/client/new`. The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
@@ -1899,12 +1898,20 @@ image digests before resuming CI.
    listed above. Stop if any unexpected access remains.
    Then set `dc_failback.enable_canary_write = true` and apply with
    `dc_failback.route_api = false`. Through the verification hostname,
-   sign in as an approved IAP migration operator and send the exact
-   configured POST (for example, `POST /project/create`) with approved
-   disposable data. Require HTTP 200 and verify the expected row was
-   written in DC MySQL. The cutover DELETE canary does not satisfy this
-   failback gate. If either check fails, disable the write canary, keep
-   the existing health route, and do not move API traffic.
+   sign in as an approved IAP migration operator and send
+   `POST /client/new` with `Content-Type: application/json`:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Use an approved, run-specific name of at most 30 characters that is not
+   already present in DC MySQL. Require HTTP 200, then independently verify
+   exactly one matching `client` row by `client_name` in DC MySQL and record
+   its generated ID for cleanup. Do not use `POST /project/create`: it leaves
+   the required `project.client_id` unset. The cutover DELETE canary does not
+   satisfy this failback gate. If either check fails, disable the write
+   canary, keep the existing health route, and do not move API traffic.
 
    Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require
@@ -1991,6 +1998,15 @@ image digests before resuming CI.
    on forced failback. Cloud Run health may be down without database access.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+
+   After the DC API route passes its post-switch checks, confirm that the
+   recorded client ID still matches the disposable name and no projects
+   reference it (client deletion cascades to projects). As an approved
+   signed-in caller, send `DELETE /client/{id}` through the primary API
+   hostname, not the verification hostname. Require HTTP 200 and verify the
+   row is gone in DC MySQL. If failback is aborted or API cleanup is
+   unavailable, have the DC DBA remove only the verified disposable row
+   using the same name, no-project, and removal checks.
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate

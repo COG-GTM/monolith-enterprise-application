@@ -937,7 +937,7 @@ run "forced_failback_fences_cloud_run_and_preserves_replication" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2267,7 +2267,7 @@ run "failback_switches_only_the_existing_uptime_route" {
       zone                    = "us-central1-a"
       route_health            = true
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2413,7 +2413,7 @@ run "keep_alerting_after_dc_health_handoff" {
       zone                    = "us-central1-a"
       route_health            = true
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2515,7 +2515,7 @@ run "configure_signed_in_dc_verification" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       enable_canary_write     = true
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
@@ -2618,7 +2618,7 @@ run "configure_signed_in_dc_verification" {
     condition = (
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-verification"]) == "verify.snowman.example.org" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "dc-verification"]) == google_compute_backend_service.dc_verification[0].id &&
-      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create", "/app/info"]) &&
+      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/client/new", "/app/info"]) &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(one(matcher.path_rule).paths) if matcher.name == "snowman"]) == "/health" &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.default_url_redirect).host_redirect if matcher.name == "dc-verification"]) == var.domain &&
       contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
@@ -2628,7 +2628,7 @@ run "configure_signed_in_dc_verification" {
         if rule.action == "allow"
         ]) == toset([
         "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/user/[0-9]+$')",
-        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'POST' && request.path == '/project/create'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'POST' && request.path == '/client/new'",
         "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path == '/app/info'",
       ])
     )
@@ -2724,7 +2724,7 @@ run "reject_dc_verification_without_synthetic_probe" {
       port                = 8090
       zone                = "us-central1-a"
       verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/project/create"
+      canary_write_path   = "/client/new"
     }
   }
 
@@ -2741,7 +2741,7 @@ run "reject_dc_verification_without_programmatic_client" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2761,7 +2761,7 @@ run "reject_programmatic_dc_iap_without_settings_ownership" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2782,7 +2782,7 @@ run "warn_when_dc_verification_audience_is_stale" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654323,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2835,7 +2835,7 @@ run "grant_primary_api_callers_access_to_dc" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -2907,7 +2907,7 @@ run "route_primary_api_and_health_to_dc" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       route_health            = true
       route_api               = true
       enable_canary_write     = true
@@ -3120,7 +3120,7 @@ run "reject_dc_verification_without_migration_operators" {
       port                = 8090
       zone                = "us-central1-a"
       verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/project/create"
+      canary_write_path   = "/client/new"
     }
   }
 
@@ -3141,7 +3141,7 @@ run "reject_write_canary_with_dc_verification_readers" {
       port                = 8090
       zone                = "us-central1-a"
       verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/project/create"
+      canary_write_path   = "/client/new"
       enable_canary_write = true
     }
   }
@@ -3162,7 +3162,7 @@ run "reject_dc_verification_on_application_domain" {
       port                = 8090
       zone                = "us-central1-a"
       verification_domain = "SNOWMAN.example.org"
-      canary_write_path   = "/project/create"
+      canary_write_path   = "/client/new"
     }
   }
 
@@ -3238,7 +3238,7 @@ run "reject_malformed_dc_iap_audience_entry" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/snowman"
     }
   }
