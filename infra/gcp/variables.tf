@@ -401,6 +401,17 @@ variable "domain" {
   type        = string
 }
 
+variable "primary_cutover_certificate_name" {
+  description = "Optional name of a pre-created global Compute SSL certificate in this project, issued only for the primary hostname."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.primary_cutover_certificate_name == null ? true : can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.primary_cutover_certificate_name))
+    error_message = "Use a valid global Compute SSL certificate name."
+  }
+}
+
 variable "notification_channels" {
   description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
   type        = list(string)

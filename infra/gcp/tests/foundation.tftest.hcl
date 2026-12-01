@@ -15,6 +15,7 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
+mock_provider "external" {}
 
 override_resource {
   target          = google_compute_backend_service.dc_api
@@ -3830,4 +3831,67 @@ run "detach_drained_certificate_before_deletion" {
     )
     error_message = "Draining an old certificate must detach it without deleting it in the same apply."
   }
+}
+
+run "attach_only_primary_cutover_certificate" {
+  command = plan
+
+  variables {
+    primary_cutover_certificate_name = "snowman-primary-cutover"
+    additional_certificate_domains   = ["retained.snowman.example.org"]
+  }
+
+  override_data {
+    target          = data.google_compute_ssl_certificate.primary_cutover[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/snowman-primary-cutover" }
+  }
+
+  override_data {
+    target          = data.external.primary_cutover_certificate[0]
+    override_during = plan
+    values          = { result = { valid = "true" } }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/primary" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["retained.snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/retained" }
+  }
+
+  assert {
+    condition = google_compute_target_https_proxy.app.ssl_certificates == tolist([
+      google_compute_managed_ssl_certificate.app["snowman.example.org"].id,
+      google_compute_managed_ssl_certificate.app["retained.snowman.example.org"].id,
+      data.google_compute_ssl_certificate.primary_cutover[0].id,
+    ])
+    error_message = "The temporary certificate must be appended without replacing the managed certificates."
+  }
+
+  assert {
+    condition     = data.external.primary_cutover_certificate[0].query.domain == var.domain
+    error_message = "Certificate validation must use the primary hostname."
+  }
+}
+
+run "reject_cutover_certificate_with_wrong_scope" {
+  command = plan
+
+  variables {
+    primary_cutover_certificate_name = "snowman-primary-cutover"
+  }
+
+  override_data {
+    target          = data.external.primary_cutover_certificate[0]
+    override_during = plan
+    values          = { result = { valid = "false" } }
+  }
+
+  expect_failures = [google_compute_target_https_proxy.app]
 }

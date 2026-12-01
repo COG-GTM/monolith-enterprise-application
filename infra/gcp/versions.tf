@@ -6,6 +6,10 @@ terraform {
   }
 
   required_providers {
+    external = {
+      source  = "hashicorp/external"
+      version = "~> 2.3.0"
+    }
     google = {
       source  = "hashicorp/google"
       version = "~> 7.5.0"

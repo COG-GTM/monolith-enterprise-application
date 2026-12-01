@@ -378,6 +378,44 @@ the destination and DC run the same MySQL 8.0 line, and that the
 destination runs at least 8.0.30 and uses Terraform's
 `GOOGLE_MANAGED_CAS_CA` server CA mode. Do not run a full apply during migration.
 
+### Prepare trusted primary HTTPS before the freeze
+
+If the primary hostname still points to DC, obtain a publicly trusted
+certificate using the CA's DNS challenge. Issue it for exactly `domain`:
+one DNS SAN, no wildcard or additional SAN, and no common name other than
+that hostname. Do not point the primary A/AAAA records at the new load
+balancer just to validate the certificate.
+
+Using the approved key-handling workflow, upload the certificate and
+intermediate chain with its private key as a global, self-managed Compute
+SSL certificate in the foundation project. Keep the private key out of
+Terraform inputs, state, logs, and source control. Set
+`primary_cutover_certificate_name` to the uploaded resource name and
+review and apply the change before freezing writes. Terraform reads the
+public certificate and validates its names using Python 3 and OpenSSL; the
+plan should only add this certificate to the existing proxy attachments
+without removing any managed certificates or changing routes.
+
+Verify the new load balancer can complete trusted TLS for the primary
+hostname without moving DNS. Use the configured `domain` for
+`PRIMARY_HOST` and do not use `-k`:
+
+```sh
+LB_IP=$(terraform output -raw load_balancer_ip)
+curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
+  --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
+```
+
+Require a successful TLS connection and the expected HTTP response for
+the current health route. Stop before the freeze if this fails. This TLS
+check does not replace the later primary write-deny probe.
+
+After production DNS points at the load balancer and the primary
+Google-managed certificate and its domain are both `ACTIVE`, clear
+`primary_cutover_certificate_name`, review the proxy-only detachment and
+apply it. Verify trusted HTTPS again on the primary hostname; only then
+retire the temporary Compute certificate through the key-handling workflow.
+
 ### Before cutover to the promoted Cloud SQL instance
 
 Before the DMS job starts its full dump and before deploying the hardened DC

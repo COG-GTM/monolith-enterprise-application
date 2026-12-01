@@ -511,14 +511,36 @@ resource "google_compute_managed_ssl_certificate" "app" {
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
 }
 
+data "google_compute_ssl_certificate" "primary_cutover" {
+  count = var.primary_cutover_certificate_name == null ? 0 : 1
+  name  = var.primary_cutover_certificate_name
+}
+
+data "external" "primary_cutover_certificate" {
+  count   = length(data.google_compute_ssl_certificate.primary_cutover)
+  program = ["python3", "${path.module}/check-cutover-certificate.py"]
+  query = {
+    certificate = data.google_compute_ssl_certificate.primary_cutover[0].certificate
+    domain      = lower(var.domain)
+  }
+}
+
 resource "google_compute_target_https_proxy" "app" {
   name    = "snowman"
   url_map = google_compute_url_map.app.id
   ssl_certificates = concat(
     [google_compute_managed_ssl_certificate.app[lower(var.domain)].id],
-    [for domain in local.attached_certificate_domains : google_compute_managed_ssl_certificate.app[domain].id if domain != lower(var.domain)]
+    [for domain in local.attached_certificate_domains : google_compute_managed_ssl_certificate.app[domain].id if domain != lower(var.domain)],
+    data.google_compute_ssl_certificate.primary_cutover[*].id
   )
   ssl_policy = google_compute_ssl_policy.app.id
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for check in data.external.primary_cutover_certificate : check.result.valid == "true"])
+      error_message = "The cutover certificate must have exactly one SAN for the primary hostname and no other common name."
+    }
+  }
 }
 
 resource "google_compute_ssl_policy" "app" {
