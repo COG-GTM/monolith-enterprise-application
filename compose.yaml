@@ -7,16 +7,18 @@ services:
   app:
     build:
       context: .
-      target: app
+      target: dc-app
     environment:
       <<: *snowman-database
       JMS_BROKER_URL: tcp://activemq:61616
       CLIENT_SYSTEM_PROJECTS_URL: https://client-system:8080/client-system/client/{clientId}/projects
+      IAP_AUDIENCE: snowman-compose-smoke
       JAVA_TOOL_OPTIONS: &java-tls -Djavax.net.ssl.trustStore=/tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
       - app-trust:/tls:ro
+      - iap-public:/iap-public:ro
     depends_on:
       liquibase:
         condition: service_completed_successfully
@@ -96,6 +98,8 @@ services:
       - app-trust:/app-trust
       - client-system-tls:/client-system-tls
       - mysql-tls:/mysql-tls
+      - iap-private:/iap-private
+      - iap-public:/iap-public
 
   liquibase:
     build:
@@ -117,3 +121,5 @@ volumes:
   app-trust:
   client-system-tls:
   mysql-tls:
+  iap-private:
+  iap-public:
