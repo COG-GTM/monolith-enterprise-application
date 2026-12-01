@@ -176,8 +176,9 @@ Enabling the DC verification hostname requires both Terraform inputs:
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
 `GET /app/info` on the main API host only before the write freeze and on the
 DC verification host only after reopening DC, before moving public `/health`.
-Before enabling either DC route, verify the private HTTPS listener and its
-trusted certificate for Terraform's required `dc_failback.verification_domain`.
+Before Cloud Run enters maintenance, verify the private HTTPS listener,
+health, and signed-in IAP reads while DC MySQL is still read-only.
+Stop before freezing writes if any check fails.
 Before moving API routes, match a public `GET /health` to a fresh entry in
 the DC listener access log. #86 pre-provisions normal IAP callers' access
 on the DC API backend; this grant neither moves API routes nor
@@ -449,6 +450,11 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
+Before freezing writes, verify the exact candidate Liquibase image against a
+staging or DC-snapshot copy (only repeatable 008 may be pending), and compare
+all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
+ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
+
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, DC rejects application writes, and DMS has caught
@@ -613,6 +619,8 @@ During failback:
 
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
+Before deploying the Cloud Run maintenance revision, pass the
+[read-only DC listener, health, and IAP read checks](docs/migration/cloud-run-releases.md#dc-failback).
 
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Health stays available, but ordinary API requests

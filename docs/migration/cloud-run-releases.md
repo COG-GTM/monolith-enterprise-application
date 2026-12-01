@@ -170,12 +170,45 @@ required ingress through GCP policy.
    proves routing; the post-rollout check still requires HTTP 200/UP from
    the newly deployed revision.
    Production must match both staging digests before making any Cloud Run
-   changes. For the first production cutover, run both checks below.
-   [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
+   changes. For the first production cutover, run the checks below.
+   [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
    window. DMS copies those changes.
+   Before freezing writes, run `liquibase status --verbose` from the exact
+   candidate job image against a staging or DC-snapshot copy containing DC's
+   applied changelog. Require no pending changesets other than repeatable 008,
+   and confirm 008 is already recorded as `EXECUTED` or `RERAN`. The image
+   must pin `LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml`
+   (no leading slash) and `LIQUIBASE_SEARCH_PATH=/liquibase/changelog`, and
+   preserve the source tree under that search root.
+
+   Status on the copy lists only pending entries. To check all 14 resolved
+   paths, run the same image and command with the same changelog settings
+   against a separate disposable MySQL schema with no Liquibase history.
+   Save the successful output as `image-status.txt`. From the DC application
+   schema, run the following read-only query using MySQL's
+   `--batch --raw --skip-column-names` options and save stdout as `dc-changelog.tsv`:
+
+   ```sql
+   SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
+   ```
+
+   Compare the three columns without normalizing paths or removing duplicates:
+
+   ```sh
+   awk -F '::' 'NF == 3 && /^[[:space:]]/ {
+     sub(/^[[:space:]]+/, "", $1); print $2 "\t" $3 "\t" $1
+   }' image-status.txt | LC_ALL=C sort > image-changelog.sorted.tsv
+   LC_ALL=C sort dc-changelog.tsv > dc-changelog.sorted.tsv
+   test "$(wc -l < image-changelog.sorted.tsv)" -eq 14 &&
+     test "$(wc -l < dc-changelog.sorted.tsv)" -eq 14 &&
+     diff -u dc-changelog.sorted.tsv image-changelog.sorted.tsv
+   ```
+
+   Stop before freezing writes if either status command fails, the copy lists
+   any unexpected pending change, or the comparison fails.
    Before the write freeze, while the DMS destination is still read-only,
    set up and verify a read-only account with read access to both replicated
    tables: `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK`.
@@ -296,11 +329,29 @@ registration on the Cloud Run API, DC verification, and separate DC API
 backends, as described by #86. Require the authenticated synthetic probe's
 `GET /app/info` on the main API host to return HTTP 200 and
 app-info JSON without redirects before freezing writes.
+
 Pause all Liquibase job runs against Cloud SQL during failback: pause CI
 deployments, ensure queued or in-flight deploy jobs cannot make changes, and
 do not execute the job manually. Preflight blocks normal releases when the
 service is in maintenance, but does not coordinate with concurrent Terraform
 applies or detect every stage of failback.
+
+Before putting Cloud Run in maintenance, preflight DC while its MySQL is
+read-only and still replicating. Keep `dc_failback.route_health`,
+`dc_failback.route_api`, and `dc_failback.enable_canary_write` false in
+production. For these reads run the DC app with `MAINTENANCE_MODE=false`,
+`QUARTZ_ENABLED=false`, and `USER_OWNERSHIP_ENFORCED=true`. From the designated
+ops host, whose direct access is limited to exact `/health`, test
+`GET /health` on the private listener with
+`dc_failback.verification_domain` as TLS SNI and normal certificate
+validation. Require HTTP 200 and `{"status":"UP"}` with the verification,
+primary, and each retained API hostname as the Host header. Separately
+verify DNS and the managed certificate for the IAP-protected DC verification
+endpoint. Require a signed-in
+browser `GET /user/{id}` as a permitted user and a separate authorized
+service-caller read to return HTTP 200 from DC without redirects. The service
+caller uses a Google-signed OIDC ID token for `iap_programmatic_client_id`.
+Stop before entering Cloud Run maintenance if any check fails.
 
 Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
 or a later image that retains both. Set
@@ -319,12 +370,9 @@ on DC, follow #95's failback procedure to drop DC MySQL's replication channel
 from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
-Before enabling either DC route, verify the private listener directly from
-the designated ops host with normal TLS validation for
-`dc_failback.verification_domain` and the primary and each retained API Host
-header, as described by #86. Repeat before the API routing apply if the
-listener, certificate, or hostnames changed after the health routing apply.
-Run the signed-in canary write and IAP checks. The authenticated synthetic
+Repeat the private-listener checks before either routing apply if the
+listener, certificate, or hostnames have changed since the last check.
+Run the signed-in canary write after reopening DC. The authenticated synthetic
 probe must also receive HTTP 200 and app-info JSON without redirects from
 `GET /app/info` on the DC verification host only.
 After the DC checks pass, follow #95 to set `dc_failback.route_health = true`

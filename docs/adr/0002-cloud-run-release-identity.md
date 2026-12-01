@@ -30,7 +30,10 @@ cutover. Before running Liquibase, CI checks that its `/health` identifies a
 Cloud Run revision currently serving traffic.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
-executing the job. For the first cutover, require a read-only
+executing the job. Before the first cutover's write freeze, use the exact
+candidate job image to check a staging or DC-snapshot copy for no pending
+changes except repeatable 008, and match all 14 resolved changelog filenames
+to DC's `DATABASECHANGELOG` by changeset ID and author. Then require a read-only
 `liquibase status --verbose` against the DMS destination before stopping
 forward replication or promoting. Repeatable Quartz validation (008) is
 expected to be listed even if already applied; no other changeset may be
@@ -162,14 +165,17 @@ follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause CI releases and manual Liquibase executions against Cloud SQL, and
 confirm the authenticated synthetic probe's
 `GET /app/info` returns HTTP 200 and app-info JSON on the main API host.
+Before Cloud Run enters maintenance, pass the DC listener, health, and
+signed-in IAP read checks while DC MySQL is still read-only. Stop if any
+check fails.
 Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
 route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
 drain and DC replication catches up, drop the Cloud SQL replication channel
 from DC before reopening the DC app with `USER_OWNERSHIP_ENFORCED=true` for
 direct health, the signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host only. Before either DC route moves, verify the private HTTPS listener
-and its trusted certificate for `dc_failback.verification_domain`, which
-Terraform requires for either route. After these checks pass, set
+host only. Terraform requires `dc_failback.verification_domain` for either
+DC route. Recheck the private listener and certificate before routing if
+they or the hostnames changed after the read-only preflight. After the checks pass, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
 Require a matching DC listener
 access log entry for the public `GET /health` before setting
