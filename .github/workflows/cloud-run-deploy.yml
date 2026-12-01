@@ -488,7 +488,7 @@ jobs:
               ([.status.traffic[] | select((.tag // "") != "")] |
                 length == 1 and .[0].tag == "return-check" and .[0].revisionName == $ready and (.[0].percent // 0) == 0)) |
               .status.traffic[] | select(.tag == "return-check") |
-              select(.url | type == "string" and test("^https://return-check---[a-z0-9-]+[.]run[.]app\\z")) |
+              select(.url | type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z")) |
               {revisionName, url}
             '
           }

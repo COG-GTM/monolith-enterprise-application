@@ -397,7 +397,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         sleep() { :; }
         """
-        tag = "https://return-check---snowman-example.run.app"
+        tag = "https://return-check---snowman-example-uc.a.run.app"
         for ready, tag_url, probe, expected, called in (
             ("snowman-return", tag, "prepare", 0, False),
             ("snowman-return", tag, "success", 0, True),
@@ -418,7 +418,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(ready=ready, tag_url=tag_url, probe=probe), tempfile.TemporaryDirectory() as temp:
                 env = [{"name": "TAG_URL", "value": tag + "/other" if probe == "wrong-tag" else tag},
                        {"name": "SERVICE_URL", "value": "https://snowman-other.run.app" if probe == "wrong-service"
-                        else "https://snowman-example.run.app"},
+                        else tag.replace("return-check---", "")},
                        {"name": "EXPECTED_REVISION", "value": "other" if probe == "wrong-target" else "snowman-return"}]
                 task = {"containers": [{"env": env}]}
                 job = {"name": VERIFIER_JOB, "template": {"template": task}}
