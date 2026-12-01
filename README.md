@@ -50,9 +50,18 @@ backend web service.
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
-2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
-3. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
-4. Start the app with `./run.sh`.
+2. Export the local development database settings in the shell used for Maven
+   and the app:
+
+   ```bash
+   export JDBC_URL='jdbc:mysql://localhost:3306/snowman'
+   export JDBC_USERNAME=username
+   export JDBC_PASSWORD=password
+   ```
+
+3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+4. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
+5. Start the app with `./run.sh`.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -138,9 +147,9 @@ JDBC driver. On a fresh checkout, both steps can be run together:
 mvn compile liquibase:update
 ```
 
-The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
-`JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
-use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
+The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
+`JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
+socket-factory URLs. There are no local database defaults.
 Do not embed credentials in the URL; pass them separately so Liquibase does not
 log them.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
@@ -166,9 +175,9 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
-| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true` |
+| `JDBC_URL` | Required |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
-| `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
+| `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
@@ -278,8 +287,8 @@ before continuing through 004. Otherwise the original 004 inserts cannot run
 again: they expect the table to have no subject column.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
-private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
-string for the app instead of using its local demo default. IAM database authentication
+private-IP/IAM JDBC URL. With `enableIamAuth=true` and the Cloud SQL socket factory,
+omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
 
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL

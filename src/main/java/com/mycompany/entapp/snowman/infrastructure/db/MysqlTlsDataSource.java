@@ -9,6 +9,13 @@ public class MysqlTlsDataSource extends HikariDataSource {
         setJdbcUrl(jdbcUrl);
     }
 
+    public MysqlTlsDataSource(String jdbcUrl, String username, String password) {
+        MysqlTlsPolicy.requireCredentials(jdbcUrl, username, password);
+        setJdbcUrl(jdbcUrl);
+        setUsername(username);
+        setPassword(password);
+    }
+
     @Override
     public void setJdbcUrl(String jdbcUrl) {
         var mysqlUrl = MysqlTlsPolicy.parseAndValidate(jdbcUrl, null);

@@ -29,6 +29,7 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
             if (hasMysqlUrlCredentials(url)) {
                 rejectUrlCredentials();
             }
+            requireCredentials(url, info);
             return super.connect(url, info);
         }
         Driver driver = findDriver(url);
@@ -38,7 +39,13 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
         if (hasOtherUrlCredentials(url)) {
             rejectUrlCredentials();
         }
+        requireCredentials(url, info);
         return driver.connect(url, info);
+    }
+
+    private static void requireCredentials(String url, Properties info) {
+        MysqlTlsPolicy.requireCredentials(url, info == null ? null : info.getProperty("user"),
+            info == null ? null : info.getProperty("password"));
     }
 
     private static boolean hasOtherUrlCredentials(String url) {

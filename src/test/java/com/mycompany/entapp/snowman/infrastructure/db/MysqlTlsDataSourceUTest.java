@@ -2,12 +2,53 @@ package com.mycompany.entapp.snowman.infrastructure.db;
 
 import com.mysql.cj.conf.ConnectionUrl;
 import org.junit.Test;
+import org.springframework.beans.BeansException;
+import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.core.env.MapPropertySource;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class MysqlTlsDataSourceUTest {
+
+    @Test
+    public void springDatabaseStartupNamesTheMissingSetting() {
+        var settings = new HashMap<String, Object>(Map.of(
+            "JDBC_URL", "jdbc:mysql://localhost/snowman",
+            "JDBC_USERNAME", "fixture-user", "JDBC_PASSWORD", "fixture-password"));
+        for (String key : settings.keySet()) {
+            var environment = new HashMap<>(settings);
+            environment.put(key, "");
+            try (var context = new GenericXmlApplicationContext()) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture", environment));
+                context.load("classpath:META-INF/application-context.xml");
+                var failure = assertThrows(BeansException.class, context::refresh);
+                String expected = key + " must be set" + ("JDBC_PASSWORD".equals(key)
+                    ? " unless using Cloud SQL IAM authentication" : "");
+                assertEquals(expected, NestedExceptionUtils.getMostSpecificCause(failure).getMessage());
+            }
+        }
+    }
+
+    @Test
+    public void onlyCloudSqlIamCanOmitTheDatabasePassword() {
+        String url = "jdbc:mysql:///snowman?socketFactory=com.google.cloud.sql.mysql.SocketFactory"
+            + "&cloudSqlInstance=project:region:demo";
+        try (var dataSource = new MysqlTlsDataSource(url + "&enableIamAuth=true", "fixture-user", "")) {
+            assertEquals("", dataSource.getPassword());
+        }
+        for (String nonIamUrl : new String[]{url, url + "&enableIamAuth=false",
+                "jdbc:mysql://localhost/snowman?enableIamAuth=true"}) {
+            var failure = assertThrows(IllegalArgumentException.class,
+                () -> new MysqlTlsDataSource(nonIamUrl, "fixture-user", ""));
+            assertEquals("JDBC_PASSWORD must be set unless using Cloud SQL IAM authentication", failure.getMessage());
+        }
+    }
 
     @Test
     public void rejectsPaddedUrlsBeforeHikariCanTrimThem() {
