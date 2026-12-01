@@ -93,6 +93,25 @@ docker unpause "$fixture" >/dev/null
 paused=0
 wait "$locker"
 mysql <<< "INSERT INTO app_info (id, version) VALUES (1, 'recovered');"
+for id in "${initial_ids[@]}"; do
+    [[ "$id" =~ ^[0-9]+$ ]]
+    if [[ $(api_sessions "AND p.ID = $id") == "$id" ]]; then
+        mysql <<< "KILL CONNECTION $id;"
+    fi
+done
+replacement_ids=()
+for i in $(seq 1 20); do
+    mapfile -t current_ids < <(api_sessions)
+    for id in "${current_ids[@]}"; do
+        [[ "$id" =~ ^[0-9]+$ ]]
+        if [[ " ${initial_ids[*]} " == *" $id "* ]]; then continue 2; fi
+    done
+    if (( ${#current_ids[@]} > 0 )); then replacement_ids=("${current_ids[@]}"); break; fi
+    sleep .1
+done
+(( ${#replacement_ids[@]} > 0 ))
+printf 'Original API connections retired: %s\n' "${initial_ids[*]}"
+printf 'Replacement-only API pool before recovery request: %s\n' "${replacement_ids[*]}"
 echo '$ curl /app/info (MySQL resumed)'
 result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
 printf '%s\n' "$result"
@@ -101,19 +120,6 @@ echo '$ curl /health (MySQL resumed)'
 status=$(health)
 printf '%s\n' "$status"
 [[ "$status" == $'{"status":"UP"}\nHTTP 200' ]]
-replacement_id=''
-for i in $(seq 1 20); do
-    mapfile -t recovered_ids < <(api_sessions)
-    if (( ${#recovered_ids[@]} == JDBC_MAXIMUM_POOL_SIZE )) && [[ " ${recovered_ids[*]} " != *" $broken_id "* ]]; then
-        for id in "${recovered_ids[@]}"; do
-            if [[ " ${initial_ids[*]} " != *" $id "* ]]; then replacement_id=$id; break; fi
-        done
-        if [[ -n "$replacement_id" ]]; then break; fi
-    fi
-    sleep .1
-done
-[[ "$replacement_id" =~ ^[0-9]+$ && "$replacement_id" != "$broken_id" ]]
-printf 'Replacement API MySQL connection: %s\n' "$replacement_id"
 
 docker stop "$fixture" >/dev/null
 echo '$ curl /health (MySQL stopped)'

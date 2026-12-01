@@ -499,6 +499,8 @@ wrong-audience assertions get HTTP 401 before lookup, even for an unknown
 ID. Verified callers get HTTP 200 for known IDs (with enrichment where
 applicable) or HTTP 404 for unknown IDs. Protected reads and IAP denials
 carry `Cache-Control: no-store`.
+Every Cloud Run response to an IAP-verified request carries
+`Cache-Control: no-store` and `Vary: X-Goog-IAP-JWT-Assertion`.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 if `Sec-Fetch-Site` is `cross-site` or `same-site`.
@@ -562,8 +564,9 @@ Resolve any mismatch before allowing Cloud Run writes.
 Before the DMS full dump starts and before deploying the hardened build on
 DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 `user.iap_subject` (007), and Quartz schema validation (008). It validates the
-eleven named Quartz JobStore base tables; other `QRTZ_`-prefixed tables and
-views do not block it. Resolve any incompatibilities in those JobStore tables
+eleven named Quartz JobStore base tables, including signed `BIGINT`
+timestamp and long-value columns; other `QRTZ_`-prefixed tables and views
+do not block it. Resolve any incompatibilities in those JobStore tables
 and backfill `user.iap_subject` for verified owner
 mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
@@ -581,7 +584,10 @@ readers. Move them to verified IAP-backed access or drain them before
 switching. Unsigned `/project` and `/app/info` reads share a bounded
 budget in DC mode. An unsigned `POST /user/update` returns an empty
 HTTP 500 before lookup only with ownership enforcement off; hardened DC
-returns HTTP 401. On Cloud Run, every path except
+returns HTTP 401. With ownership enforcement off, unsigned
+`DELETE /user/{id}/delete` still returns HTTP 200 for unbound or missing
+users, but returns HTTP 401 for a bound user without changing its row
+or IAP binding. On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):

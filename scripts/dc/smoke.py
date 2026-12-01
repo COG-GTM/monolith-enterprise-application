@@ -180,7 +180,7 @@ def hold_project_reads():
 
 
 def check_unsigned_read_budget(assertion):
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    def check_four_admitted(executor, *, check_exemptions):
         with hold_project_reads():
             held = [executor.submit(expect, "GET", "/project/1", 200) for _ in range(4)]
             deadline = time.monotonic() + 3
@@ -193,14 +193,19 @@ def check_unsigned_read_budget(assertion):
             else:
                 raise AssertionError("Four unsigned project reads did not reach the MySQL lock")
             expect("GET", "/app/info", 503, retry_after="1", cache_control="no-store", timeout=2)
-            expect("GET", "/app/info", 200, assertion=assertion, timeout=2)
-            check_health()
+            if check_exemptions:
+                expect("GET", "/app/info", 200, assertion=assertion, timeout=2)
+                check_health()
             check(not any(response.done() for response in held), "A held project read finished before lock release")
         for response in held:
             response.result()
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        check_four_admitted(executor, check_exemptions=True)
+        check_four_admitted(executor, check_exemptions=False)
     expect("GET", "/app/info", 200)
     print("Shared unsigned read limit rejected app-info while four project reads were held; "
-          "signed app-info and health stayed available, and unsigned reads recovered", flush=True)
+          "signed app-info and health stayed available, and all four unsigned read permits recovered", flush=True)
 
 
 def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
@@ -295,14 +300,15 @@ def expect_client_content_type_rejections(path, assertion, form):
 
 
 @contextmanager
-def user_fixture():
+def user_fixture(*, bound=True):
     fixture = uuid4()
     user_id = 1_000_000_000 + fixture.int % 1_000_000_000
     subject = f"smoke-owner:{fixture.hex}"
     email = "smoke@example.test"
-    with clean_up_row("user", f"iap_subject = '{subject}'"):
-        sql("INSERT INTO user (id, username, email, iap_subject, password) "
-            f"VALUES ({user_id}, 'smoke-user', '{email}', '{subject}', '{USER_PASSWORD_FIXTURE}')")
+    binding = f"'{subject}'" if bound else "NULL"
+    sql("INSERT INTO user (id, username, email, iap_subject, password) "
+        f"VALUES ({user_id}, 'smoke-user', '{email}', {binding}, '{USER_PASSWORD_FIXTURE}')")
+    with clean_up_row("user", f"id = {user_id}"):
         yield user_id, subject, email
 
 
@@ -325,6 +331,11 @@ def check_legacy_user_access():
         missing_update = expect("POST", "/user/update", 500, payload={**update, "userId": missing_id})
         check(existing_update == missing_update == b"", "Unsigned legacy user updates did not return empty bodies")
         check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned legacy update changed the user")
+        expect("DELETE", f"{path}/delete", 401)
+        check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned delete changed the bound user")
+        check(sql(f"SELECT iap_subject FROM user WHERE id = {user_id}") == subject, "Unsigned delete changed the IAP binding")
+    with user_fixture(bound=False) as (user_id, _, _):
+        path = f"/user/{user_id}"
         expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
         expect("DELETE", f"{path}/delete", 200)
@@ -335,7 +346,8 @@ def check_legacy_user_access():
         expect("GET", path, 404, assertion=admin)
     print("Legacy /user smoke passed (unsigned read 401, signed owner read 200 without password, "
           "signed non-owner update/delete 403, signed owner update 500, signed admin delete 200; "
-          "unsigned create/update 500, first and repeat delete 200)", flush=True)
+          "unsigned create/update 500, unsigned bound delete 401 with binding preserved, "
+          "unsigned unbound first and repeat delete 200)", flush=True)
 
 
 def check_user_ownership():

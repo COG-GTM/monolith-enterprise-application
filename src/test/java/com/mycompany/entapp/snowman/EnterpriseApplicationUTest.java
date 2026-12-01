@@ -7,9 +7,11 @@ import com.sun.net.httpserver.HttpServer;
 import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserHttpUTest;
 import com.zaxxer.hikari.HikariDataSource;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
@@ -42,6 +44,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Duration;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -298,6 +302,35 @@ public class EnterpriseApplicationUTest {
                     process.waitFor(5, TimeUnit.SECONDS);
                 }
             }
+        }
+    }
+
+    @Test
+    public void cloudRunVerificationHeadersSurviveJettyErrorResponses() throws Exception {
+        var fixture = UserHttpUTest.signedFixture();
+        var context = new ServletContextHandler("/");
+        context.setErrorHandler(EnterpriseApplication.iapAwareErrorHandler());
+        context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new HttpServlet() {
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+                response.sendError(404);
+            }
+        }), "/");
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        server.setHandler(context);
+        server.start();
+        try {
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            var client = HttpClient.newHttpClient();
+            var signed = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/unknown"))
+                .timeout(Duration.ofSeconds(3)).header("X-Goog-IAP-JWT-Assertion", fixture.token()).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, signed.statusCode());
+            assertEquals("no-store", signed.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), signed.headers().allValues("Vary"));
+        } finally {
+            server.stop();
         }
     }
 

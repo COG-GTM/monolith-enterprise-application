@@ -13,6 +13,7 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.ee10.servlet.ErrorHandler;
 import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
@@ -20,9 +21,12 @@ import org.eclipse.jetty.ee10.webapp.WebAppContext;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
+import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
+import org.eclipse.jetty.util.Callback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.context.support.XmlWebApplicationContext;
@@ -78,8 +82,27 @@ public class EnterpriseApplication {
         webAppContext.setContextPath("/");
         webAppContext.setParentLoaderPriority(true);
         webAppContext.setThrowUnavailableOnStartupException(true);
-
+        webAppContext.setErrorHandler(iapAwareErrorHandler());
         return webAppContext;
+    }
+
+    static ErrorHandler iapAwareErrorHandler() {
+        var errorHandler = new ErrorHandler() {
+            private final String defaultCacheControl = getCacheControl();
+
+            @Override
+            public boolean handle(Request request, Response response, Callback callback) throws Exception {
+                if (CloudRunIapFilter.hasVerifiedCaller(request::getAttribute)) {
+                    response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
+                    response.getHeaders().add(HttpHeader.VARY, CloudRunIapFilter.ASSERTION_HEADER);
+                } else if (defaultCacheControl != null) {
+                    response.getHeaders().put(HttpHeader.CACHE_CONTROL, defaultCacheControl);
+                }
+                return super.handle(request, response, callback);
+            }
+        };
+        errorHandler.setCacheControl(null);
+        return errorHandler;
     }
 
     static Handler maintenanceHandler(ServletContextHandler context) {

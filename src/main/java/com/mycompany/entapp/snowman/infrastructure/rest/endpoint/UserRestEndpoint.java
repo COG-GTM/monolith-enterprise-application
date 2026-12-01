@@ -100,10 +100,14 @@ public class UserRestEndpoint {
     @RequestMapping(value = "{userId}/delete", method = RequestMethod.DELETE)
     public ResponseEntity<Void> deleteUser(@PathVariable int userId,
                                            @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) {
+        if (UserIapInterceptor.isLegacyDcAccess(caller)) {
+            return userService.deleteUnboundUser(userId) ? ResponseEntity.ok().build()
+                : ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         boolean deleted = caller.admin()
             ? userService.deleteUser(userId)
             : userService.deleteUser(userId, caller.subject());
-        if (!deleted && !UserIapInterceptor.isLegacyDcAccess(caller)) {
+        if (!deleted) {
             throw new ResponseStatusException(caller.admin() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN);
         }
         return ResponseEntity.ok().build();

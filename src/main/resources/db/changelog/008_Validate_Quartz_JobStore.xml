@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, SCHED_NAME-leading primary keys, and VARCHAR widths from changeset 006"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, SCHED_NAME-leading primary keys, VARCHAR widths, and signed BIGINT columns from changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -94,6 +94,19 @@
                 WHERE required_width > 0
                     AND (DATA_TYPE <> 'varchar' OR CHARACTER_MAXIMUM_LENGTH < required_width)
             ]]></sqlCheck>
+            <sqlCheck expectedResult="13">
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE = 'bigint' AND COLUMN_TYPE NOT LIKE '%unsigned%'
+                    AND (TABLE_NAME, COLUMN_NAME) IN (
+                        ('QRTZ_TRIGGERS', 'NEXT_FIRE_TIME'), ('QRTZ_TRIGGERS', 'PREV_FIRE_TIME'),
+                        ('QRTZ_TRIGGERS', 'START_TIME'), ('QRTZ_TRIGGERS', 'END_TIME'),
+                        ('QRTZ_SIMPLE_TRIGGERS', 'REPEAT_COUNT'), ('QRTZ_SIMPLE_TRIGGERS', 'REPEAT_INTERVAL'),
+                        ('QRTZ_SIMPLE_TRIGGERS', 'TIMES_TRIGGERED'),
+                        ('QRTZ_SIMPROP_TRIGGERS', 'LONG_PROP_1'), ('QRTZ_SIMPROP_TRIGGERS', 'LONG_PROP_2'),
+                        ('QRTZ_FIRED_TRIGGERS', 'FIRED_TIME'), ('QRTZ_FIRED_TRIGGERS', 'SCHED_TIME'),
+                        ('QRTZ_SCHEDULER_STATE', 'LAST_CHECKIN_TIME'), ('QRTZ_SCHEDULER_STATE', 'CHECKIN_INTERVAL')
+                    )
+            </sqlCheck>
             <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM information_schema.STATISTICS
                 WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'

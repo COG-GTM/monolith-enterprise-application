@@ -16,4 +16,6 @@ public interface UserService {
     boolean deleteUser(int userId);
 
     boolean deleteUser(int userId, String subject);
+
+    boolean deleteUnboundUser(int userId);
 }

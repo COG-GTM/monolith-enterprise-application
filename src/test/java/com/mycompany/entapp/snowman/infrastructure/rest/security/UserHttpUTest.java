@@ -367,7 +367,8 @@ public class UserHttpUTest {
         verifyNoInteractions(clientService, projectService, employeeService);
         // This fixture has no public controllers; 404 means the request reached MVC.
         for (String path : List.of("/health", "/health/", "/app/info")) {
-            app.perform(get(path)).andExpect(status().isNotFound());
+            app.perform(get(path)).andExpect(status().isNotFound())
+                .andExpect(header().doesNotExist("Cache-Control")).andExpect(header().doesNotExist("Vary"));
         }
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
         app.perform(get("/client/1").header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
@@ -376,9 +377,14 @@ public class UserHttpUTest {
         when(clientService.getClient(1)).thenReturn(client);
         when(projectService.getProject(1)).thenReturn(new Project());
         String valid = assertion(OWNER);
-        app.perform(get("/client/1").header(ASSERTION_HEADER, valid)).andExpect(status().isOk());
-        app.perform(head("/project/1").header(ASSERTION_HEADER, valid)).andExpect(status().isOk());
-        app.perform(get("/unknown").header(ASSERTION_HEADER, valid)).andExpect(status().isNotFound());
+        for (var request : List.of(get("/client/1"), get("/project/1"), head("/project/1"))) {
+            app.perform(request.header(ASSERTION_HEADER, valid)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().stringValues("Vary", ASSERTION_HEADER));
+        }
+        app.perform(get("/unknown").header(ASSERTION_HEADER, valid)).andExpect(status().isNotFound())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("Vary", ASSERTION_HEADER));
     }
 
     @Test
@@ -401,8 +407,8 @@ public class UserHttpUTest {
             .andReturn().getResponse().getContentAsString();
         assertFalse(body.contains("password"));
         assertFalse(body.contains("never-serialize-this"));
-        when(service.deleteUser(1)).thenReturn(true);
-        dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+        when(service.deleteUnboundUser(2)).thenReturn(true);
+        dc.perform(delete("/user/2/delete")).andExpect(status().isOk());
         dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
         dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
     }
@@ -439,14 +445,14 @@ public class UserHttpUTest {
 
         dc.perform(delete(path).header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, "admin@example.test")))
             .andExpect(status().isOk());
-        dc.perform(delete(path)).andExpect(status().isOk());
-        verify(service, times(2)).deleteUser(1);
+        verify(service).deleteUser(1);
+        verify(service, never()).deleteUnboundUser(1);
     }
 
     @Test
     public void userReadAndWriteResponsesNeverExposePasswordsInEitherMode() throws Exception {
         String owner = assertion(OWNER);
-        when(service.deleteUser(1)).thenReturn(true);
+        when(service.deleteUnboundUser(1)).thenReturn(true);
         when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true);
         for (String setting : new String[]{"true", "false"}) {
             boolean enforced = UserOwnership.resolve(setting, null);
@@ -677,12 +683,24 @@ public class UserHttpUTest {
     @Test
     public void legacyDeleteIsIdempotentButEnforcedAdminStillGetsNotFound() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
-        when(service.deleteUser(1)).thenReturn(true, false);
+        when(service.deleteUnboundUser(1)).thenReturn(true);
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+        verify(service, times(2)).deleteUnboundUser(1);
 
         mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER,
             assertion(ADMIN_SUBJECT, "admin@example.test"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    public void legacyUnsignedDeleteOfBoundUserRequiresIap() throws Exception {
+        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
+        var response = dc.perform(delete("/user/1/delete")).andExpect(status().isUnauthorized())
+            .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
+        assertEquals("", response.getContentAsString());
+        verify(service).deleteUnboundUser(1);
+        verify(service, never()).deleteUser(1);
+        verify(service, never()).findUser("1");
     }
 
     @Test

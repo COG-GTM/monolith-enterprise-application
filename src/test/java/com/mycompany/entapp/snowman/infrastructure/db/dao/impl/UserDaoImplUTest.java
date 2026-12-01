@@ -16,6 +16,23 @@ import static org.junit.Assert.assertTrue;
 public class UserDaoImplUTest {
 
     @Test
+    public void legacyDeleteLeavesBoundRowsAndIsIdempotentForUnboundRows() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:unbound_delete;MODE=MySQL;NON_KEYWORDS=USER")) {
+            JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            jdbc.execute("CREATE TABLE user (id INT PRIMARY KEY, iap_subject VARCHAR(255))");
+            jdbc.update("INSERT INTO user (id, iap_subject) VALUES (1, 'owner'), (2, NULL)");
+            UserDaoImpl dao = new UserDaoImpl();
+            ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+
+            assertFalse(dao.removeUnboundUser(1));
+            assertTrue(dao.removeUnboundUser(2));
+            assertTrue(dao.removeUnboundUser(2));
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user", Integer.class).intValue());
+            assertEquals("owner", jdbc.queryForObject("SELECT iap_subject FROM user WHERE id = 1", String.class));
+        }
+    }
+
+    @Test
     public void conditionalDeleteChecksTheSubjectAtDeletion() throws Exception {
         try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:user_delete;MODE=MySQL;NON_KEYWORDS=USER")) {
             JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));

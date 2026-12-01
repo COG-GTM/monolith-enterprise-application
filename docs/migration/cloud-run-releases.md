@@ -390,6 +390,11 @@ probes, never evidence of health.
    readers can read their authorized rows through the DC IAP verification hostname,
    with reader access managed separately in `dc_verification_reader_iap_members`.
    Keep the verification hostname read-only during the parallel rollout.
+   In the staging legacy-DC smoke with ownership enforcement off, verify
+   an unsigned `DELETE /user/{id}/delete` removes an approved disposable
+   unbound user (HTTP 200). For an approved bound fixture, require
+   HTTP 401 and confirm both the row and its `user.iap_subject` remain.
+   Do not use unsigned deletes as a general reader or writer canary.
    Move all client and project readers off the old listener and verify reads
    on an approved hardened endpoint before moving those writers or attempting
    their canary writes. The old listener's JVM-local EhCache can serve stale

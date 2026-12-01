@@ -18,6 +18,18 @@ public class QuartzSchemaValidationUTest {
 
     @Test
     public void onlyTheWidthCheckRejectsAnUndersizedTriggerState() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(15) NOT NULL",
+            "QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(16) NOT NULL", "CHARACTER_MAXIMUM_LENGTH < required_width");
+    }
+
+    @Test
+    public void onlyTheBigintCheckRejectsAnIntCheckinTime() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE MODIFY LAST_CHECKIN_TIME INT NOT NULL",
+            "QRTZ_SCHEDULER_STATE MODIFY LAST_CHECKIN_TIME BIGINT NOT NULL", "DATA_TYPE = 'bigint'");
+    }
+
+    private static void assertOnlyOneCheckFails(String narrowColumn, String restoreColumn, String expectedCheck)
+            throws Exception {
         String url = System.getenv("QUARTZ_MIGRATION_TEST_MYSQL_URL");
         assumeTrue("Set QUARTZ_MIGRATION_TEST_MYSQL_URL to a disposable local MySQL fixture", url != null);
         try (var changelog = new ClassPathResource("db/changelog/008_Validate_Quartz_JobStore.xml").getInputStream();
@@ -28,13 +40,13 @@ public class QuartzSchemaValidationUTest {
             var checks = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(changelog)
                 .getElementsByTagName("sqlCheck");
             assertEquals(List.of(), failedChecks(statement, checks));
-            statement.execute("ALTER TABLE QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(15) NOT NULL");
+            statement.execute("ALTER TABLE " + narrowColumn);
             try {
                 var failures = failedChecks(statement, checks);
                 assertEquals(1, failures.size());
-                assertTrue(failures.get(0), failures.get(0).contains("CHARACTER_MAXIMUM_LENGTH < required_width"));
+                assertTrue(failures.get(0), failures.get(0).contains(expectedCheck));
             } finally {
-                statement.execute("ALTER TABLE QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(16) NOT NULL");
+                statement.execute("ALTER TABLE " + restoreColumn);
             }
             assertEquals(List.of(), failedChecks(statement, checks));
         }
