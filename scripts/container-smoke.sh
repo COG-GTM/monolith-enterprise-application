@@ -27,6 +27,7 @@ cleanup() {
         docker logs --tail 70 "$app" >&2 || true
         docker logs --tail 30 "$unmigrated" >&2 || true
     fi
+    docker unpause "$db" >/dev/null 2>&1 || true
     for container in "$app" "$unmigrated" "$mq" "$db"; do
         docker rm -fv "$container" >/dev/null 2>&1 || true
     done
@@ -118,8 +119,21 @@ docker run -d --name "$mq" --network "$network" --network-alias broker "$broker_
 retry 90 db_query 'SELECT 1'
 retry 90 broker_ready
 
-require_exit 1 timeout 45s docker run --name "$unmigrated" --network "$network" "${env_args[@]}" "$image"
-[[ "$output" == *'Schema-validation: missing table'* ]]
+docker pause "$db" >/dev/null
+docker run -d --name "$unmigrated" --network "$network" "${env_args[@]}" \
+    -e PORT=8090 \
+    -e 'JDBC_URL=jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=20000&socketTimeout=20000' \
+    "$image" >/dev/null
+hibernate_starting() {
+    [[ "$(docker logs "$unmigrated" 2>&1)" == *'Hibernate ORM core version'* ]]
+}
+retry 15 hibernate_starting
+# Check the container's own socket; a published port can be held open by Docker's proxy.
+[[ "$(docker exec "$unmigrated" bash -c '(exec 3<>/dev/tcp/127.0.0.1/8090) 2>/dev/null && echo open || echo closed')" == closed ]]
+echo 'TCP startup: port remains closed while Spring initializes against paused SQL'
+docker unpause "$db" >/dev/null
+[[ "$(timeout 45s docker wait "$unmigrated")" == 1 ]]
+[[ "$(docker logs "$unmigrated" 2>&1)" == *'Schema-validation: missing table'* ]]
 [[ "$(db_query 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')" == 0 ]]
 echo 'Unmigrated SQL: application exited without creating tables or serving readiness'
 

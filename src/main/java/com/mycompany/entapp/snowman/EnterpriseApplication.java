@@ -44,6 +44,7 @@ public class EnterpriseApplication {
 
     static void serve(RuntimeSettings settings, Filter accessFilter) throws Exception {
         Server server = new Server();
+        server.setOpenEarly(false);
         server.setStopTimeout(8_000);
         server.setErrorHandler(new SnowmanErrorHandler());
 
