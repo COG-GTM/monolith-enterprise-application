@@ -910,12 +910,13 @@ run "prepare_private_return_tag_access" {
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "prepared"
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      route_health        = true
-      verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/client/new"
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
   }
 
@@ -974,12 +975,13 @@ run "reject_verifier_target_when_tag_access_returns_to_prepared" {
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "prepared"
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      route_health        = true
-      verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/client/new"
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
@@ -1004,12 +1006,13 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     return_tag_access                         = "private"
     ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      route_health        = true
-      verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/client/new"
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
@@ -1039,12 +1042,13 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "private"
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      route_health        = true
-      verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/client/new"
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
   }
 
@@ -1135,12 +1139,13 @@ run "verify_return_revision_while_blocking_api_writes" {
     return_api_read_only                      = true
     ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      route_health        = true
-      verification_domain = "verify.snowman.example.org"
-      canary_write_path   = "/client/new"
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
