@@ -39,7 +39,7 @@ the probe follows the same URL to DC. Before moving the API, use the DC
 listener access-log check in the runbook to prove public `/health` reached DC:
 a green uptime result alone proves neither the backend nor API readiness.
 If post-switch verification fails, follow the rollback steps below and
-confirm public uptime before retrying.
+end the failback snooze before applying the route rollback.
 
 The main signed-in read still requires HTTP 200, so the maintenance revision's
 intentional HTTP 503 `{"status":"DRAINED"}` fails that check. Those 503s still
@@ -1174,10 +1174,9 @@ Cloud Run API backend 5xx, the four SLO burn policies, and the main-host
 probe policy if configured. Keep public `/health` and DC API backend 5xx paging unsnoozed.
 After API cutover, require a fresh passing result from the same paging
 monitor on the primary hostname now served by DC, plus a successful signed-in read
-by an ordinary caller on the primary hostname. After rollback, follow the
-[return checks](#return-traffic-to-cloud-run), including manual production
-IAP reads and a fresh passing main-host monitor result if configured. End
-the snooze once the applicable checks pass, unless it has already expired.
+by an ordinary caller on the primary hostname, then end the snooze.
+If failback is aborted, end it before the route rollback. A later
+[return to Cloud Run](#return-traffic-to-cloud-run) has its own recovery checks.
 
 1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
@@ -1939,14 +1938,14 @@ image digests before resuming CI.
    set `dc_failback.route_api = false`. For planned failback, keep public
    `/health` on DC; do not route it to the fenced Cloud SQL workload.
    For forced failback, set `dc_failback.route_health = false` to restore
-   the previous health route. Apply without restoring Cloud SQL access.
+   the previous health route. If the failback snooze is still active,
+   [end it](#end-the-freeze-snooze) and verify that paging has resumed
+   before applying the route rollback. Apply without restoring Cloud SQL access.
    Keep the Cloud SQL database fence in place for either path. The restored
    API must return the maintenance response on planned failback or HTTP 502
    on forced failback. Cloud Run health may be down without database access.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
-   Keep the snooze time-boxed; use [End the freeze snooze](#end-the-freeze-snooze)
-   once the applicable recovery checks pass.
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
@@ -2120,10 +2119,19 @@ make Cloud Run `/health` fail before health moves to DC.
 
 ### End the freeze snooze
 
-After successful cutover or rollback, end the snooze once the required checks
+After successful cutover or return, end the snooze once the required checks
 pass, including a manual signed-in main-host read against the serving API
 even without probe inputs. Require a fresh passing monitor result only when
-the signed-in monitor is configured. If the snooze is
+the signed-in monitor is configured.
+
+If failback is aborted, freeze DC writes and end any active failback
+snooze **before applying the route rollback**. Do not wait for a passing
+read from the fenced API. Confirm in Cloud Monitoring that Cloud Run API
+backend 5xx, the four SLO burn policies, and the main signed-in IAP
+policy, if configured, are enabled and no longer snoozed. If those
+policies were snoozed separately, end all their active failback snoozes.
+
+If the snooze is
 still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,

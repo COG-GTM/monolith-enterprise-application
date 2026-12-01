@@ -254,7 +254,8 @@ remove the structured application events on stdout that feed the
 integration counters, or affect native backend metrics and probe results.
 
 If post-switch verification fails, freeze DC writes and keep the database
-fence in place. Set `dc_failback.route_api = false` to restore the API to
+fence in place. End the failback snooze and confirm paging has resumed
+before applying the route rollback. Set `dc_failback.route_api = false` to restore the API to
 Cloud Run. For planned failback, keep public health on DC; the API returns
 the maintenance response. For forced failback, also clear
 `dc_failback.route_health` and leave the Cloud Armor fence active; the API
