@@ -5,6 +5,7 @@ import runpy
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -983,11 +984,26 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if expected:
                     self.assertIn(expected, result.stdout)
 
+    def liquibase_slot_mock(self):
+        return """
+        curl() {
+          case "${!#}" in
+            */executions)
+              if [[ "$*" == *pageToken=next* ]]; then printf '%s\\n' "$MOCK_LIQUIBASE_PAGE"
+              elif [[ -n "${MOCK_LIQUIBASE_PAGE:-}" ]]; then printf '%s\\n' '{"nextPageToken":"next"}'
+              else printf '%s\\n' '{}'; fi ;;
+            */jobs/snowman-liquibase)
+              printf '{"template":{"taskCount":1,"template":{"timeout":"%ss"}}}\\n' "${MOCK_LIQUIBASE_TIMEOUT:-300}" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64
         image = "test-registry/snowman-liquibase@" + digest
         script = self.workflow_script("Run the Liquibase job before deploying the app")
-        mock = 'gcloud() { printf "%s\\n" "$*"; }\n'
+        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
         for target, approved, error in [
             ("production", digest, None),
             ("production", "sha256:" + "b" * 64, "does not match APPROVED_LIQUIBASE_DIGEST"),
@@ -1000,6 +1016,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "TARGET": target, "APPROVED_LIQUIBASE_DIGEST": approved,
                          "LIQUIBASE_IMAGE": image, "LIQUIBASE_JOB": "snowman-liquibase",
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
                     capture_output=True, text=True,
                 )
@@ -1013,9 +1030,34 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
 
+    def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
+        for timeout, page, error in (
+            ("3600", "{}", "Shorten liquibase_task_timeout_seconds"),
+            ("300", '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
+            ("300", '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
+        ):
+            with self.subTest(timeout=timeout, page=page):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "staging", "FIRST_CUTOVER": "false",
+                         "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
+                         "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_PAGE": page},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                if error:
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertIn("run jobs execute snowman-liquibase --wait", result.stdout)
+
     def test_first_cutover_records_liquibase_success_only_after_execution(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
-        mock = 'gcloud() { [[ "$3" != execute || "$MOCK_EXECUTE_SUCCESS" == true ]]; }\n'
+        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$3" != execute || "$MOCK_EXECUTE_SUCCESS" == true ]]; }\n'
         with tempfile.TemporaryDirectory() as temp:
             summary = Path(temp) / "summary"
             for success in (False, True):
@@ -1025,6 +1067,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                         env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "true",
                              "APPROVED_LIQUIBASE_DIGEST": APP_DIGEST, "LIQUIBASE_IMAGE": "app@" + APP_DIGEST,
                              "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
+                             "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
                              "GCP_REGION": "us-central1", "GITHUB_STEP_SUMMARY": str(summary),
                              "MOCK_EXECUTE_SUCCESS": str(success).lower()},
                         capture_output=True, text=True,

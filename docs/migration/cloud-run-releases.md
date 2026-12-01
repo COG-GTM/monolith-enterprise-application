@@ -167,6 +167,14 @@ When the Liquibase job is also enabled, the same input adds these bindings:
 - `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
   `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
   `run.jobs.run`, `run.operations.get`, and `run.executions.get`.
+  Before enabling releases, #86 must also grant `run.executions.list`
+  on this job through that same custom role. CI uses the job-scoped v2
+  executions endpoint and refuses to start if any execution is unfinished
+  or the full list cannot be read. Keep manual executions paused during CI.
+  Set Terraform's `liquibase_task_timeout_seconds` below the GitHub deploy
+  timeout; CI checks the live single-task, no-retry job against the remaining
+  time with a 90-second margin before executing it. The foundation's
+  3600-second default is too long for this 25-minute deploy.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
