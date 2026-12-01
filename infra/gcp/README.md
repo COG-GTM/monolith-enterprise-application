@@ -149,6 +149,10 @@ or test real service behavior.
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has
   the required permissions. This checks the credentials, not the new revision.
+  Before applying, verify that 100% of service traffic follows the latest
+  ready revision rather than a pinned revision. If pinned, use
+  `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`
+  only after verifying the latest ready revision is the one intended to serve.
   Treat the apply as a live cutover: update both entries in
   `broker_secret_versions` together during a maintenance window. Cloud Run
   routes live traffic to the new revision as soon as it is ready. The default
@@ -156,7 +160,7 @@ or test real service behavior.
   revision tag, so this foundation has no isolated pre-cutover revision URL.
   If isolated pre-cutover testing is required, defer the apply until an
   authenticated test route is available; do not relax ingress restrictions.
-  After applying, verify that the new revision handles a broker-dependent
+  After applying, verify that the new revision receives 100% of traffic and handles a broker-dependent
   operation and check its logs for broker errors; `/health` alone is not a
   broker check. If verification fails, restore both previous secret version
   numbers and apply again. Keep the old secret versions and broker credentials
@@ -525,15 +529,20 @@ traffic switch to provision the verification hostname.
    startup. In Terraform
    set `quartz_enabled = false` and apply with `route_health` still false.
    This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
-   CI-owned image. Verify that setting on the new ready revision, then send
-   100% of Cloud Run traffic to it. Record and remove old revision tags so
+   CI-owned image. Verify that the latest ready revision has that setting,
+   then send 100% of Cloud Run traffic to it and keep traffic following the
+   latest revision. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
 
    ```sh
-   gcloud run services update-traffic snowman --clear-tags \
-     --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
+   gcloud run services update-traffic snowman --to-latest --clear-tags \
+     --project=PROJECT_ID --region=REGION
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestReadyRevisionName,status.traffic)'
    ```
 
+   Confirm a single 100% traffic target following the latest ready revision
+   (`latestRevision: true`) and that it is the revision with Quartz disabled.
    Keep the main API and public `/health` on the Cloud Run revision with
    `QUARTZ_ENABLED=false`. **Do not start the DC app** until both checks pass:
 
@@ -624,13 +633,18 @@ Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
 enabled. Set
 `quartz_enabled = true` in Terraform, and apply to deploy a revision with
-`QUARTZ_ENABLED=true`. When it is ready, move all Cloud Run traffic to it:
+`QUARTZ_ENABLED=true`. Verify it is the latest ready revision, then restore
+traffic following the latest revision:
 
 ```sh
-gcloud run services update-traffic snowman \
-  --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
+gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestReadyRevisionName,status.traffic)'
 ```
 
+Confirm a single 100% traffic target following the latest ready revision
+(`latestRevision: true`), now the revision with Quartz enabled. This also
+lets later revisions, such as broker credential rotation, receive traffic.
 Verify Cloud Run health and IAP again on the new revision. Resume writes and
 CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.
