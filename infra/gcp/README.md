@@ -2494,7 +2494,17 @@ and verify through the primary hostname.
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
-3. With the write deny still live, stage the approved digest with normal
+3. Before serving normal traffic, have the DBA preserve available binlogs
+   and exports from the former Cloud SQL primary. Record the restore
+   point and identify the valid commits after it. With writers and Quartz
+   still paused, reconcile or reapply those changes to the restored
+   instance and verify the result against the preserved evidence. Do not
+   blindly replay the transaction that triggered recovery. If any
+   valid changes will not be recovered, including an unknown delta when
+   evidence is unavailable, record explicit data-owner approval for the
+   accepted loss. Keep writes fenced and stop unless each delta is
+   reconciled or covered by that recorded approval.
+4. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.
