@@ -3,12 +3,17 @@ package com.mycompany.entapp.snowman;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +42,8 @@ public class EnterpriseApplicationUTest {
     public void mainDisablesJdkHttpRetriesBeforeSpringStarts() throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var command = new ProcessBuilder(java, "-cp", classpath, EarlyStartupProbe.class.getName()).inheritIO();
+        var command = new ProcessBuilder(java, "-Djdk.internal.httpclient.debug=true",
+            "-cp", classpath, EarlyStartupProbe.class.getName()).inheritIO();
         command.environment().put("PORT", INVALID_PORT);
         command.environment().remove("JDK_JAVA_OPTIONS");
         command.environment().remove("JAVA_TOOL_OPTIONS");
@@ -57,6 +63,7 @@ public class EnterpriseApplicationUTest {
         public static void main(String[] args) throws Exception {
             var startupFailure = assertThrows(NumberFormatException.class, () -> EnterpriseApplication.main(args));
             assertTrue(startupFailure.getMessage().contains(INVALID_PORT));
+            assertOneRefusedConnectAttempt();
 
             var requests = new AtomicInteger();
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -74,10 +81,26 @@ public class EnterpriseApplicationUTest {
                 var client = HttpClient.newHttpClient();
                 assertThrows(IOException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
                 assertEquals(1, requests.get());
-                assertEquals("true", System.getProperty("jdk.httpclient.disableRetryConnect"));
             } finally {
                 server.stop(0);
             }
+        }
+
+        private static void assertOneRefusedConnectAttempt() throws IOException {
+            var trace = new ByteArrayOutputStream();
+            var stderr = System.err;
+            try (var bound = new Socket(); var capture = new PrintStream(trace, true, StandardCharsets.UTF_8)) {
+                bound.bind(new InetSocketAddress("127.0.0.1", 0));
+                System.setErr(capture);
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + bound.getLocalPort()))
+                    .timeout(Duration.ofSeconds(3)).build();
+                var client = HttpClient.newHttpClient();
+                assertThrows(ConnectException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
+            } finally {
+                System.setErr(stderr);
+            }
+            String log = trace.toString(StandardCharsets.UTF_8);
+            assertEquals(log, 1, log.lines().filter(line -> line.endsWith(" registering connect event")).count());
         }
     }
 }
