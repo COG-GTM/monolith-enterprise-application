@@ -388,6 +388,26 @@ variable "additional_certificate_domains" {
   default     = []
 }
 
+variable "predns_hostname" {
+  description = "Optional dedicated HTTPS hostname for pre-DNS checks on the production Cloud Run IAP backend."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.predns_hostname == null ? true : (
+      length(var.predns_hostname) <= 253 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.predns_hostname))) &&
+      !contains([for domain in concat(
+        [var.domain],
+        tolist(var.additional_certificate_domains),
+        tolist(var.detached_certificate_domains),
+        try(var.dc_failback.verification_domain, null)[*]
+      ) : lower(domain)], lower(var.predns_hostname))
+    )
+    error_message = "Set predns_hostname to a distinct DNS hostname, not the primary, retained, detached, or DC verification hostname."
+  }
+}
+
 variable "detached_certificate_domains" {
   description = "Keep drained hostname certificates during the apply that detaches them from the HTTPS proxy. Remove them in a later apply."
   type        = set(string)

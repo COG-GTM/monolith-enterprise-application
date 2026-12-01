@@ -475,7 +475,23 @@ stopped. Only then, if DC needs Quartz before the write freeze, restart the
 hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
 is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
 
-**Before the write freeze**, run `liquibase status --verbose` from the exact
+**Before the write freeze**, set `predns_hostname` in the production
+foundation to a dedicated hostname distinct from the primary, retained, and
+DC verification hostnames. In a separate interactive apply, verify the
+plan attaches its managed certificate to the existing HTTPS proxy and
+maps the hostname only to the production `snowman` IAP backend, with no
+routing or DNS changes for existing hostnames. Publish the new hostname's
+A record using `terraform output -raw load_balancer_ip`. Wait for its
+certificate to be active and verify trusted HTTPS, that an unauthenticated
+API request is rejected or sent to IAP sign-in, and that an approved
+production identity reaches Cloud Run through IAP (the expected maintenance
+response is acceptable before the writable revision is deployed). Stop
+before the freeze if any of these checks fail. Leave the hostname attached
+through the pre-DNS canaries. To retire it, remove its DNS record, allow
+the TTL and traffic to drain, then move it from `predns_hostname` to
+`detached_certificate_domains` and apply before deleting the certificate.
+
+Before the same freeze, run `liquibase status --verbose` from the exact
 digest-pinned cutover job image against a staging or DC-snapshot copy that
 contains DC's applied changelog. Pin
 `LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml`
@@ -889,8 +905,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
-   approved pre-cutover HTTPS endpoint that routes to that same production
-   backend and presents a valid certificate without changing live DNS.
+   verified `predns_hostname` HTTPS endpoint on that production backend;
+   do not use the DC verification hostname or the private Cloud Run tag.
    Include the migrated DC readers in this check; their usual reads on the
    DC verification hostname do not count. Stop if the endpoint is not ready
    or any caller has not passed.
@@ -904,7 +920,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    production writer and the methods and routes it uses, including
    non-`/user` routes. Keep DC in maintenance and allow only approved
    canaries on the writable Cloud Run API. Each writer must use its own
-   production credential on the approved pre-cutover HTTPS endpoint
+   production credential on the verified `predns_hostname` HTTPS endpoint
    through the production Cloud Run IAP backend, not the tag, and verify
    an authorized call for each supported method and route it uses. Use
    approved disposable data for writes and confirm the expected result.

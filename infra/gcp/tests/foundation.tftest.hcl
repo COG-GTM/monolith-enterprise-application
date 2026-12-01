@@ -2274,6 +2274,7 @@ run "route_primary_api_and_health_to_dc" {
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     additional_certificate_domains            = ["OLD.snowman.example.org"]
     detached_certificate_domains              = ["retired.snowman.example.org"]
+    predns_hostname                           = "Preflight.snowman.example.org"
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -2309,6 +2310,24 @@ run "route_primary_api_and_health_to_dc" {
     target          = google_compute_security_policy.app["dc-api"]
     override_during = plan
     values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-api" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/predns" }
+  }
+
+  assert {
+    condition = (
+      one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman-predns"]) == "preflight.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-predns"]) == google_compute_backend_service.app.id &&
+      one(google_compute_backend_service.app.iap).enabled &&
+      toset([for test in google_compute_url_map.app.test : test.path if test.host == "preflight.snowman.example.org" && test.service == google_compute_backend_service.app.id]) == toset(["/user/1", "/health"]) &&
+      one(one(google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].managed).domains) == "preflight.snowman.example.org" &&
+      contains(google_compute_target_https_proxy.app.ssl_certificates, google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].id)
+    )
+    error_message = "The pre-DNS host must attach its certificate and use only the Cloud Run IAP backend, even while the primary and retained hostnames serve DC."
   }
 
   assert {
@@ -3291,6 +3310,17 @@ run "overlap_certificates_for_hostname_cutover" {
     )
     error_message = "Retained hostnames and their URL-map tests must point back to the Cloud Run API when DC API routing is off."
   }
+}
+
+run "reject_predns_hostname_collision" {
+  command = plan
+
+  variables {
+    additional_certificate_domains = ["old.snowman.example.org"]
+    predns_hostname                = "OLD.snowman.example.org"
+  }
+
+  expect_failures = [var.predns_hostname]
 }
 
 run "detach_drained_certificate_before_deletion" {
