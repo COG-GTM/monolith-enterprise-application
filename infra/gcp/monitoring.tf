@@ -281,9 +281,10 @@ resource "google_logging_metric" "retries" {
 }
 
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
-  display_name = "Snowman Cloud Run API backend 5xx"
-  combiner     = "OR"
-  enabled      = true
+  display_name          = "Snowman Cloud Run API backend 5xx"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = var.monitoring_notification_channels
 
   conditions {
     display_name = "5xx responses on the Cloud Run API backend"
@@ -305,6 +306,11 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
         cross_series_reducer = "REDUCE_SUM"
       }
     }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "The load balancer observed a 5xx on the IAP-protected Snowman Cloud Run API backend in project `${var.project_id}`. Check backend health, recent revisions and Cloud Run 5xx; errors that never reach the container may not appear in Cloud Run metrics. During health-only failback the HTTPS probe tests the DC, so an UP response does not rule out a Cloud Run outage."
   }
 
   depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]

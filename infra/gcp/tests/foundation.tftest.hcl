@@ -491,7 +491,12 @@ run "cloud_run_observability" {
       alltrue([
         for policy in concat(
           values(google_monitoring_alert_policy.slo_burn),
-          [google_monitoring_alert_policy.uptime, google_monitoring_alert_policy.latency, google_monitoring_alert_policy.error_rate]
+          [
+            google_monitoring_alert_policy.uptime,
+            google_monitoring_alert_policy.latency,
+            google_monitoring_alert_policy.error_rate,
+            google_monitoring_alert_policy.app_backend_5xx,
+          ]
         ) :
         toset(policy.notification_channels) == var.monitoring_notification_channels &&
         length(one(policy.documentation).content) > 0

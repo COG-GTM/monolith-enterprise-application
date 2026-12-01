@@ -27,7 +27,10 @@ or test real service behavior.
 The existing public HTTPS probe uses the load balancer's exact `/health` route. It
 requires a successful HTTP response with JSON status `UP`. The rest of the app
 remains behind IAP. The health alert opens when two or more checker locations fail
-for two minutes; it follows the same URL if failback moves the health backend to the DC.
+for two minutes. During health-only failback the probe follows the same URL to
+the DC and can stay green while protected traffic still fails on Cloud Run. An
+independent load-balancer 5xx alert scoped to the Cloud Run API backend uses
+the same notification channels; it needs API traffic to detect a failure.
 
 Cloud Run request metrics cover requests reaching the Snowman container across
 revisions in the configured region, not failures at the load balancer or IAP. The
@@ -73,8 +76,8 @@ DNS/TLS, app, database and Slack destination are ready:
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
-3. Generate controlled 5xx and slow authenticated requests. Verify the error-rate,
-   p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
+3. Generate controlled 5xx and slow authenticated requests. Verify the API backend
+   5xx, container error-rate, p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
    and lookback windows). Once the staging deployment has a failover broker URL,
    exercise ActiveMQ reconnect with an adapter invocation. After the REST marker is available, induce a retryable
    client-system failure and verify both log-based counters in the dashboard.
@@ -247,8 +250,8 @@ before starting DMS. Do not run a full apply during migration.
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
-   traffic, so it does not detect outages with no requests. Review incidents in
-   Cloud Monitoring and attach an on-call notification channel before cutover.
+   traffic, so it does not detect outages with no requests. Confirm the incidents
+   reach the channels in `monitoring_notification_channels` before cutover.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
