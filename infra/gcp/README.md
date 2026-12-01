@@ -2329,9 +2329,12 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 ```
 
 Confirm the only traffic target is the named maintenance revision at 100%,
-not a target following latest. Set `maintenance_mode = false`,
-`quartz_enabled = true`, and `return_tag_access = "private"` in
-Terraform and use an interactive apply. This temporarily enables
+not a target following latest. Only after the rebuilt reverse channel has
+passed the GTID and zero-lag checks and the pre-start Quartz checks above
+pass, set `cutover_reverse_replication_verified = true` for the promoted
+return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
+and `return_tag_access = "private"` in the same interactive apply. Keep
+the return API write deny and both DC routes in place. This temporarily enables
 `run.app` without changing internal-and-load-balancer ingress or
 restoring the public invoker. Reject a plan that changes traffic allocation.
 Recheck that traffic
