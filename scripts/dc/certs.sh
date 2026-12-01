@@ -1,7 +1,9 @@
 set -eu
 
 if [ -s /app-trust/cacerts ] && [ -s /client-system-tls/ca.crt ] &&
-   [ -s /client-system-tls/server.crt ] && [ -s /client-system-tls/server.key ]; then
+   [ -s /client-system-tls/server.crt ] && [ -s /client-system-tls/server.key ] &&
+   openssl x509 -in /client-system-tls/ca.crt -noout -checkend 86400 &&
+   openssl x509 -in /client-system-tls/server.crt -noout -checkend 86400; then
     exit 0
 fi
 
