@@ -135,20 +135,29 @@ driver reads `JDBC_PASSWORD` literally, and the packaged app reads
 `JDBC_PASSWORD` and `JMS_PASSWORD` literally; values such as `${x}` are not
 expanded as Spring placeholders.
 
-Compile first so Maven Liquibase can load the project’s JDBC driver:
+The commands below require #89’s hardened POM. Do not use them on the
+legacy POM: its `process-resources` phase runs Liquibase `update` using
+`src/main/resources/db/liquibase.properties` before an explicit goal runs.
+
+On the hardened build, compile first so Maven Liquibase can load the
+project’s JDBC driver:
 
 ```bash
 mvn compile liquibase:update
 ```
 
-To roll back those patches on a local or disposable database only:
+On a local or disposable database only, follow the
+[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#roll-back-changeset-007).
+Confirm that 008 and 007 are the two most recently applied changesets
+before rolling back through 007:
 
 ```bash
-mvn compile liquibase:rollback -Dliquibase.rollbackCount=1
+mvn compile liquibase:rollback -Dliquibase.rollbackCount=2
 ```
 
-If changeset 004 was applied last, a rollback count of 1 truncates the entire
-`user` table, including users added after seeding. Never run Liquibase rollback
+A count of one at that release runs only 008's no-op rollback. Rolling back
+through 004 truncates the entire `user` table, including users added after
+seeding. Never run Liquibase rollback
 against legacy DC production data; use a reviewed forward changeset or restore
 from backup instead.
 
