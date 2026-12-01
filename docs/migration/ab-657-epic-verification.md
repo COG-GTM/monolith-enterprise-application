@@ -81,10 +81,11 @@ SQL outage: GET /health returns 503 {"status":"DOWN"}
 SIGTERM: exit 143 in 299 ms
 ```
 
-`/app/info` read via raw JDBC. The user path used JdbcTemplate: the
-operator was denied (403), the admin read only `userId` and `username`,
-and the script verified the deletion in MySQL. The separate probe used
-Hibernate in a Spring transaction for seeded client and project reads.
+`ApplicationInfoRepositoryImpl` loads application info via raw JDBC at
+startup; `/app/info` serves that data from memory. The user path used JdbcTemplate:
+the operator was denied (403), the admin read only `userId` and `username`,
+and the script verified the deletion in MySQL. The separate probe used Hibernate
+in a Spring transaction for seeded client and project reads.
 
 ## Limits of the local evidence
 
