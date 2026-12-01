@@ -33,8 +33,13 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public void deleteUser(int userId) {
-        userDao.removeUser(userId);
+    public boolean deleteUser(int userId) {
+        return userDao.removeUser(userId);
+    }
+
+    @Override
+    public boolean deleteUser(int userId, String subject) {
+        return userDao.removeUser(userId, subject);
     }
 
 }

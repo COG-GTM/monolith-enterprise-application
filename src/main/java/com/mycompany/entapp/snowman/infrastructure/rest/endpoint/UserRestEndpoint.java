@@ -69,8 +69,12 @@ public class UserRestEndpoint {
     @RequestMapping(value = "{userId}/delete", method = RequestMethod.DELETE)
     public ResponseEntity<Void> deleteUser(@PathVariable int userId,
                                            @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) {
-        findAuthorizedUser(userId, caller);
-        userService.deleteUser(userId);
+        boolean deleted = caller.admin()
+            ? userService.deleteUser(userId)
+            : userService.deleteUser(userId, caller.subject());
+        if (!deleted) {
+            throw new ResponseStatusException(caller.admin() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN);
+        }
         return ResponseEntity.ok().build();
     }
 

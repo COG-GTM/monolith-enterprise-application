@@ -227,8 +227,8 @@ local client result unchanged.
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
 broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
-When either credential is set, non-loopback endpoints must use `ssl://` or
-`https://`. Credentialed failover uses only its configured endpoint list and
+When either credential is set, non-loopback endpoints must use `ssl://`.
+Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
 
 MySQL health is checked through the same pool used for application queries, with
@@ -299,7 +299,9 @@ PORT=8091 ./run.sh
 ```
 
 Use an unused port for each instance. Client lookups no longer use a per-replica cache;
-the existing client cache clear route is a no-op.
+the client cache clear route currently reports that the cache is disabled.
+Use `POST /cache/clientFindCache/clear` through IAP; only a verified subject in
+`IAP_ADMIN_SUBJECTS` can call it. GET is not supported.
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 
