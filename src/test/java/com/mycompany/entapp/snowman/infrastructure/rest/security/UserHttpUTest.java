@@ -227,6 +227,7 @@ public class UserHttpUTest {
 
     @Test
     public void adminCanReadAndDeleteAndOwnerCanSubmitPasswordInJson() throws Exception {
+        when(service.deleteUser(1)).thenReturn(true);
         String admin = assertion(ADMIN_SUBJECT, "admin@example.test");
         mvc.perform(get("/user/1").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
         mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
@@ -239,6 +240,17 @@ public class UserHttpUTest {
         verify(service).updateUser(updated.capture());
         assertEquals("body-only", updated.getValue().getPassword());
         assertEquals(OWNER_SUBJECT, updated.getValue().getIapSubject());
+    }
+
+    @Test
+    public void deletesOnlyForTheCurrentSubjectAndDoesNotLookUpOwnershipSeparately() throws Exception {
+        String owner = assertion(OWNER);
+        when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true, false);
+
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, owner)).andExpect(status().isOk());
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, owner)).andExpect(status().isForbidden());
+        verify(service, never()).deleteUser(1);
+        verify(service, never()).findUser("1");
     }
 
     @Test

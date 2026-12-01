@@ -113,8 +113,7 @@ public class UserRestEndpointUTest {
     public void testDeleteUser(){
         int userId = 1;
 
-        Mockito.doNothing().when(userService).deleteUser(userId);
-        Mockito.when(userService.findUser("1")).thenReturn(new User());
+        Mockito.when(userService.deleteUser(userId)).thenReturn(true);
 
         classInTest.deleteUser(userId, new IapIdentity.Caller("accounts.google.com:1002", true));
 
