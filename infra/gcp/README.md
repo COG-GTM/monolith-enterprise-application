@@ -1580,9 +1580,8 @@ image digests before resuming CI.
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
-   If any post-switch verification fails, freeze DC writes. For a planned
-   failback, immediately set `dc_failback.route_health = false` and
-   `dc_failback.route_api = false`.
+   If any post-switch verification fails, freeze DC writes and immediately
+   set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
    Apply to restore public `/health` and any moved API traffic to Cloud Run.
    For a planned failback, confirm the public uptime probe passes on Cloud
    Run and the restored API returns the maintenance response. For a forced
