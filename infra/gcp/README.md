@@ -823,15 +823,22 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
-   `roles/run.developer` on the service and job,
+   `snowmanCiAppDeployer` on the app service and
+   `snowmanCiLiquibaseDeployer` on the Liquibase job,
    `roles/iam.serviceAccountUser` on each runtime account, and the
    `snowmanCiBackendReader` custom role on the main backend. Verify that the
-   custom role contains only `compute.backendServices.get`:
+   backend role contains only `compute.backendServices.get`. Verify the app
+   role can read the service, its revisions and deployment operations and
+   update the service (including traffic). Verify the Liquibase role can
+   read, update and run the job and read its executions and operations.
+   Neither role grants delete, policy changes, or execution overrides:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID

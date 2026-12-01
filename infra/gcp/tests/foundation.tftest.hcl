@@ -1080,12 +1080,21 @@ run "empty_dms_destination" {
     }
   }
 
+  override_resource {
+    target          = google_project_iam_custom_role.ci_app_deployer[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiAppDeployer" }
+  }
+
   assert {
     condition = (
+      one(google_project_iam_custom_role.ci_app_deployer).permissions == toset([
+        "run.operations.get", "run.revisions.get", "run.services.get", "run.services.update"
+      ]) &&
       one(google_cloud_run_v2_service_iam_member.app_ci).project == var.project_id &&
       one(google_cloud_run_v2_service_iam_member.app_ci).location == var.region &&
       one(google_cloud_run_v2_service_iam_member.app_ci).name == google_cloud_run_v2_service.app.name &&
-      one(google_cloud_run_v2_service_iam_member.app_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_app_deployer).name &&
       one(google_cloud_run_v2_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
       one(google_service_account_iam_member.app_ci).service_account_id == google_service_account.run["app"].name &&
       one(google_service_account_iam_member.app_ci).role == "roles/iam.serviceAccountUser" &&
@@ -1150,12 +1159,21 @@ run "grant_ci_access_to_liquibase" {
     }
   }
 
+  override_resource {
+    target          = google_project_iam_custom_role.ci_liquibase_deployer[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseDeployer" }
+  }
+
   assert {
     condition = (
+      one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
+        "run.executions.get", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
+      ]) &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == one(google_project_iam_custom_role.ci_liquibase_deployer).name &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
       one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
       one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
