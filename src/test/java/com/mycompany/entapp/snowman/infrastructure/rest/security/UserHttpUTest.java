@@ -125,6 +125,24 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void legacyDcAppliesAuthorizationToIapDeletes() throws Exception {
+        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
+        when(service.deleteUser(1)).thenReturn(true);
+        String path = "/user/1/delete";
+
+        dc.perform(delete(path).header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, "other@example.test")))
+            .andExpect(status().isForbidden());
+        dc.perform(delete(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
+        verify(service).deleteUser(1, OTHER_SUBJECT);
+        verify(service, never()).deleteUser(1);
+
+        dc.perform(delete(path).header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, "admin@example.test")))
+            .andExpect(status().isOk());
+        dc.perform(delete(path)).andExpect(status().isOk());
+        verify(service, times(2)).deleteUser(1);
+    }
+
+    @Test
     public void userReadAndWriteResponsesNeverExposePasswordsInEitherMode() throws Exception {
         String owner = assertion(OWNER);
         when(service.deleteUser(1)).thenReturn(true);

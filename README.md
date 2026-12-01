@@ -346,8 +346,10 @@ these readers have moved.
 
 Before retiring the old listener, move direct writers to the hardened
 Jetty instance's private hostname and port configured above (not the DC
-verification hostname). While `USER_OWNERSHIP_ENFORCED=false`, these
-legacy writes do not require IAP. From that private network, issue an
+verification hostname). While `USER_OWNERSHIP_ENFORCED=false`, only
+direct legacy writes without an IAP assertion skip the ownership check.
+Writes carrying an assertion must pass normal IAP authorization. From
+that private network, issue an
 unauthenticated `DELETE /user/{id}/delete` for a designated disposable
 user on the hardened listener. Require HTTP 200 and verify the test row
 was deleted from DC MySQL; a 200 alone also covers an already missing row.
