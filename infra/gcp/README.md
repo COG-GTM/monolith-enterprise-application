@@ -2627,11 +2627,13 @@ Before injecting the outage, pause all other staging writers and verify
 their in-flight writes have drained. Write the rehearsal marker on the
 Cloud SQL primary and record its acknowledgment timestamp. Keep the
 other writers paused through the outage and record evidence that the
-primary acknowledged no later write. Measure the recovery point gap
-(RPO) from the selected restore point to the marker's acknowledgment,
-before any reconciliation. Do not use a DC replica timestamp. Missing
-evidence, an RPO over five minutes, or an RTO over one hour on either path
-blocks production cutover.
+primary acknowledged no later write. Inject the outage immediately after
+the acknowledgment and record the injection timestamp and the elapsed
+time since the acknowledgment. Before any reconciliation, calculate the
+rehearsal RPO as the gap from the selected restore point to the marker's
+acknowledgment plus that measured elapsed time. Do not use a DC replica
+timestamp. Missing evidence, a total RPO over five minutes, or an RTO
+over one hour on either path blocks production cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
