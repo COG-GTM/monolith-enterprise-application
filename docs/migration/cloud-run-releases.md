@@ -168,15 +168,16 @@ When the Liquibase job is also enabled, the same input adds these bindings:
 
 - `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
   `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
-  `run.jobs.run`, `run.operations.get`, and `run.executions.get`.
-  Before enabling releases, #86 must also grant `run.executions.list`
-  on this job through that same custom role. CI uses the job-scoped v2
+  `run.jobs.run`, `run.operations.get`, `run.executions.get`, and
+  `run.executions.list` in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/identity.tf).
+  CI uses the job-scoped v2
   executions endpoint and refuses to start if any execution is unfinished
   or the full list cannot be read. Keep manual executions paused during CI.
-  Set Terraform's `liquibase_task_timeout_seconds` below the GitHub deploy
-  timeout; CI checks the live single-task, no-retry job against the remaining
-  time with a 90-second margin before executing it. The foundation's
-  3600-second default is too long for this 25-minute deploy.
+  The foundation defaults `liquibase_task_timeout_seconds` to 1,200 seconds
+  in a 25-minute deploy. CI checks the live single-task, no-retry job against
+  the remaining time with a 90-second margin before executing it. With the
+  default, CI must reach that check in under 3 minutes 30 seconds; if it
+  cannot, review a shorter Terraform timeout before retrying.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
@@ -222,9 +223,8 @@ all Cloud Run services. Do not grant organization policy access to CI.
    **Cloud Run CI/CD** dispatch from `master` with only `staging_bootstrap`
    selected, not a push. Leave `promote_to_production` and `first_cutover`
    unchecked, and leave the DC return inputs unset. The dispatch has no
-   `target` input; the workflow selects staging from these inputs. Follow
-   these inputs rather than the older `target: staging` wording in #86's
-   foundation runbook.
+   `target` input; the workflow selects staging from these inputs, as in
+   [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
    The staging template must have maintenance on
    and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
@@ -345,10 +345,13 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
-   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/afac877a50475e900368e92dd3c14eccec00d895/infra/gcp/README.md)
+   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
-   primary-host SAN; still prove trusted TLS against the new load balancer
-   before moving DNS. Remove any opt-in IAP `dc_writer_replacement` before
+   primary-host SAN case-insensitively; still prove trusted TLS against the
+   new load balancer before moving DNS. After moving DNS, wait at least
+   30 minutes after the Google-managed certificate and its domain are both
+   `ACTIVE` before detaching the temporary certificate, then verify trusted
+   HTTPS again. Remove any opt-in IAP `dc_writer_replacement` before
    cutting over; Terraform rejects keeping it enabled during cutover.
    Require `predns_hostname` to use the dedicated IAP-enabled
    `snowman-predns` backend and its own serverless NEG to the same Cloud
@@ -812,6 +815,8 @@ stranded Quartz trigger as described there.
 Before starting the rehearsal, verify #95 and #86 still agree on route scope and the paging probe target; earlier revisions disagreed on both.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
+Terraform also requires the client ID whenever the synthetic probe is
+configured, even without the DC verification hostname.
 Before freezing writes, verify the probe's grants and the shared client's
 registration on the Cloud Run API, DC verification, and separate DC API
 backends, as described by #86. Require the authenticated synthetic probe's
@@ -979,7 +984,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/afac877a50475e900368e92dd3c14eccec00d895/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1033,9 +1038,12 @@ Have the DBA restore the recorded workload MySQL grants and verify them
 with `SHOW GRANTS`. Clear both `cloud_sql_failback_fence` and
 `forced_failback_fence` for the interactive
 `terraform apply -target=google_project_iam_member.cloud_sql`. Verify the
-plan restores only the four workload IAM grants and leaves the routes and
-any edge deny in place. After IAM propagates, confirm the maintenance
-revision can reach the intended Cloud SQL database before proceeding.
+plan restores only the four workload IAM grants, all conditioned on the
+exact promoted instance, and leaves the routes and any edge deny in place.
+After IAM propagates, verify both workloads can connect and log in to the
+promoted instance and neither can reach the former primary through any
+direct, inherited, or group grant. Confirm the maintenance revision can
+reach the intended Cloud SQL database before proceeding.
 Keep `dc_failback.route_health = true` until the deliberate return has
 lifted the fence and verified the intended Cloud Run revision is healthy.
 Do not lift the fence or move health as part of aborting planned failback.
@@ -1068,15 +1076,23 @@ matching User-Agent in the DC access log) before using #86's
 Terraform requires `dc_failback.route_health = true` for both
 `prepared` and `private`. Keep it true until tag access is `disabled`
 and the public invoker has been restored.
-An authorized operator must verify live IAM, including inherited grants,
-before opening the default `run.app` URL. Stop if `roles/run.invoker` includes
+Before opening the default `run.app` URL, #86 checks the live service IAM
+policy against its direct-binding allowlist. An authorized operator must
+also follow #86's organization-scoped analysis of effective `run.routes.invoke`
+access, including inherited grants, conditions, and group membership.
+Stop if `roles/run.invoker` includes
 `allUsers` or `allAuthenticatedUsers` or if another unapproved principal
 can invoke the service. Only after the check passes, set
 `CLOUD_RUN_RETURN_IAM_VERIFIED` to `PROJECT_ID/REGION/SERVICE` in the target
 GitHub environment for this rehearsal or return. Clear it on an IAM change
 or after the return. The CI role lacks `run.services.getIamPolicy`, so CI
 cannot read the policy itself and refuses to tag or run the verifier without
-the operator's attestation. Before enabling Cloud Run Quartz, reconfirm the
+the operator's attestation. Direct calls to `return-check` bypass Cloud Armor;
+Cloud Run invocation credentials are not an IAP JWT. Use a build containing
+#89 `32162e0` or its equivalent before opening private tag access: that
+build rejects unsigned direct Cloud Run API requests except exact
+`/health`, `/health/`, and `/app/info`. The verifier calls only `/health`
+and `/app/info`. Before enabling Cloud Run Quartz, reconfirm the
 former DC Quartz JVM is stopped and cannot restart, and require zero fresh
 rows on the Cloud Run database
 using the [22.5-second freshness query](#quartz-freshness-query). Do not delete

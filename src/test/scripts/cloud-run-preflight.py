@@ -1051,8 +1051,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, False, True, False, granted, "app connector"),
             (target, False, True, False, granted, "Liquibase connector"),
             (target, False, True, False, granted, "Missing run.executions.list"),
-            ("", False, True, False, [], "no public invoker"),
-            ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
+            ("", False, True, False, [], "direct and inherited invocation access"),
+            ("other/us-central1/snowman", False, True, False, [], "direct and inherited invocation access"),
             (target, False, True, True, granted, "approved app digest"),
         ):
             with self.subTest(verified=verified, disabled=disabled, permissions=permissions):
@@ -1084,7 +1084,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if expected:
                     self.assertIn(expected, result.stdout)
                 if expected == "Missing run.executions.list":
-                    self.assertIn("job-scoped #86 Terraform grant", result.stdout)
+                    self.assertIn("job-scoped Terraform binding for snowmanCiLiquibaseDeployer", result.stdout)
 
     def liquibase_slot_mock(self):
         return """
@@ -1136,21 +1136,27 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
-        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
-        for timeout, retries, page, error in (
-            ("3600", "0", "{}", "Shorten liquibase_task_timeout_seconds"),
-            ("300", "", "{}", "explicit maxRetries=0"),
-            ("300", "3", "{}", "explicit maxRetries=0"),
-            ("300", "0", '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
-            ("300", "0", '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
+        mock = self.liquibase_slot_mock() + """
+        gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }
+        date() { printf '%s\\n' "$MOCK_NOW"; }
+        """
+        for timeout, retries, elapsed, page, error in (
+            ("3600", "0", 0, "{}", "Shorten liquibase_task_timeout_seconds"),
+            ("1200", "0", 209, "{}", None),
+            ("1200", "0", 210, "{}", "Shorten liquibase_task_timeout_seconds"),
+            ("300", "", 0, "{}", "explicit maxRetries=0"),
+            ("300", "3", 0, "{}", "explicit maxRetries=0"),
+            ("300", "0", 0, '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
+            ("300", "0", 0, '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
         ):
-            with self.subTest(timeout=timeout, retries=retries, page=page):
+            with self.subTest(timeout=timeout, retries=retries, elapsed=elapsed, page=page):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "TARGET": "staging", "FIRST_CUTOVER": "false",
                          "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
-                         "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": "1000",
+                         "MOCK_NOW": str(1000 + elapsed),
                          "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_RETRIES": retries,
                          "MOCK_LIQUIBASE_PAGE": page},
                     capture_output=True, text=True,

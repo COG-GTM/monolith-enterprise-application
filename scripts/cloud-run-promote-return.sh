@@ -224,7 +224,7 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
     jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
   if release_health "$revision" 12 false; then
     echo "HTTPS health passed for $revision."
-    read -r -p "Verify signed-in reads, the write deny, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
+    read -r -p "Verify signed-in reads, the write deny, the active-instance-only app and Liquibase database access, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
     [[ "$answer" == checks-passed ]] || exit 1
     check_route ""
     handoff_passed=true

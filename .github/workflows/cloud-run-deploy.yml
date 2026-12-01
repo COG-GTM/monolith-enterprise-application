@@ -236,7 +236,7 @@ jobs:
             { echo "::error::Could not verify iam.serviceAccounts.actAs on the Snowman runtime service account for the deploy identity."; exit 1; }
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
             [[ "$CLOUD_RUN_RETURN_IAM_VERIFIED" == "$GCP_PROJECT_ID/$GCP_REGION/$CLOUD_RUN_SERVICE" ]] ||
-              { echo "::error::Have an operator verify the service and inherited IAM have no public invoker, then record CLOUD_RUN_RETURN_IAM_VERIFIED in the target environment."; exit 1; }
+              { echo "::error::Have an operator verify direct and inherited invocation access for the private tag, then record CLOUD_RUN_RETURN_IAM_VERIFIED in the target environment."; exit 1; }
             jq --exit-status '.defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
               { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
             gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format='value(name)' > /dev/null ||
@@ -257,9 +257,9 @@ jobs:
           fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
           job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
-            { echo "::error::Cannot verify Liquibase job permissions, including run.executions.list required from the job-scoped #86 Terraform grant."; exit 1; }
+            { echo "::error::Cannot verify Liquibase job permissions, including run.executions.list from the job-scoped snowmanCiLiquibaseDeployer grant."; exit 1; }
           jq -e '(.permissions // []) | index("run.executions.list") != null' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::Missing run.executions.list on the Liquibase job. Apply the job-scoped #86 Terraform grant for snowmanCiLiquibaseDeployer before enabling deployments."; exit 1; }
+            { echo "::error::Missing run.executions.list on the Liquibase job. Verify the job-scoped Terraform binding for snowmanCiLiquibaseDeployer."; exit 1; }
           jq --exit-status '(.permissions // []) as $granted |
               (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"] - $granted | length) == 0' <<< "$job_permissions" > /dev/null ||
             { echo "::error::Could not verify snowmanCiLiquibaseDeployer grants on the Liquibase job."; exit 1; }
