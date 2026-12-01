@@ -115,6 +115,7 @@ class ActiveMqCompatibilitySmoke {
         employee.setRole("Analyst");
         employee.setProjectDTOList(new ArrayList<>(List.of(project(200 + id, "Payroll project " + id))));
         payroll.sendEmployeeInfo(employee);
+        // Snowman's client and DTOs verify broker compatibility, not the deployed consumers.
         if (!(invoiceQueue.receive() instanceof ObjectMessage bill)
                 || !("ClientID-" + id).equals(bill.getJMSCorrelationID())
                 || !client.equals(bill.getObject())) {

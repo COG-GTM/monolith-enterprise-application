@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, SCHED_NAME-leading primary keys, VARCHAR widths, and signed BIGINT columns from changeset 006"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary key columns and order, VARCHAR widths, and signed BIGINT columns from changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -108,12 +108,26 @@
                     )
             </sqlCheck>
             <sqlCheck expectedResult="11">
-                SELECT COUNT(*) FROM information_schema.STATISTICS
-                WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'
-                    AND SEQ_IN_INDEX = 1 AND COLUMN_NAME = 'SCHED_NAME'
-                    AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS',
-                        'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS',
-                        'QRTZ_PAUSED_TRIGGER_GRPS', 'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
+                SELECT COUNT(*) FROM (
+                    SELECT TABLE_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS pk_columns
+                    FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'
+                    GROUP BY TABLE_NAME
+                    HAVING COUNT(SUB_PART) = 0
+                ) AS primary_keys
+                WHERE (TABLE_NAME, pk_columns) IN (
+                    ('QRTZ_JOB_DETAILS', 'SCHED_NAME,JOB_NAME,JOB_GROUP'),
+                    ('QRTZ_TRIGGERS', 'SCHED_NAME,TRIGGER_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_SIMPLE_TRIGGERS', 'SCHED_NAME,TRIGGER_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_CRON_TRIGGERS', 'SCHED_NAME,TRIGGER_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_SIMPROP_TRIGGERS', 'SCHED_NAME,TRIGGER_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_BLOB_TRIGGERS', 'SCHED_NAME,TRIGGER_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_CALENDARS', 'SCHED_NAME,CALENDAR_NAME'),
+                    ('QRTZ_PAUSED_TRIGGER_GRPS', 'SCHED_NAME,TRIGGER_GROUP'),
+                    ('QRTZ_FIRED_TRIGGERS', 'SCHED_NAME,ENTRY_ID'),
+                    ('QRTZ_SCHEDULER_STATE', 'SCHED_NAME,INSTANCE_NAME'),
+                    ('QRTZ_LOCKS', 'SCHED_NAME,LOCK_NAME')
+                )
             </sqlCheck>
             <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM information_schema.TABLES

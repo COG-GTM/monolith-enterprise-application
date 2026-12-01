@@ -14,6 +14,7 @@ import java.util.Properties;
 final class MysqlTlsPolicy {
 
     private static final String CLOUD_SQL_SOCKET_FACTORY = "com.google.cloud.sql.mysql.SocketFactory";
+    static final String URL_CREDENTIALS_ERROR = "Do not put credentials in JDBC_URL; use JDBC_USERNAME and JDBC_PASSWORD";
 
     private MysqlTlsPolicy() {
     }
@@ -75,11 +76,10 @@ final class MysqlTlsPolicy {
         if (!isMysqlUrl(jdbcUrl)) {
             return null;
         }
-        ConnectionUrlParser parsed;
+        ConnectionUrlParser parsed = parseCredentialFreeUrl(jdbcUrl);
         List<HostInfo> hosts;
         boolean dnsSrv;
         try {
-            parsed = ConnectionUrlParser.parseConnectionString(jdbcUrl);
             ConnectionUrl url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, properties);
             dnsSrv = switch (url.getType()) {
                 case FAILOVER_DNS_SRV_CONNECTION, LOADBALANCE_DNS_SRV_CONNECTION, REPLICATION_DNS_SRV_CONNECTION -> true;
@@ -109,6 +109,26 @@ final class MysqlTlsPolicy {
                 "Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query");
         }
         return parsed;
+    }
+
+    static ConnectionUrlParser parseCredentialFreeUrl(String jdbcUrl) {
+        ConnectionUrlParser parsed;
+        try {
+            parsed = ConnectionUrlParser.parseConnectionString(jdbcUrl);
+            if (!parsed.getProperties().keySet().stream().anyMatch(MysqlTlsPolicy::isCredentialKey)
+                    && parsed.getHosts().stream().noneMatch(host -> host.getUser() != null || host.getPassword() != null
+                        || host.getHostProperties().keySet().stream().anyMatch(MysqlTlsPolicy::isCredentialKey))) {
+                return parsed;
+            }
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Invalid MySQL JDBC_URL");
+        }
+        throw new IllegalArgumentException(URL_CREDENTIALS_ERROR);
+    }
+
+    static boolean isCredentialKey(String key) {
+        return "user".equalsIgnoreCase(key) || "username".equalsIgnoreCase(key) || "password".equalsIgnoreCase(key)
+            || "password1".equalsIgnoreCase(key) || "password2".equalsIgnoreCase(key) || "password3".equalsIgnoreCase(key);
     }
 
     private static boolean isLoopbackHost(String host) {

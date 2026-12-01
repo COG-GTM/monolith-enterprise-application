@@ -162,7 +162,8 @@ mvn compile liquibase:update
 The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
 socket-factory URLs. There are no local database defaults.
-Do not embed credentials in the URL; pass them separately so Liquibase does not
+Do not embed credentials (including MySQL MFA keys `password1`, `password2`,
+and `password3`) in the URL; pass credentials separately so Liquibase does not
 log them.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
@@ -330,6 +331,8 @@ Verify the version of each deployed broker, including failover endpoints,
 before rollout. To test a packaged JAR against a local ActiveMQ Classic
 5.19.0 distribution on Java 17, run
 `java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-5.19.0`.
+The smoke reads both messages with Snowman's client and DTOs; it verifies
+broker compatibility, not compatibility with the deployed consumers.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
@@ -426,6 +429,13 @@ hostname is not a general API. The old JVM's EhCache `clientFindCache`
 can still serve stale clients and their projects after writes on the
 hardened JVM, where the cache is a no-op. Block the writer handoff until
 these readers have moved.
+
+**Owner-run live gate before moving writers:** The invoice-system and
+payroll-system owners must each verify their deployed consumer reads its
+fixture from the deployed broker. Produce the fixtures with Snowman's
+6.1.8 client, include nested projects in both, and require each consumer
+to confirm the complete message body. The local broker smoke does not
+satisfy this gate.
 
 Keep unauthenticated legacy writers writing on the legacy DC app until
 the production freeze, then drain them there. Do not send any
@@ -1035,15 +1045,18 @@ equivalent exclusions on any other sinks that retain these entries.
 Apply `google_logging_project_exclusion.password_query_requests` separately
 first if needed. Verify the exclusion on both load-balancer and Cloud Run
 request entries. Match Snowman request URLs with a non-empty
-`password` query value when the key matches case-insensitively after
-either of `PasswordQueryFilter`'s two decoding passes. In #86, extend
+`password`, `password1`, `password2`, or `password3` query value when the key
+matches case-insensitively, using the same decoding coverage as
+`PasswordQueryFilter` uses for `password`. In #86, extend
 `local.password_query_url_pattern`: keep the literal and single-encoded
 alternatives and add second-pass alternatives for each encoded byte in
 the key (including the existing UTF-8 long-s alternative). For example,
 `%70` can arrive as `%2570` or `%25%37%30`; match these per byte, not
 just when the whole key is encoded. Verify mixed encodings such as
 `%2570assword` and `pass%2577ord` as well as ordinary literal and
-single-encoded keys. Keep the query-key boundaries and non-empty value
+single-encoded keys. Apply the same per-byte alternatives to each optional
+digit suffix (1, 2, or 3); for example, `PassWord%2532` must match `password2`.
+Keep the query-key boundaries and non-empty value
 check: bare keys, empty values, and appearances of the key text inside
 another value must not suppress logs. Exclude matching entries regardless
 of HTTP status, including entries without a status. Do not proceed with

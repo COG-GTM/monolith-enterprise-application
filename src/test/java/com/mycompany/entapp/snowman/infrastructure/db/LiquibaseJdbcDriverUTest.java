@@ -116,6 +116,24 @@ public class LiquibaseJdbcDriverUTest {
     }
 
     @Test
+    public void rejectsMysqlMfaUrlCredentialsInBothMigrationAndAppBeforeConnecting() throws SQLException {
+        var driver = new LiquibaseJdbcDriver();
+        for (int factor = 1; factor <= 3; factor++) {
+            for (String key : new String[]{"password" + factor, "PaSsWoRd" + factor, "%70assword%3" + factor}) {
+                for (String url : new String[]{
+                    "jdbc:mysql://localhost/snowman?" + key + "=fixture-value",
+                    "jdbc:mysql://address=(host=localhost)(" + key + "=fixture-value)/snowman"}) {
+                    var migration = assertThrows(IllegalArgumentException.class, () -> driver.connect(url, testCredentials()));
+                    var app = assertThrows(IllegalArgumentException.class,
+                        () -> new MysqlTlsDataSource(url, "fixture-user", "fixture-password"));
+                    assertEquals("Do not put credentials in JDBC_URL; use JDBC_USERNAME and JDBC_PASSWORD", migration.getMessage());
+                    assertEquals(migration.getMessage(), app.getMessage());
+                }
+            }
+        }
+    }
+
+    @Test
     public void rejectsPaddedUrlsBeforeChoosingAProvider() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         SQLException failure = assertThrows(SQLException.class,

@@ -28,7 +28,13 @@ public class QuartzSchemaValidationUTest {
             "QRTZ_SCHEDULER_STATE MODIFY LAST_CHECKIN_TIME BIGINT NOT NULL", "DATA_TYPE = 'bigint'");
     }
 
-    private static void assertOnlyOneCheckFails(String narrowColumn, String restoreColumn, String expectedCheck)
+    @Test
+    public void onlyThePrimaryKeyCheckRejectsASchedulerKeyWithoutInstanceName() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME)",
+            "QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME, INSTANCE_NAME)", "AS primary_keys");
+    }
+
+    private static void assertOnlyOneCheckFails(String alterTable, String restoreTable, String expectedCheck)
             throws Exception {
         String url = System.getenv("QUARTZ_MIGRATION_TEST_MYSQL_URL");
         assumeTrue("Set QUARTZ_MIGRATION_TEST_MYSQL_URL to a disposable local MySQL fixture", url != null);
@@ -40,13 +46,13 @@ public class QuartzSchemaValidationUTest {
             var checks = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(changelog)
                 .getElementsByTagName("sqlCheck");
             assertEquals(List.of(), failedChecks(statement, checks));
-            statement.execute("ALTER TABLE " + narrowColumn);
+            statement.execute("ALTER TABLE " + alterTable);
             try {
                 var failures = failedChecks(statement, checks);
                 assertEquals(1, failures.size());
                 assertTrue(failures.get(0), failures.get(0).contains(expectedCheck));
             } finally {
-                statement.execute("ALTER TABLE " + restoreColumn);
+                statement.execute("ALTER TABLE " + restoreTable);
             }
             assertEquals(List.of(), failedChecks(statement, checks));
         }
