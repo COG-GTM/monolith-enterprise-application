@@ -30,6 +30,8 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         Database database = database(env);
         Broker broker = new Broker(brokerUrl(env), env.get("JMS_USERNAME"), env.get("JMS_PASSWORD"));
         properties.put("client.system.url", clientUrl(env));
+        properties.put("client.system.connectTimeout", timeout(env, "CLIENT_SYSTEM_CONNECT_TIMEOUT_MS", 2000));
+        properties.put("client.system.readTimeout", timeout(env, "CLIENT_SYSTEM_READ_TIMEOUT_MS", 5000));
         String scheduler = env.getOrDefault("SNOWMAN_SCHEDULER_ENABLED", "true");
         if (!"true".equalsIgnoreCase(scheduler) && !"false".equalsIgnoreCase(scheduler)) {
             throw new InvalidSetting("SNOWMAN_SCHEDULER_ENABLED must be true or false");
@@ -147,6 +149,21 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         } catch (NumberFormatException ignored) {
         }
         throw new InvalidSetting("PORT (or -Dport) must be an integer from 1 to 65535");
+    }
+
+    private static int timeout(Map<String, String> env, String name, int defaultValue) {
+        String value = env.get(name);
+        if (value == null) {
+            return defaultValue;
+        }
+        try {
+            int millis = Integer.parseInt(value);
+            if (millis > 0) {
+                return millis;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        throw new InvalidSetting(name + " must be a positive integer in milliseconds");
     }
 
     record Database(String url, String username, String password) {

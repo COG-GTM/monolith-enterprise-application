@@ -70,6 +70,7 @@ after confirming the mirror has that digest.
 | `JMS_BROKER_URL` | API | ActiveMQ OpenWire URL: `tcp`, `ssl`, `nio`, `nio+ssl`, or `failover` over those transports. Use `tcp://localhost:61616` only for an isolated local fixture. |
 | `JMS_USERNAME`, `JMS_PASSWORD` | If broker requires credentials | Inject through runtime configuration; never bake into a Dockerfile or pass as build arguments. |
 | `CLIENT_SYSTEM_URL` | API | HTTP(S) base URL including the service's base path, e.g. `http://localhost:8080/client-system`. Snowman appends `/client/{clientId}/projects`. The smoke test does not exercise a live Client System. |
+| `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | API, optional | Positive timeouts in milliseconds. Defaults: 2000 for connection establishment and 5000 for reads. |
 | `PORT` | Supplied in Cloud Run | Integer 1–65535. Precedence: environment `PORT`, local JVM `-Dport=<port>`, then 8090. Jetty binds to `0.0.0.0`. |
 | `SNOWMAN_SCHEDULER_ENABLED` | Set to `false` on the API service | Defaults to `true` to keep standalone local behavior. The separate single-active worker and its durable lock are epic follow-up work; this is not a worker deployment. |
 | `SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, `SNOWMAN_ADMIN_SUBJECTS` | API callers | Configure the audience and approved numeric service account IDs. See [AB-660 pilot access](ab-660-access-verification.md). Unconfigured roles grant no access. |

@@ -1,6 +1,10 @@
 package com.mycompany.entapp.snowman;
 
 import org.junit.Test;
+import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -108,6 +112,31 @@ public class RuntimeSettingsTest {
         assertEquals(url, dataSource.getUrl());
         assertEquals("2000", dataSource.getConnectionProperties().getProperty("connectTimeout"));
         assertNull(dataSource.getConnectionProperties().getProperty("socketTimeout"));
+    }
+
+    @Test
+    public void clientSystemTimeoutsApplyToConfiguredRestTemplate() throws Exception {
+        var defaults = RuntimeSettings.load(SETTINGS, null).properties();
+        assertEquals(2000, defaults.get("client.system.connectTimeout"));
+        assertEquals(5000, defaults.get("client.system.readTimeout"));
+        var env = new HashMap<>(SETTINGS);
+        env.put("CLIENT_SYSTEM_READ_TIMEOUT_MS", "100");
+        env.put("CLIENT_SYSTEM_CONNECT_TIMEOUT_MS", "900");
+        var settings = RuntimeSettings.load(env, null);
+        assertEquals(900, settings.properties().get("client.system.connectTimeout"));
+        try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             var context = new GenericXmlApplicationContext()) {
+            context.load("classpath:META-INF/application-context-rest.xml");
+            settings.configure(context);
+            context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            context.refresh();
+            String url = "http://127.0.0.1:" + server.getLocalPort();
+            var failure = assertThrows(ResourceAccessException.class,
+                    () -> context.getBean(RestTemplate.class).getForObject(url, String.class));
+            assertTrue(failure.getCause() instanceof SocketTimeoutException);
+        }
+        env.put("CLIENT_SYSTEM_READ_TIMEOUT_MS", "0");
+        assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
     }
 
     @Test
