@@ -2344,6 +2344,10 @@ follow step 3 of [post-retirement PITR](#recover-with-pitr-after-dc-retirement)
 to remove former-primary revision tags and verify the revision and
 scheduler drain. This shares only the drain check, not the retirement
 settings. Keep the maintenance pin and denies in place until it passes.
+Do not create a Quartz-on recovery revision before the verified drain,
+even with `--no-traffic`. Cloud Run uses revision-level minimum instances
+and always-allocated CPU; a revision referenced in a traffic split or
+assigned a tag can start without a request and run its scheduler.
 
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
@@ -2352,13 +2356,25 @@ apply. Only then capture the executed GTID sets on the fenced DC and on
 the restored Cloud SQL instance. On DC, record
 `GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and take a
 verified backup that preserves the DC data and available binlogs for that
-delta. Review the newer transactions with the DBA and data owner.
-Reconcile or reapply the missing changes to the restored Cloud SQL data
-while application writers remain fenced, then verify the reconciled data
-against the preserved DC copy. Do not mark unapplied GTIDs as executed or
-overwrite the only copy of later commits. If the delta cannot be accounted
-for, stop and preserve DC untouched. Any decision to discard later
-transactions requires explicit owner approval and is outside this runbook.
+delta.
+
+With former-primary writes stopped, if the former Cloud SQL primary is
+reachable, also capture its final executed GTID set. Identify commits
+absent from both the restored instance and DC using
+`GTID_SUBTRACT(GTID_SUBTRACT('<FORMER_PRIMARY_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>'), '<DC_EXECUTED_GTID_SET>')`.
+Preserve available binlogs or exports for that primary-only delta; a DC
+backup cannot account for writes that never replicated. If the former
+primary is unreachable, record what could not be verified and obtain
+explicit, recorded data-owner approval of the unknown loss before
+reseeding DC. Stop if approval is missing.
+
+With application writers fenced, reconcile or reapply valid missing
+changes from both deltas and verify the restored data against the
+preserved evidence. Do not blindly replay the transaction that triggered
+recovery, mark unapplied GTIDs as executed, or overwrite the only copy of
+later commits. Before reseeding, require every missing valid commit to be
+reconciled or covered by explicit, recorded data-owner approval for its
+loss. If either delta is unaccounted for, stop and preserve DC untouched.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
