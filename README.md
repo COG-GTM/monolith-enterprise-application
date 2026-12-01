@@ -192,8 +192,10 @@ DNS points to the production load balancer. Both route exact
 Do not use an `additional_certificate_domains` alias for this probe.
 Arrange approved pre-cutover routing to Cloud Run before Liquibase. CI
 requires the public HTTPS endpoint to report a serving Cloud Run revision.
-On bootstrap, it instead requires HTTP 200 and the Cloud Run placeholder
-page from #86's exact image.
+For first cutover, verify before freezing writes that the named
+maintenance pin is Ready at the exact same-run staging-verified production
+image. CI also checks this pin and requires HTTP 200/UP naming it before
+Liquibase; neither a placeholder page nor a status-only response passes.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service

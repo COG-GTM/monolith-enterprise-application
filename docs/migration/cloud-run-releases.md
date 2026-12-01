@@ -61,8 +61,8 @@ When Terraform overrides `cloud_run_bootstrap_image`, set
 `CLOUD_RUN_BOOTSTRAP_IMAGE` to that exact digest-pinned image in the
 corresponding protected GitHub environment. Leave it unset for #86's
 default. CI checks this optional setting's format and rejects it at
-repository or organization scope. The production placeholder health
-exception still requires the expected Cloud Run bootstrap page.
+repository or organization scope. This is not a first-cutover health
+alternative.
 
 Before authenticating to GCP, both environments list all pages of the repository
 variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
@@ -361,9 +361,10 @@ probes, never evidence of health.
    Before the production Liquibase job can run, HTTPS `/health` at
    `HEALTH_HOST` must identify a revision currently serving traffic on the
    Cloud Run service. Either HTTP 200/UP or HTTP 503/DOWN from that revision
-   proves routing. If the sole serving revision uses #86's exact digest-pinned
-   bootstrap image, require HTTP 200 and its distinctive Cloud Run
-   placeholder page, not a DC health response. The post-rollout check still requires HTTP 200/UP from
+   proves routing for a normal release. First cutover requires the Ready
+   named maintenance pin at the same-run staging-verified production
+   digest and HTTP 200/UP naming that revision. The normal post-rollout
+   check still requires HTTP 200/UP from
    the newly deployed revision. After a rollback to a legacy non-maintenance
    image that does not report a revision, normal production CI stays blocked.
    Use the manual rollback procedure below to restore a known-good,
@@ -667,26 +668,15 @@ probes, never evidence of health.
    `gcloud run revisions delete REVISION --project PROJECT --region REGION`.
    Before DMS promotion, wait until each deleted revision is absent from the
    live revision list and instance metrics show no unsafe instances running.
-   Check the pinned image's immutable digest and test its `/health` on the
+   Check the pin is Ready at the exact same-run staging-verified
+   production image reference and test its `/health` on the
    live Cloud Run health route. Verify the live URL map points to the Cloud
    Run health backend, not DC, and correlate the request with Cloud Run
-   request logs for that pin. If the sole serving revision uses the exact
-   digest-pinned `BOOTSTRAP_IMAGE`, require HTTP 200 and its distinct
-   `Congratulations | Cloud Run` placeholder page with the deployment
-   success text, not Snowman JSON. Otherwise require Snowman health for the
-   pinned revision. Expect HTTP 503 with `DOWN` if the pin targets the fresh
+   request logs for that pin. Require Snowman health naming that exact
+   revision. Expect HTTP 503 with `DOWN` if the pin targets the fresh
    DMS destination whose app IAM database user is not registered yet.
    This proves routing, not database readiness. Where the IAM database
    user is already registered and has access, require HTTP 200 with `UP`.
-   If the legacy Snowman image reports
-   only status (no revision field), record that evidence with the
-   pin. [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/edge.tf#L341-L348)
-   sets exactly one `X-Snowman-Health-Origin: cloud-run` header on
-   `snowman-health` alone. Verify that marker on the live Cloud Run route
-   and rehearse that the DC route does not emit it. CI fails closed without
-   the marker for a status-only response. The first-cutover CI check only
-   accepts status-only `UP`; the newly deployed revision must always
-   report its exact name.
    Do not promote if either check fails. Record the named maintenance pin
    in `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` in the protected production
    environment. First-cutover CI refuses to proceed unless the live pin
@@ -698,11 +688,9 @@ probes, never evidence of health.
    routing changes. CI does not trigger DMS promotion.
    After promotion, with writes still frozen, apply #86's targeted
    registration of the workload IAM database users (`register_iam_db_users = true`)
-   and verify their database grants. For a Snowman maintenance pin, repeat
-   the same health probe and require HTTP 200 with `UP` before approving
-   first-cutover CI. If the pin still points to another database or the
-   health check fails, stop. A bootstrap pin still serves its placeholder
-   page, so it cannot prove database readiness. Then follow [#86's promoted
+   and verify their database grants. Repeat the same health probe and
+   require HTTP 200 with `UP` naming the pin before approving first-cutover
+   CI. Stop if the pin targets another database or health fails. Then follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/a3d4f7101091a337bc4b388e78b01ed363d846a1/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    Before running `status` or approving the production job, copy the exact
    Liquibase digest from this dispatch's staging summary into the production

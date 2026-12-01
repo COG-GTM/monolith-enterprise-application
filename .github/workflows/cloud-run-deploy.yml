@@ -551,16 +551,39 @@ jobs:
         shell: bash
         env:
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
+          if [[ "$FIRST_CUTOVER" == true ]]; then
+            digest="$STAGING_HEALTH_VERIFIED_DIGEST"
+            image="$ARTIFACT_REGISTRY_REPOSITORY/snowman@$digest"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || -z "$MAINTENANCE_REVISION" ||
+              "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" != "$MAINTENANCE_REVISION" ]] ||
+              ! jq -e --arg pin "$MAINTENANCE_REVISION" '
+                [.status.traffic[]? | select((.percent // 0) > 0)] |
+                length == 1 and .[0].percent == 100 and .[0].revisionName == $pin and .[0].latestRevision != true
+              ' <<< "$traffic" > /dev/null ||
+              ! gcloud run revisions describe "$MAINTENANCE_REVISION" \
+                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+                jq -e --arg pin "$MAINTENANCE_REVISION" --arg image "$image" --arg digest "$digest" '
+                  def setting($name; $value):
+                    [.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
+                  .metadata.name == $pin and .spec.containers[0].image == $image and
+                  any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+                  (.status.imageDigest | split("@") | last) == $digest and
+                  setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
+                ' > /dev/null; then
+              echo "::error::First-cutover health preflight requires the Ready named maintenance pin at the same-run staging-verified production digest." >&2
+              exit 1
+            fi
+          fi
           health_probe=$(mktemp -d)
           trap 'rm -rf "$health_probe"' EXIT
           health="$health_probe/body"
-          headers="$health_probe/headers"
           for attempt in {1..6}; do
             http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-              --dump-header "$headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+              --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
               { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
             [[ "$http_status" == 429 ]] || break
             if [[ "$attempt" == 6 ]]; then
@@ -576,6 +599,13 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "$FIRST_CUTOVER" == true ]]; then
+            jq -se --arg pin "$MAINTENANCE_REVISION" --arg code "$http_status" '
+              length == 1 and $code == "200" and .[0].status == "UP" and .[0].revision == $pin
+            ' "$health" > /dev/null ||
+              { echo "::error::First-cutover /health must return HTTP 200/UP for the named maintenance pin before Liquibase runs." >&2; exit 1; }
+            exit 0
+          fi
           if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
               length == 1 and (.[0] | type == "object" and (.revision as $revision |
                 (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
@@ -600,34 +630,6 @@ jobs:
               fi
               echo "::error::HEALTH_HOST must return the Cloud Run bootstrap page before Liquibase runs." >&2
               exit 1
-            fi
-            if [[ "$FIRST_CUTOVER" == true && -n "$MAINTENANCE_REVISION" &&
-              "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$MAINTENANCE_REVISION" && "$http_status" == 200 ]] &&
-              jq -e --arg pin "$MAINTENANCE_REVISION" '
-                [.status.traffic[]? | select((.percent // 0) > 0)] |
-                length == 1 and .[0].percent == 100 and .[0].revisionName == $pin and .[0].latestRevision != true
-              ' <<< "$traffic" > /dev/null &&
-              jq -se 'length == 1 and .[0] == {status:"UP"}' "$health" > /dev/null &&
-              gcloud run revisions describe "$MAINTENANCE_REVISION" \
-                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
-                jq -e --arg pin "$MAINTENANCE_REVISION" '
-                  .metadata.name == $pin and
-                  (.spec.containers[0].image | strings | test("@sha256:[0-9a-f]{64}\\z")) and
-                  ([.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE") | .value] == ["true"]) and
-                  ([.spec.containers[0].env[]? | select(.name == "QUARTZ_ENABLED") | .value] == ["false"])
-                ' > /dev/null; then
-              awk '
-                { sub(/\r$/, ""); line = tolower($0) }
-                line ~ /^http\/[0-9.]+ / { count = valid = 0 }
-                line ~ /^x-snowman-health-origin:/ {
-                  count++
-                  if (line ~ /^x-snowman-health-origin:[[:blank:]]*cloud-run[[:blank:]]*$/) valid++
-                }
-                END { exit !(count == 1 && valid == 1) }
-              ' "$headers" ||
-                { echo "::error::Legacy status-only health requires the Cloud Run health backend origin header before Liquibase runs." >&2; exit 1; }
-              echo "::notice::HEALTH_HOST returned Cloud Run status-only UP for the attested legacy maintenance pin. The post-rollout exact-revision health probe is still required."
-              exit 0
             fi
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
