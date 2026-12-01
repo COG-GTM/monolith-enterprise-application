@@ -92,7 +92,7 @@ The packaged JAR does not supply defaults; containers launch Java directly.
 ### Simulate the data center locally
 
 With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
-ActiveMQ Classic, and a stub for the legacy client-system:
+ActiveMQ Classic 6.3.3, and a stub for the legacy client-system:
 
 ```sh
 docker compose up --build --force-recreate -d
