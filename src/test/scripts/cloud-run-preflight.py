@@ -188,7 +188,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_BODY": json.dumps(body), "MOCK_HTTP_STATUS": http_status},
                     capture_output=True, text=True,
                 )
-        self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn("before Liquibase runs", result.stderr)
                 if http_status in ("302", "401", "403"):
