@@ -244,14 +244,13 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
-Rolling back changeset 007 intentionally keeps `user.iap_subject`, its unique
-index, and the wider email column. Roll back the application without removing
-these objects. If permanent schema removal is required, have a DBA first back up
-and verify the user-to-subject mappings, then remove the subject index and column
-manually; do not narrow the email column. When reapplied to the retained schema,
-Liquibase marks 007 as ran without altering its columns, index, or bindings.
-Do not roll back through the 004 seed migration on a live database: its original
-rollback truncates the user table, including any subject bindings.
+Stop application and operator writes before rolling back changeset 007. If no
+user has a subject binding, the rollback removes `user.iap_subject` and its
+unique index, so the original 004 seed inserts can run again. If any binding
+exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran
+when reapplied to that retained schema. Both paths keep the wider email column.
+Do not roll back through the 004 seed migration on a live database: its rollback
+truncates the user table, including all subject bindings.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty

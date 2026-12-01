@@ -7,14 +7,12 @@
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
     <changeSet id="1" author="Colin">
-        <validCheckSum>8:0b7bd3e2e3d3006a803b82bb9bfe2298</validCheckSum>
-        <validCheckSum>9:10a69420219bfacf4f7472f88928988a</validCheckSum>
         <comment>Insert dummy users</comment>
         <sql>
-            insert into user (id, username, password, email, firstname, secondname) values (1, 'username', 'password', 'username@email.com', 'user first name', 'user second name');
-            insert into user (id, username, password, email, firstname, secondname) values (2, 'admin', 'admin', 'admin@email.com', 'admin first name', 'admin second name');
-            insert into user (id, username, password, email, firstname, secondname) values (3, 'test', 'test', 'test@email.com', 'test first name', 'test second name');
-            insert into user (id, username, password, email, firstname, secondname) values (4, 'dev', 'dev', 'dev@email.com', 'dev first name', 'dev second name');
+            insert into user values (1, 'username', 'password', 'username@email.com', 'user first name', 'user second name');
+            insert into user values (2, 'admin', 'admin', 'admin@email.com', 'admin first name', 'admin second name');
+            insert into user values (3, 'test', 'test', 'test@email.com', 'test first name', 'test second name');
+            insert into user values (4, 'dev', 'dev', 'dev@email.com', 'dev first name', 'dev second name');
         </sql>
         <rollback>
             <sql>
