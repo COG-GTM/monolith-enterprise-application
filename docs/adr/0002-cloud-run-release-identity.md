@@ -224,16 +224,19 @@ Before Cloud Run enters maintenance, pass the DC listener, health, and
 signed-in IAP read checks while DC MySQL is still read-only. Stop if any
 check fails.
 Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
-route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
-drain and DC replication catches up, drop the Cloud SQL replication channel
-from DC before reopening the DC app with `USER_OWNERSHIP_ENFORCED=true` for
-the signed-in canary write. Terraform requires `dc_failback.verification_domain` for either
-DC route. Recheck the private listener and certificate before routing if
-they or the hostnames changed after the read-only preflight. After the checks pass, set
+route Cloud Run to the resulting revision to freeze writes. Drain older
+instances and in-flight work and verify DC replication catches up.
+Terraform requires `dc_failback.verification_domain` for either DC route.
+Recheck the private listener and certificate if they or the hostnames
+changed after the read-only preflight. With DC still read-only, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
-Require a matching DC listener
-access log entry for the public `GET /health` before setting
-`dc_failback.route_api = true`. Follow the linked failback guidance for
+Require a healthy public `GET /health` and a matching DC listener log.
+Then fence Cloud SQL workload access, drain sessions, verify the final
+replication boundary, and audit the binlog as described in the runbook.
+Only after the audit passes, remove the reverse-replication channel and
+reopen the DC app with `USER_OWNERSHIP_ENFORCED=true`. Require the
+signed-in write canary before setting `dc_failback.route_api = true`.
+Follow the linked failback guidance for
 route scope and acceptance checks. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to validate each DC audience against its own live backend ID before routing.
 Exercise the DC API backend during the staging rehearsal and immediately
