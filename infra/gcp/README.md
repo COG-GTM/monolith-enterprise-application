@@ -74,7 +74,10 @@ separate `/health` backend and requests rejected before reaching a backend
 are not counted. The 30-day rolling availability SLO is 99.5% non-5xx, and the
 30-day rolling latency SLO is 95% of requests within
 `request_latency_threshold_ms` (provisional default 1,000 ms; confirm with the
-service owner). Backend latency runs from the proxy sending the request until
+service owner). The target must be below one hour, the Cloud Run maximum
+request timeout. This keeps it below the load-balancer histogram ceiling:
+if a burn-alert quantile falls in the overflow bucket, PromQL returns the
+highest finite boundary. Backend latency runs from the proxy sending the request until
 it receives the final response byte. Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
 rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the

@@ -2816,6 +2816,16 @@ run "reject_invalid_monitoring_inputs" {
   expect_failures = [var.request_latency_threshold_ms]
 }
 
+run "reject_latency_threshold_at_one_hour" {
+  command = plan
+
+  variables {
+    request_latency_threshold_ms = 3600000
+  }
+
+  expect_failures = [var.request_latency_threshold_ms]
+}
+
 run "failback_prepares_dc_without_switching_health" {
   command = plan
 
