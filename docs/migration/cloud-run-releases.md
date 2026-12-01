@@ -26,12 +26,25 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and Liquibase connector targets and workload IAM database usernames. |
-| `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
-| `APPROVED_RETURN_APP_DIGEST` | Required in the protected target environment for `prepare_dc_return`. The approver records the app digest from the passing staging health evidence, not from a new build or the dispatch input. |
+| `APPROVED_LIQUIBASE_DIGEST` | Required in `production` for first cutover and normal releases, and in either target environment for `update_dc_return`. Use the same-run staging summary for first cutover or a normal release. For return update, use the approved Liquibase digest already in the target registry and checked by the operator's fixed status job. Use `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_RETURN_APP_DIGEST` | Required in either target environment for `update_dc_return`, `prepare_dc_return`, and `verify_dc_return_digest`. The approver records the app digest from passing staging health evidence, not from a new build or the dispatch input. The live service template must already use that digest. |
 | `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
+| `CLOUD_RUN_RETURN_IAM_VERIFIED` | Required in either target environment for `prepare_dc_return` and `verify_dc_return_digest`. Record `PROJECT_ID/REGION/SERVICE` only after verifying direct and inherited invocation access for the private tag. |
 | `HEALTH_HOST` | For production, use Terraform's `predns_hostname` before DNS cutover. Switch to Terraform's `domain` only after verifying primary DNS points to the production load balancer. Both need working DNS and valid TLS. Exact `/health` is public on these hosts; `additional_certificate_domains` aliases route it to IAP. Before Liquibase, the probe must reach Cloud Run. |
+
+Required protected variables by target and mode (in addition to the audit
+secret below):
+
+| Mode | `staging` | `production` |
+| --- | --- | --- |
+| Normal release | None | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE` |
+| `staging_bootstrap` | None | Not supported |
+| `first_cutover` | Normal staging release runs first | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` |
+| `update_dc_return` | `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_APP_DIGEST` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
+| `prepare_dc_return` | `APPROVED_RETURN_APP_DIGEST`, `CLOUD_RUN_RETURN_IAM_VERIFIED` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
+| `verify_dc_return_digest` | `APPROVED_RETURN_APP_DIGEST`, `APPROVED_RETURN_VERIFIER_DIGEST`, `CLOUD_RUN_RETURN_IAM_VERIFIED` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
 
 Reserve `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_APP_DIGEST`, `APPROVED_RETURN_VERIFIER_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
@@ -1214,8 +1227,11 @@ against the promoted instance. Pin the already-approved Liquibase image
 in the target registry by digest (copy the exact staging manifest and
 verify its digest if registries differ). As the named operator run only
 `snowman-liquibase-status` without overrides. Require no pending
-changesets other than repeatable 008. Record the digest as
-`APPROVED_LIQUIBASE_DIGEST` in the protected target environment.
+changesets other than repeatable 008. In the protected target environment,
+record the Liquibase digest as `APPROVED_LIQUIBASE_DIGEST` and the app
+digest from staging health evidence as `APPROVED_RETURN_APP_DIGEST`.
+Both staging and production return updates require both values;
+production also requires `CLOUD_RUN_CUTOVER_COMPLETE=true`.
 
 From `master`, dispatch **Cloud Run CI/CD** with only `update_dc_return`
 selected for staging, or with `promote_to_production` as well for the
@@ -1331,7 +1347,11 @@ apply to provision the job and temporary IAM. Start a second **Cloud Run
 CI/CD** dispatch with `verify_dc_return_digest` set to the approved
 `sha256:…` from preparation (or the operator-approved digest for a
 Terraform-created revision). Select `promote_to_production` only for the
-protected production target. This dispatch does not deploy. It checks the
+protected production target. Both targets require the protected
+`APPROVED_RETURN_APP_DIGEST` (matching the dispatch digest),
+`APPROVED_RETURN_VERIFIER_DIGEST`, and `CLOUD_RUN_RETURN_IAM_VERIFIED`;
+production also requires `CLOUD_RUN_CUTOVER_COMPLETE=true`.
+This dispatch does not deploy. It checks the
 live tag mapping and resolved image digest, matches the job's stored
 target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
