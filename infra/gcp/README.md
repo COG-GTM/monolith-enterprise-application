@@ -232,12 +232,14 @@ DNS/TLS, app, database and Slack destination are ready:
    Still require the DC checks to pass. If Cloud Run cannot deploy
    maintenance, rehearse the [foundation fence](#outage-forced-failback-fence)
    with `forced_failback_fence = true`. Record HTTP 502 without
-   `Retry-After` on each Cloud Run API hostname. While DC is read-only,
-   rehearse the channel stop, grant revocations, zero app and Liquibase
-   connection checks, and Cloud SQL binlog audit. Require that the GTID delta
-   contain only audited revokes. A late commit or missing evidence blocks
-   promotion. Reset the channel only after the audit passes and recheck
-   the source immediately before making DC writable.
+   `Retry-After` on each Cloud Run API hostname. With DC read-only, verify
+   app and Liquibase IAM revocation and zero workload connections before
+   recording the GTID boundary and catching up and stopping the DC channel
+   without resetting it. Only then revoke MySQL write and schema grants and
+   recheck the processlist. Rehearse the Cloud SQL binlog audit: a late commit
+   or missing evidence blocks promotion. Reset the channel only after proving
+   the delta contains only audited revokes, and recheck the source immediately
+   before making DC writable.
    Rehearse restoring the workload grants under the edge block without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured

@@ -152,8 +152,10 @@ main-host monitor result and record why; DC preflight still must pass.
 If Cloud Run cannot deploy maintenance, use the foundation's
 [outage-forced failback fence](../../infra/gcp/README.md#outage-forced-failback-fence).
 The Cloud Run API returns HTTP 502 without `Retry-After`; that response
-does not prove the database fence. Keep DC read-only for the channel stop,
-workload grant revocations, session checks and Cloud SQL binlog audit.
+does not prove the database fence. Keep DC read-only: revoke workload IAM
+roles and drain sessions before catching up to the GTID boundary and stopping
+the channel without resetting it. Then revoke MySQL grants, recheck that the
+workload processlist is empty, and audit the Cloud SQL binlog.
 Only audited revoke GTIDs are allowed in the delta. A late commit or
 missing audit evidence blocks promotion. Reset the channel only after
 the audit passes; recheck the source immediately before making DC writable.
