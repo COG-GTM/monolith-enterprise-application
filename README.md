@@ -244,6 +244,8 @@ these objects. If permanent schema removal is required, have a DBA first back up
 and verify the user-to-subject mappings, then remove the subject index and column
 manually; do not narrow the email column. When reapplied to the retained schema,
 Liquibase marks 007 as ran without altering its columns, index, or bindings.
+Do not roll back through the 004 seed migration on a live database: its original
+rollback truncates the user table, including any subject bindings.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
