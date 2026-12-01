@@ -364,13 +364,18 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
-            "run services update-traffic") printf '%s\\n' "$*" ;;
+            "run services update-traffic")
+              printf '%s\\n' "$*"
+              if [[ "${!#}" == --to-revisions=snowman-return=100 && "$MOCK_SIGNAL_STAGE" == update ]]; then
+                bash -c 'kill -s "$1" "$PPID"' bash "$MOCK_SIGNAL"
+              fi ;;
             *) return 1 ;;
           esac
         }
         curl() {
           [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
-          if [[ -n "$MOCK_SIGNAL" ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
+          if [[ "$MOCK_SIGNAL_STAGE" == health ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
+          [[ "$MOCK_SIGNAL_STAGE" != update ]] || { echo "Health was called after interrupting the shift" >&2; return 1; }
           while [[ "$1" != --output ]]; do shift; done
           printf '%s\\n' "$MOCK_HEALTH" > "$2"
           printf '%s' 200
@@ -379,27 +384,31 @@ class CloudRunPreflightTest(unittest.TestCase):
         """
         shift = "--to-revisions=snowman-return=100"
         restore = "--to-revisions=snowman-maintenance=100 --remove-tags=return-check"
-        for ready, health_revision, signal, expected, changes in (
-            ("snowman-return", "snowman-return", "", 0, [shift]),
-            ("snowman-return", "snowman-other", "", 1, [shift, restore]),
-            ("snowman-return", "snowman-return", "INT", 130, [shift, restore]),
-            ("snowman-return", "snowman-return", "TERM", 143, [shift, restore]),
-            ("snowman-maintenance", "snowman-return", "", 1, []),
+        for ready, health_revision, signal, signal_stage, expected, changes in (
+            ("snowman-return", "snowman-return", "", "", 0, [shift]),
+            ("snowman-return", "snowman-other", "", "", 1, [shift, restore]),
+            ("snowman-return", "snowman-return", "INT", "health", 130, [shift, restore]),
+            ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, restore]),
+            ("snowman-return", "snowman-return", "INT", "update", 130, [shift, restore]),
+            ("snowman-return", "snowman-return", "TERM", "update", 143, [shift, restore]),
+            ("snowman-maintenance", "snowman-return", "", "", 1, []),
         ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
                                   {"revisionName": "snowman-return", "tag": "return-check"}]}
-            with self.subTest(ready=ready, health_revision=health_revision, signal=signal):
+            with self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage):
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--operator-verified",
                      "snowman-maintenance", "snowman-return"],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"status": status}), "MOCK_SIGNAL": signal,
+                         "MOCK_SIGNAL_STAGE": signal_stage,
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn("Health was called after interrupting the shift", result.stderr)
                 self.assertEqual([line.split("--quiet ", 1)[1] for line in result.stdout.splitlines()
                                   if line.startswith("run services update-traffic")], changes)
 
