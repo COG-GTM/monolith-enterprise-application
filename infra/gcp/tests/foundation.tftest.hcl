@@ -1795,6 +1795,37 @@ run "pinned_private_services_range" {
   }
 }
 
+run "deny_cloud_sql_maintenance_through_rollback_window" {
+  command = plan
+
+  variables {
+    deny_maintenance_period = {
+      start_date = "2030-01-01"
+      end_date   = "2030-04-01"
+      time       = "02:00:00"
+    }
+  }
+
+  assert {
+    condition     = one(google_sql_database_instance.snowman.settings[0].deny_maintenance_period) == var.deny_maintenance_period
+    error_message = "Apply the exact UTC maintenance blackout to the Cloud SQL instance."
+  }
+}
+
+run "reject_cloud_sql_maintenance_blackout_over_90_days" {
+  command = plan
+
+  variables {
+    deny_maintenance_period = {
+      start_date = "2030-01-01"
+      end_date   = "2030-04-02"
+      time       = "02:00:00"
+    }
+  }
+
+  expect_failures = [var.deny_maintenance_period]
+}
+
 run "import_privately_used_public_service_subnet_routes" {
   command = plan
 

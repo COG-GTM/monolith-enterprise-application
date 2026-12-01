@@ -51,6 +51,28 @@ variable "cloud_sql_database_version" {
   }
 }
 
+variable "deny_maintenance_period" {
+  description = "Optional Cloud SQL maintenance blackout using UTC dates and time. Cover the cutover and rollback window."
+  type = object({
+    start_date = string
+    end_date   = string
+    time       = string
+  })
+  default = null
+
+  validation {
+    condition = var.deny_maintenance_period == null ? true : try(
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.deny_maintenance_period.start_date)) &&
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.deny_maintenance_period.end_date)) &&
+      can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$", var.deny_maintenance_period.time)) &&
+      timecmp("${var.deny_maintenance_period.start_date}T00:00:00Z", "${var.deny_maintenance_period.end_date}T00:00:00Z") < 0 &&
+      timecmp("${var.deny_maintenance_period.end_date}T00:00:00Z", timeadd("${var.deny_maintenance_period.start_date}T00:00:00Z", "2160h")) <= 0,
+      false
+    )
+    error_message = "Use valid YYYY-MM-DD dates and an HH:MM:SS UTC time, with the end date after the start and no more than 90 days later."
+  }
+}
+
 variable "require_cloud_sql_connector" {
   description = "Require Cloud SQL connectors. Disable only while the DC MySQL external replica needs a direct TLS connection during the failback window."
   type        = bool

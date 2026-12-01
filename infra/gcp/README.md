@@ -604,7 +604,10 @@ Require a replication-compatible MySQL 8.0 pair and compare the numeric
 major, minor and patch: Cloud SQL must be no newer than DC. If it is,
 upgrade and recheck DC or reschedule. Verify the Cloud SQL maintenance
 deny period is live and covers cutover (or return) through the end of
-the rollback window, and schedule planned maintenance outside that
+the rollback window. For a Terraform-managed target, set
+`deny_maintenance_period = { start_date = "YYYY-MM-DD", end_date = "YYYY-MM-DD", time = "HH:MM:SS" }`
+before starting DMS; the dates and time are UTC and the interval may not
+exceed 90 days. Schedule planned maintenance outside that
 period. Reschedule if this protection cannot be secured or recheck the
 versions if maintenance occurs. Confirm
 `snowman_replication_probe.markers` exists on both DC and the target
