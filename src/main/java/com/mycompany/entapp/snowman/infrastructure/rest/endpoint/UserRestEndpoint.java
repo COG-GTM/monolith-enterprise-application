@@ -11,7 +11,6 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapp
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.UserRequestBodyLimit;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -65,7 +64,7 @@ public class UserRestEndpoint {
         var input = new ServletServerHttpRequest(request) {
             @Override
             public InputStream getBody() throws IOException {
-                return UserRequestBodyLimit.boundedBody(request.getInputStream(), request.getContentLengthLong());
+                return request.getInputStream();
             }
         };
         var resource = new UserResource();
