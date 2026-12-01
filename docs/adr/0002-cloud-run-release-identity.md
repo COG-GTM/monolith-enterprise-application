@@ -337,7 +337,7 @@ reopening DC writes or starting Quartz. Reopen the DC app with
 `USER_OWNERSHIP_ENFORCED=true`. Keep the DC verification hostname
 read-only. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to validate each DC audience against its own live backend ID before routing.
-Verify the live non-GET/HEAD deny on the public DC API backend and
+Verify the live read-only deny on the public DC API backend and
 verify that only the dedicated IAP principal can reach the temporary
 writer backend before setting `dc_failback.route_api = true`.
 After verifying that the primary API route serves DC and still denies
@@ -399,7 +399,7 @@ checkpoint. Disable the default URL before restoring the public invoker
 and routing.
 Only operators move 100% after verification. The helper checks the exact
 successful job execution directly from the Cloud Run v2 API, live image
-digest, and the `return_api_read_only` Cloud Armor non-GET/HEAD deny on
+digest, and the `return_api_read_only` Cloud Armor read-only deny on
 both configured Cloud Run API backends before
 the shift. Keep the deny and client write pause through the post-switch
 health, IAP, deny, and fresh serving Quartz check-in checks. Within the

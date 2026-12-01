@@ -16,6 +16,9 @@ VERIFIER_DIGEST = "sha256:" + "c" * 64
 SQL_INSTANCE = "snowman-promoted"
 SQL_SOCKET_FACTORY = "socketFactory=com.google.cloud.sql.mysql.SocketFactory"
 SQL_IAM_QUERY = f"&{SQL_SOCKET_FACTORY}&enableIamAuth=true"
+METHOD_ONLY_FENCE = "request.method != 'GET' && request.method != 'HEAD'"
+API_READ_ONLY_FENCE = (f"({METHOD_ONLY_FENCE}) || "
+                       "request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')")
 ROLLOUT_BUDGET = {"ROLLOUT_MARGIN_SECONDS": "90", "RELEASE_HEALTH_ATTEMPTS": "12",
                   "RELEASE_HEALTH_REQUEST_SECONDS": "10", "RELEASE_HEALTH_BACKOFF_SECONDS": "10"}
 
@@ -558,7 +561,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
                       serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
-                      client_url="https://example.test/{clientId}", verify=False, registry_image_available=True):
+                      client_url="https://example.test/{clientId}", verify=False, registry_image_available=True,
+                      read_only_fence=API_READ_ONLY_FENCE):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -675,7 +679,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "MOCK_PREDNS_FENCE": str(predns_fence).lower(),
                      "MOCK_RETURN_PREDNS": return_predns,
                      "MOCK_POLICY": json.dumps({"rules": [{"priority": 10, "action": "deny(502)", "match": {
-                         "expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}]}),
+                         "expr": {"expression": read_only_fence}}}]}),
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
@@ -701,9 +705,15 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_client_url_must_pass_application_validation(self):
         for url, accepted in (
+            ("https://example.test/items/{clientId}?filter=[a|b]", False),
+            ("https://example.test/items/{clientId}?filter=[a%7Cb]#section[1]", True),
+            ("https://example.test/items/[{clientId}]", False),
+            ("https://example.test/items/{clientId}#section#other", False),
+            ("https://example.test/café/{clientId}?filter=東京", True),
             ("https://example.test/projects?client={clientId}&filter=a%20b%25", True),
             ("http://127.0.0.2:8080/{clientId}", True),
             ("http://[::1]:8080/{clientId}", True),
+            ("http://[::ffff:127.0.0.1]/{clientId}", True),
             ("http://example.test/{clientId}", False),
             ("http://[::2]/{clientId}", False),
             ("ftp://example.test/{clientId}", False),
@@ -746,6 +756,16 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(not accepted), result.stdout + result.stderr)
                 if not accepted and available:
                     self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
+
+    def test_return_preflight_rejects_a_method_only_fence(self):
+        result = self.run_preflight(
+            "ssl://host:61617", prepare=True, maintenance="false", quartz="true",
+            read_only_fence=METHOD_ONLY_FENCE,
+            traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
+            serving_modes={"snowman-maintenance": "true"},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Enable return_api_read_only", result.stderr)
 
     def test_broker_url(self):
         for url, error in [
@@ -2125,7 +2145,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         restore = "--to-revisions=snowman-maintenance=100"
         remove_tag = "--remove-tags=return-check"
         rule = {"priority": 10, "action": "deny(502)",
-                "match": {"expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}
+                "match": {"expr": {"expression": API_READ_ONLY_FENCE}}}
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
         tag = {"revisionName": "snowman-return", "tag": "return-check",
                "url": "https://return-check---snowman-example-uc.a.run.app"}
@@ -2144,6 +2164,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "TERM", "update", 143, [shift, restore], {}),
             ("snowman-maintenance", "snowman-return", "", "", 1, [], {}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": []}),
+            ("snowman-return", "snowman-return", "", "", 1, [],
+             {"rules": [dict(rule, match={"expr": {"expression": METHOD_ONLY_FENCE}})]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [dict(rule, preview=True)]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [rule, {"priority": 0, "action": "allow"}]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),

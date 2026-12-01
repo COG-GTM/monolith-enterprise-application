@@ -286,9 +286,9 @@ restore workload IAM in maintenance with Quartz off and any forced deny
 still live, before applying connector or revision changes. Use the
 dedicated workload IAM saved-plan gate: allow missing bindings among the four workload grants
 to be created and allow replacement only to change the condition's
-instance name under the live forced deny (or the method-specific deny
+instance name under the live forced deny (or the read-only deny
 for PITR after DC retirement). The reverse-replication gate
-still rejects replacement. Then install and verify the GET/HEAD-only
+still rejects replacement. Then install and verify the read-only
 policy while the forced deny stays live. If active, remove only the forced deny and verify
 the replacement is unchanged. In staging and production, once traffic
 exercises the Cloud Run API policy and the verified non-maintenance
@@ -314,7 +314,8 @@ passes verification and routes switch. Remove the tag and disable the private
 `run.app` URL before restoring the public health and API routes. Clear
 `dc_failback.write_canary_verified` in the same interactive apply that
 turns off both DC routes. The promotion helper requires the live Cloud
-Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
+Armor read-only deny on both configured Cloud Run API backends: it blocks
+non-GET/HEAD requests and blocks `/project/{id}/delete` on every method. Keep
 `return_api_read_only` enabled until post-switch checks pass, the DC app
 JVM has exited, and both marker GTIDs and row changes have replicated on
 an in-window return. Within the
@@ -568,7 +569,7 @@ When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
 Before allowing broker traffic over HA VPN, verify every DC broker runs
-ActiveMQ Classic 5.18.7+ in 5.x or 6.1.6+ in 6.x and record the oldest
+ActiveMQ Classic 5.19.11+ in 5.x or 6.3.2+ in 6.x and record the oldest
 verified version in `dc_vpn.broker_version`. Follow the
 [foundation's broker checks](infra/gcp/README.md) before opening access.
 
@@ -1108,9 +1109,10 @@ suppress a read request log.
 A password-bearing Referer on a write can remain in the logs to preserve
 the write audit trail. This is an accepted risk; callers should not send
 password-bearing page URLs.
-Before first apply, #86 must extend `local.password_query_url_pattern` to
-match non-empty `password` query values case-insensitively after either of
-`PasswordQueryFilter`'s two decoding passes. Preserve literal and
+Before first apply, verify that `local.password_query_url_pattern` matches
+non-empty `password`, `password1`, `password2`, and `password3` query values
+case-insensitively after either of `PasswordQueryFilter`'s two decoding
+passes. Preserve literal and
 single-encoded alternatives; include mixed and second-pass encodings per
 byte, including the existing UTF-8 long-s alternative (for example
 `%2570assword`, `%25%37%30assword`, and `pass%2577ord`). Keep bare and
@@ -1346,7 +1348,8 @@ leave public uptime and DC alerts active.
    migration operator still gets HTTP 200.
 6. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
    for DC access-log proof and the API switch acceptance checks. Verify
-   the public DC API's non-GET/HEAD deny and isolate the temporary writer
+   the public DC API's read-only deny (including the project delete path on
+   every method) and isolate the temporary writer
    backend to one dedicated IAP principal before switching the API to DC.
    Once the route is verified on DC, keep routine writers paused and
    run the [write canary and cleanup](docs/migration/cloud-run-releases.md#dc-failback-write-canary)

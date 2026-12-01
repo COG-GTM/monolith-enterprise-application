@@ -105,7 +105,7 @@ rewrites the URL. Terraform also requires
 `jms_broker_url` (a single endpoint or fixed failover list; every remote
 endpoint must use `ssl://`). The runtime must trust the remote certificates.
 Before allowing HA VPN broker access, verify every DC broker runs ActiveMQ
-Classic 5.18.7+ in 5.x or 6.1.6+ in 6.x and set `dc_vpn.broker_version` to
+Classic 5.19.11+ in 5.x or 6.3.2+ in 6.x and set `dc_vpn.broker_version` to
 the oldest verified version. Terraform validates the declared version;
 the deploy workflow does not probe the brokers.
 The workflow rejects missing or blank broker URLs, URI userinfo, and
@@ -136,7 +136,8 @@ Before the foundation's first apply enables full primary LB request
 logging, install the password-query exclusions on every sink that may
 retain these entries. Before first apply, verify the [README's logging gate](../../README.md#password-query-log-exclusion)
 for both load-balancer and Cloud Run request entries, including no-status
-entries and keys decoded by either application decoding pass. Bare or
+entries and the `password`, `password1`, `password2`, and `password3` keys
+decoded by either application decoding pass. Bare or
 empty password keys remain logged. The exclusion applies to the request
 URL at every method and to the Referer only for GET and HEAD. Accepted
 risk: a caller-set Referer that matches the exclusion can suppress a
@@ -1492,9 +1493,14 @@ API policies. Enter step 2 with `forced_failback_fence = true`,
 `cutover_reverse_replication_instance_name = null`. Record both live
 policies after step 2 with priority 0 present and again after step 3 with
 priority 0 absent. Both captures must show the same non-preview
-priority-10 `deny(502)` with the exact expression
-`request.method != 'GET' && request.method != 'HEAD'`. Stop before
-production if the staging evidence is missing or fails.
+priority-10 `deny(502)` with the exact expression below. It blocks
+non-GET/HEAD requests and the project delete path on all methods.
+
+```text
+(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')
+```
+
+Stop before production if the staging evidence is missing or fails.
 
 Keep maintenance on, Quartz off,
 both routes unchanged, and routine writes, Liquibase runs, and CI paused.
@@ -1534,7 +1540,7 @@ preflight plan, which must not be applied.
    The plan may create missing bindings from the four workload IAM
    grants scoped to the adopted instance. It may replace an existing
    binding only with maintenance on and Quartz off and either the forced
-   deny live or, after DC retirement, the live method-specific write deny.
+   deny live or, after DC retirement, the live read-only deny.
    Change only the condition's instance name from the former instance;
    the gate treats empty and unset optional condition fields as equivalent.
    Reject standalone deletes or other resource changes.
@@ -1544,15 +1550,15 @@ preflight plan, which must not be applied.
    effective access to the former primary through direct, inherited, or
    group grants. Complete this step before applying connector or
    revision changes that depend on workload IAM.
-2. **Install the GET/HEAD-only policy.** After verifying the new
+2. **Install the read-only policy.** After verifying the new
    maintenance pin and both workloads' login to the adopted instance,
    set `return_api_read_only = true`
    without changing either forced-deny input or removing the priority-0
    rule. Allow only the addition of the priority-10 write deny on the
    primary and configured pre-DNS policies and temporary CI policy-read
    access, if configured. Describe each live policy and record a
-   non-preview `deny(502)` at priority 10 with the expression
-   `request.method != 'GET' && request.method != 'HEAD'`. Confirm any
+   non-preview `deny(502)` at priority 10 with the exact expression shown
+   above, including the project delete path. Confirm any
    priority-0 forced deny is still live and unchanged. A request cannot
    prove the priority-10 rule while the priority-0 rule denies all methods.
 3. **Remove only the forced deny, if active.** After verifying step 2,
@@ -1982,8 +1988,9 @@ Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Verify
-the live non-preview priority-10 `deny(502)` for non-GET/HEAD requests
-on `snowman-dc-api`. On the canary hostname, require a successful signed
+the live non-preview priority-10 `deny(502)` on `snowman-dc-api` for
+non-GET/HEAD requests and for the project delete path on every method.
+On the canary hostname, require a successful signed
 read by the dedicated principal and an IAP-generated 403 on a signed
 read by an ordinary API caller. Stop if any check fails. Only then switch
 API routing to DC. Follow

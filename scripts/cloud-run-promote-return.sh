@@ -197,7 +197,7 @@ elif [[ "$predns_backend" != "$predns_missing" ]]; then
   echo "Cannot establish whether snowman-predns exists; verify the backend reader binding." >&2
   exit 1
 fi
-method_match="request.method != 'GET' && request.method != 'HEAD'"
+read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
 for backend in "${backends[@]}"; do
   policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
   gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
@@ -205,7 +205,7 @@ for backend in "${backends[@]}"; do
       length == 1 and (.[0].securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy)))
     ' > /dev/null || { echo "Cannot verify the Cloud Armor policy attached to $backend." >&2; exit 1; }
   gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |
-    jq --slurp --exit-status --arg match "$method_match" '
+    jq --slurp --exit-status --arg match "$read_only_match" '
       length == 1 and (.[0].rules | type == "array" and
         all(.[]; .priority >= 10 or .preview == true) and
         any(.[]; .priority == 10 and .preview != true and

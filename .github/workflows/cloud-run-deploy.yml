@@ -571,13 +571,13 @@ jobs:
           ' <<< "$audiences" > /dev/null ||
             { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
           if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
-            method_match="request.method != 'GET' && request.method != 'HEAD'"
+            read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
             for backend in "${backends[@]}"; do
               policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
               gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
                 jq -e --arg policy "$policy" '.securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy))' > /dev/null &&
               gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |
-                jq -e --arg match "$method_match" '
+                jq -e --arg match "$read_only_match" '
                   .rules | type == "array" and all(.[]; .priority >= 10 or .preview == true) and
                   any(.[]; .priority == 10 and .preview != true and
                     .action == "deny(502)" and .match.expr.expression == $match)
