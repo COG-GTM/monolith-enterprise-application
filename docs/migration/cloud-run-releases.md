@@ -48,11 +48,13 @@ workflow checks each entry on the existing Cloud Run service: it trims
 surrounding whitespace, rejects empty entries, and does not rewrite the setting.
 Follow the Terraform bootstrap instructions if a backend ID is not yet available.
 
-Terraform supplies the Cloud SQL connector URL for both the app and
-Liquibase. Do not embed an account name or password in `JDBC_URL` or the
-Liquibase connection URL; use the separate `JDBC_USERNAME` and
-`JDBC_PASSWORD` settings. With Cloud SQL IAM authentication the password
-is empty. The connector URL is exempt from the direct MySQL TLS startup rule because
+Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
+and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
+either URL. Use `JDBC_USERNAME` and `JDBC_PASSWORD` for the app, and
+`LIQUIBASE_COMMAND_USERNAME` and `LIQUIBASE_COMMAND_PASSWORD` for the job.
+With Cloud SQL IAM authentication, Terraform sets the app password to an empty
+string and leaves the Liquibase job password unset.
+The connector URL is exempt from the direct MySQL TLS startup rule because
 the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
 and configure Connector/J to trust the database CA.
