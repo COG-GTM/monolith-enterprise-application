@@ -41,7 +41,7 @@ public class ComposeTestApplication implements BeanFactoryPostProcessor {
             if (audience == null || audience.isBlank()) {
                 throw new IllegalStateException("Compose requires a test IAP audience");
             }
-            return new IapIdentity(audience, "", signingKeys);
+            return new IapIdentity(audience, factory.resolveEmbeddedValue("${iap.adminSubjects}"), signingKeys);
         } catch (Exception e) {
             throw new BeanCreationException("iapIdentity", "Cannot configure the Compose-only verifier", e);
         }
