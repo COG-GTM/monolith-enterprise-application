@@ -910,6 +910,7 @@ Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+and [Liquibase executor preflight](#production-liquibase-executor-preflight)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
 [production paging preflight](#production-paging-preflight). Before the
@@ -1525,6 +1526,25 @@ reference pinned by digest. Do not run a placeholder or a job that fails
 this check. Use the checked job's v2 `etag` and poll the returned execution
 using the operator's job-scoped permissions.
 
+#### Production Liquibase executor preflight
+
+Before freezing production writes, review the post-promotion Terraform
+plan with a non-empty `liquibase_executor_impersonators` and confirm that
+it grants a named, available operator outside CI's control impersonation
+of the production executor. Do not apply this plan before promotion.
+In staging, require that operator to impersonate the staging executor,
+fetch the stored update job through the Cloud Run v2 API, and pass
+[`liquibase-job.jq`](liquibase-job.jq) against the independently reviewed
+staging baseline and exact approved digest. This is a read-only preflight;
+do not start a job. Record the operator, digest and guard result without
+recording credentials. Do not freeze production if the planned
+impersonator list is empty or the rehearsal fails.
+
+The production jobs and executor are provisioned after promotion.
+Recheck actual production impersonation and the live guard after
+provisioning and before running the update. On failure, stop with
+writes fenced; do not grant execution back to CI.
+
 #### First production Liquibase execution
 
 1. After promotion, run the targeted apply above to register both runtime
@@ -1532,7 +1552,8 @@ using the operator's job-scoped permissions.
    the runtime DML and Liquibase DDL/DML grants described above on that instance.
    Verify workload IAM login before enabling both Liquibase jobs with
    `enable_liquibase_job = true` in the project and Terraform state that
-   created the DMS destination. If registries are separate, follow #92's
+   created the DMS destination, using the impersonator list reviewed
+   before the freeze. If registries are separate, follow #92's
    digest-verified copy from the same-run staging summary to the production
    repository before approval. Pin `liquibase_image` to that exact digest
    reference (not the copy tag) and set `liquibase_status_operator_member`
