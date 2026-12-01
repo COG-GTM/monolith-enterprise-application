@@ -142,8 +142,8 @@ detect a check that has never emitted a result.
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
-drained, Liquibase is paused, and reverse replication has caught up. Remove
-the DC replica channel before allowing writes on DC.
+drained and Liquibase is paused. Cloud Run health can fail after workload
+database access is revoked; do not snooze it.
 Keep public `/health` on Cloud Run until DC passes Quartz recovery, direct
 health, canary write, and the runbook's signed-in checks. After moving
 `/health`, match a public request to the DC listener access log before moving
@@ -156,15 +156,18 @@ main-host monitor result and record why; DC preflight still must pass.
 If Cloud Run cannot deploy maintenance, use the foundation's
 [outage-forced failback fence](../../infra/gcp/README.md#outage-forced-failback-fence).
 The Cloud Run API returns HTTP 502 without `Retry-After`; that response
-does not prove the database fence. Keep DC read-only: revoke workload IAM
+does not prove the database fence. Planned failback uses the named Cloud
+Run maintenance revision (HTTP 503), not the edge deny. In both paths,
+follow the [shared Cloud SQL database fence](../../infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
+Keep DC read-only: revoke workload IAM
 roles and drain sessions before catching up to the GTID boundary and stopping
 the channel without resetting it. Then revoke MySQL grants, recheck that the
 workload processlist is empty, and audit the Cloud SQL binlog.
 Only audited revoke GTIDs are allowed in the delta. A late commit or
 missing audit evidence blocks promotion. Reset the channel only after
 the audit passes; recheck the source immediately before making DC writable.
-Restore the workload grants on return while the API edge block is still
-in place. The fence does not change the replication account. Rehearse the
+Restore the workload grants on return while the applicable API fence is
+still in place. The fence does not change the replication account. Rehearse the
 binlog audit and the [DC private writer firewall checks](../../infra/gcp/README.md#signed-in-dc-user-read-canary)
 in staging before relying on them in production.
 While DC is still read-only and before Cloud Run enters maintenance, require
@@ -250,8 +253,10 @@ integration counters, or affect native backend metrics and probe results.
 
 If post-switch verification fails, freeze DC writes and set
 `dc_failback.route_api` and `dc_failback.route_health` to false to restore
-both routes to the Cloud Run maintenance revision. The DC caller grants can
-remain for future failback.
+both routes to Cloud Run. Keep the database fence in place: the API returns
+the maintenance response for planned failback or HTTP 502 for forced
+failback, and public health may be down. The DC caller grants can remain
+for future failback.
 For the return to Cloud Run, confirm the old DC scheduler-enabled JVM and any
 in-flight Quartz work have stopped before starting Cloud Run with Quartz
 enabled. Keep the Quartz-disabled DC app available for rollback until the

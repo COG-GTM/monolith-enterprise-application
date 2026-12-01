@@ -287,7 +287,8 @@ locals {
   active_api_backend           = try(var.dc_failback.route_api, false) ? google_compute_backend_service.dc_api[0].id : google_compute_backend_service.app.id
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
   retained_api_domains         = setsubtract(toset([for domain in var.additional_certificate_domains : lower(domain)]), [lower(var.domain)])
-  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*]) : lower(domain)])
+  predns_domains               = [for domain in var.predns_hostname[*] : lower(domain)]
+  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*], local.predns_domains) : lower(domain)])
 }
 
 resource "google_compute_url_map" "app" {
@@ -334,6 +335,34 @@ resource "google_compute_url_map" "app" {
       host    = test.value[0]
       path    = test.value[1]
       service = local.active_api_backend
+    }
+  }
+
+  dynamic "host_rule" {
+    for_each = local.predns_domains
+
+    content {
+      hosts        = [host_rule.value]
+      path_matcher = "snowman-predns"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = local.predns_domains
+
+    content {
+      name            = "snowman-predns"
+      default_service = google_compute_backend_service.app.id
+    }
+  }
+
+  dynamic "test" {
+    for_each = setproduct(toset(local.predns_domains), toset(["/user/1", local.health_path]))
+
+    content {
+      host    = test.value[0]
+      path    = test.value[1]
+      service = google_compute_backend_service.app.id
     }
   }
 

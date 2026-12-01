@@ -72,6 +72,13 @@ variable "forced_failback_fence" {
   nullable    = false
 }
 
+variable "cloud_sql_failback_fence" {
+  description = "Remove Cloud SQL access for app and Liquibase during planned failback without enabling the forced API deny."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "return_api_read_only" {
   description = "Deny non-GET/HEAD requests on the Cloud Run API backend during the return from DC."
   type        = bool
@@ -386,6 +393,26 @@ variable "additional_certificate_domains" {
   description = "Extra hostnames to keep attached to the HTTPS proxy while preparing or draining a hostname cutover."
   type        = set(string)
   default     = []
+}
+
+variable "predns_hostname" {
+  description = "Optional dedicated HTTPS hostname for pre-DNS checks on the production Cloud Run IAP backend."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.predns_hostname == null ? true : (
+      length(var.predns_hostname) <= 253 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.predns_hostname))) &&
+      !contains([for domain in concat(
+        [var.domain],
+        tolist(var.additional_certificate_domains),
+        tolist(var.detached_certificate_domains),
+        try(var.dc_failback.verification_domain, null)[*]
+      ) : lower(domain)], lower(var.predns_hostname))
+    )
+    error_message = "Set predns_hostname to a distinct DNS hostname, not the primary, retained, detached, or DC verification hostname."
+  }
 }
 
 variable "detached_certificate_domains" {

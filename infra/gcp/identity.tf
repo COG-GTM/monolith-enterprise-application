@@ -121,7 +121,7 @@ resource "google_service_account_iam_member" "liquibase_ci" {
 }
 
 resource "google_project_iam_member" "cloud_sql" {
-  for_each = var.forced_failback_fence ? {} : local.sql_roles
+  for_each = var.forced_failback_fence || var.cloud_sql_failback_fence ? {} : local.sql_roles
   project  = var.project_id
   role     = each.value.role
   member   = google_service_account.run[each.value.workload].member

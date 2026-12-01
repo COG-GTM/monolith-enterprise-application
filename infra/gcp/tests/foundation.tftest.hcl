@@ -983,6 +983,23 @@ run "forced_failback_fence_is_off_by_default" {
   }
 }
 
+run "planned_failback_fences_sql_without_forced_api_deny" {
+  command = plan
+
+  variables {
+    cloud_sql_failback_fence = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 0 &&
+      toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"]) &&
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "deny(502)"])
+    )
+    error_message = "Planned failback must revoke workload Cloud SQL IAM access without deleting users or applying the forced API deny."
+  }
+}
+
 run "return_safeguards_are_off_by_default" {
   command = plan
 
@@ -2148,7 +2165,7 @@ run "failback_prepares_dc_without_switching_health" {
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false and dc_failback.route_api = false") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For forced failback, leave the fence active: the API returns HTTP 502 and public health may stay down") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "Keep the Cloud SQL database fence active for either path: the API returns the maintenance response after planned failback rollback or HTTP 502 after forced failback rollback") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing result from this monitor on the serving backend") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
@@ -2810,6 +2827,7 @@ run "route_primary_api_and_health_to_dc" {
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     additional_certificate_domains            = ["OLD.snowman.example.org"]
     detached_certificate_domains              = ["retired.snowman.example.org"]
+    predns_hostname                           = "Preflight.snowman.example.org"
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -2845,6 +2863,35 @@ run "route_primary_api_and_health_to_dc" {
     target          = google_compute_security_policy.app["dc-api"]
     override_during = plan
     values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-api" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/predns" }
+  }
+
+  assert {
+    condition = (
+      one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman-predns"]) == "preflight.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-predns"]) == google_compute_backend_service.app.id &&
+      one(google_compute_backend_service.app.iap).enabled &&
+      toset([for test in google_compute_url_map.app.test : test.path if test.host == "preflight.snowman.example.org" && test.service == google_compute_backend_service.app.id]) == toset(["/user/1", "/health"]) &&
+      one(one(google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].managed).domains) == "preflight.snowman.example.org" &&
+      contains(google_compute_target_https_proxy.app.ssl_certificates, google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].id)
+    )
+    error_message = "The pre-DNS host must attach its certificate and use only the Cloud Run IAP backend, even while the primary and retained hostnames serve DC."
+  }
+
+  assert {
+    condition = (
+      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "snowman.example.org" &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      one([for route in google_compute_url_map.app.test : route.service if route.host == "snowman.example.org" && route.path == "/health"]) == google_compute_backend_service.dc_health[0].id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
+    )
+    error_message = "Keep uptime on primary /health through the DC route move and keep both signed-in probes on their own hostnames when a pre-DNS host is configured."
   }
 
   assert {
@@ -3858,6 +3905,17 @@ run "overlap_certificates_for_hostname_cutover" {
     )
     error_message = "Retained hostnames and their URL-map tests must point back to the Cloud Run API when DC API routing is off."
   }
+}
+
+run "reject_predns_hostname_collision" {
+  command = plan
+
+  variables {
+    additional_certificate_domains = ["old.snowman.example.org"]
+    predns_hostname                = "OLD.snowman.example.org"
+  }
+
+  expect_failures = [var.predns_hostname]
 }
 
 run "detach_drained_certificate_before_deletion" {
