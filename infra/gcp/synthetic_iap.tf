@@ -7,6 +7,11 @@ locals {
   )
   iap_probe_names            = { read = local.iap_probe_name, dc = "${local.iap_probe_name}-dc" }
   iap_probe_build_account_id = "snowman-iap-probe-build"
+  iap_probe_sources = {
+    for filename in ["index.js", "read.js", "package.json", "package-lock.json"] :
+    filename => file("${path.module}/synthetics/iap-read/${filename}")
+  }
+  iap_probe_source_sha256 = sha256(jsonencode(local.iap_probe_sources))
 }
 
 resource "google_project_service" "iap_probe" {
@@ -86,13 +91,13 @@ resource "google_artifact_registry_repository_iam_member" "iap_probe_build" {
 data "archive_file" "iap_probe" {
   for_each    = local.iap_probe
   type        = "zip"
-  output_path = "${path.root}/.terraform/snowman-iap-probe.zip"
+  output_path = "${path.root}/.terraform/${local.iap_probe_name}-${local.iap_probe_source_sha256}.zip"
 
   dynamic "source" {
-    for_each = toset(["index.js", "read.js", "package.json", "package-lock.json"])
+    for_each = local.iap_probe_sources
     content {
-      filename = source.value
-      content  = file("${path.module}/synthetics/iap-read/${source.value}")
+      filename = source.key
+      content  = source.value
     }
   }
 }

@@ -513,6 +513,18 @@ run "monitor_signed_in_iap_read" {
 
   assert {
     condition = (
+      basename(data.archive_file.iap_probe["read"].output_path) ==
+      "snowman-iap-probe-${sha256(jsonencode({
+        for source in data.archive_file.iap_probe["read"].source : source.filename => source.content
+      }))}.zip" &&
+      google_storage_bucket_object.iap_probe["read"].source == data.archive_file.iap_probe["read"].output_path &&
+      google_storage_bucket_object.iap_probe["read"].name == "${data.archive_file.iap_probe["read"].output_sha256}.zip"
+    )
+    error_message = "Isolate the local ZIP by packaged source content while naming the uploaded object by the ZIP's SHA-256."
+  }
+
+  assert {
+    condition = (
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
