@@ -58,6 +58,8 @@ bash scripts/container-smoke.sh snowman:local
 
 See the [container runbook](docs/migration/ab-659-container-build.md) for required settings,
 release and startup procedures, and the distinction between local and GCP checks.
+See the [epic verification record](docs/migration/ab-657-epic-verification.md)
+for the combined integration-branch results and outstanding release gates.
 The disposable smoke harness uses a test-only identity verifier that is not
 included in the image. For a normal server run, configure
 `SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, and
@@ -171,7 +173,10 @@ You can do this manually like:
 java -Dport=<port> -jar target/Snowman-jar-with-dependencies.jar
 ```
 
-where port number is an unused port
+where the port number is unused and `PORT` is unset. This only starts
+another process: the client cache is per instance, and Quartz runs in each
+process unless `SNOWMAN_SCHEDULER_ENABLED=false` is set. This is not a
+verified multi-instance deployment.
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 
