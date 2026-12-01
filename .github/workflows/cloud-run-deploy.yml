@@ -246,9 +246,16 @@ jobs:
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
           health=$(mktemp)
           trap 'rm -f "$health"' EXIT
-          if ! http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+          http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
             --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
-            ! jq --exit-status --argjson service "$traffic" --arg code "$http_status" '
+            { echo "::error::Cannot reach production HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
+          case "$http_status" in
+            401|403|3[0-9][0-9])
+              echo "::error::Production HEALTH_HOST /health must be public before Liquibase runs. Use Terraform domain, not an IAP-protected additional_certificate_domains alias (HTTP $http_status)." >&2
+              exit 1
+              ;;
+          esac
+          if ! jq --exit-status --argjson service "$traffic" --arg code "$http_status" '
               .revision as $revision |
               (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
               ($revision | type == "string" and length > 0) and

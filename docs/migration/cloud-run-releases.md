@@ -26,7 +26,7 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `APPROVED_LIQUIBASE_DIGEST` | Required only in the protected GitHub `production` environment. The approver sets the exact approved Liquibase image digest as `sha256:` followed by 64 lowercase hexadecimal digits. |
-| `HEALTH_HOST` | Load balancer hostname with working DNS and a valid TLS certificate. In production its exact `/health` must reach Cloud Run independently of API DNS cutover. Use an approved pre-cutover hostname if the primary hostname still reaches DC. |
+| `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 requires `client_system_projects_url` at deployment. Use an HTTPS endpoint

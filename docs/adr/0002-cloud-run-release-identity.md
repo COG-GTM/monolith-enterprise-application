@@ -25,9 +25,11 @@ images by digest. The simulated DC uses a separate test-only app image.
 We will run the existing Liquibase job before deploying the application and
 promote to production only on manual dispatch, after staging succeeds and the
 production environment approval gate is passed.
-Production `HEALTH_HOST` must reach Cloud Run independently of API DNS
-cutover. Before running Liquibase, CI checks that its `/health` identifies a
-Cloud Run revision currently serving traffic.
+Production `HEALTH_HOST` must be Terraform's `domain` and route public
+`/health` to Cloud Run before API DNS cutover; retained aliases route
+`/health` to IAP. Before running Liquibase, CI checks that public
+`/health` identifies a serving Cloud Run revision, except when the sole
+serving revision uses #86's exact bootstrap image.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
 executing the job. Before the first cutover's write freeze, use the exact

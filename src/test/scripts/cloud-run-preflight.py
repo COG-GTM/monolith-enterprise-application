@@ -176,6 +176,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ({"status": "UP", "revision": "snowman-tagged"}, "200", 1),
             ({"status": "UP", "revision": "snowman-other"}, "200", 1),
             ({"status": "UP", "revision": "snowman-active"}, "302", 1),
+            ({"status": "UP", "revision": "snowman-active"}, "401", 1),
+            ({"status": "UP", "revision": "snowman-active"}, "403", 1),
         ]:
             with self.subTest(body=body, http_status=http_status):
                 result = subprocess.run(
@@ -188,6 +190,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn("before Liquibase runs", result.stderr)
+                if http_status in ("302", "401", "403"):
+                    self.assertIn("Use Terraform domain, not an IAP-protected additional_certificate_domains alias",
+                                  result.stderr)
 
     def test_return_requires_manual_production_dispatch_and_exact_maintenance_pin(self):
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
@@ -217,16 +222,17 @@ class CloudRunPreflightTest(unittest.TestCase):
             *) return 1 ;;
           esac
         }
-        curl() { printf '%s' 404; }
+        curl() { printf '%s' "$MOCK_HTTP_STATUS"; }
         """
-        for image, status, expected in ((bootstrap, 100, 0), (bootstrap, 50, 1),
-                                        (bootstrap.replace("3507", "4507"), 100, 1)):
+        for image, status, http_status, expected in ((bootstrap, 100, "404", 0), (bootstrap, 50, "404", 1),
+                                                     (bootstrap.replace("3507", "4507"), 100, "404", 1),
+                                                     (bootstrap, 100, "302", 1)):
             traffic = [{"revisionName": "bootstrap", "percent": status},
                        {"revisionName": "other", "percent": 100 - status}]
-            with self.subTest(image=image, status=status):
+            with self.subTest(image=image, status=status, http_status=http_status):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "MOCK_IMAGE": image,
+                    env={**os.environ, "MOCK_IMAGE": image, "MOCK_HTTP_STATUS": http_status,
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}})},
                     capture_output=True, text=True,
                 )
