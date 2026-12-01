@@ -83,7 +83,10 @@ To remove the local MySQL data and TLS files, run `docker compose down --volumes
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
 IAP routes. Only Compose uses the test app target: the certs service generates
-an ephemeral ES256 signing key, and the app receives only its public key.
+an ES256 signing key in local volumes, and the app receives only its public key.
+The key is reused across restarts. To rotate or recover it, stop the app,
+remove only the `iap-private` and `iap-public` Compose volumes, and recreate
+the stack with the command above.
 Smoke signs assertions for the Compose-only audience and verifies that a
 disposable user can be read by its IAP subject but not by another subject or
 an unauthenticated caller. It also verifies that seeded client 6 and a newly
