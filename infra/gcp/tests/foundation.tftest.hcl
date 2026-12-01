@@ -5043,6 +5043,64 @@ run "accept_broker_tls_endpoint" {
   }
 }
 
+run "accept_broker_uri_escaped_values" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617/test%2Fname?transport.fixture=[A]%20B)?reconnectSupported=false&updateURIsSupported=false&fixture=%7c"
+  }
+}
+
+run "reject_broker_uri_bare_percent" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?fixture=%"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_uri_short_member_escape" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617/path%2)?reconnectSupported=false&updateURIsSupported=false"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_uri_non_hex_outer_escape" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&fixture=%Q0"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_uri_raw_brackets_in_path" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617/path[fixture]"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_uri_illegal_outer_query_character" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&fixture=a|b"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
 run "accept_broker_loopback_transport" {
   command = plan
 

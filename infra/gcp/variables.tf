@@ -424,25 +424,26 @@ variable "jms_broker_url" {
       length(regexall("[?&]updateURIsURL(?:[=&)]|$)", var.jms_broker_url)) == 0 &&
       alltrue([
         for url in try(
-          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", var.jms_broker_url)[0]),
+          split(",", regex("^failover:\\(([^()]*)\\)(?:[?]${local.java_uri_query_fragment})?(?:#${local.java_uri_query_fragment})?$", var.jms_broker_url)[0]),
           [var.jms_broker_url]
-          ) : try(one([
+          ) : length(regexall("[,()]", url)) == 0 && try(one([
             for endpoint in [regex(
-              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
-              trimspace(url)
+              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(?::[0-9]+)?(?:/${local.java_uri_path_unit}*)?(?:[?]${local.java_uri_query_fragment})?(?:#${local.java_uri_query_fragment})?$",
+              url
             )] :
-            endpoint.scheme == "ssl" || (
+            (!startswith(endpoint.host, "[") || can(cidrhost("${trim(endpoint.host, "[]")}/128", 0))) &&
+            (endpoint.scheme == "ssl" || (
               contains(["tcp", "nio", "nio+ssl", "http"], endpoint.scheme) &&
               (
                 contains(["localhost", "localhost."], lower(endpoint.host)) ||
                 try(cidrhost("${trim(endpoint.host, "[]")}/128", 0) == "::1", false) ||
                 can(regex("^127\\.", cidrhost("${endpoint.host}/32", 0)))
               )
-            )
+            ))
         ]), false)
       ])
     )
-    error_message = "Use lowercase broker URL schemes and ssl:// for each remote endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+    error_message = "Use valid Java URI characters and percent escapes in broker URLs, lowercase schemes, and ssl:// for each remote endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
   }
 
   validation {
@@ -485,8 +486,8 @@ variable "broker_secret_versions" {
 }
 
 locals {
-  client_system_uri_path_unit      = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
-  client_system_uri_query_fragment = "(?:${local.client_system_uri_path_unit}|[?\\[\\]])*"
+  java_uri_path_unit      = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
+  java_uri_query_fragment = "(?:${local.java_uri_path_unit}|[?\\[\\]])*"
 }
 
 variable "client_system_projects_url" {
@@ -522,7 +523,7 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
+          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.java_uri_path_unit}*)?(?:[?]${local.java_uri_query_fragment})?(?:#${local.java_uri_query_fragment})?$",
           replace(var.client_system_projects_url, "{clientId}", "1")
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&
