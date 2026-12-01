@@ -1,14 +1,18 @@
 package com.mycompany.entapp.snowman.infrastructure.scheduling;
 
+import com.mycompany.entapp.snowman.application.schedule.ReportingSnapshotTask;
+import com.mycompany.entapp.snowman.application.schedule.service.ReportingService;
 import org.h2.tools.Server;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.JobPersistenceException;
 import org.quartz.Scheduler;
 import org.quartz.TriggerKey;
+import org.quartz.listeners.JobListenerSupport;
 import org.quartz.spi.JobFactory;
 import org.quartz.spi.OperableTrigger;
 import org.springframework.beans.factory.config.TypedStringValue;
@@ -40,6 +44,7 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
 
 public class QuartzWorkerFailoverUTest {
 
@@ -243,6 +248,11 @@ public class QuartzWorkerFailoverUTest {
             "quartz.reportingStartDelayMs", "250", "quartz.threadCount", "2")));
         new AnnotatedBeanDefinitionReader(context).register(QuartzSchedulingConfiguration.class);
         context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+        var task = killPoint == null ? new RecordingReportingTask(events) : null;
+        if (task != null) {
+            context.registerBean(ReportingService.class, () -> mock(ReportingService.class));
+            context.registerBean(ReportingSnapshotTask.class, () -> task);
+        }
         context.addBeanFactoryPostProcessor(factory -> {
             var properties = Arrays.stream(factory.getBeanDefinitionNames()).map(factory::getBeanDefinition)
                 .filter(bean -> ClusteredSchedulerFactoryBean.class.getName().equals(bean.getBeanClassName()))
@@ -266,8 +276,12 @@ public class QuartzWorkerFailoverUTest {
             }
             properties.add("quartzProperties", quartz);
             properties.add("schedulerName", schedulerName);
-            properties.add("jobFactory", (JobFactory) (bundle, scheduler) ->
-                new ProbeJob(events, killPoint == KillPoint.EXECUTING ? barrier : null));
+            if (task == null) {
+                properties.add("jobFactory", (JobFactory) (bundle, scheduler) ->
+                    new ProbeJob(events, killPoint == KillPoint.EXECUTING ? barrier : null));
+            } else {
+                properties.add("globalJobListeners", List.of(task.listener));
+            }
         });
         context.refresh();
         return context;
@@ -294,6 +308,16 @@ public class QuartzWorkerFailoverUTest {
     }
 
     private record Tick(long scheduled, boolean recovering, TriggerKey trigger, String fireId, long started) {
+
+        static Tick started(JobExecutionContext context) {
+            return new Tick(context.getScheduledFireTime().getTime(), context.isRecovering(), context.getTrigger().getKey(),
+                context.getFireInstanceId(), System.currentTimeMillis());
+        }
+
+        void record(Path events) throws IOException {
+            Files.writeString(events, "%d,%b,%s,%s,%s,%d%n".formatted(scheduled, recovering, trigger.getName(),
+                trigger.getGroup(), fireId, started), StandardOpenOption.APPEND);
+        }
     }
 
     private record HeldTrigger(String fireId, long scheduled) {
@@ -342,6 +366,40 @@ public class QuartzWorkerFailoverUTest {
         }
     }
 
+    private static class RecordingReportingTask extends ReportingSnapshotTask {
+        private final Path events;
+        private final ThreadLocal<Tick> tick = new ThreadLocal<>();
+        private final JobListenerSupport listener = new JobListenerSupport() {
+            @Override
+            public String getName() {
+                return "reporting-task-tick";
+            }
+
+            @Override
+            public void jobToBeExecuted(JobExecutionContext context) {
+                tick.set(Tick.started(context));
+            }
+
+            @Override
+            public void jobWasExecuted(JobExecutionContext context, JobExecutionException jobException) {
+                tick.remove();
+            }
+        };
+
+        RecordingReportingTask(Path events) {
+            this.events = events;
+        }
+
+        @Override
+        public void executeTask() {
+            try {
+                tick.get().record(events);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
     private static class ProbeJob extends ReportingSnapshotJob {
         private final Path events;
         private final Path barrier;
@@ -354,12 +412,8 @@ public class QuartzWorkerFailoverUTest {
 
         @Override
         protected void executeInternal(JobExecutionContext context) {
-            long started = System.currentTimeMillis();
             try {
-                TriggerKey trigger = context.getTrigger().getKey();
-                Files.writeString(events, "%d,%b,%s,%s,%s,%d%n".formatted(context.getScheduledFireTime().getTime(),
-                    context.isRecovering(), trigger.getName(), trigger.getGroup(), context.getFireInstanceId(), started),
-                    StandardOpenOption.APPEND);
+                Tick.started(context).record(events);
                 if (barrier != null) {
                     holdAt(barrier);
                 }
