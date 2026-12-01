@@ -479,7 +479,8 @@ every host, disable its service or supervisor from restarting it, and verify eac
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
 hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
-is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
+is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
+`SCHED_NAME = 'snowman'`.
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
@@ -868,7 +869,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
    FROM QRTZ_SCHEDULER_STATE
-   WHERE LAST_CHECKIN_TIME >
+   WHERE SCHED_NAME = 'snowman'
+     AND LAST_CHECKIN_TIME >
          CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
    ```
 
@@ -1211,8 +1213,8 @@ traffic switch to provision the verification hostname.
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
-   the literal path of the agreed canary POST on the DC app. The migration
-   plan does not prescribe a canary endpoint. The hostname is off by default;
+   the literal path of the agreed canary POST on the DC app, for example
+   `/project/create`. The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
@@ -1371,8 +1373,12 @@ traffic switch to provision the verification hostname.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    then apply with `dc_failback.route_health = false` and the DC canary still
    disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
-   and `QUARTZ_ENABLED=false`, record it as `MAINTENANCE_REVISION`, then
-   pin 100% of Cloud Run traffic to it by name.
+   and `QUARTZ_ENABLED=false`, and record it as `MAINTENANCE_REVISION`.
+   Before pinning traffic, start time-bounded Cloud Monitoring snoozes for
+   the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
+   paging alert. Keep public uptime and DC alerts active. End both snoozes
+   if the failback is abandoned; do not leave them running until expiry.
+   Pin 100% of Cloud Run traffic to the maintenance revision by name.
    This starts the write freeze: the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
    checks the database. Record and remove old revision tags so
@@ -1398,7 +1404,8 @@ traffic switch to provision the verification hostname.
    - Check the Cloud Run app logs for no new `ReportingSnapshotJob` starts
      after the drain. The app caps its shutdown wait at 8.5 seconds; elapsed
      time alone is not proof that the instances stopped or their jobs ended.
-     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` and record the
+     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` for
+     `SCHED_NAME = 'snowman'` and record the
      `INSTANCE_NAME` and trigger key (`SCHED_NAME`, `TRIGGER_NAME`,
      `TRIGGER_GROUP`) for any remaining Cloud Run rows. A row from a
      confirmed stopped instance is stranded, not a live execution, and
@@ -1435,7 +1442,8 @@ traffic switch to provision the verification hostname.
    health through the listener. In forced failback, keep
    `dc_failback.route_health = false` until step 6.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
-   `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
+   `QRTZ_FIRED_TRIGGERS` must have no rows with `SCHED_NAME = 'snowman'`
+   for the recorded Cloud Run
    instances, and the DC scheduler must log a new reporting job fire.
    Do not require observing `WAITING`: the DC scheduler can reacquire a
    recovered trigger immediately. DC cluster recovery
@@ -1457,10 +1465,14 @@ traffic switch to provision the verification hostname.
    (still restricted to exact `/app/info`). Check that former readers
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
-   Then set `dc_failback.enable_canary_write = true` and apply. Through the
-   verification hostname, sign in with IAP and confirm the canary write
-   succeeds and is recorded on DC. If it fails, stop and keep the
-   existing health route; do not move API traffic.
+   Then set `dc_failback.enable_canary_write = true` and apply with
+   `dc_failback.route_api = false`. Through the verification hostname,
+   sign in as an approved IAP migration operator and send the exact
+   configured POST (for example, `POST /project/create`) with approved
+   disposable data. Require HTTP 200 and verify the expected row was
+   written in DC MySQL. The cutover DELETE canary does not satisfy this
+   failback gate. If either check fails, disable the write canary, keep
+   the existing health route, and do not move API traffic.
 
 6. **Only after all the above gates pass**, including a fresh comparison
    of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`,
@@ -1515,14 +1527,20 @@ traffic switch to provision the verification hostname.
    expected app-info JSON for `/app/info`. Confirm retained hostnames also
    serve authenticated API requests from DC. After the switch, confirm the
    dedicated paging probe also gets HTTP 200 and app-info JSON from the
-   primary hostname now routed to DC. Keep the pre-switch synthetic checks
+   primary hostname now routed to DC. Once the DC API 5xx alert is active,
+   end the Cloud Run API 5xx snooze. End the synthetic paging snooze after
+   a fresh passing primary-host probe through DC. Keep the pre-switch synthetic checks
    on the live Cloud Run host and on the read-only DC verification hostname
    before the freeze; do not target the Cloud Run maintenance revision.
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_api = false`. For planned failback, keep public
    `/health` on DC; do not route it to the fenced Cloud SQL workload.
    For forced failback, set `dc_failback.route_health = false` to restore
-   the previous health route. Apply without restoring Cloud SQL access.
+   the previous health route. Before applying the rollback, end both
+   failback snoozes if still active. Confirm in Cloud Monitoring that the
+   Cloud Run API backend 5xx and main signed-in IAP synthetic paging
+   policies are enabled and no longer snoozed. Apply without restoring
+   Cloud SQL access.
    Keep the Cloud SQL database fence in place for either path. The restored
    API must return the maintenance response on planned failback or HTTP 502
    on forced failback. Cloud Run health may be down without database access.
@@ -1973,7 +1991,8 @@ Quartz initialization in revision-scoped logs. Use the freshness query
 to confirm one fresh `snowman` row per running Quartz-enabled instance of
 that revision, matching `INSTANCE_NAME` to the startup logs, and no other
 fresh rows. Confirm the recorded DC scheduler row is gone after recovery
-by inspecting `QRTZ_SCHEDULER_STATE` without the freshness filter. Verify
+by inspecting `QRTZ_SCHEDULER_STATE` with `SCHED_NAME = 'snowman'` but
+without the freshness filter. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
