@@ -26,6 +26,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.scheduling.quartz.LocalDataSourceJobStore;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -135,9 +136,24 @@ public class QuartzWorkerFailoverUTest {
         } finally {
             if (worker.isAlive()) {
                 worker.destroyForcibly();
-                worker.waitFor(5, TimeUnit.SECONDS);
+                assertTrue("Worker did not die before cleanup", worker.waitFor(5, TimeUnit.SECONDS));
+            }
+            if (!url.startsWith("jdbc:h2:")) {
+                deleteSchedulerRows(dataSource(url), schedulerName);
             }
         }
+    }
+
+    private static void deleteSchedulerRows(DriverManagerDataSource dataSource, String schedulerName) {
+        var jdbc = new JdbcTemplate(dataSource);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        transaction.executeWithoutResult(status -> {
+            for (String table : List.of("FIRED_TRIGGERS", "SIMPLE_TRIGGERS", "CRON_TRIGGERS", "SIMPROP_TRIGGERS",
+                    "BLOB_TRIGGERS", "TRIGGERS", "JOB_DETAILS", "CALENDARS", "PAUSED_TRIGGER_GRPS",
+                    "SCHEDULER_STATE", "LOCKS")) {
+                jdbc.update("DELETE FROM QRTZ_" + table + " WHERE SCHED_NAME = ?", schedulerName);
+            }
+        });
     }
 
     private static void verifyColdStartup(JdbcTemplate jdbc, String schedulerName, String url, Path survivorEvents,
