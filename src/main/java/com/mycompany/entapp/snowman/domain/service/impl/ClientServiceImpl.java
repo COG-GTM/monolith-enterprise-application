@@ -219,7 +219,9 @@ public class ClientServiceImpl implements ClientService {
             return null;
         }
         try {
-            URI next = current.resolve(location);
+            URI next = location.startsWith("?")
+                ? URI.create(current.toString().split("[?#]", 2)[0] + location)
+                : current.resolve(location);
             if (next.getHost() != null && next.getUserInfo() == null
                     && origin.getScheme().equalsIgnoreCase(next.getScheme())
                     && origin.getHost().equalsIgnoreCase(next.getHost())

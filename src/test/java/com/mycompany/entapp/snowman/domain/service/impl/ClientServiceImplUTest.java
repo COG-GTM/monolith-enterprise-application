@@ -192,6 +192,24 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void queryOnlyRedirectKeepsTheCurrentPathAndReplacesTheQuery() {
+        Client client = getClient();
+        classUnderTest.setProjectsUrl("http://localhost:8080/client/{clientId}/projects?old=1");
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "?x=a%2Fb"))
+            .thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                assertEquals(URI.create("http://localhost:8080/client/" + client.getId() + "/projects?x=a%2Fb"),
+                    request.uri());
+                return response(200, "{\"project\":[{\"projectId\":42}]}");
+            });
+
+        assertEquals(42, classUnderTest.getClient(client.getId()).getProjects().iterator().next().getId());
+        Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
     public void treatsRedirectToDifferentSchemeHostOrPortAsTerminal() {
         Client client = getClient();
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
