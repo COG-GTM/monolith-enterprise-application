@@ -544,6 +544,17 @@ respectively; never use those values to bypass the production gate.
   certificate without deleting it. Remove it from that set and apply again to
   delete the detached certificate. The uptime check always targets the
   primary hostname.
+- Before allowing broker access over HA VPN, verify that every configured DC
+  ActiveMQ Classic broker runs a final release patched for both
+  [CVE-2023-46604](https://activemq.apache.org/security-advisories.data/CVE-2023-46604-announcement.txt)
+  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt):
+  5.18.7 or later in 5.x (including 5.19.0), or 6.1.6 or later in 6.x.
+  Set `dc_vpn.broker_version` to the verified release (the oldest if multiple
+  brokers are configured). Terraform validates the declared value; it does not
+  inspect the brokers. Also verify that the deployed app image uses a client
+  patched for CVE-2023-46604. Keep broker access blocked at the DC firewall
+  until both checks pass, and allow only the app subnet to reach the TLS
+  listener.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise the workload subnets and the
@@ -1789,7 +1800,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 ### First staging rollout after ARB approval
 
-1. In the staging project and state, set `enable_liquibase_job = true` together
+1. Follow the broker version and firewall checks above before permitting broker
+   access over the staging VPN.
+   In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
    account email. Keep this first apply targeted: the jobs and CI deployer
    grants are provisioned by the full apply in step 3. Keep
