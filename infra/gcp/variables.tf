@@ -513,7 +513,7 @@ locals {
 }
 
 variable "allowed_write_origins" {
-  description = "Additional exact HTTPS origins for IAP writes carrying Origin or Referer but no Sec-Fetch-Site header."
+  description = "Additional exact HTTPS origins for IAP writes carrying Origin or Referer, used only when Sec-Fetch-Site is absent. With Sec-Fetch-Site set to same-site or cross-site, the app returns HTTP 403 even for allowlisted origins."
   type        = list(string)
   default     = []
   nullable    = false

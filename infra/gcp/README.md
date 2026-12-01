@@ -857,9 +857,9 @@ On Cloud Run, set `allowed_write_origins` in Terraform to a list of exact
 comma-separated `ALLOWED_WRITE_ORIGINS` on the app revision, including in
 maintenance and recovery; an empty list omits the variable. Never set it
 by hand on Cloud Run. For a DC deployment, set the equivalent comma-separated
-value in the hardened service configuration only if needed. This setting
-does not permit separate-origin browser writes marked `same-site` or
-`cross-site` by `Sec-Fetch-Site`.
+value in the hardened service configuration only if needed. The app
+consults this allowlist only when `Sec-Fetch-Site` is absent. Writes marked
+`same-site` or `cross-site` still get HTTP 403 even for allowlisted origins.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
