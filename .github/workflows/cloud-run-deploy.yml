@@ -74,8 +74,15 @@ jobs:
             fi
           done
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: images
+        continue-on-error: true
         with:
           name: snowman-images
+      - name: Stop if the tested images are unavailable
+        if: steps.images.outcome == 'failure'
+        run: |
+          echo "::error::Could not download the tested images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
+          exit 1
       - run: docker load --input snowman-images.tar.gz
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:

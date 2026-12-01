@@ -9,8 +9,10 @@ before merging or deploying this migration (ADR 0001 in [#85](https://github.com
 
 Create `staging` and `production` GitHub environments restricted to the
 `master` branch. Configure required reviewers on `production` and prevent
-self-review before enabling releases. Do not run a production release until
+   self-review before enabling releases. Do not run a production release until
 the ticket 9 database cutover prerequisites have been met.
+Approve within the tested image artifact's 30-day retention window; after
+expiry, start a new full release run from `master`.
 
 Set these variables separately in each GitHub environment. Use separate
 projects and deployer identities so staging cannot release to production.
