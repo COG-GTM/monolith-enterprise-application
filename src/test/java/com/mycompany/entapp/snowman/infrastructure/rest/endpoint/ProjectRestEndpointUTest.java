@@ -20,9 +20,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 
 import static org.junit.Assert.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @RunWith(MockitoJUnitRunner.class)
 public class ProjectRestEndpointUTest {
@@ -32,6 +37,22 @@ public class ProjectRestEndpointUTest {
 
     @InjectMocks
     private ProjectRestEndpoint classUnderTest = new ProjectRestEndpoint();
+
+    @Test
+    public void projectMutationsRejectGetAndKeepTheirWriteMethods() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(classUnderTest).build();
+        mvc.perform(get("/project/1/delete")).andExpect(status().isMethodNotAllowed());
+        mvc.perform(get("/project/create").param("title", "Title")).andExpect(status().isMethodNotAllowed());
+        mvc.perform(get("/project/update").param("projectId", "1")).andExpect(status().isMethodNotAllowed());
+        Mockito.verifyNoInteractions(projectService);
+
+        mvc.perform(delete("/project/1/delete")).andExpect(status().isOk());
+        mvc.perform(post("/project/create").param("title", "Title")).andExpect(status().isOk());
+        mvc.perform(post("/project/update").param("projectId", "1")).andExpect(status().isOk());
+        Mockito.verify(projectService).deleteProject(1);
+        Mockito.verify(projectService).createProject(ArgumentMatchers.any(Project.class));
+        Mockito.verify(projectService).updateProject(ArgumentMatchers.any(Project.class));
+    }
 
     @Test
     public void testCreateProject() {
