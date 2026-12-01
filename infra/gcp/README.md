@@ -1726,8 +1726,17 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `DELETE /user/{id}/delete`, do not attempt a production self-delete:
    its IAP subject cannot be bound to a second row while it owns a live row.
    Require a signed authorized GET of its live row (HTTP 200), then a
-   signed DELETE of a different, approved disposable row (application
-   HTTP 403) and confirm the disposable row remains. Together with the
+   signed DELETE of a different, approved disposable row. In the browser's
+   network inspector, verify that the actual DELETE went directly to the
+   final primary hostname with exactly one browser-generated
+   `Sec-Fetch-Site: same-origin` value. Do not edit the header, change the
+   origin, or use a CLI. Reject a missing or different value: the app's
+   origin filter also returns HTTP 403 for `same-site` or `cross-site`,
+   before ownership is checked. Require HTTP 403 from the Cloud Run
+   backend for that same DELETE, confirmed by its matching load balancer
+   log (`statusDetails: response_sent_by_backend`), and verify the
+   disposable row remains. Record only non-secret request metadata, not
+   cookies or tokens. A 403 alone is not a pass. Together with the
    successful staging self-delete, these checks satisfy this route's gate.
    Never delete or change the binding of the writer's live row.
    If any check fails, immediately restore and
