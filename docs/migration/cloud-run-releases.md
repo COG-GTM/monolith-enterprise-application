@@ -25,12 +25,14 @@ projects and deployer identities so staging cannot release to production.
 | `GCP_PROJECT_ID`, `GCP_REGION` | Terraform `project_id` and `region` (defaults to `us-central1`). |
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
+| `GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER`, `GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT` | Independent WIF provider and existing service account for the Liquibase execution reader, matching Terraform's `ci_liquibase_publisher_service_account_email`. Used only on resume. Do not use the deployer, executor, or runtime account. |
+| `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `LIQUIBASE_GUARD_STAGING_VERIFIED` | Leave unset in both protected environments until the Liquibase drift guard passes in staging. Record `true` only after reviewing the staging evidence. Missing or any other value blocks the Liquibase step. |
 | `LIQUIBASE_REVIEWED_JOB_JSON` | In each protected target environment, store the reviewed full Cloud Run v2 update-job JSON as one compact line. Capture it after a no-drift Terraform plan with deployments paused; the deploy identity must not be able to change it. Re-review after intentional configuration changes; never populate it from a live job during release. |
-| `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and Liquibase connector targets and workload IAM database usernames. |
+| `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and reviewed Liquibase connector targets and workload IAM database usernames. The executor checks the live job against that reviewed baseline. |
 | `APPROVED_LIQUIBASE_DIGEST` | Required in `production` for first cutover and normal releases, and in either target environment for `update_dc_return`. Use the verified staging resume summary for the exact commit for first cutover or a normal release. For return update, use the approved Liquibase digest already in the target registry and checked by the operator's fixed status job. Use `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `APPROVED_RETURN_APP_DIGEST` | Required in either target environment for `update_dc_return`, `prepare_dc_return`, and `verify_dc_return_digest`. The approver records the app digest from passing staging health evidence, not from a new build or the dispatch input. The live service template must already use that digest. |
 | `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
@@ -128,8 +130,9 @@ even if the template omits the second. CI requires IAP to be enabled on
 both described backends.
 [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/identity.tf)
 grants `compute.backendServices.get` only on `snowman` and, when configured,
-`snowman-predns`. CI does not need an operator copy of the audience or
-permission to read IAP grants. When retiring the pre-DNS backend, remove
+`snowman-predns` and the isolated `snowman-browser-canary` backend. The
+canary audience is distinct and checked against the live backend ID. CI
+does not need permission to read IAP grants. When retiring the pre-DNS backend, remove
 its audience from the template through Terraform.
 
 Before the foundation's first apply enables full primary LB request
@@ -218,10 +221,9 @@ creates these bindings for the ticket 0 account rather than requiring manual gra
   (`roles/iam.serviceAccountUser`) on the app runtime account for
   `iam.serviceAccounts.actAs`.
 
-When the Liquibase job is also enabled, the same input adds these bindings:
+When Liquibase is enabled, set the separate publisher service account input:
 
-- `snowmanCiLiquibaseJobReader` grants only `run.jobs.get` on the update
-  job. The separate execution-reader role grants only
+- The execution-reader role grants only
   `run.executions.get` and `run.executions.list` on the two Liquibase jobs.
   Verify effective IAM, including inherited and group grants: CI may publish
   to Artifact Registry and read, but may not update or run either job, use
@@ -229,6 +231,9 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   Only the executor gets the release-time update grant (on the update job)
   and `actAs` on the Liquibase runtime account. Update permission is not
   field-scoped; the executor guard and Terraform drift alert are separate controls.
+  The executor can read images from the Snowman Artifact Registry repository.
+  CI's execution-only access cannot detect a job edit made after execution;
+  keep job edits paused between the guarded update and resume.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,080 seconds
   for both the update and status jobs, configurable up to 1,180 seconds.
 
@@ -237,8 +242,9 @@ Before setting `LIQUIBASE_GUARD_STAGING_VERIFIED`, follow the
 in staging. With CI paused, record the reviewed Terraform baseline, successful
 guard checks before and after an approved image-only update, and delivery
 of the drift alert. Leave the gate unset if any evidence is missing.
-  CI checks the live single-task, no-retry update job before recording
-  publication and again on resume. Normal releases and staging
+  CI checks the reviewed single-task, no-retry update baseline before
+  recording publication and again on resume; it never reads the live job.
+  Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
   waits). The 1,080-second default leaves 100 seconds for earlier steps
@@ -252,8 +258,8 @@ of the drift alert. Leave the gate unset if any evidence is missing.
   revision's traffic pin. First cutover and Liquibase-only DC return
   do not run that health probe and keep the 90-second margin. At the
   1,180-second cap they must reach the Liquibase gate in under 230 seconds.
-Before pushing images, the read-only preflight checks those service grants,
-checks the Liquibase job grants, and verifies `iam.serviceAccounts.actAs`
+Before pushing images, the read-only preflight checks those service grants
+and verifies `iam.serviceAccounts.actAs`
 only on the Snowman app runtime account.
 
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
@@ -629,8 +635,11 @@ the corresponding project number. Do not proceed unless resume succeeds.
    and have the IAM owner review and remove old broad grants.
    Before freezing, verify the selected staging resume's successful
    `snowman-liquibase` update used the exact digest awaiting production
-   approval. Record the verified execution resource name from the staging
-   job summary. In the staging project's Cloud Run job logs, filter by
+   approval. Staging publication stops before any job or app change. After
+   the operator runs the job, the separately dispatched staging resume
+   verifies the execution and rolls out the app. Record the exact verified
+   execution resource name from that **staging resume** summary. In the
+   staging project's Cloud Run job logs, filter by
    `labels."run.googleapis.com/execution_name"` using the ID after
    `/executions/` in that name. Cite that execution ID and its logs showing
    repeatable 008 ran and passed against the staging database. Do not use
@@ -1105,7 +1114,7 @@ the corresponding project number. Do not proceed unless resume succeeds.
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
    Do not send browser writer canaries to pre-DNS. After DNS and after
-   switching to the verified principal-scoped write fence as described below, run
+   opening the separate IAP listener as described below, run
    each on the final primary hostname from the real application origin with the browser-generated
    `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
    origin or header blocks writer sign-off. Headerless CLI canaries
@@ -1225,11 +1234,12 @@ the corresponding project number. Do not proceed unless resume succeeds.
    writer's real origin and production identity on the final hostname to verify an authorized read
    and require a disposable write probe to get Cloud Armor HTTP 502,
    not HTTP 403, with no data change. Keep CI and routine writers paused.
-   If there are no browser writers, skip the scoped fence and retain the full
-   deny through the applicable post-DNS checks. Otherwise, transition to #86's
-   verified principal-scoped fence without an interval of unrestricted writes.
-   It must allow only approved browser-canary principals to write on the final
-   primary hostname and preserve the ordinary-user Cloud Armor HTTP 502 deny
+   If there are no browser writers, leave the isolated listener closed and
+   retain the full deny through the applicable post-DNS checks. Otherwise,
+   follow [#86's isolated final-hostname listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries).
+   Open only the separate IAP listener after public DNS and read checks pass.
+   Approved browser profiles override only resolution of the final hostname.
+   Preserve the ordinary-user Cloud Armor HTTP 502 deny
    on the primary backend, including retained hostnames and default routes.
    Cloud Armor evaluates before IAP; do not trust a caller-supplied email or JWT
    header or use the pre-DNS IAP grant as primary access control. The current
@@ -1237,7 +1247,7 @@ the corresponding project number. Do not proceed unless resume succeeds.
    step. If the scoped control is unavailable or inconclusive, keep the full deny
    and stop. Verify normal WAF and isolated pre-DNS IAP remain unchanged.
    Repeat the ordinary-user disposable write probe under the full deny and
-   again under the scoped fence before and during browser canaries. Require
+   again over normal DNS before and during browser canaries. Require
    HTTP 502, the matching priority-10 deny log, and zero exact-name Cloud SQL rows
    before and after each probe. Stop on any failed or inconclusive probe.
    Verify supported authorized browser writes on approved disposable data
@@ -1260,12 +1270,14 @@ the corresponding project number. Do not proceed unless resume succeeds.
    the writer's live row. Prove self-delete in isolated staging from the
    real browser origin using a dedicated non-admin browser identity bound
    only to a disposable staging row; require HTTP 200 and verify deletion.
-   If a browser check fails, immediately restore and verify the full deny,
+   If a browser check fails, immediately close the isolated listener and
+   restore and verify the full deny,
    stop and drain canaries, and keep routine writers and CI paused.
    Reconcile disposable writes and follow the [failback procedure](#dc-failback);
    do not reopen the legacy listener.
    Only after all applicable post-DNS checks pass, including browser canaries,
-   lift the temporary fence with a separate reviewed interactive apply and have
+   close and verify the isolated listener. Then lift the public fence with a
+   separate reviewed interactive apply and have
    an authorized operator remove any remaining maintenance revision tags,
    wait for in-flight requests to drain, delete the maintenance revision,
    and verify it is absent with zero running instances.
@@ -1888,14 +1900,24 @@ Keep routine writers and CI paused throughout:
    `Sec-Fetch-Site`. Collect [priority-10 log evidence](#priority-10-log-evidence)
    for that POST and a signed project-delete GET on the primary only.
    Verify the client row is still absent.
-2. Keep the recovery revision pinned. Remove the recovery write denies
-   in a reviewed apply, verify they are gone, and repeat the signed read.
-   Require HTTP 200 and the same expected record.
-   Reconfirm the row is absent, then send the same signed write once.
+2. Keep the recovery revision pinned and leave `return_api_read_only = true`.
+   Before opening the listener, require both Cloud Run routes, private tag
+   access disabled, both forced and Cloud SQL fences off, and the verified
+   isolated audience already present on the pinned revision. Open the
+   [isolated final-hostname listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries)
+   with only the named IAP canary user. Verify the public HTTP 502 and
+   corresponding priority-10 deny log, and the isolated IAP rejection of
+   an unapproved signed-in user. From the actual browser resolving the final
+   hostname to the isolated IP, repeat the read; require HTTP 200 and the
+   same expected record. Reconfirm the row is absent, then send the same
+   signed write once without modifying the browser's fetch metadata.
    Require HTTP 200 and exactly one matching row in restored Cloud SQL.
    Record its generated ID, verify it still matches the exact recorded
    name and no projects reference it, then send signed
    `DELETE /client/{id}`. Require HTTP 200 and verify the row is gone.
+   Close the isolated listener and verify it is unreachable while keeping
+   the public deny active. If a probe fails, close the listener and keep
+   or restore the full public block.
 3. After canaries and cleanup pass, require that both latest-created and
    latest-ready still name the verified recovery revision. Using the
    affected environment's service, project and region, run:
@@ -1907,8 +1929,9 @@ Keep routine writers and CI paused throughout:
 
    Describe the service and confirm that 100% `LATEST` traffic
    resolves to that same revision. Repeat the exact-revision health and
-   signed read checks through the primary hostname, and confirm Quartz
-   check-ins are still fresh and only from that revision. If the handoff
+   signed read and write-deny checks through the primary hostname, and
+   confirm Quartz check-ins are still fresh and only from that revision.
+   Only then clear the public deny in a separate reviewed apply. If the handoff
    or these rechecks fail, restore the write deny and the exact verified
    recovery pin, verify both live, and stop.
 
@@ -2603,6 +2626,14 @@ has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is
 absent with zero running instances. Within the rollback window, before
 clearing the deny, prove that the rebuilt channel applies new writes.
+For browser writers, use the [isolated final-hostname listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries)
+after public DNS and reads are verified. Keep `return_api_read_only = true`
+and require the ordinary user's HTTP 502 and priority-10 deny log while
+the isolated listener is open. Close it and verify it is unreachable before
+clearing the public fence; on failure keep or restore the full block. The
+helper only checks that the isolated forwarding rule is absent during
+traffic handoff and does not manage the listener. Its operator needs
+`compute.globalForwardingRules.list` to make that check.
 
 #### Verify live reverse replication
 

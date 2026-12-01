@@ -95,6 +95,15 @@ resource "google_compute_backend_service_iam_member" "predns_ci" {
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_compute_backend_service_iam_member" "browser_canary_ci" {
+  provider = google-beta
+  count    = local.grant_ci_deploy_access && length(var.browser_writer_canary_members) > 0 ? 1 : 0
+  project  = var.project_id
+  name     = one(google_compute_backend_service.browser_canary).name
+  role     = one(google_project_iam_custom_role.ci_backend_reader).name
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
 resource "google_service_account_iam_member" "app_ci" {
   count              = local.grant_ci_deploy_access ? 1 : 0
   service_account_id = google_service_account.run["app"].name
@@ -128,6 +137,15 @@ resource "google_service_account_iam_member" "liquibase_executor_runtime" {
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
   member             = one(google_service_account.liquibase_executor).member
+}
+
+resource "google_artifact_registry_repository_iam_member" "liquibase_executor_reader" {
+  count      = var.enable_liquibase_job ? 1 : 0
+  project    = var.project_id
+  location   = google_artifact_registry_repository.snowman.location
+  repository = google_artifact_registry_repository.snowman.repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = one(google_service_account.liquibase_executor).member
 }
 
 resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {

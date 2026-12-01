@@ -1696,6 +1696,7 @@ run "open_only_isolated_browser_listener_during_cutover" {
   command = plan
 
   variables {
+    ci_deploy_service_account_email           = "snowman-ci@snowman-test.iam.gserviceaccount.com"
     browser_writer_canary_enabled             = true
     browser_writer_canary_members             = ["user:canary@example.org"]
     browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
@@ -1710,6 +1711,12 @@ run "open_only_isolated_browser_listener_during_cutover" {
     target          = google_compute_backend_service.browser_canary[0]
     override_during = plan
     values          = { generated_id = 12345, id = "isolated-browser-backend" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
   }
 
   assert {
@@ -1729,6 +1736,16 @@ run "open_only_isolated_browser_listener_during_cutover" {
       ]) == "!has(request.headers['host']) || request.headers['host'].lower() != \"snowman.example.org\""
     )
     error_message = "Only the separate IAP listener may accept canary writes; the public priority-10 deny must remain."
+  }
+
+  assert {
+    condition = (
+      one(google_compute_backend_service_iam_member.browser_canary_ci).name == "snowman-browser-canary" &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"])
+    )
+    error_message = "CI can verify the isolated backend audience without managing the listener or IAP."
   }
 }
 
@@ -2768,6 +2785,15 @@ run "grant_guarded_liquibase_execution" {
     target          = google_project_iam_custom_role.liquibase_executor_update[0]
     override_during = plan
     values          = { name = "projects/snowman-test/roles/snowmanLiquibaseExecutorUpdate" }
+  }
+
+  assert {
+    condition = (
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).role == "roles/artifactregistry.reader" &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).repository == google_artifact_registry_repository.snowman.repository_id &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).member == one(google_service_account.liquibase_executor).member
+    )
+    error_message = "The executor can read images only from the Snowman repository."
   }
 
   assert {

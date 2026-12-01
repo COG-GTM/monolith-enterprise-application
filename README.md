@@ -787,9 +787,11 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
-Before freezing writes, use the Liquibase digest published by staging in the
-production dispatch waiting for approval. Use the verified execution ID
-from that dispatch's staging job summary to find the update logs. Require
+Before freezing writes, use the exact-commit staging resume selected by
+`staging_release_run` in the production dispatch. Staging first publishes
+the digest and stops; a separate staging dispatch resumes only after the
+operator runs Liquibase. Use the verified execution ID from the staging
+**resume** summary, not the publication or production run, to find the update logs. Require
 those exact execution logs to show that repeatable Quartz schema
 validation (008) ran and passed. A status or changelog comparison alone
 does not execute 008. Verify that exact image against a staging or
@@ -1059,16 +1061,15 @@ On failure, re-pin maintenance and keep the write block, DNS and writes
 frozen. Browser writers do not canary pre-DNS. After DNS, from their real
 origins on the final hostname, require an authorized read and an HTTP 502
 write-deny probe with unchanged `Sec-Fetch-Site`. With routine writers
-still paused, transition to the verified principal-scoped primary fence
-without any unrestricted-write interval; do not lift the full deny as a
-standalone step. Use the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-to verify that ordinary users are still denied before and during approved
-browser canaries. If there are no browser writers, keep the full fence
+still paused, open only the [isolated IAP browser listener](infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries)
+for approved profiles on the final hostname. Keep public DNS and the
+ordinary priority-10 deny unchanged; prove HTTP 502 and a matching deny
+log for ordinary traffic before and during the canaries. If there are no browser writers, keep the full fence
 until the applicable post-DNS checks pass. A 403 blocks authorized-write
-sign-off. If a browser check fails, restore and verify the full deny,
-stop and drain canaries, and keep routine writes and CI paused. Reconcile
+sign-off. If a browser check fails, close the canary listener, restore
+and verify the full block, and keep routine writes and CI paused. Reconcile
 disposable writes before following the failback runbook. Remove the temporary
-fence only after all applicable gates pass.
+fence only after all applicable gates pass and the isolated listener is closed.
 Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 and keep the maintenance revision until all post-DNS checks, including

@@ -567,7 +567,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
                       serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
                       client_url="https://example.test/{clientId}", verify=False, registry_image_available=True,
-                      read_only_fence=API_READ_ONLY_FENCE):
+                      read_only_fence=API_READ_ONLY_FENCE, canary_audience=""):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -615,6 +615,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               case "$4 $8" in
                 "snowman --format=json(id,iap.enabled)") [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
                 "snowman-predns --format=json(id,iap.enabled)") printf '%s\\n' "$MOCK_PREDNS" ;;
+                "snowman-browser-canary --format=json(id,iap.enabled)") printf '%s\\n' '{"id":"4","iap":{"enabled":true}}' ;;
                 "snowman-predns --format=json")
                   case "$MOCK_RETURN_PREDNS" in
                     absent)
@@ -669,6 +670,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             return subprocess.run(
                 ["bash", "-eo", "pipefail", "-c", mock + script],
                 env={**os.environ, "GCP_PROJECT_ID": project, "GCP_REGION": "us-central1",
+                     "BROWSER_WRITER_CANARY_IAP_AUDIENCE": canary_audience,
                      "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
@@ -845,6 +847,22 @@ class CloudRunPreflightTest(unittest.TestCase):
         ):
             with self.subTest(values=values, backend=backend, enabled=enabled):
                 result = self.run_preflight("ssl://host:61617", audience=values, predns_id=backend, predns_iap=enabled)
+                self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_browser_canary_audience_is_optional_and_distinct_from_public_backends(self):
+        main = "/projects/1/global/backendServices/2"
+        predns = "/projects/1/global/backendServices/3"
+        canary = "/projects/1/global/backendServices/4"
+        for values, expected, success in (
+            (f"{main},{canary}", canary, True),
+            (f"{main},{predns},{canary}", canary, True),
+            (f"{main},{canary}", "", False),
+            (f"{main},{predns}", predns, False),
+            (main, canary, False),
+            (f"{main},/projects/9/global/backendServices/4", "/projects/9/global/backendServices/4", False),
+        ):
+            with self.subTest(values=values, expected=expected):
+                result = self.run_preflight("ssl://host:61617", audience=values, canary_audience=expected)
                 self.assertEqual(result.returncode, int(not success), result.stderr)
 
     def test_return_requires_the_write_fence_on_the_pre_dns_backend(self):
@@ -1366,7 +1384,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                     ["bash", "-eo", "pipefail", "-c", mock + script], cwd=temp,
                     env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "true",
                          "ARTIFACT_REGISTRY_REPOSITORY": repository, "STAGING_APP_DIGEST": staged,
-                         "STAGING_LIQUIBASE_DIGEST": VERIFIER_DIGEST, "GCP_REGION": "us-central1",
+                         "STAGING_LIQUIBASE_DIGEST": VERIFIER_DIGEST, "APPROVED_LIQUIBASE_DIGEST": VERIFIER_DIGEST,
+                         "GCP_REGION": "us-central1",
                          "MOCK_MANIFEST": body, "GITHUB_OUTPUT": str(output),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"),
                          "GITHUB_SHA": "test", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"},
@@ -1377,8 +1396,27 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if allowed:
                     self.assertIn(f"app={repository}/snowman@{digest}\n", output.read_text())
                 else:
-                    self.assertIn("must resolve in the production repository", result.stdout)
+                    self.assertIn("must resolve in the production repository" if staged == digest else
+                                  "before publishing", result.stdout + result.stderr)
                     self.assertFalse(output.exists())
+
+    def test_production_requires_liquibase_approval_before_registry_writes(self):
+        script = self.workflow_script("Push the release images to Artifact Registry")
+        mock = """
+        gcloud() { echo 'unexpected registry authentication' >&2; return 1; }
+        docker() { echo 'unexpected image tag or push' >&2; return 1; }
+        """
+        for approved in ("", "malformed", VERIFIER_DIGEST):
+            with self.subTest(approved=approved):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "production", "STAGING_APP_DIGEST": APP_DIGEST,
+                         "STAGING_LIQUIBASE_DIGEST": APP_DIGEST, "APPROVED_LIQUIBASE_DIGEST": approved},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("approval of the exact staging Liquibase digest before publishing", result.stderr)
+                self.assertNotIn("unexpected", result.stderr)
 
     def test_first_cutover_requires_matching_staging_health_digest(self):
         record = self.workflow_script("Record verified staging health digest")
@@ -1427,6 +1465,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                                          result.stdout + result.stderr)
 
     def test_first_cutover_health_requires_the_attested_staging_verified_production_pin(self):
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/cloud-run-deploy.yml").read_text()
+        step = workflow.split("- name: Check the release health route reaches Cloud Run\n", 1)[1]
+        self.assertIn("STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}",
+                      step.split("run: |", 1)[0])
         script = self.workflow_script("Check the release health route reaches Cloud Run")
         mock = r"""gcloud() {
           case "$1 $2 $3" in
@@ -1729,12 +1771,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               printf '%s\\n' '{"permissions":["iam.serviceAccounts.actAs"]}' ;;
             */jobs/snowman-return-verification:testIamPermissions)
               printf '%s\\n' "$MOCK_PERMISSIONS" ;;
-            */jobs/snowman-liquibase:testIamPermissions)
-              jq -nc --arg list "$MOCK_CAN_LIST_EXECUTIONS" --arg extra "$MOCK_EXTRA_LIQUIBASE_PERMISSION" '{permissions:
-                (["run.jobs.get","run.executions.get"] +
-                 (if $list == "true" then ["run.executions.list"] else [] end) +
-                 (if $extra == "" then [] else [$extra] end))}' ;;
-            */jobs/snowman-liquibase) printf '%s\\n' "$MOCK_JOB" ;;
+            */jobs/snowman-liquibase*) echo "App deployer must not query Liquibase" >&2; return 1 ;;
             https://us-central1-docker.pkg.dev/v2/snowman-test/snowman/snowman/manifests/sha256:*)
               [[ "$*" == *'--head'* && "$MOCK_REGISTRY_ACCESS" == true ]] ;;
             *) return 1 ;;
@@ -1752,10 +1789,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, False, True, False, granted, "before deployment"),
             (target, False, True, False, granted, "app connector"),
             (target, False, True, False, granted, "app connector and IAM database user must match the active Cloud SQL instance. Require"),
-            (target, False, True, False, granted, "Liquibase connector"),
-            (target, False, True, False, granted, "Liquibase connector and IAM database user must match the active Cloud SQL instance. Require"),
-            (target, False, True, False, granted, "Missing run.executions.list"),
-            (target, False, True, False, granted, "must not be able to update or execute Liquibase"),
+            (target, False, True, False, granted, None),
             ("", False, True, False, [], "direct and inherited invocation access"),
             ("other/us-central1/snowman", False, True, False, [], "direct and inherited invocation access"),
             (target, False, True, True, granted, "approved app digest"),
@@ -1765,10 +1799,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         ):
             error = expected or ""
             app_query = "" if error.startswith("app connector and") else SQL_IAM_QUERY
-            job_query = f"&{SQL_SOCKET_FACTORY}" if error.startswith("Liquibase connector and") else SQL_IAM_QUERY
-            return_mode = not (error.startswith("Liquibase connector") or
-                               error in ("before deployment", "Missing run.executions.list",
-                                         "must not be able to update or execute Liquibase"))
+            return_mode = verify or (expected is not None and error != "before deployment") or not permissions
             with self.subTest(verified=verified, disabled=disabled, permissions=permissions, expected=expected):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
@@ -1778,8 +1809,6 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
                          "MOCK_REGISTRY_ACCESS": str(expected != "approved app digest").lower(),
                          "PREPARE_DC_RETURN": str(return_mode).lower(),
-                         "MOCK_CAN_LIST_EXECUTIONS": str(expected != "Missing run.executions.list").lower(),
-                         "MOCK_EXTRA_LIQUIBASE_PERMISSION": "run.jobs.update" if error.startswith("must not") else "",
                          "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "LIQUIBASE_JOB": "snowman-liquibase",
                          "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
@@ -1794,20 +1823,17 @@ class CloudRunPreflightTest(unittest.TestCase):
                                                           "env": database_env("old-instance" if expected == "app connector"
                                                                               else SQL_INSTANCE,
                                                                               query=app_query, password="")}]}}),
-                         "MOCK_JOB": json.dumps({"template": {"template": {"containers": [
-                             {"env": database_env("old-instance" if expected == "Liquibase connector" else SQL_INSTANCE,
-                                                  liquibase=True, query=job_query)}]}}}),
                          "MOCK_PERMISSIONS": json.dumps({"permissions": permissions})},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
                 if expected:
                     self.assertIn(expected, result.stdout)
-                if expected == "Missing run.executions.list":
-                    self.assertIn("job-scoped execution-reader grant", result.stdout)
 
     def liquibase_slot_mock(self):
-        return """
+        return "export CLOUD_SQL_INSTANCE_NAME=" + SQL_INSTANCE + "\nMOCK_DEFAULT_ENV='" + json.dumps(
+            database_env(SQL_INSTANCE, liquibase=True)
+        ) + "'\n" + """
         job_name=projects/snowman-test/locations/us-central1/jobs/snowman-liquibase
         export RUNNER_TEMP="$(mktemp -d)"
         trap 'rm -rf -- "$RUNNER_TEMP"' EXIT
@@ -1815,18 +1841,19 @@ class CloudRunPreflightTest(unittest.TestCase):
         export FIRST_CUTOVER=${FIRST_CUTOVER:-false} STAGING_BOOTSTRAP=${STAGING_BOOTSTRAP:-false}
         export UPDATE_DC_RETURN=${UPDATE_DC_RETURN:-false} STAGING_RELEASE_RUN=""
         export PUBLISHED=2026-01-01T00:00:00Z
+        export LIQUIBASE_READER_TOKEN=reader-token
         mock_job() {
           jq -nc --arg name "$job_name" --arg image "$LIQUIBASE_IMAGE" \
             --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-1080}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" \
-            --arg containers "$1" '
-              (if $containers == "" then [{command:["/liquibase/docker-entrypoint.sh"],args:["update"]}]
+            --arg containers "$1" --argjson env "$MOCK_DEFAULT_ENV" '
+              (if $containers == "" then [{command:["/liquibase/docker-entrypoint.sh"],args:["update"],env:$env}]
                 else ($containers | fromjson) end) | map({image:$image} + .) as $tasks |
               {name:$name,etag:"checked-etag",updateTime:"2025-12-31T23:59:59Z",latestCreatedExecution:{name:"checked"},
                 template:{taskCount:1,template:({timeout:$timeout,containers:$tasks} +
                 if $retries == "" then {} else {maxRetries:($retries | tonumber)} end)}}'
         }
         export LIQUIBASE_GUARD_STAGING_VERIFIED="${MOCK_GUARD_VERIFIED-true}"
-        export LIQUIBASE_REVIEWED_JOB_JSON="$(mock_job "")"
+        export LIQUIBASE_REVIEWED_JOB_JSON="$(mock_job "${MOCK_LIQUIBASE_CONTAINERS:-}")"
         gcloud() {
           case "$1 $2 $3" in
             "auth print-access-token ") printf '%s\n' token ;;
@@ -1851,19 +1878,24 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         curl() {
+          local auth
+          read -r auth
+          [[ "$auth" == 'Authorization: Bearer reader-token' ]] || return 1
           case "${!#}" in
             */executions)
+              [[ "${MOCK_CAN_LIST_EXECUTIONS:-true}" == true ]] || return 1
               if [[ "$*" == *pageToken=next* ]]; then printf '%s\\n' "$MOCK_LIQUIBASE_PAGE"
-              elif [[ -n "${MOCK_LIQUIBASE_PAGE:-}" ]]; then printf '%s\\n' '{"nextPageToken":"next"}'
-              else printf '%s\\n' '{}'; fi ;;
-            */jobs/snowman-liquibase)
-              mock_job "${MOCK_LIQUIBASE_CONTAINERS:-}" |
-                jq --arg latest "${MOCK_LATEST_EXECUTION:-checked}" '
-                  .latestCreatedExecution.name = $latest |
-                  if $ENV.LIQUIBASE_EXECUTION != null then
-                    .updateTime = ($ENV.MOCK_JOB_UPDATED // "2026-01-01T00:00:00.500Z")
-                  else . end
-                ' ;;
+              else
+                mock_execution "$job_name/executions/checked" |
+                  jq --arg later "${MOCK_LATEST_EXECUTION:-}" \
+                    --arg page "${MOCK_LIQUIBASE_PAGE:-}" '
+                    {executions:[.]}
+                    | if $later == "" then . else
+                       .executions += [(.executions[0] | .name |= sub("checked$";$later) |
+                         .createTime = "2026-01-01T00:00:02Z")] end
+                    | if $page == "" then . else .nextPageToken = "next" end'
+              fi ;;
+            */jobs/snowman-liquibase) echo "Unexpected CI job read" >&2; return 1 ;;
             *) mock_execution "$@" ;;
           esac
         }
@@ -1907,7 +1939,19 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_staging_liquibase_verifies_the_execution_project(self):
         script = self.workflow_script("Publish or verify the Liquibase release")
-        mock = self.liquibase_slot_mock() + 'gcloud() { return 0; }\n'
+        mock = self.liquibase_slot_mock() + r"""
+        gcloud() { printf 'gcloud %s\n' "$*" >> "$MOCK_CI_CALLS"; return 1; }
+        eval "$(declare -f curl | sed '1s/^curl /mock_reader_curl /')"
+        curl() {
+          case "${!#}" in
+            */executions) permission=run.executions.list ;;
+            */executions/checked) permission=run.executions.get ;;
+            *) permission=unexpected ;;
+          esac
+          printf '%s\n' "$permission" >> "$MOCK_CI_CALLS"
+          mock_reader_curl "$@"
+        }
+        """
         for project, region, job, overrides, error in (
             ("snowman-test", "us-central1", "snowman-liquibase", {}, ""),
             ("1234", "us-central1", "snowman-liquibase", {}, ""),
@@ -1918,12 +1962,13 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTE_SUCCESS": "false"}, "did not succeed"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_IMAGE": "other@" + APP_DIGEST}, "image differs"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_START": "2026-01-01T00:00:00Z"}, "not start after"),
-            ("1234", "us-central1", "snowman-liquibase", {"MOCK_JOB_UPDATED": "2026-01-01T00:00:03Z"}, "latest job update"),
-            ("1234", "us-central1", "snowman-liquibase", {"MOCK_JOB_UPDATED": "2025-12-31T23:59:59Z"}, "latest job update"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_CAN_LIST_EXECUTIONS": "false"}, "job-scoped run.executions.list"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_LIQUIBASE_PAGE": '{"executions":[{"name":"unfinished"}]}'}, "unfinished execution"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_LATEST_EXECUTION": "newer"}, "not the latest"),
         ):
             with self.subTest(project=project, overrides=overrides, error=error), tempfile.TemporaryDirectory() as temp:
                 summary = Path(temp) / "summary"
+                calls = Path(temp) / "ci-calls"
                 execution = f"projects/{project}/locations/{region}/jobs/{job}/executions/checked"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
@@ -1932,6 +1977,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "GCP_PROJECT_ID": "snowman-test", "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
                          "GITHUB_STEP_SUMMARY": str(summary),
+                         "MOCK_CI_CALLS": str(calls),
                          "LIQUIBASE_EXECUTION": execution,
                          "MOCK_EXECUTION_RESOURCE": execution, **overrides},
                     capture_output=True, text=True,
@@ -1939,7 +1985,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(error)), result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertNotIn("unexpected CI execution request", result.stderr)
+                requests = calls.read_text().splitlines() if calls.exists() else []
+                self.assertLessEqual(set(requests), {"run.executions.get", "run.executions.list"})
                 if not error:
+                    self.assertEqual(requests, ["run.executions.get", "run.executions.list"])
                     self.assertIn(execution, summary.read_text())
                 else:
                     self.assertIn(error, result.stderr)
@@ -1960,7 +2009,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "GCP_REGION": "us-central1", "DEPLOY_TIMEOUT_SECONDS": "1500",
                          "DEPLOY_STARTED_AT": str(int(time.time())),
                          "GITHUB_STEP_SUMMARY": os.devnull,
-                         "MOCK_LIQUIBASE_CONTAINERS": json.dumps([{"image": BOOTSTRAP_IMAGE, **args}])},
+                         "MOCK_LIQUIBASE_CONTAINERS": json.dumps([{"image": BOOTSTRAP_IMAGE,
+                              "env": database_env(SQL_INSTANCE, liquibase=True), **args}])},
                     capture_output=True, text=True,
                 )
                 if args:
@@ -1970,7 +2020,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertNotIn("unexpected CI execution request", result.stderr)
                 else:
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("Liquibase job drift", result.stderr)
+                    self.assertIn("Invalid Liquibase reviewed baseline", result.stderr)
                     self.assertEqual(result.stdout, "")
 
     def test_operator_executor_guards_the_exact_etag_and_polls(self):
@@ -2125,25 +2175,24 @@ class CloudRunPreflightTest(unittest.TestCase):
                         capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("Liquibase job drift", result.stderr)
+                    self.assertIn("target database" if container.get("env") == [] else
+                                  "Invalid Liquibase reviewed baseline", result.stderr)
                     self.assertEqual(result.stdout, "")
 
-    def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
+    def test_liquibase_requires_the_reviewed_timeout_to_fit_the_rollout_budget(self):
         script = self.workflow_script("Publish or verify the Liquibase release")
         mock = self.liquibase_slot_mock() + """
         date() { if [[ "$1" == -u ]]; then command date "$@"; else printf '%s\\n' "$MOCK_NOW"; fi; }
         """
-        for timeout, retries, elapsed, page, error in (
-            ("3600", "0", 0, "{}", "Shorten liquibase_task_timeout_seconds"),
-            ("1180", "0", 0, "{}", "320s rollout reserve"),
-            ("1080", "0", 99, "{}", None),
-            ("1080", "0", 100, "{}", "320s rollout reserve"),
-            ("300", "", 0, "{}", "explicit maxRetries=0"),
-            ("300", "3", 0, "{}", "explicit maxRetries=0"),
-            ("300", "0", 0, '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
-            ("300", "0", 0, '{"executions":[{"completionTime":"2026-01-01T00:00:00Z"}]}', None),
+        for timeout, retries, elapsed, error in (
+            ("3600", "0", 0, "Shorten liquibase_task_timeout_seconds"),
+            ("1180", "0", 0, "320s rollout reserve"),
+            ("1080", "0", 99, None),
+            ("1080", "0", 100, "320s rollout reserve"),
+            ("300", "", 0, "explicit maxRetries=0"),
+            ("300", "3", 0, "explicit maxRetries=0"),
         ):
-            with self.subTest(timeout=timeout, retries=retries, elapsed=elapsed, page=page):
+            with self.subTest(timeout=timeout, retries=retries, elapsed=elapsed):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "staging", "FIRST_CUTOVER": "false",
@@ -2152,8 +2201,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": "1000",
                          "GITHUB_STEP_SUMMARY": os.devnull,
                          "MOCK_NOW": str(1000 + elapsed),
-                         "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_RETRIES": retries,
-                         "MOCK_LIQUIBASE_PAGE": page},
+                         "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_RETRIES": retries},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(bool(error)), result.stderr)
@@ -2272,8 +2320,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for case, error in (
             ("ok", ""),
             ("unapproved", "APPROVED_LIQUIBASE_DIGEST"), ("missing-image", "Cannot read"),
-            ("wrong-db", "promoted database"), ("wrong-command", "job drift"),
-            ("unfinished", "unfinished execution"),
+            ("wrong-db", "target database"), ("wrong-command", "Invalid Liquibase reviewed baseline"),
             ("gate-off", "LIQUIBASE_GUARD_STAGING_VERIFIED"),
         ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
@@ -2338,6 +2385,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             "compute security-policies describe")
               if [[ "$4" == snowman-predns ]]; then printf '%s\\n' "$MOCK_PREDNS_POLICY"
               else printf '%s\\n' "$MOCK_POLICY"; fi ;;
+            "compute forwarding-rules list")
+              printf '%s\\n' "$MOCK_BROWSER_FORWARDING" ;;
             "run services update-traffic")
               printf '%s\\n' "$*"
               if [[ "${!#}" == --to-revisions=snowman-maintenance=100 ]]; then touch "$MOCK_SHIFTED.restored"; fi
@@ -2400,6 +2449,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [dict(rule, preview=True)]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [rule, {"priority": 0, "action": "allow"}]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"browser_forwarding": [{"name": "snowman-browser-canary"}]}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"predns": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"predns": True, "predns_rules": []}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"predns": True, "single_audience": True, "predns_rules": []}),
@@ -2500,6 +2550,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_BACKEND": json.dumps(overrides.get(
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
+                         "MOCK_BROWSER_FORWARDING": json.dumps(overrides.get("browser_forwarding", [])),
                          "MOCK_PREDNS_BACKEND": json.dumps({
                              "name": "snowman-predns",
                              "securityPolicy": "projects/snowman-test/global/securityPolicies/snowman-predns"}),

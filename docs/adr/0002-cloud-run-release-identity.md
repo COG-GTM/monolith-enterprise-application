@@ -145,7 +145,11 @@ environment; deployer and workload identities are distinct. Terraform in #86
 uses `ci_deploy_service_account_email` to grant `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When enabled, Liquibase grants CI only the job and execution reads above.
+When enabled, Liquibase grants the separate CI publisher identity
+`run.executions.get` and `run.executions.list` on the two jobs. It grants no
+job reads. The app deployer publishes the images and records the digest;
+staging stops before updating the job or app until the operator completes
+Liquibase and a separate staging resume verifies the named execution.
 Only the executor gets the release-time update grant and Liquibase runtime
 `actAs`.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
@@ -156,7 +160,7 @@ The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/identity.tf)
 grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
-`snowman-predns`. CI verifies the configured template audiences against
+`snowman-predns`, plus the isolated browser backend when configured. CI verifies the configured template audiences against
 the live backend IDs and project number. First cutover requires both
 audiences. CI does not read either IAP IAM policy.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -184,14 +188,15 @@ writer canary. Before DNS, allow only approved programmatic writer canaries
 and their reads on the isolated pre-DNS backend. Keep the primary block
 through the DNS change, post-DNS health and authenticated reads, and
 the write-deny probes on the final hostname. Before freeze, verify the real
-browser's same-origin authenticated primary read and rehearse a principal-scoped
-fence. After DNS, only transition from the full deny to that verified fence
-without an unrestricted-write interval. It must still deny ordinary users
-while allowing only approved browser canaries on the final hostname. If
-the fence is unavailable, do not start cutover. If a canary fails, restore
-and verify the full deny and keep routine writes and CI paused. If no browser
+browser's same-origin authenticated primary read and rehearse the
+[isolated final-hostname IAP listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries).
+After DNS, open it only to approved canary identities; keep public DNS
+and the priority-10 deny unchanged and verify ordinary writes still yield
+HTTP 502 and a matching deny log. Apply the same isolation to re-cutover
+and the PITR write canary. If a canary fails, close the listener, restore
+and verify the full deny, and keep routine writes and CI paused. If no browser
 writers exist, keep the full deny through the applicable post-DNS checks.
-Remove the temporary fence and resume writes only after all applicable checks pass.
+Close the isolated listener before removing the public fence and resuming writes.
 Before DNS moves, require each production employee reader to use its
 own IAP credential for a signed `GET /employee/{id}` on the primary
 hostname with `--resolve` pinned to the Terraform load balancer IP and

@@ -50,12 +50,15 @@ jobs:
       GCP_REGION: ${{ vars.GCP_REGION }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
       GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT: ${{ vars.GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT }}
+      GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER: ${{ vars.GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER }}
       ARTIFACT_REGISTRY_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       CLOUD_SQL_INSTANCE_NAME: ${{ vars.CLOUD_SQL_INSTANCE_NAME }}
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       RETURN_VERIFICATION_JOB: snowman-return-verification
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
+      BROWSER_WRITER_CANARY_IAP_AUDIENCE: ${{ vars.BROWSER_WRITER_CANARY_IAP_AUDIENCE }}
       TARGET: ${{ inputs.target }}
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
       PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}
@@ -333,20 +336,6 @@ jobs:
             fi
             exit 0
           fi
-          job_url="$run_url/jobs/$LIQUIBASE_JOB"
-          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.jobs.runWithOverrides","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
-            { echo "::error::Cannot verify Liquibase job permissions."; exit 1; }
-          jq -e '(.permissions // []) | index("run.executions.list") != null' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::Missing run.executions.list on the Liquibase job. Verify the job-scoped execution-reader grant."; exit 1; }
-          jq --exit-status '(.permissions // []) as $granted |
-              (["run.jobs.get","run.executions.get"] - $granted | length) == 0 and
-              all($granted[]; . != "run.jobs.update" and . != "run.jobs.run" and . != "run.jobs.runWithOverrides")' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::CI needs Liquibase job and execution reads, but must not be able to update or execute Liquibase."; exit 1; }
-          job=$(google_api "$job_url")
-          jq -e '.template.template.containers[0]' <<< "$job" |
-            jq -e --arg connection "$connection" --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
-              --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase -f scripts/cloud-run-check-database.jq > /dev/null ||
-            { echo "::error::The Liquibase connector and IAM database user must match the active Cloud SQL instance. Require the Cloud SQL socket factory and, without a nonempty literal password, enableIamAuth=true."; exit 1; }
       - name: Check Terraform-managed release settings
         id: settings
         shell: bash
@@ -545,6 +534,20 @@ jobs:
             [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
               (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique
           ' <<< "$service")
+          canary_audience=${BROWSER_WRITER_CANARY_IAP_AUDIENCE:-}
+          if [[ -n "$canary_audience" ]] &&
+            [[ ! "$canary_audience" =~ ^/projects/$project_number/global/backendServices/[1-9][0-9]*$ ||
+               "$canary_audience" == "$audience" ]]; then
+            echo "::error::Set BROWSER_WRITER_CANARY_IAP_AUDIENCE to the distinct Terraform-verified canary backend audience." >&2
+            exit 1
+          fi
+          if [[ -n "$canary_audience" ]]; then
+            canary_backend=$(gcloud compute backend-services describe snowman-browser-canary --global \
+              --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') &&
+            canary_id=$(jq -er 'select(.iap.enabled == true) | .id | strings | select(test("^[1-9][0-9]*$"))' <<< "$canary_backend") &&
+            [[ "$canary_audience" == "/projects/$project_number/global/backendServices/$canary_id" ]] ||
+              { echo "::error::Require the live IAP-enabled browser canary backend and its exact audience." >&2; exit 1; }
+          fi
           predns_audience=
           predns_backend=
           backends=(snowman)
@@ -559,7 +562,8 @@ jobs:
               jq -se 'length == 1 and .[0].name == "snowman-predns"' <<< "$predns_backend" > /dev/null ||
                 { echo "::error::Unexpected snowman-predns backend response." >&2; exit 1; }
             fi
-          elif [[ "$FIRST_CUTOVER" == true ]] || jq -e 'length > 1' <<< "$audiences" > /dev/null; then
+          elif [[ "$FIRST_CUTOVER" == true ]] ||
+            jq -e --arg canary "$canary_audience" 'map(select(. != $canary)) | length > 1' <<< "$audiences" > /dev/null; then
             predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
               { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
@@ -573,8 +577,8 @@ jobs:
             predns_audience="/projects/$project_number/global/backendServices/$predns_id"
             backends+=(snowman-predns)
           fi
-          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" '
-            . == ([$audience, $predns] | map(select(length > 0)) | sort)
+          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" --arg canary "$canary_audience" '
+            . == ([$audience, $predns, $canary] | map(select(length > 0)) | sort)
           ' <<< "$audiences" > /dev/null ||
             { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
           if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
@@ -597,7 +601,7 @@ jobs:
         shell: bash
         env:
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
-          STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
@@ -620,7 +624,7 @@ jobs:
                   (.status.imageDigest | split("@") | last) == $digest and
                   setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
                 ' <<< "$revision" > /dev/null; then
-              echo "::error::First-cutover health preflight requires the Ready named maintenance pin at the same-run staging-verified production digest." >&2
+              echo "::error::First-cutover health preflight requires the Ready named maintenance pin at the staging-verified production digest." >&2
               exit 1
             fi
             connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
@@ -711,6 +715,12 @@ jobs:
           STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
         run: |
           set +x
+          if [[ "$TARGET" == production ]]; then
+            [[ "$STAGING_APP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$STAGING_LIQUIBASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$STAGING_LIQUIBASE_DIGEST" == "$APPROVED_LIQUIBASE_DIGEST" ]] ||
+              { echo "::error::Require valid staging digests and approval of the exact staging Liquibase digest before publishing." >&2; exit 1; }
+          fi
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
           images=(app liquibase)
           for image in "${images[@]}"; do
@@ -816,6 +826,26 @@ jobs:
               (.status.imageDigest | split("@") | last) == $digest
             ' > /dev/null ||
             { echo "::error::The attested production maintenance revision must already use the same-run staging-verified digest. Keep writes frozen and stop the cutover."; exit 1; }
+      - name: Require a distinct Liquibase publisher
+        if: inputs.liquibase_execution != ''
+        shell: bash
+        run: |
+          [[ -n "$GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER" &&
+             -n "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "$GCP_DEPLOY_SERVICE_ACCOUNT" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "snowman-liquibase@$GCP_PROJECT_ID.iam.gserviceaccount.com" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "snowman-liquibase-executor@$GCP_PROJECT_ID.iam.gserviceaccount.com" ]] ||
+            { echo "::error::Configure the independent Liquibase execution reader and its WIF provider." >&2; exit 1; }
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: inputs.liquibase_execution != ''
+        id: liquibase_reader
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
       - name: Publish or verify the Liquibase release
         id: liquibase
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
@@ -826,6 +856,7 @@ jobs:
           APP_DIGEST: ${{ steps.publish.outputs.app_digest }}
           PUBLISHED: ${{ steps.publication_evidence.outputs.published }}
           GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+          LIQUIBASE_READER_TOKEN: ${{ steps.liquibase_reader.outputs.access_token }}
         run: |
           if [[ "${LIQUIBASE_GUARD_STAGING_VERIFIED:-}" != true ]]; then
             echo "::error::Liquibase is disabled until LIQUIBASE_GUARD_STAGING_VERIFIED=true is recorded in the protected environment." >&2
@@ -851,46 +882,32 @@ jobs:
           fi
           job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
           set +x
-          token=$(gcloud auth print-access-token)
           run_api() {
             curl --fail --silent --show-error --max-time 15 --header @- "$@" \
               <<< "Authorization: Bearer $token"
           }
           if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
+            token=$(gcloud auth print-access-token)
             run_api --head --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
               "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman-liquibase/manifests/$APPROVED_LIQUIBASE_DIGEST" > /dev/null ||
               { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository." >&2; exit 1; }
           fi
-          require_migration_slot() {
-            local check_image=$1 job timeout page next= remaining reserve=$ROLLOUT_MARGIN_SECONDS
-            job=$(run_api "$job_url") ||
-              { echo "::error::Cannot verify Liquibase job configuration for drift." >&2; return 1; }
-            printf '%s\n' "$reviewed_job" "$job" |
-              jq -es --arg job "$LIQUIBASE_JOB" --arg image "$check_image" \
+          check_reviewed_job() {
+            local timeout remaining reserve=$ROLLOUT_MARGIN_SECONDS
+            printf '%s\n' "$reviewed_job" "$reviewed_job" |
+              jq -es --arg job "$LIQUIBASE_JOB" --arg image "" \
                 -f infra/gcp/liquibase-job.jq > /dev/null ||
-              { echo "::error::Liquibase job drift or missing reviewed baseline. Check the Terraform pin, reviewed configuration and image digest; execution is blocked." >&2; return 1; }
-            if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
-              jq -e '.template.template.containers[0]' <<< "$job" |
-                jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
-                  --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
-                  --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
-                  -f scripts/cloud-run-check-database.jq > /dev/null ||
-                { echo "::error::Require the fixed Liquibase update against the promoted database." >&2; return 1; }
-            fi
+              { echo "::error::Invalid Liquibase reviewed baseline; require the fixed update command and arguments." >&2; return 1; }
+            jq -e '.template.template.containers[0]' <<< "$reviewed_job" |
+              jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
+                --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
+                --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
+                -f scripts/cloud-run-check-database.jq > /dev/null ||
+              { echo "::error::Require the reviewed Liquibase update against the target database." >&2; return 1; }
             timeout=$(jq -er '
               select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
               .template.template.timeout | strings | capture("^(?<seconds>[1-9][0-9]{0,5})s$").seconds
-            ' <<< "$job") || { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
-            while :; do
-              page=$(run_api --get --data-urlencode "pageToken=$next" "$job_url/executions") ||
-                { echo "::error::Cannot list Liquibase executions; check the job-scoped run.executions.list grant." >&2; return 1; }
-              jq -es 'length == 1 and (.[0] | type == "object" and
-                ((.executions // []) | type == "array" and all(.[];
-                  (.completionTime | type == "string" and length > 0))))' <<< "$page" > /dev/null ||
-                { echo "::error::Liquibase has an unfinished execution or its state could not be verified." >&2; return 1; }
-              next=$(jq -er '(.nextPageToken // "") | strings' <<< "$page") || return 1
-              [[ -n "$next" ]] || break
-            done
+            ' <<< "$reviewed_job") || { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
             if [[ "$FIRST_CUTOVER" != true && "${UPDATE_DC_RETURN:-}" != true ]]; then
               reserve=$((reserve + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
                 (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
@@ -900,10 +917,9 @@ jobs:
               echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a ${reserve}s rollout reserve. Shorten liquibase_task_timeout_seconds." >&2
               return 1
             fi
-            checked_job="$job"
           }
+          check_reviewed_job
           if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
-            require_migration_slot ""
             published=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
             jq -n --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
               --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg published "$published" \
@@ -920,15 +936,27 @@ jobs:
           fi
           job_resource="${job_url#https://run.googleapis.com/v2/}"
           numeric_job="projects/$GCP_PROJECT_NUMBER/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          token=${LIQUIBASE_READER_TOKEN:?Missing Liquibase execution reader token}
           evidence=(python3 scripts/cloud-run-liquibase-evidence.py)
           id=$("${evidence[@]}" id "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job")
           receipt=$(mktemp)
-          live=$(mktemp)
+          executions=$(mktemp)
           run_api "$job_url/executions/$id" > "$receipt"
-          require_migration_slot "$LIQUIBASE_IMAGE"
-          printf '%s\n' "$checked_job" > "$live"
+          next=
+          declare -A seen_pages=()
+          while :; do
+            page=$(run_api --get --data-urlencode "pageToken=$next" "$job_url/executions") ||
+              { echo "::error::Cannot list Liquibase executions; check the job-scoped run.executions.list grant." >&2; exit 1; }
+            jq -cs 'select(length == 1) | .[0] | objects |
+              (.executions // []) | arrays | .[]' <<< "$page" >> "$executions"
+            next=$(jq -ers 'select(length == 1) | .[0] | objects |
+              select((.executions // []) | type == "array") | (.nextPageToken // "") | strings' <<< "$page")
+            [[ -n "$next" ]] || break
+            [[ ! ${seen_pages[$next]+seen} ]] || { echo "::error::Repeated execution page token." >&2; exit 1; }
+            seen_pages[$next]=1
+          done
           execution=$("${evidence[@]}" verify "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job" \
-            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$live")
+            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$executions")
           if [[ "$TARGET" == staging && "${UPDATE_DC_RETURN:-}" != true ]]; then
             printf 'Staging Liquibase update execution: `%s`\nImage: `%s`\n' \
               "$execution" "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"

@@ -20,23 +20,27 @@ def timestamp(value):
     raise ValueError("Missing or invalid Cloud Run timestamp")
 
 
-def verify_execution(requested, job, numeric_job, image, published, response, live_job):
+def verify_execution(requested, job, numeric_job, image, published, response, executions):
     requested_id = execution_id(requested, job, numeric_job)
     if execution_id(response["name"], job, numeric_job) != requested_id:
         raise ValueError("Cloud Run returned a different execution")
-    if live_job["name"] not in (job, numeric_job):
-        raise ValueError("Cloud Run returned a different job")
-    latest = live_job["latestCreatedExecution"]["name"]
-    # This field can be an execution ID; it is nested in the verified job.
-    latest_id = latest if re.fullmatch(r"[a-z0-9-]+", latest) else execution_id(latest, job, numeric_job)
-    if latest_id != requested_id:
-        raise ValueError("The supplied execution is not the latest on the expected job")
     published_at = timestamp(published)
-    updated_at = timestamp(live_job["updateTime"])
     created_at = timestamp(response["createTime"])
     started_at = timestamp(response["startTime"])
-    if not published_at < updated_at <= created_at <= started_at:
-        raise ValueError("The execution did not start after publication and the latest job update")
+    if not published_at < created_at <= started_at:
+        raise ValueError("The execution did not start after publication")
+    matches = 0
+    for entry in executions:
+        if not entry.get("completionTime"):
+            raise ValueError("Liquibase has an unfinished execution")
+        listed_id = execution_id(entry["name"], job, numeric_job)
+        listed_at = timestamp(entry["createTime"])
+        if listed_id == requested_id and listed_at == created_at:
+            matches += 1
+        elif listed_at >= created_at:
+            raise ValueError("The supplied execution is not the latest on the expected job")
+    if matches != 1:
+        raise ValueError("The supplied execution is absent or duplicated in the job execution list")
     if (
         timestamp(response["completionTime"]) < started_at
         or response["taskCount"] != 1
@@ -56,10 +60,10 @@ if __name__ == "__main__":
         if action == "id" and not args:
             print(execution_id(requested, job, numeric_job))
         elif action == "verify":
-            image, published, execution_file, job_file = args
-            with open(execution_file, encoding="utf-8") as execution, open(job_file, encoding="utf-8") as live_job:
+            image, published, execution_file, list_file = args
+            with open(execution_file, encoding="utf-8") as execution, open(list_file, encoding="utf-8") as listing:
                 print(verify_execution(requested, job, numeric_job, image, published,
-                                       json.load(execution), json.load(live_job)))
+                                       json.load(execution), (json.loads(line) for line in listing)))
         else:
             raise ValueError("Unknown Liquibase evidence operation")
     except (KeyError, OSError, TypeError, ValueError) as error:

@@ -31,6 +31,13 @@ describe_service() (
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json
 )
 
+check_browser_listener_closed() {
+  gcloud compute forwarding-rules list --global --project "$GCP_PROJECT_ID" \
+    --filter='name=snowman-browser-canary' --format=json |
+    jq -es 'length == 1 and .[0] == []' > /dev/null ||
+    { echo "Keep the isolated browser canary listener closed during the route handoff." >&2; return 1; }
+}
+
 restore_pin() {
   local revision=$1 updated=false traffic
   if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
@@ -198,6 +205,7 @@ elif [[ "$predns_backend" != "$predns_missing" ]]; then
   exit 1
 fi
 read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+check_browser_listener_closed
 for backend in "${backends[@]}"; do
   policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
   gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
@@ -259,7 +267,9 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
     read -r -p "Verify signed-in reads, the write deny, the active-instance-only app and Liquibase database access, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
     [[ "$answer" == checks-passed ]] || exit 1
     check_route ""
+    check_browser_listener_closed
     handoff_passed=true
+    echo "Keep the public priority-10 deny active. Follow the isolated final-hostname canary procedure before lifting the public fence."
     printf 'Keep maintenance available until --restore-latest-after-dns succeeds for %q. Only then drain and delete it: gcloud run revisions delete %q --project %q --region %q\n' \
       "$revision" "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
     exit 0
