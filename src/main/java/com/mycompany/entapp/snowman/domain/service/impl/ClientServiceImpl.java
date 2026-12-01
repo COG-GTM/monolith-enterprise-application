@@ -45,6 +45,7 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.FutureTask;
@@ -82,6 +83,7 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
+    private final ConcurrentHashMap<Integer, FutureTask<String>> inFlightProjects = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(DEFAULT_DB_LOOKUP_WORKERS,
         DEFAULT_DB_LOOKUP_WORKERS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_QUEUED_DB_LOOKUPS), task -> {
             Thread worker = new Thread(task, "snowman-client-lookup");
@@ -166,22 +168,51 @@ public class ClientServiceImpl implements ClientService {
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
             if (deadline - System.nanoTime() > 0) {
-                if (!projectEnrichments.tryAcquire()) {
-                    throw new TransientDataAccessResourceException("Client project enrichment capacity exhausted");
-                }
-                try {
-                    String body = fetchProjects(clientId, deadline);
-                    if (body != null) {
-                        return processResponse(body, client);
-                    }
-                } finally {
-                    projectEnrichments.release();
+                String body = sharedProjects(clientId, deadline);
+                if (body != null) {
+                    return processResponse(body, client);
                 }
             }
             LOG.warn("Unable to retrieve projects from client-system for client {}", clientId);
         }
 
         return client;
+    }
+
+    private String sharedProjects(int clientId, long deadline) {
+        var candidate = new FutureTask<>(() -> fetchProjects(clientId, deadline));
+        var flight = inFlightProjects.computeIfAbsent(clientId, id -> {
+            if (!projectEnrichments.tryAcquire()) {
+                throw new TransientDataAccessResourceException("Client project enrichment capacity exhausted");
+            }
+            return candidate;
+        });
+        if (flight == candidate) {
+            try {
+                flight.run();
+            } finally {
+                inFlightProjects.computeIfPresent(clientId, (id, completed) -> {
+                    projectEnrichments.release();
+                    return null;
+                });
+            }
+        }
+        try {
+            return flight.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) {
+                throw failure;
+            }
+            if (e.getCause() instanceof Error failure) {
+                throw failure;
+            }
+            throw new IllegalStateException("Client project enrichment failed", e.getCause());
+        }
     }
 
     private Client lookupClient(int clientId, long deadline) {

@@ -238,8 +238,10 @@ existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
 When a client has no local projects, upstream enrichment has its own limit
 (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default four per instance).
-Excess requests return HTTP 503 immediately, even after a successful database
-read. Admitted enrichments use only the time left in the six-second deadline.
+Concurrent lookups of the same client ID share an in-flight upstream
+enrichment and use one slot; each request still has its own six-second
+deadline. A new enrichment returns HTTP 503 immediately if no slot is
+available, even after a successful database read.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
