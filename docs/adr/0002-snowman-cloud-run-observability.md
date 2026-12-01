@@ -248,16 +248,17 @@ read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
 Set maintenance on and Quartz off in Terraform, then clear both
 attestation inputs before adopting the restored Cloud SQL
-instance. Preserve and reconcile later DC commits before any reseed; stop
+instance. Verify the DC reverse channel is stopped and idle before
+capturing its executed GTIDs. Preserve and reconcile later DC commits before any reseed; stop
 with DC untouched if any difference cannot be accounted for. Verify the
 rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
 DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. Follow the foundation recovery checks to replace the
 forced deny with the verified write-only fence before normal-mode health,
 signed-in reads, and Quartz checks; lift the write deny and pass writer
-canaries and their cleanup through the primary IAP hostname before
-declaring recovery. Verify that following latest still serves the verified
-revision while the write deny is active.
+canaries and their cleanup through the primary IAP hostname while still
+pinned. Then verify that following latest still serves the verified
+revision and repeat health and the signed read before declaring recovery.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
