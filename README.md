@@ -156,12 +156,14 @@ and start that dispatch before freezing writes,
 leave the production job awaiting approval, and use its staging Liquibase
 image for the cutover checks. If registries are isolated, follow the
 [preapproval digest copy](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-before running `status` from the production job. Approve only after the same digest passes
+before running the separate production status job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. Use an approved cutover operator with job-scoped
-`run.jobs.runWithOverrides` for that one-off status override and
-`run.jobs.run` for the plain update, not the CI deployer.
+listed. Stop before production approval until #86 defines a separate
+`snowman-liquibase-status` job with the fixed `status --verbose` command
+and removes the operator's `run.jobs.runWithOverrides` grant. The approved
+operator runs only that job with job-scoped `run.jobs.run`, without
+overrides. The approved production CI job alone runs `update`.
 Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
 `update`. Status does not validate the Quartz schema. This gate requires the #90

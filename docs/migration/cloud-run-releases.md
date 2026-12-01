@@ -528,15 +528,19 @@ all Cloud Run services. Do not grant organization policy access to CI.
      test "$(crane digest "$copy_tag")" = "$DIGEST"
    ```
 
-   Stop if the copy or digest check fails. Configure the production
-   Liquibase job for `$target_image@$DIGEST` for the check, not the copy
+   Stop if the copy or digest check fails. Configure the separate production
+   status job for `$target_image@$DIGEST` for the check, not the copy
    tag; if both environments share the repository, use the existing
    digest reference. Record the production digest reference with approval.
-   Run the one-off `status --verbose` override under an approved cutover
-   operator with job-scoped `run.jobs.runWithOverrides` for status and
-   `run.jobs.run` for the subsequent plain update, plus access to monitor
-   executions and read their logs. Do not use the
-   CI identity. Require no pending changesets apart from
+   Stop before production approval until #86 provides a separate
+   `snowman-liquibase-status` job fixed to `status --verbose` against the
+   promoted database and removes the operator's `run.jobs.runWithOverrides`
+   grant. Verify its configured command, database target and pinned digest.
+   The approved cutover operator needs only job-scoped `run.jobs.run`
+   on the status job and access to monitor its executions and read its
+   logs. Run it without overrides. Do not give the operator execution access
+   to the update job; only production CI runs the fixed `update` after
+   approval. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
    `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
