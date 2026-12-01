@@ -2512,13 +2512,15 @@ recovery pin; keep CI paused and stop.
 
 If any other check fails, restore the write deny and verified maintenance pin;
 keep writers paused and, if it has not been retired, DC fenced.
-Never retry a POST whose outcome is
-unknown. If the response was lost or API cleanup is unavailable, have
-the DBA look up the exact recorded name on restored Cloud SQL and delete
-only the verified ID and name after confirming a single match with no
-referencing projects. If identity or uniqueness is uncertain, stop
-without deleting anything. Resume routine writes and CI only after all
-canary and cleanup checks pass.
+Never retry a POST whose outcome is unknown. If a POST gets no response,
+verify the write deny is live again, then wait for in-flight write work
+to drain. Only then rerun the lookup for the exact recorded name on
+restored Cloud SQL; an earlier absence does not rule out a late commit.
+If the response was lost or API cleanup is unavailable, have the DBA
+delete only the verified ID and name after confirming a single match
+with no referencing projects. If identity or uniqueness is uncertain,
+stop without deleting anything. Resume routine writes and CI only after
+all canary and cleanup checks pass.
 
 Before production cutover, run two separate timed staging rehearsals
 with the rollback window open:
