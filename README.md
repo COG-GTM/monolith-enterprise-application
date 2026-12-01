@@ -341,9 +341,21 @@ Quartz does not wait for running jobs. If cleanup stalls, for example on an
 unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
 within Cloud Run's 10-second shutdown window.
 
+Before the maintenance restart, verify that Liquibase changeset 007 is applied
+on DC MySQL. Run this read-only check against the DC application schema; it
+must return one row. If it does not, resolve the migration before cutover:
+
+```sql
+SELECT COLUMN_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
+```
+
 After the cutover DNS change, restart the DC app with `MAINTENANCE_MODE=true`
 and keep it listening until the old DNS TTL has expired. All routes except
-`/health` return HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`.
+`/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
+`Retry-After: 60` for requests without a password query parameter.
 `GET /health` still uses the normal read-only database probe and returns 200
 when it succeeds or 503 when it fails. Only the health context starts; the
 application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
@@ -479,10 +491,16 @@ stop Quartz on older revisions. During failback:
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. Once Cloud Run Quartz is inactive and replication has caught up, start the
-   DC scheduler against writable DC MySQL. Its clustered JobStore releases
-   stranded triggers; a lost tick is not replayed. Cloud SQL and DC MySQL do
-   not share locks, so running Quartz on both can run reporting twice.
+4. Once Cloud Run Quartz is inactive and replication has caught up, restart the
+   DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
+   and `QUARTZ_ENABLED=true` to start the DC scheduler.
+   Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
+   Its clustered JobStore releases stranded triggers; a lost tick is not
+   replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
+   both can run reporting twice.
+5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
+   IAP-protected DC API backend before shifting application traffic to DC.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL

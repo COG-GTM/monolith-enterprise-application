@@ -8,20 +8,19 @@ package com.mycompany.entapp.snowman;
 import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.PasswordQueryFilter;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
 import org.eclipse.jetty.http.HttpHeader;
-import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
-import org.eclipse.jetty.server.Request;
-import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
-import org.eclipse.jetty.util.Callback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.context.support.XmlWebApplicationContext;
@@ -65,8 +64,6 @@ public class EnterpriseApplication {
             var dispatcher = new ServletHolder(new DispatcherServlet(applicationContext));
             dispatcher.setInitOrder(1);
             servletContext.addServlet(dispatcher, "/");
-            servletContext.addFilter(new FilterHolder(new PasswordQueryFilter()), "/health",
-                EnumSet.of(DispatcherType.REQUEST));
             return maintenanceHandler(servletContext);
         }
         if (maintenance != null && !"false".equals(maintenance)) {
@@ -82,21 +79,24 @@ public class EnterpriseApplication {
         return webAppContext;
     }
 
-    static Handler maintenanceHandler(Handler healthHandler) {
-        return new Handler.Wrapper(healthHandler) {
-            @Override
-            public boolean handle(Request request, Response response, Callback callback) throws Exception {
-                if ("/health".equals(request.getHttpURI().getCanonicalPath())) {
-                    return super.handle(request, response, callback);
-                }
-                response.setStatus(503);
-                response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
-                response.getHeaders().put(HttpHeader.RETRY_AFTER, "60");
-                response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
-                Content.Sink.write(response, true, "{\"status\":\"DRAINED\"}", callback);
-                return true;
+    static Handler maintenanceHandler(ServletContextHandler context) {
+        var dispatchers = EnumSet.of(DispatcherType.REQUEST);
+        context.addFilter(new FilterHolder(new PasswordQueryFilter()), "/*", dispatchers);
+        Filter maintenance = (request, response, chain) -> {
+            String path = ((HttpServletRequest) request).getServletPath();
+            if ("/health".equals(path) || "/health/".equals(path)) {
+                chain.doFilter(request, response);
+                return;
             }
+            var httpResponse = (HttpServletResponse) response;
+            httpResponse.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            httpResponse.setContentType("application/json");
+            httpResponse.setHeader(HttpHeader.RETRY_AFTER.asString(), "60");
+            httpResponse.setHeader(HttpHeader.CACHE_CONTROL.asString(), "no-store");
+            httpResponse.getWriter().write("{\"status\":\"DRAINED\"}");
         };
+        context.addFilter(new FilterHolder(maintenance), "/*", dispatchers);
+        return context;
     }
 
     static void registerShutdownHook(Server server) {

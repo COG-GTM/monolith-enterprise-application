@@ -9,7 +9,10 @@
     <import resource="application-context-datasource.xml" />
     <context:property-placeholder location="classpath:application.properties" />
     <context:annotation-config />
-    <mvc:annotation-driven />
+    <mvc:annotation-driven>
+        <mvc:path-matching path-matcher="antPathMatcher" trailing-slash="true"/>
+    </mvc:annotation-driven>
+    <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher" />
 
     <bean id="dataSource" parent="dataSourceConfig">
         <property name="initializationFailTimeout" value="-1" />

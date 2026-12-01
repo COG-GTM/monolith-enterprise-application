@@ -1,13 +1,14 @@
 package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
+import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
-import org.eclipse.jetty.server.Handler;
-import org.eclipse.jetty.server.Request;
-import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.util.Callback;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -67,22 +68,22 @@ public class EnterpriseApplicationUTest {
     public void maintenanceOnlyDelegatesHealthRequests() throws Exception {
         var healthCalls = new AtomicInteger();
         var healthStatus = new AtomicInteger(200);
-        var health = new Handler.Abstract() {
+        var health = new HttpServlet() {
             @Override
-            public boolean handle(Request request, Response response, Callback callback) {
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) {
                 healthCalls.incrementAndGet();
                 response.setStatus(healthStatus.get());
-                callback.succeeded();
-                return true;
             }
         };
+        var context = new ServletContextHandler("/");
+        context.addServlet(new ServletHolder(health), "/");
         var server = new Server(new InetSocketAddress("127.0.0.1", 0));
-        server.setHandler(EnterpriseApplication.maintenanceHandler(health));
+        server.setHandler(EnterpriseApplication.maintenanceHandler(context));
         server.start();
         try {
             int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
             var client = HttpClient.newHttpClient();
-            for (String path : new String[]{"/user/1", "/user/update", "/client", "/unknown"}) {
+            for (String path : new String[]{"/user/1", "/user/update", "/client", "/unknown?other=value"}) {
                 for (String method : new String[]{"GET", "POST", "DELETE"}) {
                     var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                         .timeout(Duration.ofSeconds(3)).method(method, HttpRequest.BodyPublishers.noBody()).build();
@@ -93,13 +94,25 @@ public class EnterpriseApplicationUTest {
                     assertEquals("{\"status\":\"DRAINED\"}", response.body());
                 }
             }
+            for (String path : new String[]{"/user/1", "/client", "/unknown", "/health", "/health/"}) {
+                for (String key : new String[]{"password", "PASSWORD", "pass%77ord", "%2570assword"}) {
+                    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "?" + key + "=value"))
+                        .timeout(Duration.ofSeconds(3)).build();
+                    assertEquals(400, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+                }
+            }
             assertEquals(0, healthCalls.get());
             var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
                 .timeout(Duration.ofSeconds(3)).build();
             assertEquals(200, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
             healthStatus.set(503);
             assertEquals(503, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
-            assertEquals(2, healthCalls.get());
+            var trailingSlashProbe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health/"))
+                .timeout(Duration.ofSeconds(3)).build();
+            assertEquals(503, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            healthStatus.set(200);
+            assertEquals(200, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(4, healthCalls.get());
         } finally {
             server.stop();
         }
