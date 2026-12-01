@@ -139,9 +139,11 @@ mvn compile liquibase:update
 The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
-Explicit `-Dliquibase.*` connection settings still take precedence.
-Liquibase and the app enforce the same MySQL TLS settings below, before
-attempting a database connection.
+Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
+`-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
+MySQL always goes through the same TLS check as the app, regardless of
+`-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
+JDBC service provider on the Maven classpath; no driver override is needed.
 
 And to rollback those particular patches:
 
