@@ -975,9 +975,7 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
   override_data {
     target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
     override_during = plan
-    values = {
-      policy_data = jsonencode({ bindings = [{ role = "roles/run.invoker", members = ["allUsers"] }] })
-    }
+    values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"allUsers\"]}]}" }
   }
 
   expect_failures = [google_cloud_run_v2_service.app]
