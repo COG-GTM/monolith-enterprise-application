@@ -731,7 +731,8 @@ write's password-bearing Referer unless the request URL also matches. It does no
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
-The rehearsal project's dual-publish counters track each #96
+The rehearsal project's dual-publish counters track each
+[#96 at `c56ad08`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c56ad08)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
@@ -772,8 +773,12 @@ never dual-published, such as when the provider or broker URL is unset.
 An unconfirmed copy might still arrive and must not be blindly replayed.
 Before switching either consumer, inventory publishers on the deployed
 `JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values, not only their defaults.
-Use broker producer connections and queue owners, and verify each publisher's
-delivery to the matching Pub/Sub topic, directly or via a JMS-to-Pub/Sub bridge.
+Use producer connections on every broker serving those queues (DC and any
+GCE rehost) and consult the queue owners. Verify each publisher delivers
+the same message to the matching Pub/Sub topic, directly or via a
+JMS-to-Pub/Sub bridge. For each bridged publisher, the production consumer
+must decode a bridged message and match its full body to what the publisher
+sent over JMS. Missing publisher or parity evidence blocks that queue's switch.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message

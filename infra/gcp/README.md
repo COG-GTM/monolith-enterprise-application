@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96](https://github.com/COG-GTM/monolith-enterprise-application/pull/96)
+[#96 at `c56ad08`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c56ad08)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -311,9 +311,13 @@ before rerunning the rehearsal.
 Before switching either consumer, inventory publishers on the actual
 `JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values those consumers read
 (`payroll-system-queue` and `invoice-system-queue` are only defaults).
-Use broker producer connections and queue owners, not just Snowman's
-configuration. Confirm delivery on the matching Pub/Sub topic from every
-publisher, directly or via a JMS-to-Pub/Sub bridge, before switching.
+Use producer connections on every broker serving those queues (DC and any
+GCE rehost) and consult the queue owners; Snowman's configuration alone is
+not sufficient. Confirm delivery of the same message on the matching Pub/Sub
+topic from every publisher, directly or via a JMS-to-Pub/Sub bridge. For
+each bridged publisher, the production consumer of that queue must decode
+a bridged message and match its full body to what the publisher sent over
+JMS. Missing publisher or parity evidence blocks the switch for that queue.
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
 including nested projects and dates, and the `correlationId` message
