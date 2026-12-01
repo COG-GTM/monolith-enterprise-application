@@ -16,13 +16,17 @@ import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.jms.core.JmsTemplate;
+import org.mockito.Mockito;
 import org.mockito.internal.util.reflection.Whitebox;
+import org.springframework.jms.core.MessagePostProcessor;
 
 import javax.jms.Connection;
 import javax.jms.MessageConsumer;
 import javax.jms.ObjectMessage;
 import javax.jms.Session;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -123,5 +127,25 @@ public class DomainEventAdapterUTest {
         });
 
         adapter.publish(new DomainEvent("user", DomainEvent.Type.DELETED, 3));
+    }
+
+    @Test
+    public void publishDoesNotSendOnCallerThread() {
+        final List<Runnable> deferred = new ArrayList<Runnable>();
+        JmsTemplate template = Mockito.mock(JmsTemplate.class);
+        Whitebox.setInternalState(adapter, "jmsTemplate", template);
+        Whitebox.setInternalState(adapter, "taskExecutor", new TaskExecutor() {
+            @Override
+            public void execute(Runnable task) {
+                deferred.add(task);
+            }
+        });
+
+        adapter.publish(new DomainEvent("client", DomainEvent.Type.CREATED, 1));
+
+        Mockito.verifyZeroInteractions(template);
+        assertEquals(1, deferred.size());
+        deferred.get(0).run();
+        Mockito.verify(template).convertAndSend(Mockito.any(), Mockito.any(MessagePostProcessor.class));
     }
 }
