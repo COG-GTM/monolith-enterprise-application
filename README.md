@@ -445,7 +445,12 @@ queue switches only once both of these hold: (1) every JMS send to that queue (S
 dual-publish included, which stops when Snowman runs `MESSAGING_PROVIDER=pubsub`) is stopped or
 bridged to the topic, and (2) the queue is empty on every broker serving it, or its remaining
 messages are bridged to the topic. Bridging the backlog does not replace (1); a message left on the
-queue with no Pub/Sub copy is never read.
+queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
+subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
+when a consumer switches it first seeks its subscription to the time it stopped reading JMS
+(`gcloud pubsub subscriptions seek <subscription> --time=<time>`), which acknowledges those older
+copies; a copy published just after that time may still arrive once more, which consumers already
+tolerate.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
