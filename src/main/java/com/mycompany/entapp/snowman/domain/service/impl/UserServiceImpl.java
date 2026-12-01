@@ -42,4 +42,9 @@ public class UserServiceImpl implements UserService {
         return userDao.removeUser(userId, subject);
     }
 
+    @Override
+    public boolean deleteUnboundUser(int userId) {
+        return userDao.removeUnboundUser(userId);
+    }
+
 }

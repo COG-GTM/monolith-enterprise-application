@@ -292,6 +292,8 @@ not the client has local projects. A verified caller gets HTTP 404 for an
 unknown client. Verified callers can receive client-system enrichment, which can include
 projects that the local `GET /project/{id}` cannot return. Other DC reads
 retain their existing authentication rules.
+Every Cloud Run response to an IAP-verified request carries
+`Cache-Control: no-store` and `Vary: X-Goog-IAP-JWT-Assertion`.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or
@@ -342,7 +344,8 @@ Resolve any mismatch before allowing Cloud Run writes.
 Before deploying the hardened build on DC, apply the Liquibase changesets on
 DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
 schema validation (008). It validates the eleven named Quartz JobStore
-base tables; other `QRTZ_`-prefixed tables and views do not block it.
+base tables, including signed `BIGINT` timestamp and long-value columns;
+other `QRTZ_`-prefixed tables and views do not block it.
 Resolve any incompatibilities in those JobStore tables before proceeding. Backfill
 `user.iap_subject` for verified owner mappings as described below before
 deploying that build. Identify callers that read `password` from any `/user`
@@ -922,6 +925,8 @@ All `/user` reads require a verified Google-signed IAP assertion. With
 before request bodies are parsed. On DC with enforcement disabled, an
 unsigned, valid `POST /user/update` returns HTTP 500 without looking up
 the user, matching the legacy status for both existing and missing IDs.
+Unsigned deletes are still allowed for unbound or missing users, but
+return HTTP 401 for a user with an IAP binding without deleting the row.
 When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`

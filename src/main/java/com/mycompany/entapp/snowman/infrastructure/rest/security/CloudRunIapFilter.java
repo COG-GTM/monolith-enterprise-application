@@ -14,11 +14,13 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.MalformedURLException;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.function.Function;
 
 public class CloudRunIapFilter implements Filter {
 
-    static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
+    public static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
     private static final String VERIFIED_CALLER = CloudRunIapFilter.class.getName() + ".verifiedCaller";
 
     private IapIdentity identity;
@@ -46,17 +48,21 @@ public class CloudRunIapFilter implements Filter {
         return (IapIdentity.Caller) request.getAttribute(VERIFIED_CALLER);
     }
 
+    public static boolean hasVerifiedCaller(Function<String, Object> requestAttribute) {
+        return requestAttribute.apply(VERIFIED_CALLER) instanceof IapIdentity.Caller;
+    }
+
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
         if (request instanceof HttpServletRequest httpRequest) {
             String assertion = httpRequest.getHeader(ASSERTION_HEADER);
             if (identity != null && !isPublicPath(httpRequest.getRequestURI())) {
+                var httpResponse = (HttpServletResponse) response;
+                preventCaching(httpResponse);
                 try {
                     request.setAttribute(VERIFIED_CALLER, identity.authenticate(assertion));
                 } catch (ResponseStatusException e) {
-                    var httpResponse = (HttpServletResponse) response;
-                    preventCaching(httpResponse);
                     httpResponse.setStatus(e.getStatusCode().value());
                     return;
                 }
@@ -73,7 +79,10 @@ public class CloudRunIapFilter implements Filter {
 
     static void preventCaching(HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.addHeader(HttpHeaders.VARY, ASSERTION_HEADER);
+        if (response.getHeaders(HttpHeaders.VARY).stream().flatMap(value -> Arrays.stream(value.split(",")))
+                .noneMatch(value -> ASSERTION_HEADER.equalsIgnoreCase(value.trim()))) {
+            response.addHeader(HttpHeaders.VARY, ASSERTION_HEADER);
+        }
     }
 
     private static boolean isPublicPath(String path) {

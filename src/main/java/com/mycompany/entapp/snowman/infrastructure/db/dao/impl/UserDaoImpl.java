@@ -22,6 +22,8 @@ public class UserDaoImpl implements UserDao {
 
     private static final String DELETE_USER_WITH_USERID = "DELETE FROM user where id = ?";
     private static final String DELETE_USER_WITH_USERID_AND_SUBJECT = "DELETE FROM user where id = ? and iap_subject = ?";
+    private static final String DELETE_UNBOUND_USER = "DELETE FROM user where id = ? and iap_subject IS NULL";
+    private static final String BOUND_USER_EXISTS = "SELECT EXISTS(SELECT 1 FROM user where id = ? and iap_subject IS NOT NULL)";
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -59,5 +61,11 @@ public class UserDaoImpl implements UserDao {
     @Override
     public boolean removeUser(int userId, String subject) {
         return jdbcTemplate.update(DELETE_USER_WITH_USERID_AND_SUBJECT, userId, subject) > 0;
+    }
+
+    @Override
+    public boolean removeUnboundUser(int userId) {
+        return jdbcTemplate.update(DELETE_UNBOUND_USER, userId) > 0
+            || Boolean.FALSE.equals(jdbcTemplate.queryForObject(BOUND_USER_EXISTS, Boolean.class, userId));
     }
 }
