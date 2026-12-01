@@ -14,13 +14,15 @@ class CloudRunPreflightTest(unittest.TestCase):
         return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
-                      iap_enabled=True, project="snowman-test"):
+                      iap_enabled=True, project="snowman-test", maintenance=None):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
             {"name": "IAP_AUDIENCE", "value": audience},
             {"name": "JMS_BROKER_URL", "value": url},
         ]
+        if maintenance is not None:
+            settings.append({"name": "MAINTENANCE_MODE", "value": maintenance})
         service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}}}
         mock = """gcloud() {
           case "$1 $2 $3" in
@@ -78,6 +80,14 @@ class CloudRunPreflightTest(unittest.TestCase):
         wrong_target = self.run_preflight(url, project="other-project")
         self.assertEqual(wrong_target.returncode, 1)
         self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)
+
+    def test_maintenance_mode_blocks_releases(self):
+        url = "ssl://host:61617"
+        drained = self.run_preflight(url, maintenance="true")
+        self.assertEqual(drained.returncode, 1)
+        self.assertIn("End Cloud Run maintenance mode", drained.stderr)
+        active = self.run_preflight(url, maintenance="false")
+        self.assertEqual(active.returncode, 0, active.stderr)
 
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64
