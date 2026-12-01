@@ -61,6 +61,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -378,7 +379,9 @@ public class ClientServiceImplUTest {
         Mockito.when(clientRepository.getClient(2)).thenReturn(client);
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
+            .build();
         var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
         var callers = Executors.newFixedThreadPool(5);
         try {
@@ -408,6 +411,42 @@ public class ClientServiceImplUTest {
             Mockito.verify(clientRepository, times(4)).getClient(2);
         } finally {
             releaseWorker.countDown();
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
+    public void unsignedOverloadDoesNotConsumeReservedLookupCapacity() throws Exception {
+        classUnderTest.setLookupWorkers(2);
+        classUnderTest.setUnsignedClientReadLimit(4, 2);
+        var workerEntered = new CountDownLatch(1);
+        var releaseWorker = new Semaphore(0);
+        var client = getClient();
+        client.setProjects(Set.of(new Project()));
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> {
+            workerEntered.countDown();
+            releaseWorker.acquireUninterruptibly();
+            return client;
+        });
+        Mockito.when(clientRepository.getClient(2)).thenReturn(client);
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var callers = Executors.newSingleThreadExecutor();
+        try {
+            var unsigned = callers.submit(() -> mvc.perform(get("/client/1")).andExpect(status().isOk()));
+            assertTrue("Unsigned lookup never entered its worker", workerEntered.await(2, TimeUnit.SECONDS));
+            mvc.perform(get("/client/2")).andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"));
+            Mockito.verify(clientRepository, Mockito.never()).getClient(2);
+            mvc.perform(get("/client/2").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
+                .andExpect(status().isOk());
+            releaseWorker.release();
+            unsigned.get(2, TimeUnit.SECONDS);
+            Mockito.verifyNoInteractions(clientSystemHttpClient);
+        } finally {
+            releaseWorker.release();
             callers.shutdownNow();
             classUnderTest.stopClientLookups();
         }

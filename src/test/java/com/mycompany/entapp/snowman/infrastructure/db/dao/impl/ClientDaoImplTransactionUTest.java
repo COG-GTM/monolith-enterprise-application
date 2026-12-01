@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
 
+import com.mycompany.entapp.snowman.domain.exception.UnsignedClientReadLimitException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
@@ -277,9 +278,7 @@ public class ClientDaoImplTransactionUTest {
                 return CompletableFuture.completedFuture(response);
             });
 
-        var localClient = clientService.getLocalClient(client.getId());
-        assertEquals(client.getId(), localClient.getId());
-        assertTrue(localClient.getProjects().isEmpty());
+        assertThrows(UnsignedClientReadLimitException.class, () -> clientService.getLocalClient(client.getId()));
         verifyNoInteractions(httpClient);
         assertEquals("Remote project", clientService.getClient(client.getId()).getProjects().iterator().next().getProjectTitle());
         verify(httpClient).sendAsync(any(HttpRequest.class), any());

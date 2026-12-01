@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
+import com.mycompany.entapp.snowman.domain.exception.UnsignedClientReadLimitException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
@@ -69,6 +70,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
     private static final int MAX_DB_LOOKUP_WORKERS = 16;
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
+    private static final int DEFAULT_UNSIGNED_CLIENT_READS = 4;
     private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
     static final int MAX_WAITERS_PER_PROJECT_FLIGHT = 8;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
@@ -87,6 +89,7 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
+    private Semaphore unsignedClientReads = new Semaphore(DEFAULT_UNSIGNED_CLIENT_READS);
     private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
     private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
         Thread worker = new Thread(task, "snowman-project-enrichment");
@@ -112,6 +115,15 @@ public class ClientServiceImpl implements ClientService {
         }
         clientLookups.setMaximumPoolSize(workers);
         clientLookups.setCorePoolSize(workers);
+    }
+
+    @Autowired
+    void setUnsignedClientReadLimit(@Value("${client.unsigned.maxConcurrentReads:4}") int limit,
+            @Value("${jdbc.maximumPoolSize:10}") int maximumPoolSize) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("CLIENT_UNSIGNED_MAX_CONCURRENT_READS must be positive");
+        }
+        unsignedClientReads = new Semaphore(Math.min(limit, Math.min(maximumPoolSize, MAX_DB_LOOKUP_WORKERS) - 1));
     }
 
     @PreDestroy
@@ -179,11 +191,16 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getLocalClient(int clientId) {
-        return lookupClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
+        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
+        var permits = unsignedClientReads;
+        if (!permits.tryAcquire()) {
+            throw new UnsignedClientReadLimitException();
+        }
+        return lookupClient(clientId, deadline, permits::release);
     }
 
     Client getClient(int clientId, long deadline) {
-        Client client = lookupClient(clientId, deadline);
+        Client client = lookupClient(clientId, deadline, () -> {});
 
         LOG.info("Retrieved client: {}", client);
 
@@ -288,20 +305,32 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private Client lookupClient(int clientId, long deadline) {
+    private Client lookupClient(int clientId, long deadline, Runnable release) {
         var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
+        Runnable work = () -> {
+            try {
+                lookup.run();
+            } finally {
+                release.run();
+            }
+        };
         try {
-            clientLookups.execute(lookup);
+            clientLookups.execute(work);
             return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (RejectedExecutionException e) {
+            release.run();
             throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
         } catch (TimeoutException e) {
             lookup.cancel(true);
-            clientLookups.remove(lookup);
+            if (clientLookups.remove(work)) {
+                release.run();
+            }
             throw new QueryTimeoutException("Client database lookup exceeded its deadline", e);
         } catch (InterruptedException e) {
             lookup.cancel(true);
-            clientLookups.remove(lookup);
+            if (clientLookups.remove(work)) {
+                release.run();
+            }
             Thread.currentThread().interrupt();
             throw new TransientDataAccessResourceException("Client database lookup interrupted", e);
         } catch (ExecutionException e) {

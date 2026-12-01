@@ -6,6 +6,7 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.endpoint;
 
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
+import com.mycompany.entapp.snowman.domain.exception.UnsignedClientReadLimitException;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ClientResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
 import com.mycompany.entapp.snowman.domain.model.Client;
@@ -15,6 +16,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapIntercep
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -46,6 +48,8 @@ public class ClientRestEndpoint {
         Client client;
         try {
             client = caller == null ? clientService.getLocalClient(clientId) : clientService.getClient(clientId);
+        } catch (UnsignedClientReadLimitException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1").build();
         } catch (RuntimeException e) {
             if (isLookupTimeout(e)) {
                 return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
