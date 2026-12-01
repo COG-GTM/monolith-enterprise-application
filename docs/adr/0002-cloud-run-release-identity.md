@@ -25,6 +25,10 @@ images by digest. The simulated DC uses a separate test-only app image.
 We will run the existing Liquibase job before deploying the application and
 promote to production only on manual dispatch, after staging succeeds and the
 production environment approval gate is passed.
+Every production release must match the Liquibase image digest in the protected
+`production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
+executing the job. For the first cutover, the approver records the digest of
+the exact image that passed `liquibase status` against the promoted DMS database.
 
 ## Alternatives considered
 

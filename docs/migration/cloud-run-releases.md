@@ -25,6 +25,7 @@ projects and deployer identities so staging cannot release to production.
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
+| `APPROVED_LIQUIBASE_DIGEST` | Required only in the protected GitHub `production` environment. The approver sets the exact approved Liquibase image digest as `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
@@ -136,7 +137,16 @@ required ingress through GCP policy.
    images built in CI. Only the simulated DC smoke test uses the `dc-app`
    target; it is not part of the release artifact.
    Production must match both staging digests before making any Cloud Run
-   changes. The release updates and executes the existing Liquibase job by
+   changes. For the first production cutover, follow [#86's promoted DMS
+   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion).
+   The approver records the digest of the exact image whose `liquibase status`
+   output passed those checks in `APPROVED_LIQUIBASE_DIGEST` before approving
+   the deployment. Define it only at the production environment level, not at
+   the repository or organization level. CI cannot distinguish the first
+   cutover from a later release, so the approver must verify the value for
+   every production release and update it when the approved image changes.
+   A missing, malformed, or mismatched digest blocks both the Liquibase job
+   update and execution. The release updates and executes the existing Liquibase job by
    digest, waits for it to succeed, then updates the app by digest. A release
    routes all traffic to the new revision and verifies that it is serving
    before probing the load balancer. The public `/health` response must return

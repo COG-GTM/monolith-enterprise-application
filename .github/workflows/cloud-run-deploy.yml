@@ -220,9 +220,22 @@ jobs:
             printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Run the Liquibase job before deploying the app
+        shell: bash
         env:
+          TARGET: ${{ inputs.target }}
+          APPROVED_LIQUIBASE_DIGEST: ${{ vars.APPROVED_LIQUIBASE_DIGEST }}
           LIQUIBASE_IMAGE: ${{ steps.publish.outputs.liquibase }}
         run: |
+          if [[ "$TARGET" == production ]]; then
+            if [[ ! "$APPROVED_LIQUIBASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Set the production environment variable APPROVED_LIQUIBASE_DIGEST to the approved sha256 image digest." >&2
+              exit 1
+            fi
+            if [[ "$LIQUIBASE_IMAGE" != *@"$APPROVED_LIQUIBASE_DIGEST" ]]; then
+              echo "::error::The production Liquibase image digest does not match APPROVED_LIQUIBASE_DIGEST." >&2
+              exit 1
+            fi
+          fi
           gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
           gcloud run jobs execute "$LIQUIBASE_JOB" --wait \

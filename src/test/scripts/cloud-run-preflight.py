@@ -7,12 +7,15 @@ import unittest
 
 
 class CloudRunPreflightTest(unittest.TestCase):
-    def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
-                      iap_enabled=True, project="snowman-test"):
+    def workflow_script(self, step_name):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
-        step = workflow.split("- name: Check Terraform-managed release settings\n", 1)[1]
-        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        step = workflow.split(f"- name: {step_name}\n", 1)[1]
+        return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+
+    def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
+                      iap_enabled=True, project="snowman-test"):
+        script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
             {"name": "IAP_AUDIENCE", "value": audience},
@@ -75,6 +78,36 @@ class CloudRunPreflightTest(unittest.TestCase):
         wrong_target = self.run_preflight(url, project="other-project")
         self.assertEqual(wrong_target.returncode, 1)
         self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)
+
+    def test_approved_liquibase_digest(self):
+        digest = "sha256:" + "a" * 64
+        image = "test-registry/snowman-liquibase@" + digest
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = 'gcloud() { printf "%s\\n" "$*"; }\n'
+        for target, approved, error in [
+            ("production", digest, None),
+            ("production", "sha256:" + "b" * 64, "does not match APPROVED_LIQUIBASE_DIGEST"),
+            ("production", "", "Set the production environment variable APPROVED_LIQUIBASE_DIGEST"),
+            ("production", "sha256:abcd", "Set the production environment variable APPROVED_LIQUIBASE_DIGEST"),
+            ("staging", "", None),
+        ]:
+            with self.subTest(target=target, approved=approved):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": target, "APPROVED_LIQUIBASE_DIGEST": approved,
+                         "LIQUIBASE_IMAGE": image, "LIQUIBASE_JOB": "snowman-liquibase",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
+                    capture_output=True, text=True,
+                )
+                if error:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    update, execute = result.stdout.splitlines()
+                    self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
+                    self.assertIn("run jobs execute snowman-liquibase --wait", execute)
 
 
 if __name__ == "__main__":

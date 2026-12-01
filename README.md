@@ -128,6 +128,11 @@ a successful staging deploy in that run, and approval on the GitHub
 images built in that run. The Compose-only `dc-app` image is used for smoke tests
 and is never uploaded as a release artifact.
 
+For every production release, the approver must set
+`APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment.
+For the first cutover, use the digest of the image that passed
+`liquibase status` against the promoted DMS database.
+
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
 account email. Terraform grants that account Cloud Run Developer on the
