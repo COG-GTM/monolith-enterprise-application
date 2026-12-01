@@ -454,10 +454,12 @@ jobs:
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
-          health=$(mktemp)
-          trap 'rm -f "$health"' EXIT
+          health_probe=$(mktemp -d)
+          trap 'rm -rf "$health_probe"' EXIT
+          health="$health_probe/body"
+          headers="$health_probe/headers"
           http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-            --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+            --dump-header "$headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
             { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
           case "$http_status" in
             401|403|3[0-9][0-9])
@@ -505,7 +507,17 @@ jobs:
                   ([.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE") | .value] == ["true"]) and
                   ([.spec.containers[0].env[]? | select(.name == "QUARTZ_ENABLED") | .value] == ["false"])
                 ' > /dev/null; then
-              echo "::notice::HEALTH_HOST returned status-only UP for the attested legacy maintenance pin. The post-rollout exact-revision health probe is still required."
+              awk '
+                { sub(/\r$/, ""); line = tolower($0) }
+                line ~ /^http\/[0-9.]+ / { count = valid = 0 }
+                line ~ /^x-snowman-health-origin:/ {
+                  count++
+                  if (line ~ /^x-snowman-health-origin:[[:blank:]]*cloud-run[[:blank:]]*$/) valid++
+                }
+                END { exit !(count == 1 && valid == 1) }
+              ' "$headers" ||
+                { echo "::error::Legacy status-only health requires the Cloud Run health backend origin header before Liquibase runs." >&2; exit 1; }
+              echo "::notice::HEALTH_HOST returned Cloud Run status-only UP for the attested legacy maintenance pin. The post-rollout exact-revision health probe is still required."
               exit 0
             fi
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2

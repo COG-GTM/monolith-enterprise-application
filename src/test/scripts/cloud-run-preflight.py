@@ -652,7 +652,11 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         curl() {
-          while [[ "$1" != --output ]]; do shift; done
+          [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
+          while [[ "$1" != --dump-header ]]; do shift; done
+          printf '%s' "$MOCK_HEADERS" > "$2"
+          shift 2
+          [[ "$1" == --output ]] || return 1
           printf '%s' "$MOCK_BODY" > "$2"
           printf '200'
         }
@@ -671,16 +675,31 @@ class CloudRunPreflightTest(unittest.TestCase):
                 revision = {"metadata": {"name": "legacy-maintenance"}, "spec": {"containers": [{
                     "image": image, "env": [{"name": "MAINTENANCE_MODE", "value": "true"},
                                             {"name": "QUARTZ_ENABLED", "value": quartz}]}]}}
-                result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                origin = "HTTP/2 200\r\nx-snowman-health-origin: cloud-run\r\n\r\n"
+                env = {**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "HEALTH_HOST": "release.example.test",
                          "FIRST_CUTOVER": str(first).lower(), "MAINTENANCE_REVISION": "legacy-maintenance",
                          "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": pin, "MOCK_BODY": json.dumps(body),
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}}),
-                         "MOCK_REVISION": json.dumps(revision), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE},
+                         "MOCK_REVISION": json.dumps(revision), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE}
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script], env={**env, "MOCK_HEADERS": origin},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 0:
+                    for wrong_origin in (
+                        "HTTP/2 200\r\nserver: Google Frontend\r\n\r\n",
+                        "HTTP/2 200\r\nx-snowman-health-origin: dc\r\n\r\n",
+                        origin.replace("\r\n\r\n", "\r\nx-snowman-health-origin: dc\r\n\r\n"),
+                        origin.replace("200", "103") + "HTTP/2 200\r\nserver: Google Frontend\r\n\r\n",
+                    ):
+                        result = subprocess.run(
+                            ["bash", "-eo", "pipefail", "-c", mock + script],
+                            env={**env, "MOCK_HEADERS": wrong_origin}, capture_output=True, text=True,
+                        )
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn("requires the Cloud Run health backend origin header", result.stderr)
 
     def test_return_requires_manual_dispatch_and_exact_maintenance_pin(self):
         pin = {"revisionName": "snowman-maintenance", "percent": 100}

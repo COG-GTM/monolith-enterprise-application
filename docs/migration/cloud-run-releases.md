@@ -418,8 +418,14 @@ all Cloud Run services. Do not grant organization policy access to CI.
    Run health backend, not DC, and correlate the request with Cloud Run
    request logs for that pin. Require HTTP 200 and `UP`; if the legacy image
    reports only status (no revision field), record that evidence with the
-   pin. Only the first-cutover pre-migration check permits this legacy
-   response; the newly deployed revision must report its exact name.
+   pin. For this legacy case, configure and verify the exact response
+   header `X-Snowman-Health-Origin: cloud-run` only on the Cloud Run
+   `snowman-health` backend through Terraform, never on the shared URL map
+   or the DC backend. Rehearse that the DC route does not emit it. CI
+   fails closed without the marker; use a revision-reporting image if the
+   marker cannot be installed and verified. Only the first-cutover
+   pre-migration check permits this legacy response; the newly deployed
+   revision must report its exact name.
    Do not promote if either check fails. Record the named maintenance pin
    in `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` in the protected production
    environment. First-cutover CI refuses to proceed unless the live pin
