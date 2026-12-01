@@ -148,7 +148,7 @@ primary and configured pre-DNS hostnames to the IAP-disabled health backend
 serving verified read-only DC before revoking that access on either path,
 and before the Cloud Armor outage fence on the forced path. Match the
 requests to the DC listener logs. Keep API routing unchanged until DC
-Quartz recovery, the canary write, and the signed-in checks pass. A green
+Quartz recovery and the signed-in verification reads pass. A green
 public probe alone proves neither
 the backend nor API readiness.
 
@@ -169,7 +169,7 @@ workload processlist is empty, and audit the Cloud SQL binlog.
 Only audited revoke GTIDs are allowed in the delta. A late commit or
 missing audit evidence blocks promotion. Reset the channel only after
 the audit passes; recheck the source immediately before making DC writable.
-Before starting DC Quartz or enabling the write canary, restore the DC app
+Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
 Restore the workload grants on return while the applicable API fence is
@@ -187,9 +187,10 @@ While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. Keep the DC
 verification backend read-only and verify that temporary reader access
-has been removed before moving API traffic. After verifying the primary
-API route on DC, run the authenticated write canary and verify its
-cleanup before resuming routine writes. Do not
+has been removed before moving API traffic. Run the authenticated write
+canary only after verifying the primary API route on DC, through the
+primary IAP hostname, and verify cleanup before resuming routine writes.
+Do not
 expect `GET /app/info` to succeed on either app in maintenance; the
 non-paging DC monitor is not a separate
 cutover gate. Before the foundation cutover attestation, Cloud Run defaults
@@ -260,7 +261,7 @@ before it serves traffic.
 Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate
 for that hostname while varying the HTTP Host independently. The
-verification canary POST is blocked whenever `dc_failback.route_api` is on.
+verification backend stays read-only regardless of API routing.
 Follow the foundation's
 [reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
 the replica verifies the Cloud SQL shared CA chain and the private
