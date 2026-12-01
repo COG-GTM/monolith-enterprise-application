@@ -120,6 +120,10 @@ None for AB-659; ADR 0001 tracks the epic's GCP exceptions.
   preserves the legacy native DAO API but carries upkeep and patch risks;
   resolve the Hibernate upgrade plan before any real workload. The Caffeine
   change preserves expiry/heap limits but not LFU disk overflow.
+- Compatibility: Spring 6 stops matching implicit `.json` suffix aliases
+  such as `/app/info.json` and `/health.json`. They were not in the AB-658
+  supported route inventory; callers should use the unsuffixed routes with
+  `Accept: application/json`.
 - Follow-ups: Move off the Hibernate bridge; finish real downstream and
   scheduler/rollback proofs in the epic; update base and dependency pins as
   newer patches are approved.

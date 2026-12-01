@@ -34,6 +34,10 @@ reimplement the previously broken user writes, user read, Hibernate HTTP routes 
 Client System payload handling; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
 Two existing ClientService tests for missing-client handling remain skipped and
 carry their baseline reasons; the service dereferences the missing client.
+The supported [AB-658 route inventory](ab-658-baseline-inventory.md#jetty-and-database-access)
+lists unsuffixed routes. Spring 6 intentionally no longer exposes implicit
+`.json` suffix aliases such as `/app/info.json` and `/health.json`; use
+`/app/info` and `/health` with `Accept: application/json`.
 The SQL and broker fixtures are local only. If Docker Hub rate-limits the fixture pull,
 set `MYSQL_IMAGE=mirror.gcr.io/library/mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b`
 after confirming the mirror has that digest.
