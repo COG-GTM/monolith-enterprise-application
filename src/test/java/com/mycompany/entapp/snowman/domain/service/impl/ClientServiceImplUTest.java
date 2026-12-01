@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.service.impl;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -61,13 +62,13 @@ public class ClientServiceImplUTest {
 
     @Test
     public void rejectsInvalidOrRemotePlaintextProjectUrlsDuringSpringStartup() {
-        for (String url : List.of("/client/{clientId}/projects", "https:///projects",
-                "http://client-system.example.test/client/{clientId}/projects", "http://[::2]/projects",
-                "http://localhost.example.test/projects", "ftp://localhost/projects",
-                "https://example.test:65536/projects", "https://example.test/{clientId}/{other}")) {
+        for (String url : List.of("/client/{clientId}/projects", "https:///projects/{clientId}",
+                "http://client-system.example.test/client/{clientId}/projects", "http://[::2]/projects/{clientId}",
+                "http://localhost.example.test/projects/{clientId}", "ftp://localhost/projects/{clientId}",
+                "https://example.test:65536/projects/{clientId}", "https://example.test/{clientId}/{other}")) {
             try (var context = clientServiceContext(url)) {
                 var failure = assertThrows(BeanCreationException.class, context::refresh);
-                assertTrue(failure.getMostSpecificCause().getMessage().startsWith("CLIENT_SYSTEM_PROJECTS_URL"));
+                assertTrue(failure.getMostSpecificCause().getMessage().startsWith("CLIENT_SYSTEM_PROJECTS_URL must be"));
             }
         }
     }
@@ -78,12 +79,24 @@ public class ClientServiceImplUTest {
             context.refresh();
         }
         for (String url : List.of("http://localhost:8080/client/{clientId}/projects",
-                "http://127.0.0.2/projects", "http://[::1]/projects",
+                "http://127.0.0.2/projects/{clientId}", "http://[::1]/projects/{clientId}",
                 "https://client-system.example.test/client/{clientId}/projects")) {
             try (var context = clientServiceContext(url)) {
                 context.refresh();
             }
         }
+    }
+
+    @Test
+    public void rejectsUrlWithoutNamedClientPlaceholderDuringSpringStartup() {
+        String expected = "CLIENT_SYSTEM_PROJECTS_URL must contain the {clientId} placeholder in its path or query";
+        try (var context = clientServiceContext("https://client-system.example.test/projects")) {
+            var failure = assertThrows(BeanCreationException.class, context::refresh);
+            assertEquals(expected, failure.getMostSpecificCause().getMessage());
+        }
+        var fragmentOnly = assertThrows(IllegalArgumentException.class,
+            () -> classUnderTest.setProjectsUrl("https://client-system.example.test/projects#{clientId}"));
+        assertEquals(expected, fragmentOnly.getMessage());
     }
 
     private AnnotationConfigApplicationContext clientServiceContext(String url) {
@@ -137,12 +150,15 @@ public class ClientServiceImplUTest {
                 .thenAnswer(invocation -> response(503, null));
 
         Logger logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
+        Level originalLevel = logger.getLevel();
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
         logs.start();
         logger.addAppender(logs);
         try {
+            logger.setLevel(Level.WARN);
             assertSame(client, classUnderTest.getClient(client.getId()));
         } finally {
+            logger.setLevel(originalLevel);
             logger.detachAppender(logs);
             logs.stop();
         }
@@ -184,6 +200,24 @@ public class ClientServiceImplUTest {
             .thenAnswer(invocation -> {
                 HttpRequest request = invocation.getArgument(0);
                 assertEquals(URI.create("http://localhost:8080/canonical"), request.uri());
+                return response(200, "{\"project\":[{\"projectId\":42}]}");
+            });
+
+        assertEquals(42, classUnderTest.getClient(client.getId()).getProjects().iterator().next().getId());
+        Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void queryOnlyRedirectKeepsTheCurrentPathAndReplacesTheQuery() {
+        Client client = getClient();
+        classUnderTest.setProjectsUrl("http://localhost:8080/client/{clientId}/projects?old=1");
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "?x=a%2Fb"))
+            .thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                assertEquals(URI.create("http://localhost:8080/client/" + client.getId() + "/projects?x=a%2Fb"),
+                    request.uri());
                 return response(200, "{\"project\":[{\"projectId\":42}]}");
             });
 
