@@ -146,6 +146,10 @@ is not granted write access to the Snowman app image repository or access
 to unrelated objects.
 The source upload checks the stored ZIP's checksum against the saved plan
 before either function can build from its pinned object generation.
+If the checksum check fails, discard the saved plan and regenerate a
+saved plan from the approved source with the default refresh enabled.
+Review that it re-uploads the ZIP and pins the functions to the resulting
+generation before applying. Do not bypass the checksum check.
 Without both inputs, only the existing `/health` probe runs. Terraform
 requires both inputs before enabling a DC verification hostname. Native
 uptime-check OIDC cannot set this custom audience.
@@ -1053,9 +1057,12 @@ as described below. Do not freeze writes or start promotion until those
 checks pass.
 
 For later upgrades outside first cutover, defer creating any missing
-snooze-listed policy until the primary serves normal traffic. If a probe
-is configured, verify a fresh passing result; an expected maintenance 503
-is not a pass.
+snooze-listed policy until the primary serves normal traffic. If the main
+probe is configured, require both `iap_synthetic_probe_dns_handoff_verified`
+and `iap_synthetic_probe_paging_enabled` to be `true` in production tfvars.
+Before proceeding, verify the live probe policy is enabled with every
+approved on-call channel and the probe has a fresh passing result.
+An expected maintenance 503 is not a pass.
 
 In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
@@ -2667,8 +2674,8 @@ If failback is aborted, end it before the route rollback. A later
    `iap_synthetic_probe_paging_enabled = true`. Review and apply a saved
    plan that only attaches the approved notification channels to the main
    signed-in read policy. Verify those channels on the live policy and
-   retain both settings for normal operations, failback, return, and
-   recovery. Do not end the cutover
+   persist both values as `true` in production tfvars for normal operations,
+   failback, return, and recovery. Do not end the cutover
    snooze until paging is attached and the remaining cutover checks pass.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the

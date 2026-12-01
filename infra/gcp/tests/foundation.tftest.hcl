@@ -701,7 +701,23 @@ run "attach_signed_in_probe_channels_after_dns_handoff" {
   }
 }
 
-run "reject_muted_signed_in_probe_on_production_dc_route" {
+run "reject_cleared_probe_handoff_after_production_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "reject_cleared_probe_handoff_on_production_dc_route" {
   command = plan
 
   variables {
@@ -711,7 +727,6 @@ run "reject_muted_signed_in_probe_on_production_dc_route" {
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
-    iap_synthetic_probe_paging_enabled        = false
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
     dc_failback = {
       ip_address              = "10.80.2.25"
@@ -731,7 +746,7 @@ run "reject_muted_signed_in_probe_on_production_dc_route" {
     values          = { generated_id = 987654322 }
   }
 
-  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
 }
 
 run "reject_cross_project_synthetic_probe_email" {
@@ -4146,8 +4161,11 @@ run "configure_signed_in_dc_verification" {
   }
 
   assert {
-    condition     = google_storage_bucket_object.iap_probe["read"].source_md5hash == "1B2M2Y8AsgTpgAmY7PhCfg=="
-    error_message = "Configure the provider with the planned archive MD5 encoded as Base64."
+    condition = (
+      google_storage_bucket_object.iap_probe["read"].source_md5hash == null &&
+      google_storage_bucket_object.iap_probe["read"].md5hash == local.iap_probe_archive_base64md5["read"]
+    )
+    error_message = "Use the planned archive MD5 for the upload check without overriding the provider's drift detection."
   }
 
   assert {

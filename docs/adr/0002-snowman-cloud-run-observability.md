@@ -437,12 +437,14 @@ freezing writes. For first cutover, leave only the main signed-in probe
 policy unattached using `iap_synthetic_probe_paging_enabled = false`:
 the check rejects legacy DNS. Once DNS checks and a fresh signed-in
 monitor result pass, attest `iap_synthetic_probe_dns_handoff_verified`
-and attach the probe channels while the snooze is still active. Retain
-both settings after first cutover. Verify the live policy and its approved
-channels before the failback freeze and after the switch, even if an
-outage prevents a pre-freeze signed-in read. For later upgrades
-outside first cutover, defer creation of missing snooze-listed policies
-until the primary API serves normal traffic.
+and attach the probe channels while the snooze is still active. Persist
+both values as `true` in production tfvars after first cutover. Verify
+the live policy and its approved channels before the failback freeze and
+after the switch, even if an outage prevents a pre-freeze signed-in read. For later upgrades
+outside first cutover, confirm both production tfvars settings are still
+`true` and verify the live probe policy is enabled with every approved
+on-call channel before proceeding. Defer creation of missing snooze-listed
+policies until the primary API serves normal traffic.
 Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate

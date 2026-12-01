@@ -679,11 +679,7 @@ variable "iap_synthetic_probe_paging_enabled" {
   nullable    = false
 
   validation {
-    condition = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !(
-      var.iap_synthetic_probe_dns_handoff_verified || try(var.dc_failback.route_api, false) ||
-      var.forced_failback_fence || var.cloud_sql_failback_fence || var.return_api_read_only ||
-      var.pitr_cloud_run_only || var.reverse_replica_retired
-      ) || (
+    condition = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !(var.iap_synthetic_probe_dns_handoff_verified || local.iap_probe_post_handoff) || (
       var.iap_synthetic_probe_paging_enabled && length(var.notification_channels) > 0 &&
       alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
     )
@@ -692,10 +688,23 @@ variable "iap_synthetic_probe_paging_enabled" {
 }
 
 variable "iap_synthetic_probe_dns_handoff_verified" {
-  description = "Attest that primary DNS points to the IAP load balancer and the signed-in probe passes. Retain after first cutover, including during DC failback and return."
+  description = "Attest that primary DNS points to the IAP load balancer and the signed-in probe passes. Persist true in production tfvars after first cutover, including during DC failback and return."
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition     = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !local.iap_probe_post_handoff || var.iap_synthetic_probe_dns_handoff_verified
+    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars during failback, return, recovery, and after closing the rollback window."
+  }
+}
+
+locals {
+  iap_probe_post_handoff = (
+    try(var.dc_failback.route_api, false) || var.forced_failback_fence ||
+    var.cloud_sql_failback_fence || var.return_api_read_only || var.pitr_cloud_run_only ||
+    !var.rollback_window_open
+  )
 }
 
 variable "manage_app_iap_settings" {

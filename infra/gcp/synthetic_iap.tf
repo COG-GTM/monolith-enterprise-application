@@ -145,16 +145,15 @@ resource "google_project_iam_member" "iap_probe_staged_source" {
 }
 
 resource "google_storage_bucket_object" "iap_probe" {
-  for_each       = local.iap_probe
-  name           = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
-  bucket         = google_storage_bucket.iap_probe[each.key].name
-  source         = data.archive_file.iap_probe[each.key].output_path
-  source_md5hash = local.iap_probe_archive_base64md5[each.key]
+  for_each = local.iap_probe
+  name     = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
+  bucket   = google_storage_bucket.iap_probe[each.key].name
+  source   = data.archive_file.iap_probe[each.key].output_path
 
   lifecycle {
     postcondition {
       condition     = self.md5hash == local.iap_probe_archive_base64md5[each.key]
-      error_message = "The uploaded signed-in probe source ZIP does not match the planned archive checksum. Regenerate and review the plan before building the probe."
+      error_message = "The uploaded signed-in probe source ZIP does not match the planned archive checksum. Regenerate, review, and apply a fresh plan with refresh enabled to re-upload the archive before building the probe."
     }
   }
 }
