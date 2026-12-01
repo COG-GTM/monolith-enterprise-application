@@ -278,6 +278,8 @@ never use those values to bypass the production gate.
   not allowed in their URI component (for example, `%20` for a space,
   `%7C` for a pipe, or `%5B` and `%5D` for brackets in the path).
   Every percent escape must have two hexadecimal digits.
+  For IPv6 literal hosts, use hexadecimal groups in brackets; the app
+  rejects a dotted IPv4 suffix inside the brackets.
   HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
@@ -297,7 +299,7 @@ never use those values to bypass the production gate.
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
   To roll back a Cloud SQL schema change, ship a reviewed forward changeset
-  through CI's fixed Liquibase `update` job. If data was lost, follow the
+  through the guarded Liquibase `update` job. If data was lost, follow the
   [rollback-window PITR](#outage-forced-failback-fence) or
   [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
   `liquibase:rollback` is for local or disposable databases only. Never run it
@@ -855,21 +857,21 @@ On Cloud Run, set `allowed_write_origins` in Terraform to a list of exact
 comma-separated `ALLOWED_WRITE_ORIGINS` on the app revision, including in
 maintenance and recovery; an empty list omits the variable. Never set it
 by hand on Cloud Run. For a DC deployment, set the equivalent comma-separated
-value in the hardened service configuration only if needed. This setting
-does not permit separate-origin browser writes marked `same-site` or
-`cross-site` by `Sec-Fetch-Site`.
+value in the hardened service configuration only if needed. The app
+consults this allowlist only when `Sec-Fetch-Site` is absent. Writes marked
+`same-site` or `cross-site` still get HTTP 403 even for allowlisted origins.
 
-Before retirement, inventory every direct caller and route on the old
+Before the write freeze, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
 `/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
 caller and route verify a replacement that actually serves it. Every
 writer must authenticate to IAP as its production identity and verify
 each supported write route using its actual browser or programmatic client.
-Rehearse all replacements in staging before the freeze. Run the production
-programmatic canaries before moving DNS and the browser canaries on the
-final hostname before resuming writes or retiring the legacy listener.
-An unverified replacement blocks writer sign-off. Do not send writes to the
-read-only DC verification hostname.
+Verify each writer's IAP-backed replacement in staging before the freeze;
+an unverified replacement blocks the freeze. Run separate production
+writer canaries only once the writable Cloud Run API is serving after
+promotion, through the isolated pre-DNS hostname before moving DNS.
+Do not send writes to the read-only DC verification hostname.
 
 In the hardened DC app, every `GET /client/{id}` requires a verified IAP
 JWT. Missing, invalid, or wrong-audience assertions return HTTP 401
@@ -923,7 +925,9 @@ production writes if any required check fails or a candidate digest changes.
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
 readers have moved, then stop the old app on every host, disable automatic
-restarts, and verify each old JVM has exited. A Quartz table check alone
+restarts, and verify each old JVM has exited before promoting DMS.
+Do not wait for the post-promotion production writer canaries to stop
+legacy Jetty. A Quartz table check alone
 does not prove the old scheduler stopped. Keep the old listener out of
 service; permanently retire it only after verifying the cutover switch.
 If using the optional route for an approved IAP writer canary, run it only
@@ -941,7 +945,7 @@ cutover or failback fences or after reverse-replication sign-off.
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
-`predns_iap_access_members` to only individually approved **programmatic writer**
+`predns_iap_access_members` to only individually approved **writer**
 canary principals or a vetted group containing only those principals. Do not
 grant access to read-only testers, copy `iap_access_members`, or reuse
 general access groups. This IAP grant is not method-scoped. On this global
@@ -979,7 +983,13 @@ backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. The temporary `cutover_api_read_only`
 deny applies only to the primary policy so pre-DNS writer canaries can
-run. The `return_api_read_only` deny applies to both policies.
+run. Install it before promotion and keep it, and the canary-only
+pre-DNS IAP policy, through all post-promotion checks. The
+`return_api_read_only` deny applies to both policies. First cutover
+does not use the priority-0 forced failback deny. Where that deny is
+active during recovery, leave it in place until the
+[fence handoff](#hand-off-the-cloud-run-api-fence) has installed and
+verified its priority-10 replacement; never remove both to run a probe.
 After the apply, read the live global `snowman` and `snowman-predns`
 backend IDs and confirm both have IAP enabled. Construct each assertion
 audience using the live project number and backend ID. Require the main
@@ -1185,6 +1195,11 @@ and the Cloud Run revision inventory and check the retired revisions'
 instance counts (`run.googleapis.com/container/instance_count`). Block
 promotion until all unsafe revisions are gone and none are still running.
 Keep the safe settings until the DC reverse-replication check below passes.
+In a separate reviewed apply before promotion, set
+`cutover_api_read_only = true`. Verify the primary `snowman` policy has
+the non-preview priority-10 `deny(502)` for non-GET/HEAD requests and the
+legacy project-delete path on any method. Verify the pre-DNS policy has
+no cutover deny and its IAP grants are still canary-only.
 
 Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
@@ -1423,9 +1438,9 @@ only `compute.backendServices.get`, on the main Snowman load-balancer
 backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
-on the job for reads, updates, execution and polling, including
-`run.executions.list` so CI can check for unfinished executions. It grants
-Service Account User on the Liquibase runtime account for `actAs`.
+on the update job for reads, image updates and update-operation polling only.
+It grants Service Account User on the Liquibase runtime account for
+`actAs` when updating the job. CI cannot execute either Liquibase job.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1455,14 +1470,22 @@ baseline, outside the CI writer's control. Reapprove the baseline after
 any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
-Before enabling Liquibase releases, require #92 to wire the
-[`liquibase-job.jq`](liquibase-job.jq) check into the workflow, replacing
-its empty-command expectation. Before the image update, run the check
-against the reviewed baseline and live v2 job JSON with `image=""`.
-Update with `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
-and no other configuration flags. Immediately before execution, read
-the live v2 job again and run the same check with the full reviewed
-image reference:
+Before enabling Liquibase releases, require #92 to separate publishing
+from execution and replace its empty-command expectation with the
+[`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
+
+1. The executor checks for unfinished executions before publishing begins.
+   Keep other deploys, executions and Terraform changes paused through
+   the run.
+2. CI checks the reviewed baseline and live v2 job JSON with `image=""`,
+   then publishes the reviewed digest with
+   `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST` and no
+   other configuration flags. CI hands off the digest, not a job
+   configuration, and cannot start the job.
+3. As `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`,
+   read fresh stored v2 job JSON immediately before executing. Check it
+   against the independently reviewed baseline and the full reviewed
+   image reference:
 
 ```sh
 jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
@@ -1474,11 +1497,21 @@ are blocking: on a failed read, command or args mismatch, or any non-image
 configuration drift, do not execute the job. Server and CLI bookkeeping
 fields are not configuration, including the `client.knative.dev/nonce`
 execution-template label added by gcloud on the update job. All other
-labels must match. Keep other deploys, executions and Terraform
-changes paused. Bind the run to the checked job version by passing its
+labels must match. Bind the run to the checked job version by passing its
 nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
 reverify rather than retry unconditionally. Wait for the exact execution
-to succeed before continuing.
+to succeed before continuing or resuming the app release.
+
+Set `liquibase_executor_impersonators` only to named users or service
+accounts that operate the guarded execution flow outside CI's control.
+The default is empty. The executor can read, run and poll only the two
+Liquibase jobs, without overrides or updates. Running the stored job
+without overrides does not require `actAs` on its runtime account.
+IAM does not enforce the jq guard. Before enabling releases, verify
+effective IAM, including inherited and group grants: CI and principals
+it controls must not be able to execute either job, directly or through
+impersonation. Keep the guard, baseline, and executor access outside CI's
+control; do not make executor credentials available to the CI publish step.
 
 Apply the same check before running the status job, using
 `--arg job snowman-liquibase-status` and the Terraform-managed status image
@@ -1505,7 +1538,7 @@ using the operator's job-scoped permissions.
    target differs. Verify the live status job uses the approved digest and
    the pinned command and args `["status", "--verbose"]`. Verify the update job uses the
    pinned command and args `["update"]`; CI sets its image to the same approved digest
-   before executing it. Do not approve production CI before the status gate.
+   before the executor runs it. Do not approve production CI before the status gate.
    From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
 
@@ -1540,9 +1573,9 @@ using the operator's job-scoped permissions.
    maintenance with Quartz disabled. Record the tested digest as production's
    `APPROVED_LIQUIBASE_DIGEST` and approve #92's `first_cutover` workflow
    from the same dispatch that produced the staging evidence. Keep writes
-   frozen and pause other deploys, executions and Terraform changes. Only CI runs
+   frozen and pause other deploys, executions and Terraform changes. Only the executor runs
    `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
-   passes. Require the CI execution
+   passes. Require the guarded execution
    to succeed and verify in its logs that repeatable 008 ran and validated
    Quartz JobStore. CI stages the approved app image without shifting traffic;
    do not enable Quartz or deploy the normal-mode candidate until these
@@ -1643,11 +1676,9 @@ using the operator's job-scoped permissions.
    and test results do not carry over.
 5. After Quartz preflight succeeds and before switching production DNS,
    confirm the exact verified API revision is still ready, with
-   `MAINTENANCE_MODE=false`. Before moving traffic, set
-   `cutover_api_read_only = true` in a separate interactive apply. Verify the
-   primary `snowman` policy has a non-preview priority-10 `deny(502)` for
-   non-GET/HEAD requests and the legacy project-delete path on any
-   method, and the pre-DNS policy does not.
+   `MAINTENANCE_MODE=false`. Before moving traffic, reverify that
+   `cutover_api_read_only = true`, the installed priority-10 deny is
+   unchanged on the primary policy, and pre-DNS remains canary-only.
    Confirm the primary backend logs all requests for the deny probe.
    Set `API_REVISION` to the verified revision and assign
    it 100% of service traffic, not a target following `LATEST`:
@@ -1719,15 +1750,18 @@ using the operator's job-scoped permissions.
    maintenance, and stop before writer canaries or DNS.
    Immediately before any writer canary, repeat the
    ordinary signed-in user's IAP-generated HTTP 403 check on the
-   pre-DNS API; stop if it does not pass. Keep DC in maintenance and allow only approved
-   programmatic canaries on the writable pre-DNS Cloud Run API. Each
-   programmatic writer must use its own
+   pre-DNS API; stop if it does not pass. Keep DC in maintenance and
+   allow only approved writer canaries on the writable pre-DNS Cloud Run
+   API. Each writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
-   an authorized call for each supported method and route it uses. Do not
-   send browser writer canaries to the pre-DNS hostname; test them on the
-   final hostname in step 7. Use
-   approved disposable data for writes and confirm the expected result.
+   an authorized call for each supported method and route it uses.
+   For browser writers, use the actual browser from the writer's real
+   origin with the browser-generated `Sec-Fetch-Site` unchanged. Verify
+   before freezing that the writer can use this isolated endpoint from
+   that origin; if it cannot pass the origin check, stop rather than
+   lift the primary fence, change the origin, or substitute a CLI.
+   Use approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
    equivalent staging evidence, the limitation, and who was notified and
@@ -1740,9 +1774,9 @@ using the operator's job-scoped permissions.
    not successful writes or cutover regressions. Apply the evidence and
    notification requirements above before marking either operation unsupported.
 
-   Each programmatic cross-user delete writer must send `DELETE /user/{id}/delete`
+   Each cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
-   Require HTTP 200 and confirm deletion. For each programmatic owner-only `/user`
+   Require HTTP 200 and confirm deletion. For each owner-only `/user`
    writer, require both a signed-in `GET /user/{id}` returning HTTP 200
    and its real row, and a valid signed-in `POST /user/update` targeting
    another user's approved disposable row returning HTTP 403. The
@@ -1761,7 +1795,7 @@ using the operator's job-scoped permissions.
    The live writer canaries have not been exercised.
 
 6. Keep legacy writers paused after the freeze. Before moving DNS, require
-   every programmatic writer in the inventory to have verified an authorized call under
+   every writer in the inventory to have verified an authorized call under
    its production identity on the Cloud Run IAP API for every supported
    method and route it uses, not just `/user`. The pre-DNS
    writer canaries count for the operations they cover. Mark an operation
@@ -1804,7 +1838,7 @@ using the operator's job-scoped permissions.
    canary-only pre-DNS backend.
 
    Submit the prepared production DNS change as soon as all required
-   post-promotion gates and programmatic writer canaries pass. Do not schedule
+   post-promotion gates and production writer canaries pass. Do not schedule
    unrelated work between sign-off and DNS submission. In that DNS change,
    replace the primary A record with the load balancer's `load_balancer_ip`
    IPv4 address and remove all legacy AAAA records for the primary hostname.
@@ -1837,8 +1871,9 @@ using the operator's job-scoped permissions.
    AAAA answers. An IPv4 or proxied success does not count.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
-   primary hostname. Keep routine writes paused through step 7's browser
-   writer checks. Do not reopen the legacy writer listener.
+   primary hostname. Keep routine writes paused through step 7 and keep
+   the pre-DNS route canary-only until routine writes resume. Do not reopen
+   the legacy writer listener.
 
 7. After DNS and the signed-in checks pass, release the temporary named
    revision pin so later Terraform revisions (including changes to
@@ -1872,10 +1907,12 @@ using the operator's job-scoped permissions.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   With routine writers and CI still paused, set `cutover_api_read_only = false` in a
-   separate interactive apply. Verify the deny is gone and the normal WAF
+   Only after all production writer canaries on the writable pre-DNS
+   endpoint and the post-DNS checks above pass, set
+   `cutover_api_read_only = false` in a separate interactive apply with
+   routine writers and CI still paused. Verify the deny is gone and the normal WAF
    and pre-DNS IAP isolation are unchanged. While only approved operators
-   run canaries, require each browser writer's supported operations on
+   run final primary-host checks, require each browser writer's supported operations on
    approved disposable data to pass from the same real origin and
    identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
@@ -1950,7 +1987,7 @@ using the operator's job-scoped permissions.
    administrator. Retrieve the admin password from Secret Manager or set a
    one-off password with `gcloud sql users set-password`. As that administrator,
    run `CREATE DATABASE` and apply and verify the MySQL grants described above
-   for both registered users before CI can run Liquibase.
+   for both registered users before the executor can run Liquibase.
    Rotate the admin password afterward or
    remove the temporary dedicated administrator.
    IAM login does not grant MySQL admin privileges. To verify IAM login,
@@ -1959,7 +1996,9 @@ using the operator's job-scoped permissions.
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
-   image inputs unset. Follow the IAP audience setup above. Review the full
+   image inputs unset. Set staging `liquibase_executor_impersonators` to
+   the approved guarded release principals. Follow the IAP audience setup
+   above. Review the full
    plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
@@ -1972,8 +2011,9 @@ using the operator's job-scoped permissions.
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
    update the service (including traffic). Verify the Liquibase role can
-   read, update and run the job and read its executions and operations.
-   Neither role grants delete, policy changes, or execution overrides:
+   read and update the job and poll the update operation, but cannot run the job.
+   Neither role grants delete, policy changes, or execution overrides.
+   Verify the executor grant on both jobs:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
@@ -1981,11 +2021,15 @@ using the operator's job-scoped permissions.
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
    gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanLiquibaseExecutor --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    gcloud run jobs get-iam-policy "$(terraform output -raw liquibase_job)" \
      --project=PROJECT_ID --region=REGION
+   gcloud run jobs get-iam-policy snowman-liquibase-status --project=PROJECT_ID --region=REGION
+   gcloud iam service-accounts get-iam-policy \
+     snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    gcloud iam service-accounts get-iam-policy \
      snowman-liquibase@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    ```
@@ -2057,13 +2101,13 @@ using the operator's job-scoped permissions.
    `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
    and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
    The dispatcher selects staging; `target` is an internal reusable-workflow input.
-   Run this staging CI release authenticated by WIF as the configured
-   CI deploy service account, without broader Cloud Run roles or an operator
-   completing any release step. From the workflow logs, verify that identity
-   publishes both images, lists the Liquibase job's executions, updates and
-   executes the job, polls it
-   to success, and deploys the app and polls its update to completion. Confirm
-   it can read the resulting revision and verify traffic. Save the workflow
+   Run the staging release with the CI publishing step authenticated by
+   WIF as the configured CI deploy service account, without broader Cloud
+   Run roles. Verify from workflow and audit logs that CI publishes both
+   images and updates only the Liquibase image, and that the separate
+   executor follows the drift gate and polls its execution to success.
+   Verify that CI then deploys the app, polls its update to completion,
+   reads the resulting revision and verifies traffic. Save the workflow
    run link as evidence. If deploy or polling is denied, stop production
    rollout and investigate the denied permission and scope; an IAM policy
    read or mocked plan alone is not a pass. Verify VPN, DNS, HTTPS and IAP.

@@ -13,6 +13,7 @@ locals {
   grant_ci_deploy_access                 = var.ci_deploy_service_account_email != null
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
   grant_liquibase_status_access          = var.enable_liquibase_job && var.liquibase_status_operator_member != null
+  liquibase_executor_account_id          = "snowman-liquibase-executor"
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
   verifier_operator_is_ci                = local.grant_ci_return_verification_access ? try(lower(var.return_verification_target.invoker_member) == "serviceaccount:${var.ci_deploy_service_account_email}", false) : false
   return_verifier_account_id             = "snowman-return-verifier"
@@ -107,10 +108,7 @@ resource "google_project_iam_custom_role" "ci_liquibase_deployer" {
   role_id = "snowmanCiLiquibaseDeployer"
   title   = "Snowman CI Liquibase deployer"
   permissions = [
-    "run.executions.get",
-    "run.executions.list",
     "run.jobs.get",
-    "run.jobs.run",
     "run.jobs.update",
     "run.operations.get",
   ]
@@ -132,6 +130,48 @@ resource "google_service_account_iam_member" "liquibase_ci" {
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
+resource "google_service_account" "liquibase_executor" {
+  count        = var.enable_liquibase_job ? 1 : 0
+  account_id   = local.liquibase_executor_account_id
+  display_name = "Snowman Liquibase executor"
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_project_iam_custom_role" "liquibase_executor" {
+  count   = var.enable_liquibase_job ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanLiquibaseExecutor"
+  title   = "Snowman Liquibase executor"
+  permissions = [
+    "run.executions.get",
+    "run.executions.list",
+    "run.jobs.get",
+    "run.jobs.run",
+    "run.operations.get",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "liquibase_executor" {
+  for_each = var.enable_liquibase_job ? toset(["update", "status"]) : toset([])
+  project  = var.project_id
+  location = var.region
+  name     = each.key == "update" ? one(google_cloud_run_v2_job.liquibase).name : one(google_cloud_run_v2_job.liquibase_status).name
+  role     = one(google_project_iam_custom_role.liquibase_executor).name
+  member   = one(google_service_account.liquibase_executor).member
+}
+
+resource "google_service_account_iam_member" "liquibase_executor_impersonator" {
+  for_each           = var.enable_liquibase_job ? var.liquibase_executor_impersonators : toset([])
+  service_account_id = one(google_service_account.liquibase_executor).name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
+
+  depends_on = [google_project_service.foundation["iamcredentials.googleapis.com"]]
 }
 
 resource "google_project_iam_custom_role" "liquibase_status_operator" {
