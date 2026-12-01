@@ -1520,7 +1520,10 @@ image digests before resuming CI.
    require both the URL map's top-level default service and the
    primary and retained API matchers' default services to remain unchanged. Reject
    the plan if it changes Cloud Run, either API default, or any other API
-   routing. This apply moves only exact `/health` to the IAP-disabled DC
+   routing. Both the health and API route plans must leave Cloud SQL settings
+   and replication credentials unchanged; use the foundation's separate
+   [database-only applies](#reverse-replication-to-dc) for those changes.
+   This apply moves only exact `/health` to the IAP-disabled DC
    hybrid NEG backend with the same Cloud Armor rate limit. Make a public `GET /health` to the
    primary hostname using a unique, non-secret User-Agent that the DC
    listener records. Require HTTP 200 and `{"status":"UP"}`, and match the
@@ -1532,6 +1535,7 @@ image digests before resuming CI.
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Then set `dc_failback.route_api = true`, disable the verification canary
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
+   At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary hostname, and disables
