@@ -250,12 +250,14 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `e8cc44f`](https://github.com/COG-GTM/monolith-enterprise-application/commit/e8cc44f)
+[#96 at `805574a`](https://github.com/COG-GTM/monolith-enterprise-application/commit/805574a)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
 emitted once per confirmed copy, without a separate alert. Both loggers
-stay at their respective levels regardless of `LOG_LEVEL`. The metrics label
+stay at their respective levels regardless of `LOG_LEVEL`. #96 also pins
+gRPC/Netty frame logging at INFO so `LOG_LEVEL=DEBUG` cannot log Pub/Sub
+request headers. The metrics label
 counts by messaging port only; the correlation ID stays in the log. The unconfirmed alert
 uses the configured notification channels and fires on any positive
 five-minute count. Keep it outside maintenance snoozes: a missed
@@ -310,6 +312,16 @@ Each consumer's subscription must exist before the harness run and before
 any publisher first publishes directly or any bridge first publishes to
 its topic. A later subscription does not receive those earlier messages,
 and seeking cannot recover them.
+Consumer instances that split work on the same JMS queue must share one
+Pub/Sub subscription. Separate subscriptions would each receive every message.
+Configure each subscription to retain messages from the earliest allowed
+seek time until the consumer switches. Set `--message-retention-duration`
+to at least the planned gap from the first bridge or direct publish to the
+last consumer switch, plus the longest cutover slip. Enable
+`--retain-acked-messages` if anything acknowledges messages before the
+switch, including harness fixture or bridged-message checks. Subscription
+retention caps at 7 days; if the gap can be longer, also configure topic
+retention (up to 31 days) to cover it.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
@@ -348,7 +360,9 @@ no later than the earliest of the time it stopped reading JMS, the first direct
 publish by any publisher that switched to Pub/Sub, and the first publish
 by any bridge to that topic. Omit a publish time only if that type of
 publish never occurred. This prevents the seek from acknowledging unread
-direct or bridged messages. Consumers must tolerate duplicates.
+direct or bridged messages. Verify the seek time is inside the retained
+window before seeking. If it is outside that window, do not switch.
+Consumers must tolerate duplicates.
 
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
