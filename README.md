@@ -258,9 +258,10 @@ restore workload IAM in maintenance with Quartz off and any forced deny
 still live; install and verify the GET/HEAD-only policy while the forced
 deny stays live; then, if active, remove only the forced deny and verify
 the replacement is unchanged. In staging and production, once traffic
-exercises the Cloud Run API policy, require a signed write to receive
-Cloud Armor HTTP 502 and a signed GET to receive HTTP 200. Saved-plan review, not Terraform,
-enforces the order.
+exercises the Cloud Run API policy and the verified non-maintenance
+revision is serving, require a signed write to receive Cloud Armor
+HTTP 502 and a signed GET to receive HTTP 200. Saved-plan review, not
+Terraform, enforces the order.
 Before preparing or verifying the candidate, run the fixed Liquibase
 status job as the operator, then approve the separate `update_dc_return`
 dispatch with the protected `APPROVED_LIQUIBASE_DIGEST`. CI runs the
