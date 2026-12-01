@@ -2514,30 +2514,33 @@ referencing projects. If identity or uniqueness is uncertain, stop
 without deleting anything. Resume routine writes and CI only after all
 canary and cleanup checks pass.
 
-Before production cutover, rehearse and time the full healthy-DC path in
-staging, including its reverse-replication and re-attestation gates.
-Use a restore point behind the DC replica's already-applied transactions
-and keep DC MySQL read-only and fenced. Record the restore point, evidence
-that DC was ahead, the simulated outage and normal-traffic times, and the
-normal-traffic checks. This full-path timing is separate from the
-one-hour Cloud Run recovery objective below; do not skip re-attestation
-on the healthy-DC path to meet that objective.
+Before production cutover, run two separate timed staging rehearsals
+with the rollback window open:
 
-Before production cutover, run a separate timed staging drill of
-[Cloud Run-only PITR](#recover-when-dc-cannot-serve-health) with the
-read-only DC health listener unavailable. Keep the public API on Cloud
-Run and leave private tag access disabled. If public health starts on DC,
-include the separate health-only apply and live URL map check in the drill.
-Record that primary
-`GET /health` reports `UP` for the exact pinned maintenance revision
-and then for the pinned recovery revision while the priority-0 forced
-deny is still live; also record the signed primary API's HTTP 502
-under that deny. Start at the simulated outage and stop only after the
-primary-host canaries and `LATEST` handoff pass and Cloud Run serves
-normal traffic. Record the start and end times and the route, revision,
-and fence evidence. Reverse-replication re-attestation takes place later
-and is outside the one-hour recovery time objective (RTO). Missing evidence
-or more than one hour to normal Cloud Run traffic blocks production cutover.
+- **Healthy DC:** Use a restore point behind the DC replica's already-applied
+  transactions and keep DC MySQL read-only and fenced. Record evidence
+  that DC was ahead. Preserve and reconcile the DC delta, rebuild reverse
+  replication, and verify and re-attest it before restoring normal traffic.
+- **[Cloud Run-only](#recover-when-dc-cannot-serve-health):** Start with
+  public `/health` routed to the read-only DC listener, then make that
+  listener unavailable. Include the separate health-only saved-plan
+  apply back to Cloud Run and verify the live URL map. Keep the public API
+  on Cloud Run and private tag access disabled. With the priority-0
+  forced deny still live, record primary `GET /health` returning `UP`
+  for the exact pinned maintenance and recovery revisions in turn, and a
+  signed primary API GET returning HTTP 502. DC re-attestation takes
+  place later, outside this path's recovery time objective.
+
+For each rehearsal, record the recovery time (RTO): start at the
+simulated outage and stop only after the primary-host canaries and
+`LATEST` handoff pass and Cloud Run serves normal traffic. Record the
+start and end times and the route, revision, and fence evidence.
+Also record the restore-point timestamp and the last committed write
+timestamp on the relevant DC replica or former Cloud SQL primary before
+recovery. Measure the recovery point gap (RPO) from the restore point to
+that write, before any reconciliation. Missing evidence, an RPO over
+five minutes, or an RTO over one hour on either path blocks production
+cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
