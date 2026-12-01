@@ -416,6 +416,118 @@ run "monitoring_only_health_route" {
   }
 }
 
+run "cloud_run_observability" {
+  command = plan
+
+  variables {
+    monitoring_notification_channels = ["projects/snowman-test/notificationChannels/12345"]
+    request_latency_threshold_ms     = 800
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_slo.availability
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/availability"
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_slo.latency
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/latency"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_slo.availability.goal == 0.995 &&
+      google_monitoring_slo.availability.rolling_period_days == 30 &&
+      google_monitoring_slo.availability.service == google_monitoring_custom_service.snowman.service_id &&
+      strcontains(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter, "metric.type = \"run.googleapis.com/request_count\" AND resource.type = \"cloud_run_revision\" AND resource.labels.project_id = \"snowman-test\" AND resource.labels.location = \"us-central1\" AND resource.labels.service_name = \"snowman\"") &&
+      endswith(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).good_service_filter, "metric.labels.response_code_class != \"5xx\"") &&
+      google_monitoring_slo.latency.goal == 0.95 &&
+      google_monitoring_slo.latency.rolling_period_days == 30 &&
+      google_monitoring_slo.latency.service == google_monitoring_custom_service.snowman.service_id &&
+      startswith(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter, "metric.type = \"run.googleapis.com/request_latencies\"") &&
+      one(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).range).max == 800
+    )
+    error_message = "The service needs rolling request-based availability and latency objectives scoped to the Snowman Cloud Run service."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_monitoring_alert_policy.slo_burn)) == toset(["availability", "latency"]) &&
+      alltrue([
+        for slo_name, policy in google_monitoring_alert_policy.slo_burn :
+        one(one(policy.conditions).condition_threshold).filter == "select_slo_burn_rate(\"projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/${slo_name}\", \"3600s\")" &&
+        one(one(policy.conditions).condition_threshold).threshold_value == 14.4
+      ]) &&
+      alltrue([
+        for policy in concat(
+          values(google_monitoring_alert_policy.slo_burn),
+          [google_monitoring_alert_policy.uptime, google_monitoring_alert_policy.latency, google_monitoring_alert_policy.error_rate]
+        ) :
+        toset(policy.notification_channels) == var.monitoring_notification_channels &&
+        length(one(policy.documentation).content) > 0
+      ])
+    )
+    error_message = "Both objectives need burn-rate policies; all five policies must route to the existing channel and include triage documentation."
+  }
+
+  assert {
+    condition = (
+      endswith(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).filter, "metric.labels.check_id = \"snowman-health-test\"") &&
+      one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_COUNT_FALSE" &&
+      one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).threshold_value == 800 &&
+      one(one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_PERCENTILE_95" &&
+      endswith(one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).filter, "metric.labels.response_code_class = \"5xx\"") &&
+      one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).denominator_filter == one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter &&
+      one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).threshold_value == 0.05
+    )
+    error_message = "Direct incidents must fire on multi-location uptime failures, service-wide p95, or the 5xx fraction."
+  }
+
+  assert {
+    condition = (
+      google_project_service.foundation["logging.googleapis.com"].service == "logging.googleapis.com" &&
+      toset(keys(google_logging_metric.retries)) == toset(["jms", "rest"]) &&
+      alltrue([
+        for metric in google_logging_metric.retries :
+        strcontains(metric.filter, "resource.labels.service_name = \"snowman\"") &&
+        one(metric.metric_descriptor).metric_kind == "DELTA" &&
+        one(metric.metric_descriptor).value_type == "INT64" &&
+        strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${metric.name}")
+      ]) &&
+      strcontains(google_logging_metric.retries["jms"].filter, "continuing to retry.") &&
+      strcontains(google_logging_metric.retries["rest"].filter, "client_system_rest_retry") &&
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 6
+    )
+    error_message = "The dashboard must present uptime, request health and both scoped log-based retry counters."
+  }
+}
+
+run "reject_invalid_monitoring_inputs" {
+  command = plan
+
+  variables {
+    monitoring_notification_channels = ["#snowman-alerts"]
+    request_latency_threshold_ms     = 0
+  }
+
+  expect_failures = [var.monitoring_notification_channels, var.request_latency_threshold_ms]
+}
+
 run "failback_prepares_dc_without_switching_health" {
   command = plan
 

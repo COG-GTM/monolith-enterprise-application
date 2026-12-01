@@ -1,6 +1,7 @@
 # Snowman GCP foundation
 
-This Terraform root implements [ticket 4 and ADR 0001](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
+This Terraform root implements migration steps 4 (foundation) and 8 (observability) from the
+[GCP migration plan and ADR 0001](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
 **The GCP exception to the AWS-only infrastructure policy is pending. Do not merge or
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
@@ -20,6 +21,57 @@ tflint --recursive --config "$PWD/.tflint.hcl"
 
 The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
 or test real service behavior.
+
+## Cloud Run observability
+
+The existing public HTTPS probe uses the load balancer's exact `/health` route. It
+requires a successful HTTP response with JSON status `UP`. The rest of the app
+remains behind IAP. The health alert opens when two or more checker locations fail
+for two minutes; it follows the same URL if failback moves the health backend to the DC.
+
+Cloud Run request metrics cover requests reaching the Snowman container across
+revisions in the configured region, not failures at the load balancer or IAP. The
+30-day rolling availability SLO is 99.5% non-5xx, and the 30-day rolling latency SLO
+is 95% of requests within `request_latency_threshold_ms` (provisional default 1,000 ms;
+confirm with the service owner). Each SLO alerts above 14.4x budget burn over one hour.
+Separate alerts cover p95 over the latency target and 5xx over 5% of requests, each
+sustained for five minutes. The **Snowman Cloud Run observability** dashboard shows
+uptime, request count, p95, the 5xx fraction, and both retry counters.
+
+Set `monitoring_notification_channels` to full resource names for the target
+project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
+Connect the staging Slack channel to the on-call bot out of band. With no channel
+IDs, policies can open incidents but do not notify Slack. Never put Slack credentials
+or webhook URLs in Terraform inputs.
+
+The retry counters use the structured Cloud Logging output from the
+[cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
+The JMS counter counts warnings from ActiveMQ's failover transport (not each
+connection attempt), so it needs a failover broker URL and an operation that uses
+the broker. The REST counter expects `ClientServiceImpl` to log the exact
+`formattedMessage` `client_system_rest_retry` once per actual retry, with no client
+identifier or URL. PR #89 does not emit that marker; it needs app-side
+instrumentation before this counter can populate. The final lookup-failed warning
+is not a retry event. In either chart, no data does not prove there were no retries.
+
+### Staging verification after ARB approval
+
+Offline checks cannot exercise GCP API acceptance or a credentials-backed plan,
+provision the resources, or confirm live telemetry. Once the staging project,
+DNS/TLS, app, database and Slack destination are ready:
+
+1. Review the real plan and provision staging after approval. Verify external
+   `GET /health` returns 200 with `UP` and that protected routes still require IAP.
+   Confirm the uptime signal, both SLOs and the dashboard use the intended project,
+   region and service and populate under representative traffic.
+2. In a controlled staging exercise, interrupt database connectivity and check
+   that `/health` returns 503, the uptime policy opens an incident, Slack receives
+   it and the on-call bot triages it. Restore connectivity and verify recovery.
+3. Generate controlled 5xx and slow authenticated requests. Verify the error-rate,
+   p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
+   and lookback windows). Exercise ActiveMQ reconnect with a failover broker URL
+   and an adapter invocation. After the REST marker is available, induce a retryable
+   client-system failure and verify both log-based counters in the dashboard.
 
 ## Before a future staging deployment
 

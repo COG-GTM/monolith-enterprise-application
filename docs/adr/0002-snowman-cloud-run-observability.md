@@ -1,0 +1,91 @@
+# ADR 0002: Snowman Cloud Run observability
+
+- **Status:** Proposed
+- **Date:** 2026-12-01
+- **Ticket:** TASK-8
+- **ARB ticket:** TO BE CREATED; use the migration's pending GCP exception
+- **Related:** [Migration plan and ADR 0001](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
+
+## Context
+
+The migration needs to detect SQL-dependent readiness failures and regressions in
+Cloud Run request availability and latency. The on-call bot triages incidents
+delivered to Slack. GCP Monitoring and Logging resources are outside the AWS-only
+approved-infrastructure policy (T5). No GCP project exists; review is offline and
+there is no apply or merge before ARB approval.
+
+## Decision
+
+We will use the foundation's existing HTTPS probe and native Cloud Run metrics
+for request SLOs and alerting, route incidents to existing approved notification
+channels, and use log-based counters and a Cloud Monitoring dashboard to assist
+triage. No application or load balancer access policy changes are needed for the
+Terraform configuration.
+
+## Alternatives considered
+
+- **Do nothing:** The foundation would have a health probe but no incident policy
+  for it, no service error budget, and no Cloud Run latency/error-rate alerting.
+- **Add a separate external monitoring vendor:** Duplicates Cloud Run telemetry
+  and introduces another integration, data boundary and payment relationship.
+
+## Architecture
+
+```mermaid
+C4Container
+  title Snowman Cloud Run observability
+  System_Ext(slack, "Existing Slack channel", "GCP on-call bot observes alerts")
+  System_Boundary(gcp, "Snowman GCP project") {
+    Container(edge, "Foundation HTTPS load balancer", "IAP and Cloud Armor", "Exact /health is the only public application path")
+    Container(app, "Snowman Cloud Run", "Java", "Returns readiness based on MySQL connectivity")
+    Container(metrics, "Cloud Monitoring", "GCP managed", "Uptime, request telemetry, SLOs, policies and dashboard")
+    Container(logging, "Cloud Logging", "GCP managed", "Structured app logs and retry counters")
+  }
+  Rel(metrics, edge, "Probes GET /health", "HTTPS, no caller credentials")
+  Rel(edge, app, "Proxies app/health traffic", "Serverless NEG; IAP on non-health paths")
+  Rel(app, metrics, "Publishes request metrics", "GCP managed telemetry")
+  Rel(app, logging, "Emits structured logs", "Cloud Run stdout")
+  Rel(logging, metrics, "Publishes count metrics", "GCP managed telemetry")
+  Rel(metrics, slack, "Delivers incident notifications", "HTTPS, existing authorized Slack integration")
+```
+
+## Non-functional requirements
+
+- **Availability:** 99.5% non-5xx among requests reaching Cloud Run over 30 days.
+  The external readiness probe covers failures not seen by the container.
+- **Latency:** Provisional 95% within 1,000 ms at the container over 30 days;
+  confirm the threshold with the service owner before ARB.
+- **RPO / RTO:** No change to the application/data targets in ADR 0001.
+- **Peak load and scaling:** Peak load TBD per ADR 0001; counters and alerts reuse
+  managed signals across revisions without adding application instances.
+
+## Security & compliance
+
+Existing log classification, region, encryption, audit settings and access to
+Cloud Monitoring and Logging are inherited from the migration. Terraform stores
+channel IDs, not credentials. Notifications carry service identifiers and triage
+steps, not request bodies or client data. No new public path, IAM binding, log
+export or retention policy is introduced. Access to staging Slack and bot
+configuration needs confirmation before enabling delivery.
+
+## Cost
+
+Monthly incremental cost is TBD pending staging traffic and current Google Cloud
+pricing. Estimate from one existing probe, two SLOs, five policies, one dashboard
+and two project log-based counters; check pricing for condition evaluation and
+time series volume using expected log and request rates. No new compute instances
+or log sinks are planned.
+
+## Operations
+
+The Snowman service owner and on-call rotation are TBD as in ADR 0001. The
+[Terraform README](../../infra/gcp/README.md#cloud-run-observability) documents
+signals, staging verification and dependencies on app log emitters. To stop
+delivery without changing application traffic or the existing probe, remove the
+channel IDs and review the resulting policy-only plan.
+
+## Policy exceptions requested
+
+| Rule | Resources | Justification | Expiry |
+| --- | --- | --- | --- |
+| Approved infrastructure is AWS-only | GCP Cloud Monitoring service, SLOs, policies, dashboard and Cloud Logging counters | Use native telemetry and the existing migration/on-call integration | As determined by ARB for the migration exception |
