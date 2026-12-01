@@ -248,6 +248,8 @@ enrichment and use one slot; each request still has its own six-second
 deadline. The shared call gets its own six-second budget and is canceled
 only when no callers are still waiting. A new enrichment returns HTTP 503
 immediately if no slot is available, even after a successful database read.
+At most eight requests can wait on the same client's shared enrichment,
+including the first caller. Further callers receive HTTP 503 immediately.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
