@@ -109,6 +109,7 @@ resource "google_cloud_run_v2_service" "app" {
 
   depends_on = [
     google_project_service.foundation["run.googleapis.com"],
+    google_logging_project_exclusion.password_query_requests,
     google_compute_router_nat.snowman,
     google_project_iam_member.cloud_sql,
     google_secret_manager_secret_iam_member.app,

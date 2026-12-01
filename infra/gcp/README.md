@@ -198,8 +198,13 @@ or test real service behavior.
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Leave load-balancer request logging disabled until the application rejects
-  passwords in URL query strings and request log handling has been reviewed.
+  Load-balancer API request logging stays disabled. The project also excludes
+  load-balancer and Cloud Run request entries from the `_Default` sink when
+  their URL contains a `password` query key, including mixed case and
+  percent-encoded names. These request logs are not routed by the immutable
+  `_Required` audit sink. Apply the same exclusion to any custom or aggregated
+  sinks that could retain these requests before enabling request logging or
+  admitting traffic. The exclusion does not remove logs already stored.
 - To change hostnames, point the new hostname at the existing load balancer and
   add it to `additional_certificate_domains` without changing `domain`. Apply
   and wait for the new certificate to be active before switching `domain`. Keep

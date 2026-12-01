@@ -4,6 +4,7 @@ resource "google_project_service" "foundation" {
     "compute.googleapis.com",
     "iam.googleapis.com",
     "iap.googleapis.com",
+    "logging.googleapis.com",
     "monitoring.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
@@ -13,6 +14,25 @@ resource "google_project_service" "foundation" {
 
   service            = each.key
   disable_on_destroy = false
+}
+
+locals {
+  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%70|%50)(?:a|%61|%41)(?:s|%73|%53|%c5%bf)(?:s|%73|%53|%c5%bf)(?:w|%77|%57)(?:o|%6f|%4f)(?:r|%72|%52)(?:d|%64|%44)(?:[=&;#]|$)"
+}
+
+resource "google_logging_project_exclusion" "password_query_requests" {
+  project     = var.project_id
+  name        = "password-query-requests"
+  description = "Exclude request logs with a password query parameter from the default sink."
+  disabled    = false
+
+  filter = <<-EOT
+    (resource.type="http_load_balancer" OR
+     (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+    AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
+  EOT
+
+  depends_on = [google_project_service.foundation["logging.googleapis.com"]]
 }
 
 resource "google_project_iam_audit_config" "data_access" {

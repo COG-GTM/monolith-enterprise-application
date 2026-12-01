@@ -33,6 +33,45 @@ variables {
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
 
+run "exclude_request_logs_with_password_query" {
+  command = plan
+
+  assert {
+    condition = (
+      google_logging_project_exclusion.password_query_requests.project == var.project_id &&
+      !google_logging_project_exclusion.password_query_requests.disabled &&
+      trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
+        (resource.type="http_load_balancer" OR
+         (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
+      EOT
+      )
+    )
+    error_message = "Exclude matching load-balancer and Cloud Run request logs from the project's default sink."
+  }
+
+  assert {
+    condition = alltrue([
+      for url in [
+        "https://snowman.example.org/user/1?password=example",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
+        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+      ] : can(regex(local.password_query_url_pattern, url))
+      ]) && alltrue([
+      for url in [
+        "https://snowman.example.org/password=example",
+        "https://snowman.example.org/user/1?old_password=example",
+        "https://snowman.example.org/user/1?password_hint=example",
+        "https://snowman.example.org/user/1?id=1#?password=example",
+        "https://snowman.example.org/user/1?search=password%3Dexample",
+      ] : !can(regex(local.password_query_url_pattern, url))
+    ])
+    error_message = "Match the password key including encoded and bare forms, but not a path, fragment, value, or a different key."
+  }
+}
+
 run "protected_foundation" {
   command = plan
 
