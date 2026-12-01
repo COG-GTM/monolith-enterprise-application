@@ -12,6 +12,15 @@ import mysql.connector
 from mysql.connector import Error, errorcode
 
 
+EXIT_CODES = {"MATCH": 0, "DRIFT": 1, "LAG_FAILED": 2, "ERROR": 3}
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_CODES["ERROR"], f"error: {message}\n")
+
+
 def is_loopback(host):
     if host.lower() in ("localhost", "localhost."):
         return True
@@ -217,7 +226,7 @@ def nonnegative_seconds(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compare MySQL 8 source and target data.")
+    parser = ArgumentParser(description="Compare MySQL 8 source and target data.")
     parser.add_argument("--json", action="store_true", help="emit a JSON report for automation")
     parser.add_argument("--max-lag-seconds", type=nonnegative_seconds,
                         help="fail if lag exceeds this limit or cannot be measured")
@@ -230,12 +239,12 @@ def main():
     except KeyError as exc:
         print_report({"status": "ERROR", "error": f"Missing environment variable {exc.args[0]}"},
                      args.json)
-        return 2
+        return EXIT_CODES["ERROR"]
     except (Error, ValueError) as exc:
         print_report({"status": "ERROR", "error": str(exc)}, args.json)
-        return 2
+        return EXIT_CODES["ERROR"]
     print_report(report, args.json)
-    return 0 if report["status"] == "MATCH" else 1
+    return EXIT_CODES[report["status"]]
 
 
 if __name__ == "__main__":

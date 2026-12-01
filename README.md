@@ -168,8 +168,9 @@ differences, and data drift; it does not compare DDL or publish row values. Use
 `--exclude-table NAME` (repeatable) only for tables explicitly left out of migration.
 Omit `--json` for the human-readable report.
 
-An exit code of **0** means parity and any configured lag limit passed; **1** means
-drift or a failed lag limit; **2** means the check could not run. With a lag limit,
+Exit codes are **0** for match (including any lag gate), **1** for drift, **2** for a
+failed lag gate without drift, and **3** for an execution or usage error. If both
+drift and lag fail, drift takes precedence and the report shows both. With a lag limit,
 missing permissions, an unhealthy replica, or a standalone target fails the gate;
 omit the limit to compare data on two standalone databases. The tool reads MySQL's
 `Seconds_Behind_Source` (the maximum over channels) before and after the scans, with
