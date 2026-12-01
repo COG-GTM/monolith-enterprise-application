@@ -121,13 +121,17 @@ distinct stub projects via their bound client-system paths.
 ### Cloud Run releases
 
 Pull requests run `Maven verify` (JDK 17) and `Container build and simulated DC
-smoke test` without Google Cloud credentials. Changes to `master` deploy to
-staging after both checks pass, once release automation is enabled. Production
-requires a manual run from `master` with **promote_to_production** selected,
-a successful staging deploy in that run, and approval on the GitHub
-`production` environment. Both stages use the production `app` and `liquibase`
-images built in that run. The Compose-only `dc-app` image is used for smoke tests
-and is never uploaded as a release artifact.
+smoke test` without Google Cloud credentials. After staging bootstrap and
+with release automation enabled, changes to `master` deploy to staging
+after both checks pass. Normal production releases require a manual run
+from `master` with **promote_to_production** selected, a successful staging
+deploy in that run, and approval on the GitHub `production` environment.
+Both stages use the production `app` and `liquibase` images built in that
+run. Production `prepare_dc_return` and `verify_dc_return_digest` dispatches
+go to the same production approval after Maven and smoke, but skip the
+same-run staging deploy and rely on the prior staging rehearsal and
+return digest checks. The Compose-only `dc-app` image is used for smoke
+tests and is never uploaded as a release artifact.
 
 Before enabling deployment, add the `VARIABLE_SCOPE_AUDIT_TOKEN` secret
 to each protected GitHub environment, `staging` and `production`, including

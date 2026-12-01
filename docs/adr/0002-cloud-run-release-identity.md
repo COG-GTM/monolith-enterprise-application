@@ -22,9 +22,13 @@ passed to #86's `ci_deploy_service_account_email` input, and sets
 We will build and test without GCP credentials, then use per-environment
 federated identities from `master` to publish the production app and Liquibase
 images by digest. The simulated DC uses a separate test-only app image.
-We will run the existing Liquibase job before deploying the application and
-promote to production only on manual dispatch, after staging succeeds and the
-production environment approval gate is passed.
+For normal releases, we will run the existing Liquibase job before
+deploying the application and promote to production only on manual
+dispatch, after staging succeeds in the same run and the production
+environment approval gate is passed. Production `prepare_dc_return` and
+`verify_dc_return_digest` dispatches go to that approval gate after Maven
+and smoke without a same-run staging deploy. They rely on prior staging
+rehearsal and the return digest checks.
 Before API DNS cutover, set production `HEALTH_HOST` to Terraform's
 `predns_hostname`; switch it to Terraform's `domain` only after verifying
 primary DNS points to the production load balancer. Do not use retained
