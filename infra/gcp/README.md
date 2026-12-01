@@ -2016,7 +2016,40 @@ Do not grant that operator job updates, execution overrides, or act-as
 access to the verifier service account; check for equivalent inherited
 grants before using the job.
 
-Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Pause routine writers and Liquibase and block direct DC writers. Have the
+DBA set and verify `@@GLOBAL.read_only = ON` and
+`@@GLOBAL.super_read_only = ON` on DC MySQL. Keep the public DC listener
+serving health and signed-in reads. If its app has Quartz enabled, start a
+separate hardened DC instance on a private upstream port with
+`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=false` against the same
+read-only database. Verify its health and signed-in reads, switch the
+existing TLS listener's upstream to it without changing the listener or
+NEG, and verify public health and signed-in reads again. Drain and stop
+only the former scheduler-enabled JVM. Confirm it exited, cannot restart
+with Quartz enabled, and no DC Quartz run is in flight. Stop the return
+if DC cannot keep serving without its scheduler.
+
+Drain all in-flight DC writes and confirm no write transactions remain.
+Then capture the complete DC `Executed_Gtid_Set` and binlog file and
+position with `SHOW MASTER STATUS;`. Keep DC fenced against local
+writes through the return, including the final DC app drain.
+
+Reconcile DC's final writes to Cloud SQL. Before taking the Cloud SQL
+seed, rebuilding reverse replication, or moving either public route to
+Cloud Run, record both checks against the same final DC boundary:
+
+- On Cloud SQL, require
+  `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
+  to return `1`. Cloud SQL may have additional GTIDs.
+- Require destination-side evidence that Cloud SQL applied through the
+  recorded DC binlog file and position. Source or receiver read positions,
+  zero lag, and GTID containment alone do not prove application through
+  those coordinates.
+
+Recheck that the source boundary has not moved before using the seed.
+If either check fails, evidence is unavailable, or the DC boundary has
+changed, keep writes frozen and do not proceed.
+
 Before any maintenance revision apply or route change that can expose
 maintenance on the main API, start time-bounded Cloud Monitoring snoozes
 for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
@@ -2079,22 +2112,12 @@ including inherited grants, and that only approved identities have
 invocation access. Keep public health routed to DC during this interval.
 Do not set `return_tag_access = "private"` until that IAM check passes.
 
-Do not stop the DC listener serving public traffic. If the serving DC
-instance has Quartz enabled, start a separate hardened DC instance on a
-private upstream port with `MAINTENANCE_MODE=false` and
-`QUARTZ_ENABLED=false`, against the same read-only DC database. Keep the
-TLS listener and NEG unchanged. Verify health and signed-in reads on the
-replacement, switch the TLS listener's upstream to it, and verify public
-health and signed-in reads again. Drain and stop only the former
-scheduler-enabled JVM. Confirm it exited, cannot restart with Quartz
-enabled, and no DC Quartz run is in flight. Before starting Cloud Run
-with Quartz enabled, record the stopped DC scheduler's `INSTANCE_NAME`
-and use the cutover freshness query on Cloud SQL above. Require zero
-check-ins newer than 22.5 seconds; leave stale DC rows for Quartz recovery.
-If DC cannot
-continue serving without its scheduler, stop the return before opening
-tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
-not configured by Terraform. Before the Terraform apply, pin 100% of
+Keep the read-only DC listener serving public traffic. Before starting
+Cloud Run with Quartz enabled, record the stopped DC scheduler's
+`INSTANCE_NAME` and use the cutover freshness query on Cloud SQL above.
+Require zero check-ins newer than 22.5 seconds; leave stale DC rows for
+Quartz recovery. Keep CI and client writes paused. Terraform does not
+configure Cloud Run traffic allocation. Before the Terraform apply, pin 100% of
 traffic to the exact, verified maintenance revision (not `LATEST`) and
 clear revision tags so the next revision is deployed with no serving traffic:
 
@@ -2292,10 +2315,10 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    the DC app and confirm its JVM has exited.
 
 With `return_api_read_only = true` and routine writes still frozen, use
-an approved probe table on Cloud SQL whose database and table are not
-excluded by the live reverse channel's replication filters. Verify the
-filters with the version-specific channel status command above; do not use
-any of the excluded system schemas. Confirm a run-specific marker is absent
+an approved probe table present on both Cloud SQL and DC MySQL. Verify
+that neither its database nor its table is excluded by the live reverse
+channel's filters using the version-specific status command above; do not
+use any of the excluded system schemas. Confirm a run-specific marker is absent
 on both databases. In one transaction, insert and commit just that marker
 on Cloud SQL. Record the transaction's GTID from the source binlog and require
 DC MySQL to have executed it and contain the exact marker row. Then delete
