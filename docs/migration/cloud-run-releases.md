@@ -355,18 +355,20 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    Before freezing production writes, prove dual-audience JWT verification
    on a serving Snowman revision with the exact main and pre-DNS audiences
-   for its environment and no DC audiences. If production still runs the
-   placeholder, rehearse this on the first Snowman staging bootstrap
-   deployment with both staging IAP backends configured. Send authenticated
+   for its environment and no DC audiences. If production serves either
+   the placeholder or a Snowman maintenance revision, use staging evidence
+   from the same approved Snowman image digest intended for production,
+   configured with the exact staging main and pre-DNS backend audiences.
+   Do not use a maintenance response as JWT evidence. Send authenticated
    `GET /user/{id}` as an approved owner through each backend, require HTTP
    200 for that owner's row, and verify both responses reached the intended
    revision. Use a database where that disposable fixture is available and
    roll out a staging revision with maintenance off through Terraform for
    the check, as in the transition to regular staging traffic.
-   If a Snowman revision already serves production, perform the same
-   proof there before freezing. If production was still on the placeholder,
-   repeat the proof on its first serving Snowman API revision before writer
-   canaries or DNS cutover; production's DMS rollout cannot precede the freeze.
+   If production already serves Snowman outside maintenance, obtain the
+   proof there before freezing. If staging evidence was used, repeat on the
+   first production Snowman API revision with maintenance off and the exact
+   production audiences, before writer canaries or DNS cutover.
 
    Before freezing, require `gtid_mode = ON` and
    `enforce_gtid_consistency = ON`. Record the DC app and Liquibase write
