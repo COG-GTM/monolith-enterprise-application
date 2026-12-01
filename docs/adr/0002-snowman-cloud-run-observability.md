@@ -209,7 +209,9 @@ or public uptime.
 Public uptime pages when more than one checker location fails for 60 seconds
 and stays enabled during failback. Production requires on-call
 `notification_channels` for attestation, fences and API routing to DC, with
-live paging verified before the write freeze. Explicit staging and local
+live policy channel attachments and on-call delivery verified before the
+write freeze in the [production paging preflight](../../infra/gcp/README.md#production-paging-preflight).
+Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
 revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have

@@ -896,9 +896,17 @@ pausing writers.
 Use `deployment_environment = "production"` (the default) in production.
 Before the production write freeze, configure a non-empty
 `notification_channels` list with the on-call Cloud Monitoring channel
-resource names. Verify the live Snowman HTTPS health uptime policy is
-enabled, lists those channels, and can page the on-call team. Do not
-freeze writes if this check fails. Terraform rejects cutover attestation,
+resource names. In the production project, inspect the live Cloud
+Monitoring policies and record each policy's resource name, enabled state,
+and `notificationChannels`. Require enabled policies with every approved on-call channel on
+the HTTPS health uptime policy, Cloud Run API backend 5xx, all four SLO
+burn policies, Cloud Run p95 latency, and the main signed-in read policy
+if configured. Include DC API backend 5xx if deployed. A targeted fence
+plan with non-empty inputs does not update or verify these live policies.
+Record a test notification or recent confirmed delivery on each approved
+channel and verify on-call receipt. Do not freeze writes with missing or
+disabled policies, missing channel attachments, or unproven delivery.
+Terraform rejects cutover attestation,
 cutover, failback or return fences, and API routing to DC in production
 without channels. Staging and local plans may leave the list empty if
 their tfvars set `deployment_environment` to `"staging"` or `"local"`,
