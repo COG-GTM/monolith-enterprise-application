@@ -435,8 +435,9 @@ all Cloud Run services. Do not grant organization policy access to CI.
    that exact image must have passed the post-promotion checks. If a new run
    publishes a different digest, do not reuse the previous candidate's
    validation or approval. The production scope audit rejects repository
-   and applicable organization copies but does not read environment values.
-   Before approving, confirm the variable exists in protected `production`.
+   and applicable organization copies and fetches the approval value
+   directly from the protected `production` environment. It fails closed
+   if the value is missing or unreadable.
    The approver must verify the value for the
    first cutover and every normal production release and update it when the
    approved image changes.
