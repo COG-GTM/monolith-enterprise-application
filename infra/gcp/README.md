@@ -91,9 +91,12 @@ provisioning identity needs permission to deploy the function and act as its
 runtime and build service accounts. It also needs Role Administrator
 (`roles/iam.roleAdmin`) on the project or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the custom build role.
-Project IAM Admin alone does not grant these permissions. Terraform keeps
-the custom role even when the probe is disabled, but grants it only when
-both inputs are set. The role grants only log entry creation at project scope.
+Project IAM Admin alone does not grant these permissions. Terraform creates
+and binds the role only when both inputs are set. The role ID gets a fresh
+random suffix on re-enable so IAM's deleted-role reservation won't block it.
+An existing unsuffixed role is replaced on upgrade or removed if the probe
+is disabled; the applying identity still needs permissions for that cleanup.
+The role grants only log entry creation at project scope.
 The build account can write to the dedicated `snowman-iap-probe` Docker
 repository and read the probe source bucket. Cloud Functions stages source
 in a Google-managed bucket during deployment. Because that bucket may not
@@ -108,7 +111,12 @@ uptime-check OIDC cannot set this custom audience.
 The signed-in read alert uses the existing notification channels. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
-If there are no results, check Monitoring invocation and function logs. Do not
+After deploying or re-enabling the probe, open **Snowman signed-in IAP read**
+in Cloud Monitoring and require a passing result timestamped after deployment
+before relying on paging. Missing-data evaluation can alert only after the
+check has reported at least once. If no first result arrives after allowing
+for the one-minute schedule and ingestion delay, stop verification and check
+Monitoring invocation and function logs; do not wait for a page. Do not
 include tokens or response bodies in incident notes.
 
 The monitor schedules one signed-in read per minute (about 60 per hour).
@@ -182,8 +190,11 @@ DNS/TLS, app, database and Slack destination are ready:
    If both `iap_programmatic_client_id` and
    `iap_synthetic_probe_service_account_email` are set, confirm the build can
    fetch its staged source and publish to the dedicated repository, then
-   verify that the deployed function can mint the token and report a passing
-   `GET /app/info` through IAP. To test paging,
+   require the first passing **Snowman signed-in IAP read** result in
+   Cloud Monitoring, timestamped after deployment, to verify that the
+   deployed function can mint the token and read `GET /app/info` through IAP.
+   If no result arrives, investigate before running the drill; missing-data
+   paging cannot detect a check that has never reported. To test paging,
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
    grant on the **main API backend**. Confirm check failure and notification
    delivery, then restore that grant and confirm recovery. The separate DC
@@ -868,8 +879,17 @@ traffic switch to provision the verification hostname.
        --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
    ```
 
-   Record the snooze resource name and confirm the snooze is **Active** in
-   Cloud Monitoring before proceeding. Do not disable any policies. Follow
+   Set `SNOOZE_NAME` to the resource name returned at creation. With CLI-only
+   access, verify the policy list and that the current UTC time is at or
+   after `interval.startTime` and before `interval.endTime`:
+
+   ```sh
+   gcloud monitoring snoozes describe "$SNOOZE_NAME" --project="$PROJECT_ID" \
+     --format='yaml(interval,criteria.policies)'
+   date -u +%Y-%m-%dT%H:%M:%SZ
+   ```
+
+   Do not proceed until the snooze is active. Do not disable any policies. Follow
    [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
 
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
@@ -1032,8 +1052,10 @@ the serving API. If it is still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
 where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
-before it began, cancel the scheduled snooze. Confirm it is no longer active
-or scheduled; Google retains the record. If the deadline arrives first, the
+before it began, cancel the scheduled snooze. Rerun the `gcloud monitoring
+snoozes describe` and UTC-time checks above: the end must be at or before
+the current time, or the interval must have zero duration if canceled before
+it began. Google retains the record. If the deadline arrives first, the
 snooze expires and alerting resumes; the post-switch checks still must pass.
 Burn alerts can still see maintenance 503s in their lookback windows after
 the snooze ends.

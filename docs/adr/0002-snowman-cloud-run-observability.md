@@ -96,10 +96,12 @@ channel IDs, not credentials. Notifications carry service identifiers and triage
 steps, not request bodies or client data. The dedicated probe identity has
 backend-scoped IAP grants on the main API and, when configured, DC verification
 backends; no new public path, log export or retention policy
-is introduced. The Terraform applying identity needs project Role Administrator
+is introduced. With the probe enabled, the Terraform applying identity needs project Role Administrator
 (`roles/iam.roleAdmin`) or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the probe's custom build
-role. The build account has only log entry creation at project scope; its
+role. Terraform removes the role when the probe is disabled and assigns a
+fresh suffixed role ID on re-enable so the deleted ID need not be reused.
+The build account has only log entry creation at project scope; its
 Artifact Registry Writer and Storage Object Viewer grants are scoped to the
 dedicated probe image repository and probe source bucket, respectively.
 A conditional grant also permits reads of only the probe-function objects
@@ -127,6 +129,9 @@ The Snowman service owner and on-call rotation are TBD as in ADR 0001. The
 signals and staging verification using the cloud-ready build's log events. To stop
 delivery without changing application traffic or the existing probe, remove the
 channel IDs and review the resulting policy-only plan.
+After deploying or re-enabling the signed-in probe, require a fresh first
+passing result before relying on paging: missing-data evaluation cannot
+detect a check that has never emitted a result.
 
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while

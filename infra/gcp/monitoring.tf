@@ -106,7 +106,7 @@ resource "google_monitoring_slo" "availability" {
 
   request_based_sli {
     good_total_ratio {
-      good_service_filter  = "${local.api_requests} AND metric.label.response_code_class != \"500\""
+      bad_service_filter   = "${local.api_requests} AND metric.label.response_code_class = \"500\""
       total_service_filter = local.api_requests
     }
   }

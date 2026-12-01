@@ -98,14 +98,15 @@ run "programmatic_iap_is_opt_in" {
 
   assert {
     condition = (
-      google_project_iam_custom_role.iap_probe_build.role_id == "snowmanIapProbeBuilder" &&
+      length(google_project_iam_custom_role.iap_probe_build) == 0 &&
+      length(random_id.iap_probe_build_role) == 0 &&
       length(google_project_iam_member.iap_probe_build) == 0 &&
       length(google_artifact_registry_repository.iap_probe) == 0 &&
       length(google_artifact_registry_repository_iam_member.iap_probe_build) == 0 &&
       length(google_storage_bucket_iam_member.iap_probe_build) == 0 &&
       length(google_project_iam_member.iap_probe_staged_source) == 0
     )
-    error_message = "Preserve the custom build role without granting it when the probe is disabled."
+    error_message = "Do not create the custom build role, its ID suffix, or the probe build grants when the probe is disabled."
   }
 
   assert {
@@ -199,10 +200,16 @@ run "monitor_signed_in_iap_read" {
   }
 
   override_resource {
-    target          = google_project_iam_custom_role.iap_probe_build
+    target          = random_id.iap_probe_build_role["read"]
+    override_during = plan
+    values          = { hex = "0123456789abcdef" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.iap_probe_build["read"]
     override_during = plan
     values = {
-      name = "projects/snowman-test/roles/snowmanIapProbeBuilder"
+      name = "projects/snowman-test/roles/snowmanIapProbeBuilder_0123456789abcdef"
     }
   }
 
@@ -246,8 +253,9 @@ run "monitor_signed_in_iap_read" {
 
   assert {
     condition = (
-      toset(google_project_iam_custom_role.iap_probe_build.permissions) == toset(["logging.logEntries.create"]) &&
-      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build.name &&
+      google_project_iam_custom_role.iap_probe_build["read"].role_id == "snowmanIapProbeBuilder_0123456789abcdef" &&
+      toset(google_project_iam_custom_role.iap_probe_build["read"].permissions) == toset(["logging.logEntries.create"]) &&
+      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build["read"].name &&
       google_project_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
       one(google_cloudfunctions2_function.iap_probe["read"].build_config).service_account == google_service_account.iap_probe_build["read"].name
     )
@@ -309,10 +317,18 @@ run "monitor_signed_in_iap_read" {
       contains(google_monitoring_alert_policy.iap_probe["read"].notification_channels, "projects/snowman-test/notificationChannels/12345") &&
       strcontains(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).filter, "metric.label.check_id = \"snowman-iap-read-test\"") &&
       one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).threshold_value == 1 &&
-      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE" &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "401/403")
     )
-    error_message = "Alert through the existing channels on probe failure or missing results, with IAP triage guidance."
+    error_message = "Alert through the existing channels on probe failure, with IAP triage guidance."
+  }
+
+  assert {
+    condition = (
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).duration == "120s" &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE" &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "only after the check has emitted its first result")
+    )
+    error_message = "Treat missing data as a failure for an established series and document the first-result prerequisite."
   }
 
   assert {
@@ -1350,7 +1366,7 @@ run "cloud_run_observability" {
       google_monitoring_slo.availability.rolling_period_days == 30 &&
       google_monitoring_slo.availability.service == google_monitoring_custom_service.snowman.service_id &&
       one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter == "metric.type = \"loadbalancing.googleapis.com/https/backend_request_count\" AND resource.type = \"https_lb_rule\" AND resource.label.project_id = \"snowman-test\" AND resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"" &&
-      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).good_service_filter == "${one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter} AND metric.label.response_code_class != \"500\"" &&
+      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).bad_service_filter == "${one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter} AND metric.label.response_code_class = \"500\"" &&
       google_monitoring_slo.latency.goal == 0.95 &&
       google_monitoring_slo.latency.rolling_period_days == 30 &&
       google_monitoring_slo.latency.service == google_monitoring_custom_service.snowman.service_id &&
