@@ -124,6 +124,28 @@ jobs:
       - name: Build the production application image
         if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
         run: docker build --target app --tag snowman-ci-release-app .
+      - name: Smoke-test the isolated return URL validator
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        shell: bash
+        run: |
+          validator_dir=$(mktemp -d)
+          trap 'rm -f -- "$validator_dir/CheckReturnClientProjectsUrl.class"; rmdir -- "$validator_dir"' EXIT
+          javac -d "$validator_dir" scripts/CheckReturnClientProjectsUrl.java
+          validate_return_url() {
+            docker run --rm --interactive --pull=never --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
+              --mount "type=bind,source=$validator_dir/CheckReturnClientProjectsUrl.class,target=/app/CheckReturnClientProjectsUrl.class,readonly" \
+              --entrypoint /usr/bin/env snowman-ci-release-app -i /opt/java/openjdk/bin/java \
+              -XX:-UsePerfData -cp /app:/app/Snowman.jar CheckReturnClientProjectsUrl
+          }
+          printf '%s' 'https://client.example.test/projects/{clientId}' | validate_return_url
+          result=0
+          printf '%s' 'https://client.example.test/projects/{clientId}?filter=a b' | validate_return_url || result=$?
+          if [[ "$result" != 1 ]]; then
+            echo "::error::Expected the return validator to reject the invalid URL with exit 1; got $result." >&2
+            exit 1
+          fi
+          echo "Isolated return URL validator accepted the valid URL and rejected the invalid URL."
       - name: Start the simulated DC
         run: docker compose up --no-build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
