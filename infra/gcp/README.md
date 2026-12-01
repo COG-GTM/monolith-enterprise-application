@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `6a95e15`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a95e15)
+[#96 at `43b530e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/43b530e)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -342,8 +342,11 @@ Emulator, skipped and JMS-only runs do not count. A run ending in an error
 does not qualify: in `both` mode the adapter unwraps and rethrows a Pub/Sub
 publisher's wrapped `OutOfMemoryError` rather than returning success.
 Missing confirmations block the gate; correct the failure and repeat
-the run. Resend a fixture that was not printed only under new disposable
-IDs; it may already have been sent. Record the fixtures and
+the run. Every harness run sends both fixtures. After a partial failure,
+tell the consumer owners which IDs the failed run used and rerun with both
+a new disposable `HARNESS_EMPLOYEE_ID` and a new disposable
+`HARNESS_CLIENT_ID`; even an unprinted fixture may already have been sent.
+Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
 event timestamps and the exact recorded start and end, not metric buckets.
