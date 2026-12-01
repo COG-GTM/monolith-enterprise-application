@@ -1030,6 +1030,78 @@ run "prepare_private_return_tag_access" {
   }
 }
 
+run "prepare_predns_verification_with_only_health_on_dc" {
+  command = plan
+
+  variables {
+    predns_hostname                           = "preflight.snowman.example.org"
+    additional_certificate_domains            = ["old.snowman.example.org"]
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      route_health            = true
+      route_api               = false
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman" }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_cloud_run_v2_service_iam_member.public) == 0 &&
+      one(google_compute_backend_service.app.iap).enabled &&
+      alltrue([
+        for matcher in google_compute_url_map.app.path_matcher :
+        matcher.default_service == google_compute_backend_service.app.id
+        if contains(["snowman", "snowman-predns", "snowman-retained-api"], matcher.name)
+      ]) &&
+      { for test in google_compute_url_map.app.test : test.host => test.service if test.path == "/health" } == {
+        "snowman.example.org"           = google_compute_backend_service.dc_health[0].id
+        "preflight.snowman.example.org" = google_compute_backend_service.dc_health[0].id
+        "old.snowman.example.org"       = google_compute_backend_service.app.id
+      }
+    )
+    error_message = "While preparing the verifier, remove the public invoker and route only exact primary and pre-DNS /health to DC; keep API traffic on Cloud Run IAP."
+  }
+
+  assert {
+    condition = (
+      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "snowman.example.org" &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
+    )
+    error_message = "Moving only health to DC must not retarget the uptime check or either signed-in probe."
+  }
+}
+
 run "reject_quartz_before_reverse_replication_is_verified" {
   command = plan
 
