@@ -9,6 +9,13 @@ variable "region" {
   default     = "us-central1"
 }
 
+variable "manage_cloud_run_ingress_policy" {
+  description = "Manage the project-wide run.allowedIngress organization policy. Enable only with approval from the project policy owner."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "register_iam_db_users" {
   description = "Register both runtime service accounts as Cloud SQL IAM database users. Set false for a fresh DMS destination until promotion."
   type        = bool

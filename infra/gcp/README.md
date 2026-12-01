@@ -1156,7 +1156,40 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```
 
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
-   and job name. Stop if any grant is missing. Leave traffic off the service until CI deploys the real
+   and job name. Stop if any grant is missing.
+
+   The CI app deployer can update service-level ingress as well as deploy
+   revisions. Because public health uses a service-wide invoker grant,
+   public ingress plus an enabled direct URL could bypass IAP and Cloud
+   Armor. Before enabling the CI deploy identity, have the organization
+   policy administrator verify the effective `run.allowedIngress` policy
+   allows only `internal-and-cloud-load-balancing`:
+
+   ```sh
+   gcloud org-policies describe run.allowedIngress --project=PROJECT_ID --effective
+   ```
+
+   Use a centrally managed policy if available. To manage the project policy
+   here, set `manage_cloud_run_ingress_policy = true` only with the policy
+   owner's approval and an administrator able to manage organization policy
+   and enable its API. Do not grant that access to CI. This opt-in policy
+   replaces inheritance for this constraint and affects every Cloud Run
+   service in the project. Check existing policies and other services first;
+   coordinate ownership before importing any existing project policy.
+   Wait for propagation and verify both the effective policy and the live
+   Snowman service ingress before allowing CI to deploy.
+
+   In #92's release workflow, fail closed before any deploy and again after
+   operation polling if the live Cloud Run v2 service response no longer
+   has the expected ingress. Use the existing `run.services.get` permission:
+
+   ```sh
+   jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null
+   ```
+
+   Fetch a fresh Cloud Run v2 service response into `service` for each check;
+   a release check detects drift but does not replace the organization policy.
+   Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
 4. Run an actual staging CI release authenticated by WIF as the configured
