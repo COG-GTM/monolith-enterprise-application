@@ -191,6 +191,7 @@ environment variables with these local development defaults:
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
+| `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; JSON and legacy user update form bodies above this size return HTTP 413 |
@@ -234,6 +235,10 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
+When a client has no local projects, upstream enrichment has its own limit
+(`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default four per instance).
+Excess requests return HTTP 503 immediately, even after a successful database
+read. Admitted enrichments use only the time left in the six-second deadline.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must

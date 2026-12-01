@@ -65,7 +65,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
     private static final int MAX_DB_LOOKUP_WORKERS = 16;
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
-    private static final int MAX_CONCURRENT_PROJECT_ENRICHMENTS = 4;
+    private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -81,7 +81,7 @@ public class ClientServiceImpl implements ClientService {
     @Autowired
     private ClientRepository clientRepository;
 
-    private final Semaphore projectEnrichments = new Semaphore(MAX_CONCURRENT_PROJECT_ENRICHMENTS);
+    private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
     private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(DEFAULT_DB_LOOKUP_WORKERS,
         DEFAULT_DB_LOOKUP_WORKERS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_QUEUED_DB_LOOKUPS), task -> {
             Thread worker = new Thread(task, "snowman-client-lookup");
@@ -106,6 +106,14 @@ public class ClientServiceImpl implements ClientService {
     @PreDestroy
     void stopClientLookups() {
         clientLookups.shutdownNow();
+    }
+
+    @Value("${client.system.maxConcurrentEnrichments:4}")
+    void setMaxConcurrentEnrichments(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS must be positive");
+        }
+        projectEnrichments = new Semaphore(limit);
     }
 
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")

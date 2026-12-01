@@ -392,8 +392,23 @@ public class ClientServiceImplUTest {
 
     @Test
     public void rejectsExcessProjectEnrichmentsImmediatelyWhileAdmittedRequestsComplete() throws Exception {
+        assertProjectEnrichmentLimit(4);
+    }
+
+    @Test
+    public void honorsConfiguredProjectEnrichmentLimit() throws Exception {
+        try (var context = clientServiceContext(null)) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("enrichment-limit",
+                Map.of("client.system.maxConcurrentEnrichments", "2")));
+            context.refresh();
+            classUnderTest = context.getBean(ClientServiceImpl.class);
+            assertProjectEnrichmentLimit(2);
+        }
+    }
+
+    private void assertProjectEnrichmentLimit(int limit) throws Exception {
         var client = getClient();
-        var upstreamEntered = new CountDownLatch(4);
+        var upstreamEntered = new CountDownLatch(limit);
         var upstreamResponse = new CompletableFuture<HttpResponse<String>>();
         var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}").join();
         Mockito.when(clientRepository.getClient(1)).thenReturn(client);
@@ -405,10 +420,10 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
-        var callers = Executors.newFixedThreadPool(4);
+        var callers = Executors.newFixedThreadPool(limit);
         try {
             var admitted = new ArrayList<Future<Integer>>();
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < limit; i++) {
                 admitted.add(callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus()));
             }
             assertTrue("Enrichments never reached the upstream", upstreamEntered.await(2, TimeUnit.SECONDS));
@@ -417,14 +432,14 @@ public class ClientServiceImplUTest {
             mvc.perform(get("/client/1")).andExpect(status().isServiceUnavailable());
             assertTrue("Overload should not wait for upstream",
                 System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
-            Mockito.verify(clientSystemHttpClient, times(4)).sendAsync(any(HttpRequest.class), any());
+            Mockito.verify(clientSystemHttpClient, times(limit)).sendAsync(any(HttpRequest.class), any());
 
             upstreamResponse.complete(expected);
             for (var request : admitted) {
                 assertEquals(200, request.get(2, TimeUnit.SECONDS).intValue());
             }
             mvc.perform(get("/client/1")).andExpect(status().isOk());
-            Mockito.verify(clientSystemHttpClient, times(5)).sendAsync(any(HttpRequest.class), any());
+            Mockito.verify(clientSystemHttpClient, times(limit + 1)).sendAsync(any(HttpRequest.class), any());
         } finally {
             upstreamResponse.complete(expected);
             callers.shutdownNow();
