@@ -116,7 +116,7 @@ C4Container
 ## Consequences
 
 - Positive: DC exit, managed DB/backup, reproducible build and CI/CD, IaC.
-- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore to prevent concurrent execution of a tick across replicas, including overlapping revisions. Set `requestsRecovery=false`: skip a tick lost to worker failure and resume on the next scheduled 5-second tick after failover. A peer cannot distinguish a dead worker from one that lost DB connectivity, so recovery could overlap the original execution.
+- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore to prevent concurrent execution of a tick across replicas, including overlapping revisions. Set `requestsRecovery=false`: Quartz does not replay a tick interrupted by worker death. Verify that a surviving peer releases the stranded trigger and executes a later scheduled 5-second tick, not a recovery fire for the interrupted run. This does not guarantee exactly-once effects or rule out overlap if a worker only loses DB connectivity.
 - First-cutover impact: Migrated readers using the DC verification hostname will receive HTTP 503 on API reads during the announced outage, from the production freeze through the DNS switch and until their signed-in reads pass on the primary Cloud Run API.
 - Follow-ups: GCP section in `approved-infra.yaml`; Pub/Sub contract with payroll/invoice owners.
 
