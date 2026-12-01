@@ -49,7 +49,9 @@ backend web service.
  
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
-   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
+   script and its localhost-only account are for local development only.
+   Use the deployment-specific database accounts outside local development.
 2. Export the local development database settings in the shell used for Maven
    and the app:
 
