@@ -678,32 +678,36 @@ class CloudRunPreflightTest(unittest.TestCase):
         gcloud() {
           case "$1 $2 $3 ${!#}" in
             'run services update-traffic --to-latest') touch "$SHIFTED" ;;
+            'run services update-traffic --to-revisions=api=100') touch "$SHIFTED.restored" ;;
             'run services describe --format=json')
               latest=false
-              if [[ -f "$SHIFTED" ]]; then latest=true; fi
+              if [[ -f "$SHIFTED" && "$VERIFY_LATEST" == true ]]; then latest=true; fi
               printf '{"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
                 "$CREATED" "$READY" "$latest" ;;
             *) return 1 ;;
           esac
         }
         """
-        for dns, ready, created, allowed in (
-            ("api", "api", "api", True),
-            ("maintenance", "api", "api", False),
-            ("api", "replacement", "replacement", False),
-            ("api", "api", "replacement", False),
+        for dns, ready, created, allowed, verified in (
+            ("api", "api", "api", True, True),
+            ("api", "api", "api", True, False),
+            ("maintenance", "api", "api", False, True),
+            ("api", "replacement", "replacement", False, True),
+            ("api", "api", "replacement", False, True),
         ):
-            with self.subTest(dns=dns, ready=ready, created=created), tempfile.TemporaryDirectory() as temp:
+            with self.subTest(dns=dns, ready=ready, created=created, verified=verified), tempfile.TemporaryDirectory() as temp:
                 shifted = Path(temp) / "shifted"
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--restore-latest-after-dns", "api"],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
-                         "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted)},
+                         "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted),
+                         "VERIFY_LATEST": str(verified).lower()},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, int(not allowed), result.stderr)
+                self.assertEqual(result.returncode, int(not (allowed and verified)), result.stderr)
                 self.assertEqual(shifted.exists(), allowed)
+                self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not verified)
 
 
 if __name__ == "__main__":

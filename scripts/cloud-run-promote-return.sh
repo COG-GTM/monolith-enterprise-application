@@ -17,13 +17,17 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
         length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true)
     ' > /dev/null ||
     { echo "Do not switch to LATEST: require $revision to be latest-created, latest-ready, untagged and pinned at 100%. Verify the new revision before retrying." >&2; exit 1; }
-  gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest
-  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+  if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest ||
+    ! gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e --arg revision "$revision" '
       [.status.traffic[] | select((.percent // 0) > 0)] |
       length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true
-    ' > /dev/null ||
-    { echo "LATEST does not serve the verified revision. Keep writes frozen and investigate routing." >&2; exit 1; }
+    ' > /dev/null; then
+    echo "Could not verify LATEST serves $revision; restoring its exact pin. Keep writes frozen." >&2
+    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100" ||
+      echo "Could not restore the exact pin. Re-pin $revision immediately." >&2
+    exit 1
+  fi
   exit 0
 fi
 

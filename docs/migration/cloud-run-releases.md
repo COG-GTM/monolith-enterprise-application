@@ -461,7 +461,9 @@ required ingress through GCP policy.
 
    The helper refuses unless the verified revision is still latest-created,
    latest-ready and pinned at 100%. If it refuses, leave the pin in place
-   and verify the new revision before trying again. After completing the cutover checks, record
+   and verify the new revision before trying again. If the switch to LATEST
+   cannot be verified, the helper restores the exact revision pin.
+   After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
 4. The workflow updates the image digests without changing Terraform-managed
