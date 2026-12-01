@@ -2210,18 +2210,28 @@ backend and stop if anyone other than the canary principal has access.
 
    Confirm a single 100% traffic target pinned to the named maintenance
    revision with Quartz off, not following latest.
-   In the write-capable staging rehearsal, start the pin transition while
-   the designated old Cloud Run instance is executing the reporting job.
-   **After** verifying the maintenance pin and removing all old tags,
-   check that the designated owner is the only remaining Quartz-enabled
-   instance. No other old revision or instance may be able to recover the
-   trigger. With the designated run still in flight, record its exact Cloud SQL
+   In the write-capable staging rehearsal, verify this maintenance pin,
+   remove all old tags, and verify the main service's older revisions
+   have drained. Do not try to terminate an individual managed Cloud Run
+   instance through a traffic change. Use a separate, private staging-only
+   Cloud Run service with one instance, using the same staging Cloud SQL
+   Quartz tables and a rehearsal image instrumented for a one-shot crash
+   inside the reporting job. Do not add any fault endpoint to the app or
+   promote this image. Require the rehearsal instance to be the only
+   Quartz-enabled instance, and hold the job in flight after Quartz
+   persists the fired row. While it is held, record its exact Cloud SQL
    `QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including
    `ENTRY_ID`, `INSTANCE_NAME`, `FIRED_TIME`, `SCHED_TIME`, and the trigger
-   name and group. Abruptly stop that owner and verify it does not restart
-   and the exact row remains in Cloud SQL. If the owner has already
-   drained or the row is gone, stop and rerun the staging drill; do not
-   count a missing row as recovery. Keep the Quartz-off pin in place and
+   name and group. Have the staging DBA release the hook using a one-shot
+   staging database control keyed to the recorded `ENTRY_ID`. The hook
+   must persist consumption of that control and immediately call
+   `Runtime.getRuntime().halt(137)` inside the running job, skipping JVM
+   shutdown hooks. A replacement instance must leave Quartz off after
+   consumption. Verify the process exit while that job was in flight,
+   remove the rehearsal service, and verify the exact row remains in
+   Cloud SQL. If the hook or its evidence is unavailable, the owner has
+   already drained, or the row is gone, the drill has not passed; rerun
+   with a new row. Keep the Quartz-off pin in place and
    leave old tags removed through the DC row check and scheduler startup.
    Keep the main API on the Cloud Run maintenance revision and public
    `/health` on the verified read-only DC app. Before promoting DC
