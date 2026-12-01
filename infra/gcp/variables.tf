@@ -514,7 +514,7 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for Snowman uptime and API backend alerts."
+  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend and Liquibase job alerts."
   type        = list(string)
   default     = []
   nullable    = false
@@ -763,14 +763,29 @@ variable "private_services_range" {
 }
 
 variable "dc_vpn" {
-  description = "Two DC gateway IPv4 addresses, paired link-local BGP /30 networks, both ASNs, and the exact DC service prefixes to accept."
+  description = "Two DC gateway IPv4 addresses, paired link-local BGP /30 networks, both ASNs, the exact DC service prefixes to accept, and the verified DC ActiveMQ Classic broker release."
+  nullable    = false
   type = object({
-    gateway_ips = tuple([string, string])
-    bgp_cidrs   = tuple([string, string])
-    peer_asn    = number
-    router_asn  = optional(number, 64514)
-    route_cidrs = set(string)
+    gateway_ips    = tuple([string, string])
+    bgp_cidrs      = tuple([string, string])
+    peer_asn       = number
+    router_asn     = optional(number, 64514)
+    route_cidrs    = set(string)
+    broker_version = string
   })
+
+  validation {
+    condition = try(one([
+      for parts in [regex("^([56])\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", var.dc_vpn.broker_version)] : (
+        parts[0] == "5" ? (
+          tonumber(parts[1]) >= 19 || (parts[1] == "18" && tonumber(parts[2]) >= 7)
+          ) : (
+          tonumber(parts[1]) >= 2 || (parts[1] == "1" && tonumber(parts[2]) >= 6)
+        )
+      )
+    ]), false)
+    error_message = "Set dc_vpn.broker_version to a final ActiveMQ Classic release patched for CVE-2023-46604 and CVE-2025-27533: 5.18.7 or later in 5.x, or 6.1.6 or later in 6.x."
+  }
 
   validation {
     condition = (
@@ -1099,6 +1114,20 @@ variable "enable_liquibase_job" {
   description = "Provision the on-demand Liquibase status and update jobs. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
   default     = false
+}
+
+variable "liquibase_terraform_deployer_email" {
+  description = "Optional Terraform apply principal to exclude from Liquibase job change alerts. Leave unset to alert on every writer, including Terraform."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.liquibase_terraform_deployer_email == null ? true : (
+      can(regex("^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$", var.liquibase_terraform_deployer_email)) &&
+      lower(var.liquibase_terraform_deployer_email) != lower(coalesce(var.ci_deploy_service_account_email, "-"))
+    )
+    error_message = "Use an email address for the Terraform apply principal, distinct from the CI deployer."
+  }
 }
 
 variable "liquibase_status_operator_member" {

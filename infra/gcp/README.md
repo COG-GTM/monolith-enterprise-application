@@ -544,6 +544,17 @@ respectively; never use those values to bypass the production gate.
   certificate without deleting it. Remove it from that set and apply again to
   delete the detached certificate. The uptime check always targets the
   primary hostname.
+- Before allowing broker access over HA VPN, verify that every configured DC
+  ActiveMQ Classic broker runs a final release patched for both
+  [CVE-2023-46604](https://activemq.apache.org/security-advisories.data/CVE-2023-46604-announcement.txt)
+  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt):
+  5.18.7 or later in 5.x (including 5.19.0), or 6.1.6 or later in 6.x.
+  Set `dc_vpn.broker_version` to the verified release (the oldest if multiple
+  brokers are configured). Terraform validates the declared value; it does not
+  inspect the brokers. Also verify that the deployed app image uses a client
+  patched for CVE-2023-46604. Keep broker access blocked at the DC firewall
+  until both checks pass, and allow only the app subnet to reach the TLS
+  listener.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise the workload subnets and the
@@ -1376,6 +1387,62 @@ Service Account User on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
+#### Liquibase job drift gate
+
+Both jobs pin `/liquibase/docker-entrypoint.sh` in Terraform. The update
+job pins `["update"]`; the status job pins `["status", "--verbose"]`.
+Only the update job's image is ignored by Terraform. The CI deployer's
+`run.jobs.update` permission is used only to set the reviewed image by digest;
+Cloud Run IAM does not restrict the fields that permission can update.
+
+Configure `notification_channels` before enabling the jobs in staging or
+production. The Liquibase job change alert counts Cloud Run UpdateJob and
+ReplaceJob Admin Activity audit logs for either job in the configured
+region. Set `liquibase_terraform_deployer_email` to the dedicated Terraform
+apply principal to exclude it; leave it unset to audit every writer.
+Expected CI image updates also generate the signal. Check the principal
+and job configuration when it fires; an alert is not a substitute for
+blocking an execution. Rehearse delivery in staging with an approved
+image-only update.
+
+With CI and executions paused, apply Terraform and confirm a refreshed
+plan has no Liquibase job drift. From Cloud Run v2, capture each job's
+full JSON configuration and store it as that environment's reviewed
+baseline, outside the CI writer's control. Reapprove the baseline after
+any intended Terraform configuration change. Never take a new baseline
+from the live job inside a release.
+
+Before enabling Liquibase releases, require #92 to wire the
+[`liquibase-job.jq`](liquibase-job.jq) check into the workflow, replacing
+its empty-command expectation. Before the image update, run the check
+against the reviewed baseline and live v2 job JSON with `image=""`.
+Update with `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
+and no other configuration flags. Immediately before execution, read
+the live v2 job again and run the same check with the full reviewed
+image reference:
+
+```sh
+jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
+  -f infra/gcp/liquibase-job.jq "$REVIEWED_JOB_JSON" "$LIVE_JOB_JSON"
+```
+
+Use the path to the checker in the reviewed workflow checkout. Both checks
+are blocking: on a failed read, command or args mismatch, or any non-image
+configuration drift, do not execute the job. Server and CLI bookkeeping
+fields are not configuration. Keep other deploys, executions and Terraform
+changes paused. Bind the run to the checked job version by passing its
+nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
+reverify rather than retry unconditionally. Wait for the exact execution
+to succeed before continuing.
+
+Apply the same check before running the status job, using
+`--arg job snowman-liquibase-status` and the Terraform-managed status image
+reference pinned by digest. Do not run a placeholder or a job that fails
+this check. Use the checked job's v2 `etag` and poll the returned execution
+using the operator's job-scoped permissions.
+
+#### First production Liquibase execution
+
 1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
    the runtime DML and Liquibase DDL/DML grants described above on that instance.
@@ -1391,8 +1458,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    cloud_sql_connection_name` in that state and matches the promoted instance
    in DMS. Do not use the separate staging database or run either job if its
    target differs. Verify the live status job uses the approved digest and
-   the image entrypoint and fixed args `["status", "--verbose"]`. Verify the update job uses the
-   fixed args `["update"]`; CI sets its image to the same approved digest
+   the pinned command and args `["status", "--verbose"]`. Verify the update job uses the
+   pinned command and args `["update"]`; CI sets its image to the same approved digest
    before executing it. Do not approve production CI before the status gate.
    From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
@@ -1411,11 +1478,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Before proceeding, remove any old `run.jobs.runWithOverrides` grants
    for the operator or CI on either job and any operator execution grant
    on the update job. The operator must not be able to modify either job.
-   Require **no pending changesets apart from repeatable 008**:
-
-   ```sh
-   gcloud run jobs execute snowman-liquibase-status --project=PROJECT_ID --region=REGION --wait
-   ```
+   Follow the [Liquibase job drift gate](#liquibase-job-drift-gate) and
+   require **no pending changesets apart from repeatable 008**.
 
 3. Stop cutover if status fails or any changeset other than repeatable 008
    is pending. Compare all 14 promoted rows to the pre-freeze manifest and
@@ -1432,7 +1496,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `APPROVED_LIQUIBASE_DIGEST` and approve #92's `first_cutover` workflow
    from the same dispatch that produced the staging evidence. Keep writes
    frozen and pause other deploys, executions and Terraform changes. Only CI runs
-   `snowman-liquibase` with its fixed `update` args. Require the CI execution
+   `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
+   passes. Require the CI execution
    to succeed and verify in its logs that repeatable 008 ran and validated
    Quartz JobStore. CI stages the approved app image without shifting traffic;
    do not enable Quartz or deploy the normal-mode candidate until these
@@ -1790,7 +1855,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 ### First staging rollout after ARB approval
 
-1. In the staging project and state, set `enable_liquibase_job = true` together
+1. Follow the broker version and firewall checks above before permitting broker
+   access over the staging VPN.
+   In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
    account email. Keep this first apply targeted: the jobs and CI deployer
    grants are provisioned by the full apply in step 3. Keep
@@ -1944,15 +2011,11 @@ After staging CI publishes the approved Liquibase digest, set
 reference by digest. Set `liquibase_status_operator_member` to the approved
 cutover operator, distinct from CI, and apply in staging with deploys paused.
 Verify that `snowman-liquibase-status` no longer uses the placeholder, has
-fixed args `["status", "--verbose"]`, and targets staging Cloud SQL.
+the pinned command and args, and targets staging Cloud SQL.
 
-As the cutover operator, run the job without overrides and wait for its
-execution to succeed:
-
-```sh
-gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID" \
-  --region="$REGION" --wait
-```
+As the cutover operator, follow the
+[Liquibase job drift gate](#liquibase-job-drift-gate), run the checked job
+without overrides, and wait for its execution to succeed.
 
 Use the [scoped status log view](#read-the-liquibase-status-execution-logs)
 as the same operator and verify the output against the staging changeset
