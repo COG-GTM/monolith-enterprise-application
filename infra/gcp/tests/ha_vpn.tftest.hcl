@@ -32,4 +32,15 @@ run "replace_import_policy_without_detaching_it_first" {
     )
     error_message = "The DC prefix set must determine a distinct policy name that both peers use."
   }
+
+  assert {
+    condition = google_compute_router_route_policy.dc.type == "ROUTE_POLICY_TYPE_IMPORT" && can(regex(
+      "(?m)^  lifecycle[[:blank:]]*[{]\\s*create_before_destroy[[:blank:]]*=[[:blank:]]*true[[:blank:]]*$",
+      one([
+        for block in split("\nresource ", file("modules/ha-vpn/main.tf")) : block
+        if startswith(block, "\"google_compute_router_route_policy\" \"dc\"")
+      ])
+    ))
+    error_message = "The DC route policy must set create_before_destroy; the mocked plan cannot observe replacement ordering."
+  }
 }

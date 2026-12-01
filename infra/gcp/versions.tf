@@ -18,6 +18,10 @@ terraform {
       source  = "hashicorp/google-beta"
       version = "~> 7.5.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7.0"
+    }
   }
 }
 

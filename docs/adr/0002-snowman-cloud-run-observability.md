@@ -134,8 +134,9 @@ draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained, Liquibase is paused, and reverse replication has caught up. Remove
 the DC replica channel before allowing writes on DC.
 Keep public `/health` on Cloud Run until DC passes Quartz recovery, direct
-health, canary write, and the runbook's signed-in checks. A green public
-probe does not prove that the API is serving reads.
+health, canary write, and the runbook's signed-in checks. After moving
+`/health`, match a public request to the DC listener access log before moving
+the API. A green public probe alone proves neither the backend nor API readiness.
 
 Confirm a fresh passing main-host read before the freeze. Do not repeat the
 manual `GET /app/info` on the main host during maintenance. After DC reopens,
@@ -150,11 +151,19 @@ a fresh passing main monitor result. End the snooze only after those checks
 pass on the serving API, on cutover or rollback, unless it has expired. Public
 uptime and the independent Cloud Run API backend 5xx policy remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
-the availability SLO and can fire the backend 5xx policy. DC API traffic shifted
-by ticket 9 is outside the Cloud Run SLOs.
+the availability SLO and can fire the backend 5xx policy. The
+`dc_failback.serve_api` grant does not move traffic or retarget monitoring.
+DC API traffic shifted by ticket 9 is outside the Cloud Run SLOs and backend
+alerts. The main synthetic monitor follows the primary hostname; the
+non-paging monitor stays on the DC verification hostname.
+
+The password-query exclusion applies to request logs. Extending it to 5xx
+does not remove the structured application events on stdout that feed the
+integration counters, or affect native backend metrics and probe results.
 
 If post-switch verification fails, freeze DC writes, restore any shifted API
-routes to the maintenance revision, then return `/health` to Cloud Run.
+routes to the maintenance revision, then return `/health` to Cloud Run
+and disable the DC primary API grant.
 Verify public uptime and the restored routes before stopping DC.
 Confirm the DC app and its Quartz reporting job have stopped before
 leaving maintenance mode and re-enabling Cloud Run Quartz; then verify health

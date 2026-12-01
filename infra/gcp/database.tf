@@ -54,7 +54,49 @@ resource "google_sql_user" "runtime" {
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
 }
 
+resource "random_password" "reverse_replication" {
+  count            = local.enable_reverse_replication ? 1 : 0
+  length           = 32
+  min_lower        = 1
+  min_upper        = 1
+  min_numeric      = 1
+  min_special      = 1
+  override_special = "!#%+=_-"
+}
+
+resource "google_sql_user" "reverse_replication" {
+  count    = local.enable_reverse_replication ? 1 : 0
+  name     = "snowman_reverse_replica"
+  instance = google_sql_database_instance.snowman.name
+  type     = "BUILT_IN"
+  host     = var.reverse_replication_host
+  password = random_password.reverse_replication[0].result
+}
+
+resource "google_secret_manager_secret" "reverse_replication" {
+  count     = local.enable_reverse_replication ? 1 : 0
+  secret_id = "snowman-reverse-replication-password"
+
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["secretmanager.googleapis.com"]]
+}
+
+resource "google_secret_manager_secret_version" "reverse_replication" {
+  count       = local.enable_reverse_replication ? 1 : 0
+  secret      = google_secret_manager_secret.reverse_replication[0].id
+  secret_data = random_password.reverse_replication[0].result
+}
+
 locals {
+  enable_reverse_replication = var.register_iam_db_users && var.reverse_replication_host != null
+
   connector_jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
   jdbc_url           = "${local.connector_jdbc_url}&socketTimeout=30000"
   liquibase_jdbc_url = "${local.connector_jdbc_url}&socketTimeout=${var.liquibase_socket_timeout_ms}"

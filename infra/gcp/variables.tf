@@ -23,6 +23,17 @@ variable "require_cloud_sql_connector" {
   nullable    = false
 }
 
+variable "reverse_replication_host" {
+  description = "Exact DC MySQL replica source IPv4 address as seen by Cloud SQL. Set only after DMS promotion or for a staging rehearsal; null disables the replication account and secret."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.reverse_replication_host == null || can(cidrnetmask("${var.reverse_replication_host}/32"))
+    error_message = "Set reverse_replication_host to a single IPv4 address without a wildcard or network mask."
+  }
+}
+
 variable "app_image" {
   description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string
@@ -415,6 +426,7 @@ variable "dc_failback" {
     tls_port                = optional(number, 443)
     zone                    = string
     route_health            = optional(bool, false)
+    serve_api               = optional(bool, false)
     verification_domain     = optional(string)
     canary_write_path       = optional(string)
     enable_canary_write     = optional(bool, false)
@@ -441,6 +453,11 @@ variable "dc_failback" {
       lower(var.dc_failback.verification_domain) != lower(var.domain)
     )
     error_message = "The DC verification domain must be a DNS hostname distinct from the main application domain."
+  }
+
+  validation {
+    condition     = !try(var.dc_failback.serve_api, false) || try(var.dc_failback.verification_domain, null) != null
+    error_message = "Enable the DC verification backend before granting main API callers access on DC."
   }
 
   validation {
