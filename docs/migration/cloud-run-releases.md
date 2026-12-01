@@ -26,7 +26,7 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `APPROVED_LIQUIBASE_DIGEST` | Required only in the protected GitHub `production` environment. The approver sets the exact approved Liquibase image digest as `sha256:` followed by 64 lowercase hexadecimal digits. |
-| `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
+| `HEALTH_HOST` | Load balancer hostname with working DNS and a valid TLS certificate. In production its exact `/health` must reach Cloud Run independently of API DNS cutover. Use an approved pre-cutover hostname if the primary hostname still reaches DC. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 requires `client_system_projects_url` at deployment. Use an HTTPS endpoint
@@ -153,6 +153,11 @@ required ingress through GCP policy.
 3. Each release pins the digests returned by pushing the `app` and `liquibase`
    images built in CI. Only the simulated DC smoke test uses the `dc-app`
    target; it is not part of the release artifact.
+   Before the production Liquibase job can run, HTTPS `/health` at
+   `HEALTH_HOST` must identify a revision currently serving traffic on the
+   Cloud Run service. Either HTTP 200/UP or HTTP 503/DOWN from that revision
+   proves routing; the post-rollout check still requires HTTP 200/UP from
+   the newly deployed revision.
    Production must match both staging digests before making any Cloud Run
    changes. For the first production cutover, run both checks below.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)

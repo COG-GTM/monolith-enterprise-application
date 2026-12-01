@@ -193,6 +193,25 @@ jobs:
               length > 0 and all(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)
             ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to only the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
+      - name: Check production health routes to Cloud Run before migration
+        if: inputs.target == 'production'
+        shell: bash
+        run: |
+          traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
+          health=$(mktemp)
+          trap 'rm -f "$health"' EXIT
+          if ! http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+            --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+            ! jq --exit-status --argjson service "$traffic" --arg code "$http_status" '
+              .revision as $revision |
+              (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
+              ($revision | type == "string" and length > 0) and
+              any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)
+            ' "$health" > /dev/null; then
+            echo "::error::Production HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
+            exit 1
+          fi
       - name: Push the release images to Artifact Registry
         id: publish
         shell: bash

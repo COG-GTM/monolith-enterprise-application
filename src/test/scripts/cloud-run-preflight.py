@@ -119,6 +119,39 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("Set USER_OWNERSHIP_ENFORCED=true", result.stderr)
 
+    def test_production_health_routes_to_current_cloud_run_revision(self):
+        script = self.workflow_script("Check production health routes to Cloud Run before migration")
+        mock = """gcloud() {
+          [[ "$*" == 'run services describe snowman --project snowman-test --region us-central1 --format=json(status.traffic)' ]] || return 1
+          printf '%s\\n' '{"status":{"traffic":[{"revisionName":"snowman-active","percent":100},{"revisionName":"snowman-tagged","percent":0}]}}'
+        }
+        curl() {
+          [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s\\n' "$MOCK_BODY" > "$2"
+          printf '%s' "$MOCK_HTTP_STATUS"
+        }
+        """
+        for body, http_status, expected in [
+            ({"status": "UP", "revision": "snowman-active"}, "200", 0),
+            ({"status": "DOWN", "revision": "snowman-active"}, "503", 0),
+            ({"status": "UP"}, "200", 1),
+            ({"status": "UP", "revision": "snowman-tagged"}, "200", 1),
+            ({"status": "UP", "revision": "snowman-other"}, "200", 1),
+            ({"status": "UP", "revision": "snowman-active"}, "302", 1),
+        ]:
+            with self.subTest(body=body, http_status=http_status):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
+                         "MOCK_BODY": json.dumps(body), "MOCK_HTTP_STATUS": http_status},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn("before Liquibase runs", result.stderr)
+
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64
         image = "test-registry/snowman-liquibase@" + digest
