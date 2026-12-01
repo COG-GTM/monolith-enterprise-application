@@ -652,7 +652,7 @@ Before the DMS full dump starts and before deploying the hardened build on
 DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 `user.iap_subject` (007), and Quartz schema validation (008). It validates the
 eleven named Quartz JobStore base tables, including exact primary-key
-columns and order and signed `BIGINT` timestamp and long-value columns;
+columns and order, signed numeric types, string widths, and BLOB capacity;
 other `QRTZ_`-prefixed tables and views
 do not block it. Resolve any incompatibilities in those JobStore tables
 and backfill `user.iap_subject` only for existing `/user` callers with
@@ -1038,10 +1038,13 @@ frozen. Browser writers do not canary pre-DNS. After DNS, from their real
 origins on the final hostname, require an authorized read and an HTTP 502
 write-deny probe with unchanged `Sec-Fetch-Site`. With routine writers
 still paused, lift the deny for approved disposable browser-write canaries.
-A 403 blocks authorized-write sign-off; restore the deny if a check fails.
+A 403 blocks authorized-write sign-off. If a browser check fails, restore
+and verify the deny, stop and drain canaries, and keep routine writes and
+CI paused. Reconcile disposable writes before following the failback runbook.
 Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
-before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
+and keep the maintenance revision until all post-DNS checks, including
+browser canaries, pass. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not sign off on cutover until each caller has verified an authorized Cloud
 Run IAP call with its production identity for every route it uses.
 Before DNS moves, each programmatic owner-only delete writer's own production IAP
@@ -1136,8 +1139,9 @@ the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User writes accept JSON request bodies; `POST /user/update` also
 accepts legacy URL-encoded form bodies with the same ownership check. Send passwords
-only in the request body. Every app route rejects a `password` query parameter
-with HTTP 400 before routing, including case and percent-encoded variants.
+only in the request body. Every app route rejects non-empty `password`,
+`password1`, `password2`, and `password3` query values with HTTP 400
+before routing, including case and percent-encoded variants.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.

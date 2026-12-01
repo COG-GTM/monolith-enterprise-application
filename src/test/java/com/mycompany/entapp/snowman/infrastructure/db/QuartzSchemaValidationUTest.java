@@ -29,6 +29,24 @@ public class QuartzSchemaValidationUTest {
     }
 
     @Test
+    public void onlyTheNumericTypeCheckRejectsABitMisfireInstruction() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_TRIGGERS MODIFY MISFIRE_INSTR BIT(1)",
+            "QRTZ_TRIGGERS MODIFY MISFIRE_INSTR SMALLINT", "DATA_TYPE IN ('smallint'");
+    }
+
+    @Test
+    public void onlyTheNumericTypeCheckRejectsAnUndersizedDecimalProperty() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_SIMPROP_TRIGGERS MODIFY DEC_PROP_1 NUMERIC(13,3)",
+            "QRTZ_SIMPROP_TRIGGERS MODIFY DEC_PROP_1 NUMERIC(13,4)", "NUMERIC_SCALE >= 4");
+    }
+
+    @Test
+    public void onlyTheBlobTypeCheckRejectsAnUndersizedJobDataColumn() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_JOB_DETAILS MODIFY JOB_DATA TINYBLOB",
+            "QRTZ_JOB_DETAILS MODIFY JOB_DATA BLOB", "DATA_TYPE IN ('blob'");
+    }
+
+    @Test
     public void onlyThePrimaryKeyCheckRejectsASchedulerKeyWithoutInstanceName() throws Exception {
         assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME)",
             "QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME, INSTANCE_NAME)", "AS primary_keys");

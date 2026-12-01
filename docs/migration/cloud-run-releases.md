@@ -873,8 +873,9 @@ probes, never evidence of health.
    approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
    update and execution. For the first cutover, use an image that includes
-   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/3d3aebf/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
-   including the signed `BIGINT` check. The approved digest must pass the
+   [#89's repeatable Quartz validation (008)](../../src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
+   including the signed numeric, string-width, and BLOB-capacity checks.
+   The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
    Before opening Cloud Run for production writes, record and retain the
    Cloud SQL app and Liquibase accounts' `SHOW GRANTS` at their original
@@ -1187,11 +1188,9 @@ probes, never evidence of health.
    latest-ready and pinned at 100%. If it refuses, leave the pin in place
    and verify the new revision before trying again. If the switch to LATEST
    cannot be verified, the helper restores the exact revision pin.
-   Only after the helper verifies 100% latest routing, drain and delete the
-   untagged maintenance revision as an authorized operator, verify it is
-   absent with zero running instances. Keep the primary write block active
-   through those checks. From each browser writer's real origin and
-   production identity on the final hostname, verify an authorized read
+   Keep the maintenance revision available until the browser writer gate
+   passes. With the primary write block still active, use each browser
+   writer's real origin and production identity on the final hostname to verify an authorized read
    and require a disposable write probe to get Cloud Armor HTTP 502,
    not HTTP 403, with no data change. Keep CI and routine writers paused.
    In a separate interactive apply, set `cutover_api_read_only = false`
@@ -1216,9 +1215,15 @@ probes, never evidence of health.
    the writer's live row. Prove self-delete in isolated staging from the
    real browser origin using a dedicated non-admin browser identity bound
    only to a disposable staging row; require HTTP 200 and verify deletion.
-   If a check fails,
-   immediately restore and verify the deny and keep writers and CI paused.
-   Only then resume writes through the verified IAP-backed
+   If a browser check fails, immediately restore and verify the deny,
+   stop and drain canaries, and keep routine writers and CI paused.
+   Reconcile disposable writes and follow the [failback procedure](#dc-failback);
+   do not reopen the legacy listener.
+   Only after all post-DNS checks pass, including browser canaries, have
+   an authorized operator remove any remaining maintenance revision tags,
+   wait for in-flight requests to drain, delete the maintenance revision,
+   and verify it is absent with zero running instances.
+   Then resume writes through the verified IAP-backed
    replacements. Confirm each writer succeeds as its own production identity.
    If a switch fails, pause that writer without reopening the legacy listener.
    Permanently retire the listener only after all callers pass and the old DNS

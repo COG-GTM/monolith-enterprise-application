@@ -298,6 +298,8 @@ public class EnterpriseApplicationUTest {
                                 .header("X-Goog-IAP-JWT-Assertion", assertion).build();
                             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                             assertEquals(method + " " + path, 405, response.statusCode());
+                            assertEquals("GET, HEAD, POST, DELETE, OPTIONS",
+                                response.headers().firstValue("Allow").orElseThrow());
                             assertEquals("", response.body());
                             assertTrue(response.headers().firstValue("X-Goog-IAP-JWT-Assertion").isEmpty());
                         }
