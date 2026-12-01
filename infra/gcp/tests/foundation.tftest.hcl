@@ -10,7 +10,6 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
-mock_provider "random" {}
 
 variables {
   project_id                  = "snowman-test"
@@ -46,12 +45,12 @@ run "exclude_request_logs_with_password_query" {
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND httpRequest.status >= 400
-        AND httpRequest.status < 500
+        AND httpRequest.status < 600
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude only matching 4xx request logs from the Snowman URL map and Cloud Run service."
+    error_message = "Exclude matching Snowman 4xx and 5xx request logs, but keep 2xx and 3xx logs."
   }
 
   assert {
@@ -437,7 +436,6 @@ run "protected_foundation" {
 
   assert {
     condition = (
-      random_password.reverse_replication[0].length == 32 &&
       google_sql_user.reverse_replication[0].type == "BUILT_IN" &&
       google_sql_user.reverse_replication[0].host == var.reverse_replication_host &&
       google_sql_user.reverse_replication[0].instance == google_sql_database_instance.snowman.name &&
@@ -447,24 +445,18 @@ run "protected_foundation" {
   }
 
   override_resource {
-    target          = random_password.reverse_replication[0]
-    override_during = plan
-    values          = { result = "Mock-only-replication-password_9" }
-  }
-
-  override_resource {
     target          = google_secret_manager_secret.reverse_replication[0]
     override_during = plan
     values          = { id = "projects/snowman-test/secrets/snowman-reverse-replication-password" }
   }
 
   assert {
-    condition = nonsensitive(
+    condition = (
       google_secret_manager_secret_version.reverse_replication[0].secret == google_secret_manager_secret.reverse_replication[0].id &&
-      google_secret_manager_secret_version.reverse_replication[0].secret_data == random_password.reverse_replication[0].result &&
-      google_sql_user.reverse_replication[0].password == random_password.reverse_replication[0].result
+      google_secret_manager_secret_version.reverse_replication[0].secret_data_wo_version == var.reverse_replication_password_version &&
+      google_sql_user.reverse_replication[0].password_wo_version == var.reverse_replication_password_version
     )
-    error_message = "Secret Manager and the reverse-replication user must receive the same generated credential."
+    error_message = "Use the same write-only credential version for Secret Manager and the reverse-replication user."
   }
 
   assert {
@@ -810,8 +802,7 @@ run "empty_dms_destination" {
     condition = (
       length(google_sql_user.reverse_replication) == 0 &&
       length(google_secret_manager_secret.reverse_replication) == 0 &&
-      length(google_secret_manager_secret_version.reverse_replication) == 0 &&
-      length(random_password.reverse_replication) == 0
+      length(google_secret_manager_secret_version.reverse_replication) == 0
     )
     error_message = "A fresh DMS destination must not provision a reverse-replication user or password."
   }
@@ -1542,6 +1533,7 @@ run "failback_prepares_dc_without_switching_health" {
       length(google_compute_backend_service.dc_verification) == 0 &&
       length(google_network_security_backend_authentication_config.dc_verification) == 0 &&
       length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
+      length(google_iap_web_backend_service_iam_member.dc_api) == 0 &&
       output.dc_app_iap_audience == null &&
       output.dc_verification_endpoint == null &&
       length(google_compute_url_map.app.host_rule) == 1 &&
@@ -1560,10 +1552,10 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       google_monitoring_alert_policy.uptime.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false and dc_failback.route_api = false") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
-      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing main monitor result after API cutover or rollback") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing result from this monitor on the serving backend") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     )
     error_message = "Keep both alerts enabled during the drain, and document the expected maintenance response and health route rollback."
@@ -1862,15 +1854,12 @@ run "configure_signed_in_dc_verification" {
       toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&
       alltrue([
         for grant in google_iap_web_backend_service_iam_member.dc_verification :
-        grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.dc_verification[0].name
+        grant.role == "roles/iap.httpsResourceAccessor" &&
+        grant.web_backend_service == google_compute_backend_service.dc_verification[0].name &&
+        one(grant.condition).expression == "request.host == \"verify.snowman.example.org\""
       ])
     )
     error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
-  }
-
-  assert {
-    condition     = length(google_iap_web_backend_service_iam_member.dc_api) == 0
-    error_message = "During verification, do not grant ordinary API callers access to DC."
   }
 
   assert {
@@ -1906,8 +1895,10 @@ run "configure_signed_in_dc_verification" {
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
         ]) == toset([
-        "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')",
-        "request.method == 'GET' && request.path == '/app/info'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'POST' && request.path == '/project/create'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"snowman.example.org\"",
       ])
     )
     error_message = "Only the signed-in reads and exact POST canary may reach the DC verification service; the public health route must remain exact."
@@ -1957,7 +1948,7 @@ run "configure_signed_in_dc_verification" {
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).web_backend_service == google_compute_backend_service.dc_verification[0].name &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
-      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
+      one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.host == \"verify.snowman.example.org\" && request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member)
     )
     error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
@@ -2083,8 +2074,9 @@ run "warn_when_dc_verification_audience_is_stale" {
       for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
       if rule.action == "allow"
       ]) == toset([
-      "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))",
-      "request.method == 'GET' && request.path == '/app/info'",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"snowman.example.org\"",
     ])
     error_message = "The default verification policy must not permit any POST before the write freeze."
   }
@@ -2098,14 +2090,26 @@ run "grant_primary_api_callers_access_to_dc" {
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members = [
+      "user:snowman-caller@example.org",
+      "serviceAccount:snowman-api-caller@snowman-test.iam.gserviceaccount.com",
+    ]
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
       canary_write_path       = "/project/create"
-      serve_api               = true
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values = {
+      id           = "projects/snowman-test/global/backendServices/snowman"
+      generated_id = 987654321
     }
   }
 
@@ -2117,15 +2121,21 @@ run "grant_primary_api_callers_access_to_dc" {
 
   assert {
     condition = (
+      toset([for grant in google_iap_web_backend_service_iam_member.access : grant.member]) == var.iap_access_members &&
       toset([for grant in google_iap_web_backend_service_iam_member.dc_api : grant.member]) == var.iap_access_members &&
       alltrue([for grant in google_iap_web_backend_service_iam_member.dc_api :
         grant.web_backend_service == google_compute_backend_service.dc_verification[0].name &&
         grant.role == "roles/iap.httpsResourceAccessor" &&
         one(grant.condition).expression == "request.host == \"snowman.example.org\""
       ]) &&
-      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
+      { for test in google_compute_url_map.app.test : test.path => test.service if test.host == var.domain && test.path != "/health" } == {
+        "/user/1"       = google_compute_backend_service.app.id
+        "/health/other" = google_compute_backend_service.app.id
+      }
     )
-    error_message = "Grant ordinary callers access on the primary hostname only and preserve the DC operator grants."
+    error_message = "Pre-provision both backends' caller grants without routing the primary hostname to DC or changing the DC operator grants."
   }
 
   assert {
@@ -2144,7 +2154,77 @@ run "grant_primary_api_callers_access_to_dc" {
   }
 }
 
-run "reject_dc_api_access_without_verification_backend" {
+run "route_primary_api_and_health_to_dc" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      route_health            = true
+      route_api               = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-verification", generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  assert {
+    condition = (
+      google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_verification[0].id &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "snowman"]) == google_compute_backend_service.dc_health[0].id &&
+      { for test in google_compute_url_map.app.test : test.path => test.service if test.host == var.domain } == {
+        "/user/1"       = google_compute_backend_service.dc_verification[0].id
+        "/health/other" = google_compute_backend_service.dc_verification[0].id
+        "/health"       = google_compute_backend_service.dc_health[0].id
+      } &&
+      one([for test in google_compute_url_map.app.test : test.service if test.host == "verify.snowman.example.org" && test.path == "/user/1"]) == google_compute_backend_service.dc_verification[0].id
+    )
+    error_message = "Failback must update the primary hostname's route and test expectations together without changing the unmatched-host default or verification route."
+  }
+
+  assert {
+    condition = (
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info" &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      strcontains(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      strcontains(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      alltrue([
+        for policy in google_monitoring_alert_policy.slo_burn :
+        strcontains(one(one(policy.conditions).condition_prometheus_query_language).query, "backend_target_name=\"${google_compute_backend_service.app.name}\"")
+      ])
+    )
+    error_message = "After API failback, the existing paging probe must use the authorized DC verification hostname while the SLOs and burn alerts remain Cloud Run-only."
+  }
+}
+
+run "reject_dc_api_route_without_verification_backend" {
   command = plan
 
   variables {
@@ -2152,7 +2232,7 @@ run "reject_dc_api_access_without_verification_backend" {
       ip_address = "10.80.2.25"
       port       = 8090
       zone       = "us-central1-a"
-      serve_api  = true
+      route_api  = true
     }
   }
 

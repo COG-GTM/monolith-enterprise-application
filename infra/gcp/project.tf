@@ -28,14 +28,14 @@ locals {
 resource "google_logging_project_exclusion" "password_query_requests" {
   project     = var.project_id
   name        = "password-query-requests"
-  description = "Exclude 4xx request logs with a password query parameter from the default sink."
+  description = "Exclude 4xx and 5xx request logs with a password query parameter from the default sink."
   disabled    = false
 
   filter = <<-EOT
     ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${local.snowman_name}") OR
      (resource.type="cloud_run_revision" AND resource.labels.service_name="${local.snowman_name}" AND log_id("run.googleapis.com/requests")))
     AND httpRequest.status >= 400
-    AND httpRequest.status < 500
+    AND httpRequest.status < 600
     AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
   EOT
 

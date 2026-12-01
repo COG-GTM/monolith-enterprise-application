@@ -54,7 +54,7 @@ resource "google_sql_user" "runtime" {
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
 }
 
-resource "random_password" "reverse_replication" {
+ephemeral "random_password" "reverse_replication" {
   count            = local.enable_reverse_replication ? 1 : 0
   length           = 32
   min_lower        = 1
@@ -65,12 +65,15 @@ resource "random_password" "reverse_replication" {
 }
 
 resource "google_sql_user" "reverse_replication" {
-  count    = local.enable_reverse_replication ? 1 : 0
-  name     = "snowman_reverse_replica"
-  instance = google_sql_database_instance.snowman.name
-  type     = "BUILT_IN"
-  host     = var.reverse_replication_host
-  password = random_password.reverse_replication[0].result
+  count               = local.enable_reverse_replication ? 1 : 0
+  name                = "snowman_reverse_replica"
+  instance            = google_sql_database_instance.snowman.name
+  type                = "BUILT_IN"
+  host                = var.reverse_replication_host
+  password_wo         = ephemeral.random_password.reverse_replication[0].result
+  password_wo_version = var.reverse_replication_password_version
+
+  depends_on = [google_secret_manager_secret_version.reverse_replication]
 }
 
 resource "google_secret_manager_secret" "reverse_replication" {
@@ -89,9 +92,10 @@ resource "google_secret_manager_secret" "reverse_replication" {
 }
 
 resource "google_secret_manager_secret_version" "reverse_replication" {
-  count       = local.enable_reverse_replication ? 1 : 0
-  secret      = google_secret_manager_secret.reverse_replication[0].id
-  secret_data = random_password.reverse_replication[0].result
+  count                  = local.enable_reverse_replication ? 1 : 0
+  secret                 = google_secret_manager_secret.reverse_replication[0].id
+  secret_data_wo         = ephemeral.random_password.reverse_replication[0].result
+  secret_data_wo_version = var.reverse_replication_password_version
 }
 
 locals {

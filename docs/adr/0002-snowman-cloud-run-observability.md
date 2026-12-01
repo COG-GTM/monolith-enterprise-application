@@ -151,24 +151,28 @@ enabled. Immediately before entering maintenance, create a time-boxed Cloud
 Monitoring snooze for only the main signed-in probe policy and all four
 SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
-and valid app-info JSON on a direct signed-in read at the main hostname and
-a fresh passing main monitor result. End the snooze only after those checks
+and valid app-info JSON on a direct signed-in read at the main hostname as
+an ordinary API caller, plus a fresh passing result from the paging monitor
+against the DC verification hostname. End the snooze only after those checks
 pass on the serving API, on cutover or rollback, unless it has expired. Public
 uptime and the independent Cloud Run API backend 5xx policy remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
-the availability SLO and can fire the backend 5xx policy. The
-`dc_failback.serve_api` grant does not move traffic or retarget monitoring.
-DC API traffic shifted by ticket 9 is outside the Cloud Run SLOs and backend
-alerts. The main synthetic monitor follows the primary hostname; the
+the availability SLO and can fire the backend 5xx policy. IAP grants for
+ordinary callers exist on both backends before routing changes.
+`dc_failback.route_api` moves primary-host API traffic to DC, outside the
+Cloud Run SLOs and backend alerts. The paging synthetic monitor switches to
+the DC verification hostname because its DC grant is valid only there. It
+does not substitute for a caller's primary-host IAP check. The separate
 non-paging monitor stays on the DC verification hostname.
 
-The password-query exclusion applies to request logs. Extending it to 5xx
-does not remove the structured application events on stdout that feed the
+The 4xx/5xx password-query exclusion applies to request logs. It does not
+remove the structured application events on stdout that feed the
 integration counters, or affect native backend metrics and probe results.
 
-If post-switch verification fails, freeze DC writes, restore any shifted API
-routes to the maintenance revision, then return `/health` to Cloud Run
-and disable the DC primary API grant.
+If post-switch verification fails, freeze DC writes and set
+`dc_failback.route_api` and `dc_failback.route_health` to false to restore
+both routes to the Cloud Run maintenance revision. The DC caller grants can
+remain for future failback.
 Verify public uptime and the restored routes before stopping DC.
 Confirm the DC app and its Quartz reporting job have stopped before
 leaving maintenance mode and re-enabling Cloud Run Quartz; then verify health

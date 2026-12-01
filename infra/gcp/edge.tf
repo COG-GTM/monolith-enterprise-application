@@ -1,6 +1,7 @@
 locals {
-  synthetic_probe_path     = "/app/info"
-  synthetic_probe_iap_path = "request.path == ${jsonencode(local.synthetic_probe_path)}"
+  synthetic_probe_path       = "/app/info"
+  synthetic_probe_iap_path   = "request.path == ${jsonencode(local.synthetic_probe_path)}"
+  dc_verification_armor_host = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(local.dc_verification_domain)}"
 }
 
 resource "google_compute_region_network_endpoint_group" "app" {
@@ -66,11 +67,28 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "allow"
       priority    = 1020
-      description = "Allow the DC user verification request and the designated canary write"
+      description = "Allow the DC user verification read"
 
       match {
         expr {
-          expression = "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))${try(var.dc_failback.enable_canary_write, false) ? " || (request.method == 'POST' && request.path == '${local.dc_canary_write_path}')" : ""}"
+          expression = "${local.dc_verification_armor_host} && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')"
+        }
+      }
+    }
+
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "dc-verification" && try(var.dc_failback.enable_canary_write, false) ? [local.dc_canary_write_path] : []
+
+    content {
+      action      = "allow"
+      priority    = 1025
+      description = "Allow the designated DC canary write on the verification host"
+
+      match {
+        expr {
+          expression = "${local.dc_verification_armor_host} && request.method == 'POST' && request.path == '${rule.value}'"
         }
       }
     }
@@ -86,7 +104,24 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "request.method == 'GET' && request.path == '${rule.value}'"
+          expression = "${local.dc_verification_armor_host} && request.method == 'GET' && request.path == '${rule.value}'"
+        }
+      }
+    }
+
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "dc-verification" ? [lower(var.domain)] : []
+
+    content {
+      action      = "allow"
+      priority    = 1040
+      description = "Allow primary API traffic after WAF checks when routed to DC"
+
+      match {
+        expr {
+          expression = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(rule.value)}"
         }
       }
     }
@@ -216,6 +251,7 @@ resource "google_compute_backend_service" "health" {
 }
 
 locals {
+  active_api_backend           = try(var.dc_failback.route_api, false) ? google_compute_backend_service.dc_verification[0].id : google_compute_backend_service.app.id
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
   attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*]) : lower(domain)])
 }
@@ -231,7 +267,7 @@ resource "google_compute_url_map" "app" {
 
   path_matcher {
     name            = "snowman"
-    default_service = google_compute_backend_service.app.id
+    default_service = local.active_api_backend
 
     path_rule {
       paths   = [local.health_path]
@@ -279,7 +315,7 @@ resource "google_compute_url_map" "app" {
   test {
     host    = lower(var.domain)
     path    = "/user/1"
-    service = google_compute_backend_service.app.id
+    service = local.active_api_backend
   }
 
   test {
@@ -291,7 +327,7 @@ resource "google_compute_url_map" "app" {
   test {
     host    = lower(var.domain)
     path    = "${local.health_path}/other"
-    service = google_compute_backend_service.app.id
+    service = local.active_api_backend
   }
 }
 
