@@ -210,12 +210,18 @@ DNS/TLS, app, database and Slack destination are ready:
    Rehearse the [reverse-replication safeguards](#reverse-replication-to-dc)
    and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
    for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
-   with the hardened DC build and the staging `dc_app_iap_audience` output.
+   with the [parallel hardened DC rollout](#before-cutover-to-the-promoted-cloud-sql-instance)
+   and the staging `dc_app_iap_audience` output.
+   Before routing, compare each audience entry in order with its own live
+   Cloud Run, DC verification, or DC API backend ID, as the failback procedure
+   specifies.
    Record passing private HTTPS listener, direct health, and signed-in DC
    reads while DC is read-only and before Cloud Run enters maintenance. If
    any fails, stop the rehearsal without starting the freeze. Complete the
-   staging-only read-only routing rehearsal and return traffic to Cloud Run
-   before the maintenance rehearsal. Verify the verification canary POST
+   staging-only read-only routing rehearsal, verifying that the primary and
+   retained hostnames reach the DC API backend. Return traffic to Cloud Run
+   before the maintenance rehearsal. In production, repeat the DC API reads
+   immediately after the API switch. Verify the verification canary POST
    is disabled after the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
