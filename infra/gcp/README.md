@@ -1584,8 +1584,18 @@ run_api() {
     <<< "Authorization: Bearer $token"
 }
 RUN_API=https://run.googleapis.com/v2
-JOB_RESOURCE=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification" |
-  jq -er '.name | select(type == "string" and length > 0)')
+JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
+  jq -e --arg revision "$RETURN_REVISION" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+  JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
+```
+
+Run this from the Terraform directory. Require the job configuration gate
+to pass: its stored literal `EXPECTED_REVISION` must equal the intended
+`RETURN_REVISION` confirmed by the live tag mapping above. If the job
+read or comparison fails, do not execute it; fix the target and repeat
+both checks. After the gate passes:
+
+```sh
 EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
   jq -er --arg prefix "$JOB_RESOURCE/executions/" '
     select(.error == null) | (.response.name // .metadata.name) |
@@ -1593,7 +1603,7 @@ EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
       (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) ')
 ```
 
-Stop and investigate if either command fails or the execution name is
+Stop and investigate if the run command fails or the execution name is
 missing; do not substitute a previous execution. Poll the exact execution
 with `run_api "$RUN_API/$EXECUTION"`, allowing for initial propagation.
 Require the named execution's `completionTime`, `taskCount = 1`,
