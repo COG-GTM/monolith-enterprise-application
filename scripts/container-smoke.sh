@@ -85,6 +85,20 @@ probe_up() {
     [[ "$(curl -fsS --max-time 4 -H "$operator_header" "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
 }
 
+reporting_cadence() {
+    docker logs --timestamps "$app" 2>&1 | awk '
+        /event=reporting_snapshot outcome=/ {
+            split(substr($1, 12, 12), clock, ":");
+            tick = 3600000 * clock[1] + 60000 * clock[2] + 1000 * substr(clock[3], 1, 2);
+            tick += substr(clock[3], 4, 3);
+            interval = (tick - previous + 86400000) % 86400000;
+            if (count++ && interval >= 4000 && interval <= 6000) good++;
+            previous = tick;
+        }
+        END { if (good < 2) exit 1; }
+    '
+}
+
 stop_app() {
     local elapsed start code
     start=$(date +%s%N)
@@ -175,6 +189,11 @@ require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$a
 [[ "$output" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
 echo 'Occupied port: startup exited 1 after closing Jetty and Spring'
 docker rm "$occupied" >/dev/null
+sleep 12
+probe_denied
+app_logs=$(docker logs "$app" 2>&1)
+[[ "$app_logs" != *'event=reporting_snapshot outcome='* ]]
+echo 'Quartz disabled: no reporting job log lines over 12 seconds'
 stop_app
 
 operator_header='Authorization: Bearer local.synthetic.operator'
@@ -208,9 +227,11 @@ wait "$slow_pid"
 [[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
 echo 'SIGTERM drain: in-flight authenticated request completed with HTTP 200'
 
-run_app 8090 fixture
+run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true
 retry 45 probe_up
 echo 'Default startup port: 8090'
+retry 18 reporting_cadence
+echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
 docker stop "$db" >/dev/null
 [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
