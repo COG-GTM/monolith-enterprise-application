@@ -110,9 +110,12 @@ configuration needs confirmation before enabling delivery.
 ## Cost
 
 Monthly incremental cost is TBD pending staging traffic and current Google Cloud
-pricing. Estimate from one existing probe, the optional signed-in synthetic
-function and its alert, two SLOs, seven other policies (including the
-foundation's API backend 5xx policy), one dashboard
+pricing. Estimate from one existing public probe, the optional signed-in
+synthetic function for the main hostname (one run per minute, with an alert),
+and, when the signed-in probe and DC verification are both enabled, a second
+function for the DC hostname (one run per minute, without an alert). Also
+include two SLOs, seven other policies (including the foundation's API
+backend 5xx policy), one dashboard
 and three project log-based counters; check pricing for condition evaluation and
 time series volume using expected log and request rates. No new Snowman app
 instances or log sinks are planned.

@@ -11,7 +11,7 @@ broader IAM grants can bypass the dedicated migration-operator allowlist.
 
 ## Credential-free verification
 
-From `infra/gcp`, using Terraform 1.11.4 and TFLint 0.58.1:
+From `infra/gcp`, using Terraform 1.11.4, TFLint 0.58.1, and Node.js 22:
 
 ```sh
 terraform fmt -check -recursive
@@ -20,10 +20,12 @@ terraform validate
 terraform test
 tflint --init
 tflint --recursive --config "$PWD/.tflint.hcl"
+npm ci --prefix synthetics/iap-read --ignore-scripts --no-audit --no-fund
+node --test tests/iap-read.test.cjs
 ```
 
-The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
-or test real service behavior.
+The Terraform tests simulate plans with mocked providers, and the Node tests
+mock the probe's HTTP requests. Neither authenticates to GCP or tests live services.
 
 ## Cloud Run observability
 
@@ -167,14 +169,21 @@ DNS/TLS, app, database and Slack destination are ready:
    promotion; a MySQL administrator must apply the SQL grants before any
    Liquibase run. Verify
    external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
-   In staging, verify the deployed synthetic function can mint the token,
-   reach `GET /app/info` through IAP, and report a passing result. Confirm the
-   build can fetch its staged source and publish to the dedicated repository,
-   and verify the DC-specific result once that backend is ready. Temporarily
-   revoke only the probe account's IAP grant to confirm check failure and
-   notification delivery, then restore it and confirm recovery. Offline tests
-   cannot verify the function build or invocation, real token minting, IAP
-   authorization, synthetic metric population, or incident delivery.
+   If both `iap_programmatic_client_id` and
+   `iap_synthetic_probe_service_account_email` are set, confirm the build can
+   fetch its staged source and publish to the dedicated repository, then
+   verify that the deployed function can mint the token and report a passing
+   `GET /app/info` through IAP. To test paging,
+   temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
+   grant on the **main API backend**. Confirm check failure and notification
+   delivery, then restore that grant and confirm recovery. The separate DC
+   verification check is non-paging; verify its result once the DC backend is
+   ready, but do not use the DC grant for the paging drill.
+   If either input is unset, skip the signed-in drill. Verify that no signed-in
+   synthetic monitor or alert policy is provisioned and that the public
+   `/health` probe and uptime policy remain active. Offline tests cannot verify
+   the function build or invocation, real token minting, IAP authorization,
+   synthetic metric population, or incident delivery.
    Confirm the uptime signal, both SLOs and the dashboard populate under
    representative traffic in the intended project. Check that both SLOs
    measure the Cloud Run API backend and exclude requests to `/health`.
