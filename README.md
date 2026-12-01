@@ -493,9 +493,10 @@ HA VPN, on the real `payroll-system-queue` and `invoice-system-queue`. It never
 consumes, so the real payroll and invoice consumers receive the messages, and it
 prints their correlation IDs (`EmployeeId-<HARNESS_EMPLOYEE_ID>`,
 `ClientID-<HARNESS_CLIENT_ID>`) and the expected fixtures as JSON, each line only after
-its send succeeds; if a run fails partway, do not resend a message that was printed, and resend an
-unprinted one only under new disposable IDs, since a run stopped while waiting on Pub/Sub may already have
-delivered it to the queue. Use disposable IDs
+its send succeeds. If a run fails partway, rerun with a new `HARNESS_EMPLOYEE_ID` and a new
+`HARNESS_CLIENT_ID`: every run sends both fixtures, and a run stopped while waiting on Pub/Sub may already
+have delivered a message it never printed, so reusing either ID resends a message the queue already has.
+Tell the consumer owners which IDs the failed run used. Use disposable IDs
 agreed with the consumer owners. A successful run is a send only and does not pass,
 and neither does a matching correlation ID alone. The check passes only when payroll
 and invoice each consume their message from that broker, match its correlation ID,

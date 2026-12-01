@@ -62,8 +62,8 @@ public class MessagingHarnessITest {
             System.out.println("Each message below is sent once; not yet a pass. Each consumer must consume its"
                 + " message, match the JMSCorrelationID, deserialize the ObjectMessage body and match every field"
                 + " of its fixture, nested projects included. A line is printed only after its send succeeds;"
-                + " do not resend a message that was printed, and resend an unprinted one only under new IDs, since a"
-                + " run stopped mid-send may already have delivered it.");
+                + " if this run fails, rerun with a new employee ID and a new client ID, since every run sends both"
+                + " fixtures and a run stopped mid-send may already have delivered an unprinted one.");
             String payroll = MessagingHarness.sendPayroll(context, employeeId);
             System.out.println("Payroll sent: JMSCorrelationID=" + payroll + ", pristine=true, EmployeeDTO="
                 + FIXTURE_JSON.writeValueAsString(MessagingHarness.employee(employeeId)));
