@@ -953,7 +953,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "- name: Push the release images to Artifact Registry"):
             with self.subTest(step=step):
                 block = deploy.split(step, 1)[1].split("\n      - ", 1)[0]
-                self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
+                self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\' && inputs.liquibase_execution == \'\'"', block)
         for step in ("Build the production application image", "Smoke-test the production application entrypoint"):
             block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
             self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
@@ -1382,13 +1382,14 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_first_cutover_requires_matching_staging_health_digest(self):
         record = self.workflow_script("Record verified staging health digest")
-        require = self.workflow_script("Require same-run staging health evidence for first cutover")
+        require = self.workflow_script("Require exact-commit staging health evidence for first cutover")
         mock = """gcloud() { printf '%s\\n' "$MOCK_REVISION"; }
         """
         for digest, prefix in ((APP_DIGEST, ""), (VERIFIER_DIGEST, ""), ("", ""), (APP_DIGEST, "null\n")):
             with self.subTest(digest=digest, prefix=prefix), tempfile.TemporaryDirectory() as temp:
                 output, summary = Path(temp) / "output", Path(temp) / "summary"
                 env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                       "RUNNER_TEMP": temp, "LIQUIBASE_DIGEST": VERIFIER_DIGEST, "LIQUIBASE_PUBLICATION_RUN": "42",
                        "RELEASE_DIGEST": APP_DIGEST, "RELEASE_REVISION": "snowman-stage",
                        "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                        "MOCK_REVISION": prefix + json.dumps({"metadata": {"name": "snowman-stage"},
@@ -1398,6 +1399,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(digest != APP_DIGEST or bool(prefix)), result.stderr)
                 if result.returncode == 0:
                     self.assertEqual(output.read_text(), f"digest={APP_DIGEST}\n")
+                    self.assertEqual(json.loads((Path(temp) / "staging.json").read_text()), {
+                        "app_digest": APP_DIGEST, "liquibase_digest": VERIFIER_DIGEST,
+                        "health_verified_digest": APP_DIGEST, "publication_run": "42",
+                    })
                     self.assertIn(f"HTTP 200 / UP on serving revision `snowman-stage` at digest `{APP_DIGEST}`.",
                                   summary.read_text())
                 else:
@@ -1971,6 +1976,116 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn("Liquibase job drift", result.stderr)
                     self.assertEqual(result.stdout, "")
+
+    def test_operator_executor_guards_the_exact_etag_and_polls(self):
+        mock = self.liquibase_slot_mock() + """
+        gcloud() {
+          [[ "$*" == 'auth print-access-token --impersonate-service-account snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com' ]] &&
+            printf '%s\n' operator-token
+        }
+        curl() {
+          local auth
+          read -r auth
+          [[ "$auth" == 'Authorization: Bearer operator-token' ]] || return 1
+          case "${!#}" in
+            */executions) echo '{}' ;;
+            */jobs/snowman-liquibase) mock_job "$MOCK_CONTAINERS" ;;
+            */jobs/snowman-liquibase:run)
+              [[ "$*" == *'--json {"etag":"checked-etag"} '* ]] || return 1
+              echo 'operator-run-called' >&2
+              [[ "$MOCK_CASE" != stale ]] || return 22
+              echo '{"name":"projects/1234/locations/us-central1/operations/example"}' ;;
+            */operations/example)
+              jq -n --arg image "$LIQUIBASE_IMAGE" '
+                {name:"projects/1234/locations/us-central1/operations/example",done:true,
+                  response:{name:"projects/1234/locations/us-central1/jobs/snowman-liquibase/executions/checked",
+                  taskCount:1,succeededCount:1,template:{containers:[{image:$image}]},
+                  conditions:[{type:"Completed",state:"CONDITION_SUCCEEDED"}]}}' ;;
+            *) return 1 ;;
+          esac
+        }
+        printf '%s\n' "$LIQUIBASE_REVIEWED_JOB_JSON" > "$RUNNER_TEMP/baseline"
+        source scripts/cloud-run-execute-liquibase.sh snowman-test 1234 us-central1 \
+          snowman-liquibase "$LIQUIBASE_IMAGE" "$RUNNER_TEMP/baseline"
+        """
+        for case in ("ok", "stale", "drift"):
+            with self.subTest(case=case):
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock],
+                                        env={**os.environ, "MOCK_CASE": case,
+                                             "MOCK_CONTAINERS": '[{"command":["other"],"args":["update"]}]' if case == "drift" else "",
+                                             "LIQUIBASE_IMAGE": f"us-central1-docker.pkg.dev/snowman-test/snowman/snowman-liquibase@{APP_DIGEST}"},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(case != "ok"), result.stderr)
+                self.assertEqual("operator-run-called" in result.stderr, case != "drift", result.stderr)
+                if case == "ok":
+                    self.assertIn("projects/1234/locations/us-central1/jobs/snowman-liquibase/executions/checked", result.stdout)
+                else:
+                    self.assertEqual(result.stdout, "")
+
+    def test_cross_dispatch_evidence_requires_a_successful_exact_master_run(self):
+        mock = """
+        gh() {
+          case "$*" in
+            *'/actions/workflows/dc-smoke.yml --jq .id') echo 51 ;;
+            *'/actions/runs/42') printf '%s\n' "$MOCK_RUN" ;;
+            run\\ download\\ 42*) echo downloaded ;;
+            *) return 1 ;;
+          esac
+        }
+        source scripts/cloud-run-download-evidence.sh "$@"
+        """
+        run = {"workflow_id": 51, "head_sha": "master-sha", "head_branch": "master",
+               "head_repository": {"full_name": "ORG/REPO"}, "event": "workflow_dispatch",
+               "status": "completed", "conclusion": "success"}
+        for fields in ({}, {"head_sha": "other"}, {"head_branch": "other"}, {"workflow_id": 52},
+                       {"head_repository": {"full_name": "fork/repo"}}, {"event": "pull_request"},
+                       {"status": "in_progress"}, {"conclusion": "failure"}):
+            with self.subTest(fields=fields):
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock, "_",
+                                         "42", "artifact", "output"],
+                                        env={**os.environ, "GITHUB_SHA": "master-sha", "GITHUB_REPOSITORY": "org/repo",
+                                             "GITHUB_RUN_ID": "43", "MOCK_RUN": json.dumps({**run, **fields})},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(fields)), result.stderr)
+                self.assertEqual(result.stdout, "" if fields else "downloaded\n", result.stderr)
+
+    def test_resume_publication_is_bound_to_target_mode_and_approved_digests(self):
+        script = self.workflow_script("Load the successful Liquibase publication record")
+        mock = """
+        bash() {
+          [[ "$*" == scripts/cloud-run-download-evidence.sh\\ 42\\ snowman-production-publication\\ * ]] || return 1
+          printf '%s\n' "$MOCK_PUBLICATION" > "${!#}/publication.json"
+        }
+        """
+        publication = dict(target="production", project="snowman-test", project_number="1234",
+                           region="us-central1", job="snowman-liquibase", first_cutover="false",
+                           staging_bootstrap="false", return_update="false", staging_run="41",
+                           liquibase_digest=VERIFIER_DIGEST, app_digest=APP_DIGEST,
+                           published="2026-01-01T00:00:00Z")
+        for fields in ({}, {"target": "staging"}, {"project": "other"}, {"project_number": "2345"},
+                       {"region": "us-east1"}, {"job": "snowman-liquibase-status"}, {"first_cutover": "true"},
+                       {"staging_bootstrap": "true"}, {"return_update": "true"}, {"staging_run": "40"},
+                       {"liquibase_digest": APP_DIGEST}, {"app_digest": VERIFIER_DIGEST}, {"published": ""}):
+            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "output"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "GITHUB_OUTPUT": str(output), "TMPDIR": temp, "TARGET": "production",
+                         "LIQUIBASE_PUBLICATION_RUN": "42", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
+                         "LIQUIBASE_JOB": "snowman-liquibase", "ARTIFACT_REGISTRY_REPOSITORY": "registry",
+                         "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false", "UPDATE_DC_RETURN": "false",
+                         "STAGING_RELEASE_RUN": "41", "STAGING_APP_DIGEST": APP_DIGEST,
+                         "STAGING_LIQUIBASE_DIGEST": VERIFIER_DIGEST, "APPROVED_LIQUIBASE_DIGEST": VERIFIER_DIGEST,
+                         "MOCK_PUBLICATION": json.dumps({**publication, **fields})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(fields)), result.stdout + result.stderr)
+                if not fields:
+                    self.assertIn(f"app=registry/snowman@{APP_DIGEST}\n", output.read_text())
+                    self.assertIn(f"liquibase=registry/snowman-liquibase@{VERIFIER_DIGEST}\n", output.read_text())
+                else:
+                    self.assertEqual(output.read_text(), "")
 
     def test_liquibase_requires_the_fixed_update_command_outside_return(self):
         script = self.workflow_script("Publish or verify the Liquibase release")

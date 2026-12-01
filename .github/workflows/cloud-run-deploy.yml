@@ -216,12 +216,32 @@ jobs:
             { echo "::error::Artifact Registry URL does not match the target project and region"; exit 1; }
           [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
             { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
+      - name: Load the exact-commit staging health evidence
+        if: inputs.target == 'production' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        id: staging_evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          evidence=$(mktemp -d)
+          bash scripts/cloud-run-download-evidence.sh "$STAGING_RELEASE_RUN" snowman-staging-evidence "$evidence"
+          jq -ers '
+            def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
+            select(length == 1) | .[0] | select(.app_digest == .health_verified_digest) |
+            [("app_digest=" + (.app_digest | digest)),
+             ("liquibase_digest=" + (.liquibase_digest | digest)),
+             ("health_verified_digest=" + (.health_verified_digest | digest)),
+             ("publication_run=" + (.publication_run | strings | select(test("^[1-9][0-9]*\\z"))))] |
+             select(length == 4) | join("\n")
+          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
         id: images
         continue-on-error: true
         with:
           name: snowman-images
+          run-id: ${{ inputs.target == 'production' && steps.staging_evidence.outputs.publication_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Stop if the release images are unavailable
         if: steps.images.outcome == 'failure'
         run: |
@@ -687,23 +707,6 @@ jobs:
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
           fi
-      - name: Load the exact-commit staging health evidence
-        if: inputs.target == 'production' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
-        id: staging_evidence
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          evidence=$(mktemp -d)
-          bash scripts/cloud-run-download-evidence.sh "$STAGING_RELEASE_RUN" snowman-staging-evidence "$evidence"
-          jq -ers '
-            def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
-            select(length == 1) | .[0] | select(.app_digest == .health_verified_digest) |
-            [("app_digest=" + (.app_digest | digest)),
-             ("liquibase_digest=" + (.liquibase_digest | digest)),
-             ("health_verified_digest=" + (.health_verified_digest | digest))] |
-             select(length == 3) | join("\n")
-          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT"
       - name: Push the release images to Artifact Registry
         id: publish
         if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
@@ -735,7 +738,7 @@ jobs:
                   "https://$registry/v2/$path/manifests/$digest" \
                   <<< "Authorization: Bearer $token" | sha256sum) ||
                 [[ "sha256:${manifest_hash%% *}" != "$digest" ]]; then
-                echo "::error::The same-run staging app digest must resolve in the production repository. Verify the operator's digest-only copy before continuing."
+                echo "::error::The verified staging app digest must resolve in the production repository. Verify the operator's digest-only copy before continuing."
                 exit 1
               fi
               unset token
@@ -769,13 +772,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+          STAGING_APP_DIGEST: ${{ steps.staging_evidence.outputs.app_digest }}
+          STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
         run: |
           evidence=$(mktemp -d)
           bash scripts/cloud-run-download-evidence.sh "$LIQUIBASE_PUBLICATION_RUN" "snowman-$TARGET-publication" "$evidence"
           jq -ers --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
             --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg repo "$ARTIFACT_REGISTRY_REPOSITORY" \
             --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" --arg return_update "$UPDATE_DC_RETURN" \
-            --arg staging "$STAGING_RELEASE_RUN" '
+            --arg staging "$STAGING_RELEASE_RUN" --arg staging_app "$STAGING_APP_DIGEST" \
+            --arg staging_liquibase "$STAGING_LIQUIBASE_DIGEST" --arg approved "$APPROVED_LIQUIBASE_DIGEST" '
               def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
               select(length == 1) | .[0] |
               select(.target == $target and .project == $project and .project_number == $number and
@@ -783,24 +789,28 @@ jobs:
                 .staging_bootstrap == $bootstrap and .return_update == $return_update and .staging_run == $staging) |
               (.liquibase_digest | digest) as $liquibase |
               (.published | strings | select(test("^[0-9TZ:.\\-]+\\z"))) as $published |
-              (if $return_update == "true" then "" else (.app_digest | digest) end) as $app |
+              (if $return_update == "true" then
+                select(.app_digest == "" and $liquibase == $approved) | ""
+              else (.app_digest | digest) end) as $app |
+              select($target != "production" or $return_update == "true" or
+                ($app == $staging_app and $liquibase == $staging_liquibase and $liquibase == $approved)) |
               ["app_digest=" + $app, "app=" + $repo + "/snowman@" + $app,
                "liquibase=" + $repo + "/snowman-liquibase@" + $liquibase,
                "liquibase_digest=" + $liquibase, "published=" + $published] | join("\n")
             ' "$evidence/publication.json" >> "$GITHUB_OUTPUT" ||
             { echo "::error::Publication evidence is missing or does not match the selected target and release mode."; exit 1; }
-      - name: Require same-run staging health evidence for first cutover
-        if: inputs.target == 'production' && inputs.first_cutover && inputs.liquibase_execution != ''
+      - name: Require exact-commit staging health evidence for first cutover
+        if: inputs.target == 'production' && inputs.first_cutover
         shell: bash
         env:
-          RELEASE_IMAGE: ${{ steps.publication_evidence.outputs.app }}
-          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
+          RELEASE_IMAGE: ${{ steps.publication_evidence.outputs.app || steps.publish.outputs.app }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest || steps.publish.outputs.app_digest }}
           STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           if [[ ! "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
             "$RELEASE_DIGEST" != "$STAGING_HEALTH_VERIFIED_DIGEST" ]]; then
-            echo "::error::First cutover requires same-run staging HTTP 200/UP with the serving revision for the exact app digest. Keep writes frozen if already paused and stop the cutover."
+            echo "::error::First cutover requires same-commit staging HTTP 200/UP with the serving revision for the exact app digest. Keep writes frozen if already paused and stop the cutover."
             exit 1
           fi
           gcloud run revisions describe "$MAINTENANCE_REVISION" \
@@ -1242,7 +1252,9 @@ jobs:
             { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
           printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
           jq -n --arg app "$RELEASE_DIGEST" --arg liquibase "$LIQUIBASE_DIGEST" \
-            '{app_digest:$app, liquibase_digest:$liquibase, health_verified_digest:$app}' > "$RUNNER_TEMP/staging.json"
+            --arg publication "$LIQUIBASE_PUBLICATION_RUN" \
+            '{app_digest:$app, liquibase_digest:$liquibase, health_verified_digest:$app,
+              publication_run:$publication}' > "$RUNNER_TEMP/staging.json"
           printf 'Staging health: HTTP 200 / UP on serving revision `%s` at digest `%s`.\n' \
             "$RELEASE_REVISION" "$RELEASE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

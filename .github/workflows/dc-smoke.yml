@@ -31,7 +31,7 @@ on:
         type: string
         default: ''
       update_dc_return:
-        description: Run only the approved Liquibase update under the DC return fences
+        description: Publish or verify the approved Liquibase update under the DC return fences
         type: boolean
         default: false
       liquibase_publication_run:
@@ -77,7 +77,7 @@ jobs:
               "$PREPARE_DC_RETURN" != true && -z "$VERIFY_DC_RETURN_DIGEST" ]] ||
               { echo "::error::Provide both the publication run ID and the execution for a Liquibase resume."; exit 1; }
           fi
-          if [[ "$PROMOTE_TO_PRODUCTION" == true && "$PREPARE_DC_RETURN" != true &&
+          if [[ "$PROMOTE_TO_PRODUCTION" == true && "$STAGING_BOOTSTRAP" != true && "$PREPARE_DC_RETURN" != true &&
             -z "$VERIFY_DC_RETURN_DIGEST" && "${UPDATE_DC_RETURN:-}" != true ]]; then
             [[ "${STAGING_RELEASE_RUN:-}" =~ ^[1-9][0-9]*$ ]] ||
               { echo "::error::Production requires the successful staging release run ID."; exit 1; }
