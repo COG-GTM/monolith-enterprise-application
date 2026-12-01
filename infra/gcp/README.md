@@ -1489,8 +1489,10 @@ job pins `["update"]`; the status job pins `["status", "--verbose"]`.
 Only the update job's image is ignored by Terraform. Google requires
 [Service Account User on the job identity to configure its container image](https://cloud.google.com/run/docs/configuring/jobs/containers#required_roles).
 Only the guarded executor receives that grant on the Liquibase runtime
-and `run.jobs.update` on the update job. Use it only to set the reviewed
-image by digest; Cloud Run IAM does not restrict which fields it can update.
+and `run.jobs.update` on the update job. As the deploying principal,
+it also needs [Artifact Registry Reader](https://docs.cloud.google.com/artifact-registry/docs/integrate-cloud-run#permissions)
+on the Snowman image repository only. Use the update grant only to set the
+reviewed image by digest; Cloud Run IAM does not restrict which fields it can update.
 
 In staging, configure `notification_channels` before enabling the jobs. In
 production, use the channels configured before the first plan. The Liquibase
@@ -2166,7 +2168,8 @@ review any resulting Cloud Run revision change before shifting traffic.
    update the service (including traffic). Verify neither CI principal can
    update or execute either job or act as the Liquibase runtime, directly
    or through another identity. Verify the executor has the execution grant
-   on both jobs, an update grant on the update job only, and
+   on both jobs, an update grant on the update job only,
+   `roles/artifactregistry.reader` on the Snowman image repository only, and
    `roles/iam.serviceAccountUser` on the Liquibase runtime account:
 
    ```sh

@@ -2493,8 +2493,12 @@ run "empty_dms_destination" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_executor_update) == 0 && length(google_service_account_iam_member.liquibase_executor_runtime) == 0
-    error_message = "A disabled job must not grant the executor access to update the job or act as its runtime identity."
+    condition = (
+      length(google_cloud_run_v2_job_iam_member.liquibase_executor_update) == 0 &&
+      length(google_service_account_iam_member.liquibase_executor_runtime) == 0 &&
+      length(google_artifact_registry_repository_iam_member.liquibase_executor_reader) == 0
+    )
+    error_message = "A disabled job must not grant the executor job update, runtime actAs, or repository read access."
   }
 
   assert {
@@ -2768,6 +2772,17 @@ run "grant_guarded_liquibase_execution" {
     target          = google_project_iam_custom_role.liquibase_executor_update[0]
     override_during = plan
     values          = { name = "projects/snowman-test/roles/snowmanLiquibaseExecutorUpdate" }
+  }
+
+  assert {
+    condition = (
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).project == var.project_id &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).location == var.region &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).repository == google_artifact_registry_repository.snowman.repository_id &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).role == "roles/artifactregistry.reader" &&
+      one(google_artifact_registry_repository_iam_member.liquibase_executor_reader).member == one(google_service_account.liquibase_executor).member
+    )
+    error_message = "The executor must have read-only image access on the Snowman repository."
   }
 
   assert {
