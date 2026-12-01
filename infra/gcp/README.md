@@ -173,8 +173,10 @@ destination bootstrap, set `notification_channels` to a non-empty list of
 on-call Cloud Monitoring channel resource names. Keep the list populated even
 after retiring reverse replication with all fences off. Before the production
 write freeze, verify the live Snowman HTTPS health uptime policy is enabled,
-lists those channels, and can page the on-call team. Also complete the
-[paging probe isolation check](#paging-probe-isolation-check).
+lists those channels, and can page the on-call team. Complete the
+[paging probe isolation check](#paging-probe-isolation-check) only after
+verifying that 100% of Cloud Run traffic is pinned to the approved
+`MAINTENANCE_REVISION` and before starting the production write freeze.
 Do not freeze writes if these checks fail. Staging and local plans may leave the list empty if their
 tfvars set `deployment_environment` to `"staging"` or `"local"`, respectively;
 never use those values to bypass the production gate.
@@ -1009,8 +1011,7 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 and [Liquibase executor preflight](#production-liquibase-executor-preflight)
 for the approved Liquibase digest, and pass the
-[API rate-limit preflight](#api-rate-limit-preflight) and
-[production paging preflight](#production-paging-preflight). Before the
+[API rate-limit preflight](#api-rate-limit-preflight). Before the
 freeze, identify which client networks use DNS64 and record the NAT64
 prefix for each of their DNS64 resolvers. If none uses DNS64, record that
 instead of running the NAT64 rehearsal. Otherwise, rehearse the step 6 DNS
@@ -1024,7 +1025,8 @@ production writes if any required check fails or a candidate digest changes.
 passes.** Use the [isolated final-hostname browser listener](#isolated-final-hostname-browser-writer-canaries).
 A pre-DNS write does not substitute for that evidence.
 
-At the production freeze, pause legacy writes and drain their requests
+Start the production freeze only after the maintenance pin and
+production paging preflight below pass. Pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
 readers have moved, then stop the old app on every host, disable automatic
 restarts, and verify each old JVM has exited before promoting DMS.
@@ -1155,6 +1157,12 @@ Confirm the live named pin before testing pre-DNS. Keep production DNS
 pointing to DC and existing hostname mappings unchanged. Stop if the
 revision or pin cannot be verified; a template update alone is not proof
 that the pre-DNS backend serves it.
+
+With the approved `MAINTENANCE_REVISION` verified as the sole live Cloud
+Run traffic target, complete the
+[production paging preflight](#production-paging-preflight), including the
+probe isolation check on that pinned revision. Do not pause legacy writes
+or start the freeze until this check passes.
 
 Publish its A record using `terraform output -raw load_balancer_ip` and
 wait for the certificate to be active. Verify trusted HTTPS. In staging,
