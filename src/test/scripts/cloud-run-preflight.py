@@ -125,6 +125,19 @@ class CloudRunPreflightTest(unittest.TestCase):
             wait_for_snowman(revision)
         self.assertEqual(request.call_count, 2)
 
+    def test_incomplete_project_write_preserves_the_iap_assertion(self):
+        root = Path(__file__).resolve().parents[3]
+        expect_incomplete_body = runpy.run_path(str(root / "scripts/dc/smoke.py"))["expect_incomplete_body"]
+        connection = Mock()
+        connection.getresponse.return_value.__enter__ = Mock(return_value=Mock(status=408))
+        connection.getresponse.return_value.__exit__ = Mock(return_value=False)
+        with patch.dict(expect_incomplete_body.__globals__,
+                        {"HTTPConnection": Mock(return_value=connection), "print": Mock()}):
+            expect_incomplete_body("POST", "/project/update", b"title=Smoke", 408, timeout=20,
+                                   content_type="application/x-www-form-urlencoded", assertion="compose-jwt")
+        connection.putheader.assert_any_call("X-Goog-IAP-JWT-Assertion", "compose-jwt")
+        connection.endheaders.assert_called_once_with(b"title=Smoke")
+
     def test_release_approval_scope_audit_fails_closed(self):
         script = self.workflow_script("Audit release approval variable scopes")
         mock = """

@@ -148,11 +148,12 @@ the live backend IDs and project number. First cutover requires both
 audiences. CI does not read either IAP IAM policy.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
-CI verifies it without changing it. Only the pre-cutover
-DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/d4f1a0b68200ec2b1be5f335785f1f2e982d299b/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+CI verifies it without changing it. Hardened DC also runs with
+`USER_OWNERSHIP_ENFORCED=true`. During [the parallel rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md),
 keep Quartz off on the hardened instance until the old listener is retired,
 its auto-restart is disabled, and every old JVM has exited. Migrated readers
-use the DC IAP verification hostname until the production DNS move.
+use the DC IAP verification hostname until the production DNS move;
+that hostname is read-only during the parallel rollout.
 Before routing to the writable API revision, enable `cutover_api_read_only`,
 the [primary Cloud
 Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-block).
@@ -164,9 +165,11 @@ passes. Verify pre-DNS reads only with approved write-canary principals.
 Other readers verify their read on the primary Cloud Run IAP hostname
 after DNS moves. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
 allows only those approved canary principals; its IAP denial check gates the freeze
-and writer canaries. Legacy writers use the hardened private Jetty
-endpoint before cutover and authenticated Cloud Run IAP with endpoint
-authorization at cutover.
+and writer canaries. Unauthenticated writers, including `/user` writers,
+drain on the legacy DC app. Verify an IAP-backed replacement per writer
+and method/route before retiring the legacy listener or starting cutover.
+The six `/client` and `/project` write routes require a valid IAP JWT for a
+configured audience in every mode; they do not require a new role.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

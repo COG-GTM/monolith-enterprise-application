@@ -57,12 +57,14 @@ def expect(method, path, expected, *, retry_after=None, **kwargs):
     return body
 
 
-def expect_incomplete_body(method, path, partial_body, expected, *, timeout, content_type=None):
+def expect_incomplete_body(method, path, partial_body, expected, *, timeout, content_type=None, assertion=None):
     with closing(HTTPConnection(urlsplit(BASE_URL).netloc, timeout=timeout)) as connection:
         connection.putrequest(method, path)
         connection.putheader("Content-Length", "64")
         if content_type is not None:
             connection.putheader("Content-Type", content_type)
+        if assertion is not None:
+            connection.putheader("X-Goog-IAP-JWT-Assertion", assertion)
         connection.endheaders(partial_body)
         with connection.getresponse() as response:
             check(response.status == expected,
@@ -353,19 +355,20 @@ def main():
     with clean_up_row(
         "client", f"client_name IN ('{client_name}', '{oversized_name}', '{at_limit_name}', '{updated_name}')"
     ):
-        expect("POST", "/client/new", 200, payload={"clientName": client_name, "projects": []})
+        writer = sign_iap_assertion("smoke-writer")
+        expect("POST", "/client/new", 200, assertion=writer, payload={"clientName": client_name, "projects": []})
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         client_path = f"/client/{client_id}"
         update = {"clientId": client_id, "clientName": updated_name, "projects": []}
-        expect("POST", "/client/update", 413, payload={**update, "clientName": oversized_name},
+        expect("POST", "/client/update", 413, assertion=writer, payload={**update, "clientName": oversized_name},
                payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1)
         client = json.loads(expect("GET", client_path, 200))
         check(client["clientName"] == client_name, f"Oversized update changed client {client_id} name")
-        expect("POST", "/client/update", 200, payload={**update, "clientName": at_limit_name},
+        expect("POST", "/client/update", 200, assertion=writer, payload={**update, "clientName": at_limit_name},
                payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES)
         client = json.loads(expect("GET", client_path, 200))
         check(client["clientName"] == at_limit_name, f"At-limit update did not change client {client_id} name")
-        expect("POST", "/client/update", 200, payload=update)
+        expect("POST", "/client/update", 200, assertion=writer, payload=update)
         updated_client = json.loads(expect("GET", client_path, 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
@@ -377,7 +380,7 @@ def main():
             enrichment_ids = list(map(int, sql(f"SELECT id FROM client WHERE {enrichment_predicate}").split()))
             check(len(enrichment_ids) == 4, f"Expected four enrichment fixtures, got {enrichment_ids}")
             check_project_enrichment_capacity(enrichment_ids, client_id)
-        expect("DELETE", f"/client/{client_id}", 200)
+        expect("DELETE", f"/client/{client_id}", 200, assertion=sign_iap_assertion("smoke-writer"))
         expect_deleted("client", client_id)
 
     employee = json.loads(expect("GET", "/employee/1", 200))
@@ -401,14 +404,16 @@ def main():
         expect("GET", "/project/create", 405)
         expect("GET", "/project/update", 405)
         expect("GET", delete_path, 405)
-        expect("POST", "/project/create", 500, form={"title": "Smoke project"})
-        expect("POST", "/project/update", 500, form={"projectId": project_id, "title": "Smoke project"})
-        expect("DELETE", delete_path, 200)
+        writer = sign_iap_assertion("smoke-writer")
+        expect("POST", "/project/create", 500, assertion=writer, form={"title": "Smoke project"})
+        expect("POST", "/project/update", 500, assertion=writer,
+               form={"projectId": project_id, "title": "Smoke project"})
+        expect("DELETE", delete_path, 200, assertion=writer)
         expect_deleted("project", project_id)
 
     expect_incomplete_body("GET", "/project/1", b"x", 400, timeout=2)
     expect_incomplete_body("POST", "/project/update", b"title=Smoke", 408, timeout=20,
-                           content_type="application/x-www-form-urlencoded")
+                           content_type="application/x-www-form-urlencoded", assertion=sign_iap_assertion("smoke-writer"))
     check_legacy_user_access()
     print("Simulated DC smoke test passed (19 endpoints)")
 

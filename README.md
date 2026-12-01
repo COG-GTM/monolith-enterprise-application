@@ -191,7 +191,7 @@ grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in normal and maintenance
 modes, with no opt-out. CI checks the setting without writing it. The
-pre-cutover DC app uses `USER_OWNERSHIP_ENFORCED=false`.
+hardened DC app also runs with `USER_OWNERSHIP_ENFORCED=true`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
@@ -519,25 +519,31 @@ even when ownership enforcement is off. Identify callers that read `/user`
 directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers of
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
-`DELETE /project/{id}/delete`, respectively. Explicitly set
-`USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
-callers can still send `/user` writes directly to DC Jetty. Reads still
-require a verified IAP assertion and the owner-or-admin check; unsigned
-reads return HTTP 401. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/d4f1a0b68200ec2b1be5f335785f1f2e982d299b/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+`DELETE /project/{id}/delete`, respectively, through IAP. Hardened
+`/client` and `/project` writes require a verified IAP JWT for a configured
+audience in every mode; missing, invalid, or wrong-audience assertions
+return HTTP 401. A valid non-admin assertion is sufficient. Reads on
+these two resources are unchanged. Follow the [parallel DC rollout in
+#89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
 run the hardened build behind the verification hostname alongside the
 old listener. Use the exact production foundation `dc_app_iap_audience`
 output and keep `QUARTZ_ENABLED=false` until the old listener is retired,
 its auto-restart is disabled, and every old JVM has exited. Before retiring it,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
-migrated readers can read their authorized rows on the DC verification hostname.
+migrated readers can read their authorized rows on the DC verification
+hostname. Keep that hostname read-only during the parallel rollout.
 Move all client and project readers off the old listener and verify reads on
 an approved replacement before moving those writers or attempting their
 canary writes. The old JVM-local EhCache can otherwise serve stale clients
 and projects after a write to the hardened app.
-Move legacy `/user` writers to the hardened instance's private Jetty
-endpoint before retiring the old listener. Verify a disposable user delete
-returns HTTP 200 and actually removes the row from DC MySQL.
+Keep unauthenticated writers, including `/user` writers, on the legacy DC
+app and drain them there. Before retiring the old listener or starting
+cutover, verify an IAP-backed replacement for every writer and method/route
+on the matching staging API, using the writer's intended credentials and
+disposable data. Verify the expected database result. Stop and drain
+legacy writes before allowing writes on the hardened app sharing its
+database. Do not reopen the legacy listener as a fallback.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -691,11 +697,9 @@ verified API revision. Before DNS, require HTTP 200 for an authorized
 principals only; this verifies app acceptance of the assertion. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
-cutover, move the legacy writers to the primary Cloud Run IAP hostname:
-they need IAP credentials and the endpoint's write authorization.
-On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
-check applies to IAP-authenticated `/user` writes even with ownership
-enforcement off. Only direct writes without IAP retain legacy behavior.
+cutover, move the verified writer replacements to the primary Cloud Run
+IAP hostname. They need IAP credentials and any endpoint-specific
+authorization.
 Before DNS or routine writes, require each writer to use its own production
 IAP credential on the dedicated pre-DNS backend to verify access on
 its routes. Recheck that backend's canary-only IAP grants and the ordinary
@@ -710,12 +714,8 @@ frozen. Lift the block only after every writer canary and post-DNS check
 passes. Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
-Do not close the hardened DC writer port until each caller has verified an
-authorized Cloud Run IAP API call for every route it uses on that listener.
-Exempt a route only with source evidence from both builds, or equivalent
-staging evidence, showing that neither build supports it. Record the
-limitation and who was notified and when. A failed or missing required
-check still blocks port closure.
+Do not sign off on cutover until each caller has verified an authorized Cloud
+Run IAP call with its production identity for every route it uses.
 Before DNS moves, each owner-only delete writer's own production IAP
 identity on `predns_hostname` must
 receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
@@ -985,6 +985,7 @@ leave public uptime and DC alerts active.
    set `dc_failback.canary_write_path = "/client/new"` and enable the
    canary with `dc_failback.route_api = false`. As an approved migration
    operator, send `POST /client/new` through the verification hostname
+   using IAP credentials for that backend so IAP forwards its signed assertion,
    with a disposable client and no projects. Record its run-specific name
    before the POST and never retry it. Require HTTP 200 and verify
    the expected row in DC MySQL. Follow the [canary and cleanup
