@@ -1463,6 +1463,10 @@ let #92 verify live IAP audiences and that IAP is enabled. With
 on the update job for reads, image updates and update-operation polling only.
 It grants Service Account User on the Liquibase runtime account for
 `actAs` when updating the job. CI cannot execute either Liquibase job.
+The separate `snowmanCiLiquibaseExecutionReader` role gives CI only
+`run.executions.get` and `run.executions.list` on the two Liquibase
+jobs, for verifying the operator's completion record. It grants
+no job update, execution, override or cancel permission.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1499,12 +1503,13 @@ from execution and replace its empty-command expectation with the
 1. The executor checks for unfinished executions before publishing begins.
    Keep other deploys, executions and Terraform changes paused through
    the run.
-2. CI checks the reviewed baseline and live v2 job JSON with `image=""`,
+2. In the first dispatch, CI checks the reviewed baseline and live v2 job JSON with `image=""`,
    then publishes the reviewed digest with
    `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST` and no
    other configuration flags. CI hands off the digest, not a job
-   configuration, and cannot start the job.
-3. As `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`,
+   configuration, and stops without starting the job or rolling out the app.
+3. The approved operator impersonates
+   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com` and
    read fresh stored v2 job JSON immediately before executing. Check it
    against the independently reviewed baseline and the full reviewed
    image reference:
@@ -1522,7 +1527,19 @@ execution-template label added by gcloud on the update job. All other
 labels must match. Bind the run to the checked job version by passing its
 nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
 reverify rather than retry unconditionally. Wait for the exact execution
-to succeed before continuing or resuming the app release.
+to succeed. The operator records the environment (project and region),
+the full reviewed image digest reference and the exact successful execution
+resource name in a completion record outside the publishing identity's
+write access.
+
+4. In a second dispatch, CI verifies that record against the approved
+   release environment and digest. Fetch the exact named execution from
+   Cloud Run v2 under that environment's `snowman-liquibase` job, require
+   terminal success and confirm its container image matches the reviewed
+   digest. Verify the record is from this release, not an earlier execution
+   of the same digest. Missing, stale, unreadable or mismatched evidence
+   blocks the app rollout. The second dispatch verifies execution; it
+   does not update or run a Liquibase job.
 
 Set `liquibase_executor_impersonators` only to named users or service
 accounts that operate the guarded execution flow outside CI's control.
@@ -2060,6 +2077,7 @@ writes fenced; do not grant execution back to CI.
    `roles/artifactregistry.writer` on the Snowman image repository,
    `snowmanCiAppDeployer` on the app service and
    `snowmanCiLiquibaseDeployer` on the Liquibase job,
+   `snowmanCiLiquibaseExecutionReader` on both Liquibase jobs,
    `roles/iam.serviceAccountUser` on each runtime account, and the
    `snowmanCiBackendReader` custom role on the main backend and, if configured,
    on `snowman-predns`. Verify that the
@@ -2076,6 +2094,7 @@ writes fenced; do not grant execution back to CI.
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
    gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiLiquibaseExecutionReader --project=PROJECT_ID
    gcloud iam roles describe snowmanLiquibaseExecutor --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
@@ -2152,7 +2171,10 @@ writes fenced; do not grant execution back to CI.
    Run roles. Verify from workflow and audit logs that CI publishes both
    images and updates only the Liquibase image, and that the separate
    executor follows the drift gate and polls its execution to success.
-   Verify that CI then deploys the app, polls its update to completion,
+   Verify that the first dispatch stops after publishing. Before the
+   second dispatch, check that a missing or incorrect completion record
+   blocks rollout. Verify that CI accepts only the exact successful
+   execution in the approved record and then deploys the app, polls its update to completion,
    reads the resulting revision and verifies traffic. Save the workflow
    run link as evidence. If deploy or polling is denied, stop production
    rollout and investigate the denied permission and scope; an IAM policy
