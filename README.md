@@ -295,7 +295,12 @@ that deploy. Those GET requests now return HTTP 405. Use
 `DELETE /project/{id}/delete`, respectively.
 Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
 pre-cutover DC deploy so existing callers can still reach `/user` directly
-on DC Jetty. Cloud Run must leave the flag unset or set it to `true`.
+on DC Jetty. When the failback backends are provisioned, configure the DC
+app's `IAP_AUDIENCE` from `terraform output -raw dc_app_iap_audience` in
+#86's `infra/gcp`. It contains the Cloud Run API, DC verification, and DC API
+backend audiences in that order. Cloud Run must leave ownership enforcement
+unset or set it to `true`, and its `IAP_AUDIENCE` must remain the single
+Cloud Run API backend audience (Terraform input `iap_audience`).
 DMS copies the schema, Liquibase changelog, and backfilled
 rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
 DC schema is ready with this read-only check. It must return one row:
@@ -350,7 +355,7 @@ client IDs. Whitespace around entries is trimmed; empty list entries are rejecte
 at startup. Each assertion must match a configured audience exactly. During
 failback, use the DC restart and signed-in canary steps below before shifting
 traffic. The same verified subject owns the same user
-row through either backend. Configure and allowlist a client for programmatic IAP access at
+row through any of the three backends. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User writes accept JSON request bodies; `POST /user/update` also
@@ -491,16 +496,29 @@ keep them paused through the traffic shift.
    the Cloud SQL channel. Confirm the channel is gone, then restart the DC app
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
-   `IAP_AUDIENCE` set to both the Cloud Run and DC API backend audiences
-   (comma-separated), and `QUARTZ_ENABLED=true` to start the DC scheduler.
+   `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
+   value (Cloud Run API, DC verification, and DC API, comma-separated),
+   and `QUARTZ_ENABLED=true` to start the DC scheduler. Record the deployed
+   audience list in `dc_failback.configured_iap_audience`; refresh both if any
+   backend is replaced.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
    Its clustered JobStore releases stranded triggers; a lost tick is not
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
-   IAP-protected DC API backend before shifting application traffic to DC.
-   Leave Cloud Run in maintenance during and after the shift so callers still
-   reaching it cannot write to Cloud SQL.
+   separate IAP-protected DC verification hostname before shifting traffic.
+   Run the exact `GET /app/info` probe there after DC reopens; require HTTP
+   200 and JSON with an integer `id` and a string `version`. The probe's
+   bearer token uses the `iap_programmatic_client_id` Terraform output, not
+   a backend audience from `IAP_AUDIENCE`. `/app/info` is not subject to
+   user ownership enforcement but returns HTTP 503 in maintenance mode.
+6. Follow #86's routing steps: move health first with `dc_failback.route_api`
+   off, then enable it to move the primary and all retained API hostnames to
+   the DC API backend together. Verify signed-in API traffic through that
+   backend and the paging probe's exact `GET /app/info` on the primary host.
+   Confirm the DC API 5xx alert is active while `route_api` is on. Leave Cloud
+   Run in maintenance during and after the shift so callers still reaching
+   it cannot write to Cloud SQL.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
