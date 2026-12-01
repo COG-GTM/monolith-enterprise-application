@@ -206,7 +206,8 @@ POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'joi
     --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
 ```
 
-Set `SNOOZE_NAME` to the resource name returned at creation. With CLI-only
+Record every snooze resource name created for the operation, including
+replacements. Set `SNOOZE_NAME` to the name returned at creation. With CLI-only
 access, verify the policy list and that the current UTC time is at or
 after `interval.startTime` and before `interval.endTime`:
 
@@ -2404,12 +2405,12 @@ backend 5xx, the four SLO burn policies, and the main signed-in IAP
 policy, if configured, are enabled and no longer snoozed. If those
 policies were snoozed separately, end all their active failback snoozes.
 
-If the snooze is
-still active, use Monitoring > Alerting > Snoozes >
+For every recorded snooze for this operation, including superseded ones,
+end it if still active. Use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
 where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
-before it began, cancel the scheduled snooze. Rerun the `gcloud monitoring
+before it began, cancel the scheduled snooze. For each recorded name, rerun the `gcloud monitoring
 snoozes describe` and UTC-time checks in
 [Create a maintenance snooze](#create-a-maintenance-snooze): the end must be
 at or before the current time, or the interval must have zero duration if
@@ -2773,7 +2774,11 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    current `maintenance_snooze_policy_names` output through the approved
    route apply, propagation, and post-switch check window. If it is
    missing, expired, or has incomplete coverage, recreate it with the
-   full list; if the interval is too short, extend or recreate it.
+   full list; if the interval is too short, extend it in place or replace
+   it. If replacing a snooze, verify the replacement is active and covers
+   the full list, then end the superseded snooze if still active before
+   applying the route change. Keep both names for
+   [cleanup](#end-the-freeze-snooze).
    Keep public uptime and DC API 5xx unsnoozed. Acknowledge
    `routes-ready` only after the routes are on Cloud Run. Do not route the
    public API to the maintenance revision during promotion.
