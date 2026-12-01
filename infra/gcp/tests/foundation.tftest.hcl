@@ -178,6 +178,38 @@ run "exclude_request_logs_with_password_query" {
   }
 }
 
+run "preserve_existing_service_audit_exemptions" {
+  command = plan
+
+  variables {
+    audit_log_exempted_members = {
+      "cloudsql.googleapis.com" = {
+        DATA_READ = ["serviceAccount:reporting-reader@snowman-test.iam.gserviceaccount.com"]
+      }
+      "secretmanager.googleapis.com" = {
+        ADMIN_READ = ["user:audit-reader@example.org"]
+        DATA_WRITE = ["serviceAccount:rotation-agent@snowman-test.iam.gserviceaccount.com"]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_project_iam_audit_config.data_access)) == toset(["cloudsql.googleapis.com", "secretmanager.googleapis.com"]) &&
+      alltrue([
+        for service, audit in google_project_iam_audit_config.data_access :
+        audit.project == var.project_id && audit.service == service &&
+        toset([for config in audit.audit_log_config : config.log_type]) == toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"]) &&
+        alltrue([
+          for config in audit.audit_log_config :
+          coalesce(config.exempted_members, toset([])) == lookup(var.audit_log_exempted_members[service], config.log_type, toset([]))
+        ])
+      ])
+    )
+    error_message = "Keep each configured exemption on only its original service and log type, with all three log types enabled for both services."
+  }
+}
+
 run "programmatic_iap_is_opt_in" {
   command = plan
 

@@ -48,6 +48,8 @@ resource "google_org_policy_policy" "cloud_run_ingress" {
 locals {
   snowman_name               = "snowman"
   password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%(?:25)?[57]0)(?:a|%(?:25)?[46]1)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:w|%(?:25)?[57]7)(?:o|%(?:25)?[46]f)(?:r|%(?:25)?[57]2)(?:d|%(?:25)?[46]4)=[^&#]+"
+  audit_log_services         = toset(["secretmanager.googleapis.com", "cloudsql.googleapis.com"])
+  audit_log_types            = toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"])
 }
 
 resource "google_logging_project_exclusion" "password_query_requests" {
@@ -67,20 +69,16 @@ resource "google_logging_project_exclusion" "password_query_requests" {
 }
 
 resource "google_project_iam_audit_config" "data_access" {
-  for_each = toset(["secretmanager.googleapis.com", "cloudsql.googleapis.com"])
+  for_each = local.audit_log_services
   project  = var.project_id
   service  = each.key
 
-  audit_log_config {
-    log_type = "ADMIN_READ"
-  }
-
-  audit_log_config {
-    log_type = "DATA_READ"
-  }
-
-  audit_log_config {
-    log_type = "DATA_WRITE"
+  dynamic "audit_log_config" {
+    for_each = local.audit_log_types
+    content {
+      log_type         = audit_log_config.value
+      exempted_members = lookup(lookup(var.audit_log_exempted_members, each.key, {}), audit_log_config.value, [])
+    }
   }
 }
 

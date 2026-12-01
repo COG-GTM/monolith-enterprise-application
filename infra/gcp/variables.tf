@@ -9,6 +9,26 @@ variable "region" {
   default     = "us-central1"
 }
 
+variable "audit_log_exempted_members" {
+  description = "Existing project IAM audit-log exemptions for the managed services, keyed by service and audit log type."
+  type        = map(map(set(string)))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = try(alltrue([
+      for service, log_types in var.audit_log_exempted_members :
+      contains(local.audit_log_services, service) &&
+      alltrue([
+        for log_type, members in log_types :
+        contains(local.audit_log_types, log_type) &&
+        alltrue([for member in members : trimspace(member) != ""])
+      ])
+    ]), false)
+    error_message = "Use Secret Manager or Cloud SQL service names, ADMIN_READ/DATA_READ/DATA_WRITE log types, and non-empty IAM member strings."
+  }
+}
+
 variable "manage_cloud_run_ingress_policy" {
   description = "Manage the project-wide run.allowedIngress organization policy. Enable only with approval from the project policy owner."
   type        = bool

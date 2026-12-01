@@ -145,8 +145,34 @@ pausing writers.
 - Ticket 0 supplies the GCS state bucket and deployment identity. Use a dedicated,
   nonpublic, versioned bucket per environment; pass its name with
   `terraform init -backend-config="bucket=BUCKET_NAME"`. This root enables the project APIs
-  it uses and manages the service-level audit logging configuration for Cloud SQL and
-  Secret Manager. Review existing settings before using a non-dedicated project.
+  it uses and manages the project-level audit configuration for Cloud SQL
+  and Secret Manager authoritatively. Use a dedicated project with no
+  pre-existing exemptions where possible. Before the first apply, have
+  the project IAM owner inspect the live audit policy:
+
+  ```sh
+  gcloud projects get-iam-policy "$PROJECT_ID" --format=json |
+    jq '[.auditConfigs[]? | select(.service == "cloudsql.googleapis.com" or .service == "secretmanager.googleapis.com")]'
+  ```
+
+  In a shared project, carry over every existing service-specific
+  `exemptedMembers` list under its exact service and log type in
+  `audit_log_exempted_members`, for example:
+
+  ```hcl
+  audit_log_exempted_members = {
+    "cloudsql.googleapis.com" = {
+      DATA_READ = ["serviceAccount:existing-reader@PROJECT_ID.iam.gserviceaccount.com"]
+    }
+  }
+  ```
+
+  The default is empty and would remove any unmanaged exemptions on
+  those two project-level service configurations. If the live policy
+  cannot be read or the plan would remove an existing exemption, stop
+  and reconcile with the IAM owner or use a dedicated project. Do not
+  copy inherited or `allServices` exemptions into these service-specific
+  entries.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Terraform creates the service
   and enabled Liquibase jobs with the digest-pinned
