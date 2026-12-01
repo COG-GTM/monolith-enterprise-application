@@ -4404,7 +4404,7 @@ RUN_BODY=
 JOB_CONFIG=$(run_api "$RUN_API/$JOB_RESOURCE") &&
   RUN_BODY=$(jq -ce --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
     --arg service_url "$SERVICE_URL" --rawfile probe verify-return-revision.py \
-    -f return-verification-job.jq <<< "$JOB_CONFIG")
+    -f return-verification-job.jq <<< "$JOB_CONFIG") || { RUN_BODY=; false; }
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
