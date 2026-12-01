@@ -4,6 +4,12 @@ COPY pom.xml ./
 COPY src/main/ src/main/
 RUN mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
 
+FROM build AS liquibase-tls-driver
+RUN cd target/classes \
+    && jar --create --file /mysql-tls-driver.jar \
+        com/mycompany/entapp/snowman/infrastructure/db/MysqlTlsDriver.class \
+        com/mycompany/entapp/snowman/infrastructure/db/MysqlTlsPolicy*.class
+
 FROM build AS cloud-sql-jdbc
 RUN connector=/root/.m2/repository/com/google/cloud/sql/mysql-socket-factory-connector-j-8 \
     && mvn --batch-mode --no-transfer-progress \
@@ -13,11 +19,13 @@ RUN connector=/root/.m2/repository/com/google/cloud/sql/mysql-socket-factory-con
     && cp "$connector"/*/mysql-socket-factory-connector-j-8-*.jar /jdbc/
 
 FROM liquibase/liquibase:4.29.2 AS liquibase
+COPY --from=liquibase-tls-driver /mysql-tls-driver.jar /liquibase/lib/
 COPY --from=build /root/.m2/repository/com/mysql/mysql-connector-j/*/mysql-connector-j-*.jar /liquibase/lib/
 COPY --from=cloud-sql-jdbc /jdbc/ /liquibase/lib/
 COPY src/main/resources/db/liquibase-changelog-schema.xml /liquibase/changelog/src/main/resources/db/
 COPY src/main/resources/db/changelog/ /liquibase/changelog/src/main/resources/db/changelog/
 ENV LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml
+ENV LIQUIBASE_COMMAND_DRIVER=com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDriver
 ENV LIQUIBASE_SEARCH_PATH=/liquibase/changelog
 CMD ["update"]
 
