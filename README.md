@@ -437,8 +437,16 @@ routing, and IAP evidence. Do not freeze writes until these checks pass.
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
-rejects application writes. Wait for DMS to catch up through the last DC
-write. With the JDBC settings targeting Cloud SQL, run
+rejects application writes. Before capturing the final DC GTID and binlog
+position, have the DBA enable `super_read_only` on DC MySQL or verify an
+equivalent write fence for the app, Liquibase, operator and other writer
+accounts. Drain and disconnect all non-replication sessions and verify
+there are no unresolved transactions and no remaining non-replication
+sessions except the DBA's fence-check session. Keep the fence active.
+Record the final DC GTID set and binlog position, wait for DMS to reach
+that boundary, and verify that the source boundary has not changed
+before promotion. Stop if the fence, drain or catch-up cannot be verified.
+With the JDBC settings targeting Cloud SQL, run
 `mvn compile liquibase:status`; the only expected entry is changeset 008,
 which Liquibase lists because it always reruns. Separately confirm that 008
 is already recorded in `DATABASECHANGELOG`; the status output alone does not
@@ -807,8 +815,10 @@ configure at least one minimum instance so jobs can run without HTTP traffic.
 
 During failback:
 
-Pause all Liquibase runs against Cloud SQL before starting the failback, and
-keep them paused through the traffic shift.
+Pause CI deploys and all Liquibase runs against Cloud SQL before starting
+failback, and keep them paused through the traffic shift. Keep DC MySQL
+read-only until the database fence, catch-up, and audit below pass. Rehearse
+these controls and the binlog audit in staging before production.
 
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Moving traffic to it freezes application writes,
@@ -832,27 +842,59 @@ keep them paused through the traffic shift.
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. With Cloud Run writes frozen and Quartz inactive, wait for DC replication
-   to catch up through the last Cloud Run write. On DC MySQL, stop and remove
-   its inbound replication channel from Cloud SQL before allowing DC writes:
+4. Apply the Cloud SQL database fence and binlog audit even during planned
+   failback; application maintenance is not a database fence. Follow the
+   database portion of [#86's failback fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/11eaca6137fa820f99e9d68e2bdf6a0d03606684/infra/gcp/README.md#outage-forced-failback-fence).
+   Keep the maintenance revision pinned; do not apply the forced edge rule
+   during planned failback.
+
+   - Using the targeted `google_project_iam_member.cloud_sql` apply with
+     `forced_failback_fence = true`, remove Cloud SQL Client and Instance
+     User access from the app and Liquibase service accounts. Wait for IAM
+     propagation and rule out equivalent direct or inherited access.
+     Record `SHOW GRANTS` for the exact database accounts for restoration.
+     Fence direct operator and other database writers, terminate workload
+     and operator sessions (including idle ones), and confirm only
+     replication and approved fence or audit sessions remain, with no
+     unresolved transactions.
+   - Capture the candidate application-data boundary (Cloud SQL executed
+     GTID set and binlog position). Wait for DC to contain it, then stop
+     only the inbound Cloud SQL replication channel on DC. Do not reset
+     it yet. Verify both channel threads are stopped, `skip_replica_start`
+     is on, the source boundary is unchanged, and no workload sessions
+     have reappeared.
+   - With DC still read-only and the channel stopped, revoke the app's
+     database write privileges and Liquibase's write and schema-change
+     privileges. Do not change the reverse-replication account, sessions,
+     or secret. Recheck sessions and transactions, then record the final
+     GTID set and binlog position. Decode the complete Cloud SQL binlog
+     interval and use `verify-fence-gtids.py` to require the entire GTID
+     delta to match only the independently audited revoke transactions.
+     If any late write, unexplained GTID, or missing evidence remains,
+     leave DC read-only and the stopped channel intact for reconciliation.
+
+   Recheck that the live source GTID set still equals the audited final
+   set and no workload connections remain. Only then reset the stopped
+   Cloud SQL channel:
 
    MySQL 8.0.17–8.0.21:
 
    ```sql
-   STOP SLAVE;
    RESET SLAVE ALL;
    ```
 
    MySQL 8.0.22 or later:
 
    ```sql
-   STOP REPLICA;
    RESET REPLICA ALL;
    ```
 
    These statements assume a single replication channel. If DC uses named
-   channels, use `FOR CHANNEL 'channel_name'` on both statements to remove only
-   the Cloud SQL channel. Confirm the channel is gone, then restart the DC app
+   channels, use `FOR CHANNEL 'channel_name'` when stopping and when
+   resetting, to affect only the Cloud SQL channel. Confirm the channel
+   is gone. Recheck the source GTID set and workload sessions immediately
+   before lifting the DC write fence; stop if either has changed. Keep
+   the Cloud SQL fence in place while DC is authoritative. Restart the DC app
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
@@ -867,7 +909,7 @@ keep them paused through the traffic shift.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    separate IAP-protected DC verification hostname before shifting traffic.
    Run the exact `GET /app/info` probe there after DC reopens; require HTTP
-   200 and JSON with an integer `id` and a string `version`. The probe's
+   200 and JSON with an integer `id` and a string or null `version`. The probe's
    bearer token uses the `iap_programmatic_client_id` Terraform output, not
    a backend audience from `IAP_AUDIENCE`. `/app/info` is not subject to
    user ownership enforcement but returns HTTP 503 in maintenance mode.
