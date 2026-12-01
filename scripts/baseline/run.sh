@@ -281,10 +281,11 @@ if wait_for 30 ready; then
     if ! docker logs --timestamps "$app" 2>&1 | awk '
         /event=reporting_snapshot outcome=/ {
             print "Quartz fired at " $1;
-            split(substr($1, 12, 8), clock, ":");
-            tick = 3600 * clock[1] + 60 * clock[2] + clock[3];
-            interval = (tick - previous + 86400) % 86400;
-            if (count++ && interval >= 4 && interval <= 6) good++;
+            split(substr($1, 12, 12), clock, ":");
+            tick = 3600000 * clock[1] + 60000 * clock[2] + 1000 * substr(clock[3], 1, 2);
+            tick += substr(clock[3], 4, 3);
+            interval = (tick - previous + 86400000) % 86400000;
+            if (count++ && interval >= 4000 && interval <= 6000) good++;
             previous = tick;
         }
         END { if (good < 2) exit 1; }
