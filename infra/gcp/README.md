@@ -2629,9 +2629,23 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    close it using the [return cleanup](#return-traffic-to-cloud-run) without
    changing either route, and verify that the default URL is disabled
    and the public health invoker is restored.
-   If public `/health` already points to DC, first set only
-   `dc_failback.route_health = false`, leaving `pitr_cloud_run_only = false`
-   for this apply. Save and inspect a separate untargeted plan; approve only the exact
+   If public `/health` already points to DC, move it back before setting
+   `forced_failback_fence` if the forced API deny is not yet live. If the
+   targeted forced API deny
+   was already applied with `restore_workload_iam_under_forced_deny = false`,
+   its workload IAM removals can still be pending. Keep both routes and
+   the live deny unchanged. With writers, CI and Liquibase paused and
+   drained, complete the pending removals in a separate interactive
+   `terraform apply -target=google_project_iam_member.cloud_sql` before
+   changing the health route input. Approve only deletion of the
+   still-present Snowman app and Liquibase Cloud SQL IAM grants for the
+   former primary, or no changes if already removed. Verify the priority-0
+   deny remains live and the grants are gone. Do not run SQL REVOKEs,
+   modify reverse replication, or set `cloud_sql_failback_fence` here.
+   For the route move, set only `dc_failback.route_health = false`, leaving
+   `pitr_cloud_run_only = false`. Defer adoption and any new maintenance
+   settings until after the route is verified.
+   Save and inspect a separate untargeted health plan; approve only the exact
    `/health` route and its URL-map tests moving to the Cloud Run health
    backend. Reject changes to API routing, fences, or the Cloud Run service
    or revisions. Apply only the reviewed plan. Inspect the live URL map

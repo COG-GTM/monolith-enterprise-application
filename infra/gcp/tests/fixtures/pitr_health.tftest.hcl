@@ -74,29 +74,25 @@ variables {
     peer_asn    = 64515
     route_cidrs = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
   }
-  dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
+  dc_vpn_shared_secrets                     = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
+  api_rate_limit                            = { count = 1200, interval_sec = 60 }
+  iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+  iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  manage_app_iap_settings                   = true
+  manage_dc_iap_settings                    = true
+  dc_failback = {
+    ip_address              = "10.80.2.25"
+    port                    = 8090
+    zone                    = "us-central1-a"
+    verification_domain     = "verify.snowman.example.org"
+    configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+    route_health            = true
+  }
 }
 
 run "seed_dc_health_before_cloud_run_only_pitr" {
   command   = apply
   state_key = "cloud_run_only_pitr_health"
-
-  variables {
-    api_rate_limit                            = { count = 1200, interval_sec = 60 }
-    forced_failback_fence                     = true
-    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
-    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
-    manage_app_iap_settings                   = true
-    manage_dc_iap_settings                    = true
-    dc_failback = {
-      ip_address              = "10.80.2.25"
-      port                    = 8090
-      zone                    = "us-central1-a"
-      verification_domain     = "verify.snowman.example.org"
-      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
-      route_health            = true
-    }
-  }
 
   override_resource {
     target = google_compute_network.snowman
@@ -149,18 +145,48 @@ run "seed_dc_health_before_cloud_run_only_pitr" {
   }
 }
 
+run "apply_forced_api_deny_only" {
+  command   = apply
+  state_key = "cloud_run_only_pitr_health"
+
+  plan_options {
+    target = [google_compute_security_policy.app["app"]]
+  }
+
+  variables {
+    forced_failback_fence = true
+  }
+}
+
+run "inspect_pending_workload_grant_removals" {
+  command   = plan
+  state_key = "cloud_run_only_pitr_health"
+
+  variables {
+    forced_failback_fence = true
+  }
+}
+
+run "remove_pending_workload_grants" {
+  command   = apply
+  state_key = "cloud_run_only_pitr_health"
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  variables {
+    forced_failback_fence = true
+  }
+}
+
 run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
   command   = plan
   state_key = "cloud_run_only_pitr_health"
 
   variables {
-    pitr_cloud_run_only                       = false
-    api_rate_limit                            = { count = 1200, interval_sec = 60 }
-    forced_failback_fence                     = true
-    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
-    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
-    manage_app_iap_settings                   = true
-    manage_dc_iap_settings                    = true
+    pitr_cloud_run_only   = false
+    forced_failback_fence = true
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
