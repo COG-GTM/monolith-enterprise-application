@@ -39,16 +39,19 @@ The workflow rejects broker URLs containing userinfo, username or password
 parameters, or percent-encoded parameter names. Supply broker credentials only
 through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWORD`.
 
-Terraform sets `IAP_AUDIENCE` from its required `iap_audience` input. Use one
-`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path or
-a comma-separated list of paths once Terraform and the app support allowlists.
-Use nonzero numeric IDs in every path and include both the Cloud Run and DC backend
-audiences for failback. Before pushing images or running migrations, the
-workflow checks each entry on the existing Cloud Run service: it trims
-surrounding whitespace, rejects empty entries, and does not rewrite the setting.
-Follow the Terraform bootstrap instructions if a backend ID is not yet available;
-replace the bootstrap placeholder with the real backend audience before releasing.
-*** End Patch
+For Cloud Run, Terraform sets `IAP_AUDIENCE` from the required `iap_audience`
+input. Set it to the single Cloud Run API backend path
+(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
+nonzero numeric IDs. The workflow checks this setting without changing it
+before pushing images or running migrations. If the backend ID is not yet
+available, follow the Terraform bootstrap instructions and replace the
+placeholder with the real Cloud Run audience before releasing.
+
+For failback, set the DC app's `IAP_AUDIENCE` to the exact value of #86's
+`dc_app_iap_audience` output (`terraform output -raw dc_app_iap_audience`).
+This comma-separated list contains the Cloud Run API backend audience followed
+by the DC API backend audience. Record the deployed value in
+`dc_failback.configured_iap_audience`; keep Cloud Run's `iap_audience` unchanged.
 
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
