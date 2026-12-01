@@ -1,0 +1,73 @@
+x-snowman-database: &snowman-database
+  JDBC_URL: &jdbc-url jdbc:mysql://mysql:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED
+  JDBC_USERNAME: &jdbc-user snowman
+  JDBC_PASSWORD: &jdbc-password snowman-local
+
+services:
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      <<: *snowman-database
+      JMS_BROKER_URL: tcp://activemq:61616
+      CLIENT_SYSTEM_PROJECTS_URL: http://client-system:8080/client-system/client/{clientId}/projects
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      liquibase:
+        condition: service_completed_successfully
+      activemq:
+        condition: service_healthy
+      client-system:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0.44
+    environment:
+      MYSQL_DATABASE: snowman
+      MYSQL_USER: *jdbc-user
+      MYSQL_PASSWORD: *jdbc-password
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u$$MYSQL_USER -D$$MYSQL_DATABASE -e 'SELECT 1'"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+
+  activemq:
+    image: apache/activemq-classic:6.2.0
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "echo > /dev/tcp/127.0.0.1/61616"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  client-system:
+    image: python:3.12-slim-bookworm
+    user: "10001:10001"
+    volumes:
+      - ./scripts/dc/client_system.py:/stub/client_system.py:ro
+    command: ["python", "-u", "/stub/client_system.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), timeout=2).close()"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  liquibase:
+    build:
+      context: .
+      target: liquibase
+    environment:
+      LIQUIBASE_COMMAND_URL: *jdbc-url
+      LIQUIBASE_COMMAND_USERNAME: *jdbc-user
+      LIQUIBASE_COMMAND_PASSWORD: *jdbc-password
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
