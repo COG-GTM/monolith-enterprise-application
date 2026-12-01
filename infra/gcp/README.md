@@ -1361,8 +1361,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    The CI app deployer can update service-level ingress as well as deploy
    revisions. Because public health uses a service-wide invoker grant,
-   public ingress plus an enabled direct URL could bypass IAP and Cloud
-   Armor. Before enabling the CI deploy identity, have the organization
+   public ingress plus an enabled direct URL could bypass the load balancer
+   and Cloud Armor. The hardened Cloud Run app still requires its own IAP
+   assertion on protected paths; the direct URL does not add one.
+   Before enabling the CI deploy identity, have the organization
    policy administrator verify the effective `run.allowedIngress` policy
    allows only `internal-and-cloud-load-balancing`:
 
@@ -2296,12 +2298,16 @@ access required to run the fixed job. Verify these restrictions before
 opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
-Cloud Run Invoker is service-wide and cannot restrict methods, paths,
-or tags. A holder of the verifier's credentials could send a POST
-directly to the writable revision; the fixed job's GET-only behavior is
-not an IAM guarantee. Remove the temporary verifier invocation grant
-and disable private tag access after verification and promotion as
-described below.
+Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
+tags. Use a build containing #89 at `32162e0` or its equivalent: on Cloud
+Run, the app requires a verified IAP JWT on every path except exact
+`/health`, `/health/` and `/app/info`. That includes reads on protected
+paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
+assertion, so the app rejects an unsigned direct call to a protected route
+on `return-check`, including `POST /client/new`. The exceptions do not
+depend on IAP at the app; keep the direct tag protected by Cloud Run ingress
+and IAM. Remove the temporary verifier invocation grant and disable private
+tag access after verification and promotion as described below.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
