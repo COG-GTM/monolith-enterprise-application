@@ -185,6 +185,40 @@ attempts fail immediately. For the drill, set `initialReconnectDelay` and
 `maxReconnectAttempts` in the outer query so the retry window outlasts the
 planned outage and broker startup.
 
+### Create a maintenance snooze
+
+Create a time-boxed Cloud Monitoring snooze in the target project before
+startup maintenance is exposed, planned maintenance begins, or an outage
+fence is applied. The operator needs Monitoring Snooze Editor
+(`roles/monitoring.snoozeEditor`) or equivalent permissions. From `infra/gcp`,
+select the applied Terraform state for the target deployment. DC failback
+does not need to be configured. Set `PROJECT_ID`, `START_UTC` (just before
+expected maintenance or fence responses), and `END_UTC` (the approved window
+deadline). Use RFC 3339 UTC timestamps on minute boundaries at least one
+minute apart. Check that the output contains Cloud Run API backend 5xx, the
+four burn-rate policies, and the main signed-in probe policy if configured.
+It must exclude public `/health`, DC API backend 5xx, and all other policies.
+
+```sh
+POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
+  gcloud monitoring snoozes create --project="$PROJECT_ID" \
+    --display-name="Snowman maintenance window" \
+    --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
+```
+
+Set `SNOOZE_NAME` to the resource name returned at creation. With CLI-only
+access, verify the policy list and that the current UTC time is at or
+after `interval.startTime` and before `interval.endTime`:
+
+```sh
+gcloud monitoring snoozes describe "$SNOOZE_NAME" --project="$PROJECT_ID" \
+  --format='yaml(interval,criteria.policies)'
+date -u +%Y-%m-%dT%H:%M:%SZ
+```
+
+Do not proceed until the snooze is active. Do not disable any policies. On
+success or abort, follow [End the freeze snooze](#end-the-freeze-snooze).
+
 ### Staging verification after ARB approval
 
 Offline checks cannot exercise GCP API acceptance or a credentials-backed plan,
@@ -1598,38 +1632,8 @@ image digests before resuming CI.
    creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
-   <a id="create-a-maintenance-snooze"></a>
-
-   **Immediately before entering maintenance or applying the outage fence**,
-   create a time-boxed Cloud
-   Monitoring snooze in the target project. The operator needs Monitoring
-   Snooze Editor (`roles/monitoring.snoozeEditor`) or equivalent permissions.
-   From `infra/gcp` with the applied failback state selected, set `PROJECT_ID`,
-   `START_UTC` (scheduled just before expected maintenance or fence responses),
-   and `END_UTC` (the approved window deadline). Use RFC 3339 UTC timestamps on minute boundaries, at
-   least one minute apart. Check that the output contains Cloud Run API backend
-   5xx, the four burn-rate policies, and the main signed-in probe if configured.
-   It must exclude public `/health`, DC API backend 5xx, and all other policies.
-
-   ```sh
-   POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
-     gcloud monitoring snoozes create --project="$PROJECT_ID" \
-       --display-name="Snowman maintenance window" \
-       --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
-   ```
-
-   Set `SNOOZE_NAME` to the resource name returned at creation. With CLI-only
-   access, verify the policy list and that the current UTC time is at or
-   after `interval.startTime` and before `interval.endTime`:
-
-   ```sh
-   gcloud monitoring snoozes describe "$SNOOZE_NAME" --project="$PROJECT_ID" \
-     --format='yaml(interval,criteria.policies)'
-   date -u +%Y-%m-%dT%H:%M:%SZ
-   ```
-
-   Do not proceed until the snooze is active. Do not disable any policies. Follow
-   [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
+   Immediately before entering maintenance or applying the outage fence,
+   [create a maintenance snooze](#create-a-maintenance-snooze).
 
    If Cloud Run cannot deploy a maintenance revision, use the
    [outage-forced failback fence](#outage-forced-failback-fence) instead of
@@ -1981,9 +1985,10 @@ still active, use Monitoring > Alerting > Snoozes >
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
 where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
 before it began, cancel the scheduled snooze. Rerun the `gcloud monitoring
-snoozes describe` and UTC-time checks above: the end must be at or before
-the current time, or the interval must have zero duration if canceled before
-it began. Google retains the record. If the deadline arrives first, the
+snoozes describe` and UTC-time checks in
+[Create a maintenance snooze](#create-a-maintenance-snooze): the end must be
+at or before the current time, or the interval must have zero duration if
+canceled before it began. Google retains the record. If the deadline arrives first, the
 snooze expires and alerting resumes; the post-switch checks still must pass.
 Burn alerts can still see maintenance 503s in their lookback windows after
 the snooze ends.
@@ -2303,7 +2308,7 @@ the default URL is disabled, then set
 
 After successful revision verification and cleanup, **immediately before
 applying the route restore**, use the policy list and active-snooze check
-under [DC failback](#verify-dc-failback-before-shifting-api-traffic).
+in [Create a maintenance snooze](#create-a-maintenance-snooze).
 If the previous snooze ended, create a new one. If it is active but does not
 leave enough time for the route apply, propagation, and post-switch checks,
 extend its end time to the approved return deadline. Verify the active
