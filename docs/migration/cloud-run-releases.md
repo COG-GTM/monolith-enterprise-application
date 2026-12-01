@@ -1260,14 +1260,22 @@ map; require public health rules to point to `snowman-health` and the
 API to remain on Cloud Run. Before declaring rollback complete, make an
 unauthenticated HTTPS `GET /health` through the primary hostname and
 through `predns_hostname` whenever configured, without following
-redirects. For pre-DNS, pin the request to the load balancer IP with
-`curl --noproxy '*' --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"`
-using the configured hostname and Terraform's `load_balancer_ip`.
+redirects. Use the primary hostname and, for pre-DNS, pin the request to
+Terraform's `load_balancer_ip`:
+
+```sh
+curl --connect-timeout 10 --max-time 10 --silent --show-error --include \
+  "https://${PRIMARY_HOST}/health"
+curl --connect-timeout 10 --max-time 10 --silent --show-error --include \
+  --noproxy '*' --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"
+```
+
 For each required probe, require trusted TLS, HTTP 200, JSON `status: UP`,
 and exactly one `X-Snowman-Health-Origin: cloud-run` response header. If the build
 reports a revision, require it to match a revision with live traffic in
-the Cloud Run service's `status.traffic`. Any failed required probe leaves
-rollback incomplete even when the URL map is correct. Stop failback and
+the Cloud Run service's `status.traffic`. Any failed required probe,
+including a timeout, leaves rollback incomplete even when the URL map is
+correct. Stop failback and
 investigate. If the original DC health checks pass, keep health on DC
 and do not apply either fence until all checks pass.
 
