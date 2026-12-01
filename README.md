@@ -260,8 +260,9 @@ All `/user` operations require a verified Google-signed IAP assertion before JSO
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
-Set `IAP_AUDIENCE`
-to the backend service resource path (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`),
+For Cloud Run, Terraform sets the runtime `IAP_AUDIENCE` from its `iap_audience`
+input, not from a GitHub environment variable. Use the backend service resource
+path (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`),
 not an OAuth client ID. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
