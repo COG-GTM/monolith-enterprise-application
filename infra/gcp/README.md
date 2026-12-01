@@ -45,7 +45,10 @@ or test real service behavior.
   (enabled by default in ActiveMQ Classic 5.15.6 and later). Use a hostname
   valid for the certificate and do not disable hostname verification.
   For failover, list the endpoints explicitly and use `ssl://` for every
-  remote member. The app permits non-TLS brokers only on loopback.
+  remote member. Set `updateURIsSupported=false` in the outer failover query
+  (for example, `failover:(ssl://broker.example.org:61617)?updateURIsSupported=false`)
+  and omit `rebalanceUpdateURIs` or set it to `false`. This keeps failover on
+  the configured endpoints. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
