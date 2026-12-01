@@ -1953,7 +1953,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                     if $drift == "post-args" then .args += ["--verbose"]
                     elif $drift == "post-command" then .command = ["other"]
                     elif $drift == "post-env" then .env = []
-                    else . end)
+                    else . end) |
+                  if $drift == "post-nonce" then .template.labels["client.knative.dev/nonce"] = "new"
+                  elif $drift == "post-other-label" then .template.labels["unreviewed"] = "new"
+                  else . end
                 ' <<< "$MOCK_JOB"
               else printf '%s\n' "$MOCK_JOB"; fi ;;
             *) mock_execution "$@" ;;
@@ -1969,7 +1972,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         """
         repository = "us-central1-docker.pkg.dev/snowman-test/snowman"
         for case, error in (
-            ("ok", ""), ("unapproved", "APPROVED_LIQUIBASE_DIGEST"), ("missing-image", "Cannot read"),
+            ("ok", ""), ("post-nonce", ""), ("post-other-label", "job drift"),
+            ("unapproved", "APPROVED_LIQUIBASE_DIGEST"), ("missing-image", "Cannot read"),
             ("wrong-db", "promoted database"), ("wrong-command", "job drift"),
             ("post-args", "job drift"), ("post-command", "job drift"), ("post-env", "job drift"),
             ("unfinished", "unfinished execution"), ("stale-image", "job drift"),
