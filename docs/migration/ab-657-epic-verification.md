@@ -32,8 +32,7 @@ mvn -B -ntp clean verify
 sha256sum target/Snowman-jar-with-dependencies.jar
 docker pull mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
 docker pull apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c
-docker buildx create --name snowman-builder --driver docker-container # one-time setup
-docker buildx build --builder snowman-builder --provenance=false --output=type=docker,rewrite-timestamp=true \
+docker buildx build --builder default --provenance=false --output=type=docker,rewrite-timestamp=true \
   --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:ab-657-epic-verify .
 bash scripts/container-smoke.sh snowman:ab-657-epic-verify
 ```
@@ -47,9 +46,11 @@ revisions do not occur at this head. The build consistently uses Jetty
 12.0.38 with its Jakarta EE 10 servlet module. Shaded JAR SHA-256:
 `66ae14993e0bc6ddc7fead44b330a7eb9bcffae3f50ffd0831b4f27c21285534`.
 
-The recorded local run used Buildx's `default` builder (Docker driver,
-BuildKit v0.34.0), which exported the manifest
+The local run used Buildx's `default` builder (Docker driver, BuildKit v0.34.0),
+which exported the manifest
 `sha256:dfb1277c44251cdec8fde51dd351371c9b1101d2e4d740a011cd9d5ae34fadfc`.
+This digest records only that local run; it does not verify CI's build.
+The workflow uses its own builder provisioned by `docker/setup-buildx-action`.
 Docker reported 808291438 bytes, UID/GID 10001:10001, and
 Temurin 21.0.13.1. The pinned database, broker and base images were available
 without a mirror. No artifact was published or promoted.
