@@ -1197,12 +1197,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 2. As the cutover operator, run the fixed status job without overrides.
    The job-scoped role grants `run.jobs.run` and execution-monitoring
-   permissions. Terraform also grants that named operator
-   `roles/logging.viewer` on this project to read the execution logs.
-   This role can read standard logs across the project, not just job logs;
-   use a dedicated Snowman project or confirm this visibility is approved
-   before granting it in a shared project. Clear the operator input to
-   remove both grants when they are no longer needed.
+   permissions. Read the execution logs through the
+   [scoped status log view](#read-the-liquibase-status-execution-logs).
+   Clear the operator input to remove both grants and the view when
+   they are no longer needed.
    Verify effective IAM on both jobs, including inherited and group grants.
    Before proceeding, remove any old `run.jobs.runWithOverrides` grants
    for the operator or CI on either job and any operator execution grant
@@ -1665,13 +1663,61 @@ gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID"
   --region="$REGION" --wait
 ```
 
-Use the project's `roles/logging.viewer` grant to read that execution's
-logs as the same operator and verify the status
-output against the staging changeset manifest. Record the operator,
-digest, execution and result. A denied execution, polling failure,
-unreadable logs or unexpected changeset blocks the production freeze.
+Use the [scoped status log view](#read-the-liquibase-status-execution-logs)
+as the same operator and verify the output against the staging changeset
+manifest. During rehearsal, also verify the operator cannot query other
+project logs, including the Liquibase update job, through separate direct
+or inherited grants. Record the operator, digest, execution and result.
+A denied execution, polling failure,
+unreadable logs, broader log access, or an unexpected changeset blocks
+the production freeze.
 Repeat for a changed digest. This rehearsal does not replace the status
 check on the promoted production database.
+
+#### Read the Liquibase status execution logs
+
+Before applying the operator grant in either project, have the logging
+owner confirm that the existing `_Default` bucket receives the status
+job's logs. Set `liquibase_status_log_bucket_location` to that bucket's
+location if it is not `global`; this is not necessarily the Cloud Run
+region. Terraform grants `roles/logging.viewAccessor` with a
+[condition on the exact view name](https://cloud.google.com/logging/docs/logs-views#about-iam-policies).
+The view includes only logs from the status job in this project and
+Cloud Run region. The plan removes the previous project-wide
+`roles/logging.viewer` grant if it was managed by this root. If the
+old binding adopted a pre-existing grant, stop and have the IAM owner
+verify its ownership and approve its removal before applying. Review
+and remove any separate broad grant to the operator as well.
+
+As the operator, query the view explicitly. The Logging API accepts the
+view as a resource name; this does not require project-wide log access
+or permissions to discover log scopes in the console. Do not add
+`roles/logging.viewer` to make an unscoped CLI or console query work.
+Set `LOG_PROJECT_ID` to the staging or production project,
+`LOG_BUCKET_LOCATION` to the configured bucket location, and
+`STATUS_EXECUTION` to the short execution name reported by the job
+command (the last path component if shown as a full resource name):
+
+```sh
+(
+  set +x
+  set -e
+  set -o pipefail
+  VIEW="projects/${LOG_PROJECT_ID}/locations/${LOG_BUCKET_LOCATION}/buckets/_Default/views/snowman-liquibase-status"
+  QUERY=$(jq -n --arg view "$VIEW" --arg execution "$STATUS_EXECUTION" \
+    '{resourceNames: [$view], filter: ("labels.\"run.googleapis.com/execution_name\" = " + ($execution | @json)), orderBy: "timestamp asc"}')
+  TOKEN=$(gcloud auth print-access-token)
+  printf 'Authorization: Bearer %s\n' "$TOKEN" |
+    curl --silent --show-error --fail-with-body --header @- \
+      --header 'Content-Type: application/json' --data "$QUERY" \
+      https://logging.googleapis.com/v2/entries:list
+)
+```
+
+Inspect the execution output. If the response has a `nextPageToken`,
+pass it as `pageToken` in the next request and continue until the output
+has been checked. If logs are missing or unreadable, stop and have the
+logging owner check routing and view access before proceeding.
 
 ### Verify DC failback before shifting API traffic
 

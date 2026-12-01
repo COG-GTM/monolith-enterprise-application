@@ -1020,6 +1020,18 @@ variable "liquibase_status_operator_member" {
   }
 }
 
+variable "liquibase_status_log_bucket_location" {
+  description = "Location of the existing Cloud Logging _Default bucket for the Liquibase status view (not necessarily the Cloud Run region)."
+  type        = string
+  default     = "global"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.liquibase_status_log_bucket_location))
+    error_message = "Set the Liquibase status log bucket location to a Cloud Logging location ID, for example global or us-central1."
+  }
+}
+
 variable "ci_deploy_service_account_email" {
   description = "Existing ticket 0 CI deploy service account email. Grants write access to the image repository, read access to the main Snowman backend, access to the Snowman service and its runtime identity, and access to the Liquibase job and its runtime identity when enabled."
   type        = string

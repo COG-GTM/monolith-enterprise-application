@@ -159,11 +159,30 @@ resource "google_cloud_run_v2_job_iam_member" "liquibase_status_operator" {
   member   = var.liquibase_status_operator_member
 }
 
+resource "google_logging_log_view" "liquibase_status" {
+  count  = local.grant_liquibase_status_access ? 1 : 0
+  bucket = "projects/${var.project_id}/locations/${var.liquibase_status_log_bucket_location}/buckets/_Default"
+  name   = "snowman-liquibase-status"
+  filter = join(" AND ", [
+    "SOURCE(\"projects/${var.project_id}\")",
+    "resource.type = \"cloud_run_job\"",
+    "resource.labels.location = \"${one(google_cloud_run_v2_job.liquibase_status).location}\"",
+    "resource.labels.job_name = \"${one(google_cloud_run_v2_job.liquibase_status).name}\"",
+  ])
+
+  depends_on = [google_project_service.foundation["logging.googleapis.com"]]
+}
+
 resource "google_project_iam_member" "liquibase_status_operator_logs" {
   count   = local.grant_liquibase_status_access ? 1 : 0
   project = var.project_id
-  role    = "roles/logging.viewer"
+  role    = "roles/logging.viewAccessor"
   member  = var.liquibase_status_operator_member
+
+  condition {
+    title      = "snowman-liquibase-status-log-view"
+    expression = "resource.name == \"${one(google_logging_log_view.liquibase_status).id}\""
+  }
 }
 
 resource "google_project_iam_member" "cloud_sql" {
