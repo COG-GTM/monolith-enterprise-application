@@ -1490,12 +1490,22 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    Before submitting DNS, require **each production employee reader** to
    use its own production credential for a signed `GET /employee/{id}`
-   on the primary IAP backend, pinned to the load balancer IP while DNS
-   still points at the legacy endpoint. Use trusted HTTPS with the
-   primary hostname and SNI (for curl, use `--noproxy '*'` and
-   `--resolve` as in the pinned health probe). Require HTTP 200 and the
-   expected authorized employee record. A failed or missing reader check
-   blocks DNS. Do not add these readers to the write-canary allowlist.
+   through the **primary IAP backend on the new load balancer**. Keep DNS
+   unchanged and the primary `cutover_api_read_only` write deny active.
+   Use the existing pinned probe pattern, with the reader's production IAP
+   credential and employee ID:
+
+   ```sh
+   curl --silent --show-error --noproxy '*' \
+     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
+     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```
+
+   Require trusted TLS, HTTP 200 without redirects, and the expected
+   authorized employee record. A failed or missing reader check blocks
+   DNS. Do not use pre-DNS or the DC verification hostname, or add these
+   readers to the write-canary allowlist.
 
    Submit the prepared production DNS change as soon as all required
    post-promotion cutover gates and writer canaries pass. Do not schedule
@@ -2918,13 +2928,13 @@ tag access after verification and promotion as described below.
 
 The verifier's `GET /app/info` carries a Cloud Run invoker token but no
 IAP assertion. The app's shared `API_UNSIGNED_MAX_CONCURRENT_READS`
-limit (default 4) covers unsigned `/project` and `/app/info` reads.
-Excess reads return HTTP 503 with `Retry-After: 1`; signed reads and
-`/health` are exempt. Run one verifier execution at a time. The pinned
-job does not retry internally: a 503 fails the execution. Leave public
-routing and write fences unchanged, let competing unsigned reads drain, and, within the
-verification deadline, run the same fixed job again without overrides.
-Require a new, successful execution against the same candidate.
+limit (default 4) covers unsigned DC `/project` and `/app/info` reads,
+not Cloud Run requests. Excess DC reads return HTTP 503 with
+`Retry-After: 1`; signed reads and `/health` are exempt. The pinned
+job does not retry internally: any 503 fails the execution. Leave public
+routing and write fences unchanged. After investigating, run the same
+fixed job again without overrides within the verification deadline.
+Require a fresh, successful execution against the same candidate.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
