@@ -93,6 +93,11 @@ resource "google_cloud_run_v2_service" "app" {
         value = tostring(var.quartz_enabled)
       }
 
+      env {
+        name  = "MAINTENANCE_MODE"
+        value = tostring(var.maintenance_mode)
+      }
+
       dynamic "env" {
         for_each = google_secret_manager_secret.app
         content {

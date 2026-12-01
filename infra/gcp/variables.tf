@@ -517,6 +517,13 @@ variable "quartz_enabled" {
   nullable    = false
 }
 
+variable "maintenance_mode" {
+  description = "Whether to serve only health checks and drain the Snowman Cloud Run API during DC failback."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "enable_liquibase_job" {
   description = "Provision the on-demand Liquibase job. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
