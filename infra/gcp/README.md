@@ -876,6 +876,27 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    use the private listener as a write fallback. Close the port only after
    all callers pass.
 
+7. After DNS and the signed-in checks pass, release the temporary named
+   revision pin so later Terraform revisions (including changes to
+   `IAP_AUDIENCE` after a backend replacement) can receive traffic. Keep CI
+   and other revision changes paused. Confirm the latest created and latest
+   ready revisions both still match the verified `API_REVISION`; if not,
+   retain the pin and stop to verify the intended revision.
+
+   ```sh
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
+   gcloud run services update-traffic snowman --project=PROJECT_ID --region=REGION \
+     --to-latest
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestReadyRevisionName,status.traffic)'
+   ```
+
+   Run the update only after the first check passes. Require a single
+   100% traffic target with `latestRevision: true` that resolves to
+   `API_REVISION`. Recheck health and a signed-in read on the primary
+   hostname before completing cutover or resuming CI.
+
 ### First staging rollout after ARB approval
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
