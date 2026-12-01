@@ -807,16 +807,23 @@ jobs:
             ' > /dev/null ||
             { echo "::error::The new revision is not using the approved digest with maintenance on and Quartz off. Keep writes frozen and stop the cutover."; exit 1; }
           gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
-            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
-              $revision != $maintenance and .status.latestReadyRevisionName == $revision and
+            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" \
+              --arg bootstrap "\${STAGING_BOOTSTRAP:-}" --arg cutover "\${FIRST_CUTOVER:-}" '
+              ($revision != $maintenance or ($bootstrap == "true" and $cutover == "false")) and
+              .status.latestReadyRevisionName == $revision and
               .status.latestCreatedRevisionName == $revision and
               all(.status.traffic[]; (.tag // "") == "") and
               ([.status.traffic[] | select((.percent // 0) > 0)] |
                 length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true)
             ' > /dev/null ||
             { echo "::error::The first-cutover revision is not Ready behind the exact maintenance pin."; exit 1; }
-          printf 'First-cutover revision `%s` is Ready with maintenance on, Quartz off, and zero traffic. Traffic remains pinned to `%s`.\n' \
-            "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RELEASE_REVISION" == "$MAINTENANCE_REVISION" ]]; then
+            printf 'Staging bootstrap revision %s is already pinned and Ready with maintenance on and Quartz off. The health probe must still pass.\n' \
+              "$RELEASE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'First-cutover revision `%s` is Ready with maintenance on, Quartz off, and zero traffic. Traffic remains pinned to `%s`.\n' \
+              "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Verify the return revision is ready and traffic is still pinned
         if: inputs.prepare_dc_return || inputs.verify_dc_return_digest != ''
         shell: bash

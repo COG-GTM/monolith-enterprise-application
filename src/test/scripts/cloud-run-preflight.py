@@ -873,13 +873,20 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        for maintenance, quartz, live_digest, pin, expected in (
+        cases = (
             ("true", "false", APP_DIGEST, "snowman-maintenance", 0),
             ("true", "true", APP_DIGEST, "snowman-maintenance", 1),
             ("false", "false", APP_DIGEST, "snowman-maintenance", 1),
             ("true", "false", "sha256:" + "b" * 64, "snowman-maintenance", 1),
             ("true", "false", APP_DIGEST, "snowman-cutover", 1),
+        )
+        for maintenance, quartz, live_digest, pin, expected, *bootstrap_retry in (
+            *cases,
+            ("true", "false", APP_DIGEST, "snowman-cutover", 0, False),
+            ("true", "false", APP_DIGEST, "snowman-cutover", 1, True),
+            ("true", "false", VERIFIER_DIGEST, "snowman-cutover", 1, False),
         ):
+            maintenance_revision = "snowman-cutover" if bootstrap_retry else "snowman-maintenance"
             rev = {"metadata": {"name": "snowman-cutover"}, "status": {"imageDigest": "app@" + live_digest},
                    "spec": {"containers": [{"env": [{"name": "MAINTENANCE_MODE", "value": maintenance},
                                                   {"name": "QUARTZ_ENABLED", "value": quartz}]}]}}
@@ -889,11 +896,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "RELEASE_REVISION": "snowman-cutover", "RELEASE_DIGEST": APP_DIGEST,
-                         "MAINTENANCE_REVISION": "snowman-maintenance", "MOCK_REVISION": json.dumps(rev),
+                         "MAINTENANCE_REVISION": maintenance_revision, "MOCK_REVISION": json.dumps(rev),
+                         "STAGING_BOOTSTRAP": str(bootstrap_retry == [False]).lower(),
+                         "FIRST_CUTOVER": str(bootstrap_retry != [False]).lower(),
                          "MOCK_SERVICE": json.dumps(svc), "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary")},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if bootstrap_retry and expected == 0:
+                    self.assertIn("The health probe must still pass", (Path(temp) / "summary").read_text())
 
     def test_cloud_run_requires_user_ownership(self):
         for value in (None, "true", "false", "", "invalid"):
