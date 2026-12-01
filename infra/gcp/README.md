@@ -353,10 +353,14 @@ DNS/TLS, app, database and Slack destination are ready:
    routes. Verify the live policies match the rehearsal before freezing
    writes. Use a designated test source IP separate from routine callers.
    Test the DC API throttle only during the routed failback rehearsal, not
-   through the read-only verification hostname. Correlate a controlled
-   over-quota API 429 with
-   Cloud Armor logs and frontend `https/request_count`, not the backend
-   SLO metrics; confirm public uptime still passes.
+   through the read-only verification hostname. Record the test source IP,
+   request count and interval, and HTTP results for approved reads below
+   and above the live per-IP threshold: reads should succeed below it and
+   receive HTTP 429 above it. Confirm the live priority-2000 rule is
+   enforced, not in preview, and matches the tested threshold. Corroborate
+   with frontend `https/request_count` if available; do not require a
+   Cloud Armor request log entry, because DC API backend request logging
+   is disabled. Confirm public uptime still passes.
    Before the first cutover freeze, complete the
    [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
    with the exact approved Liquibase digest. Missing or failed evidence
