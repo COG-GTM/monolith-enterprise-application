@@ -1093,6 +1093,11 @@ traffic switch to provision the verification hostname.
    still replicating. Start or restart the DC app with
    `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`, and
    `USER_OWNERSHIP_ENFORCED=true` so it can serve reads without scheduling jobs.
+   Set DC's `IAP_ADMIN_SUBJECTS` to the comma-separated subjects in the
+   applied production Terraform `iap_admin_subjects` input, with no extras;
+   an empty input means an empty value. Verify the running DC process has
+   that exact value, not just the launch configuration. Before routing,
+   repeat the comparison if the DC process or the approved list changes.
    Keep both production route flags and the verification write canary off.
    From the designated ops host, check the private listener directly once
    for the verification, primary, and each retained API hostname. Set
@@ -1225,7 +1230,8 @@ traffic switch to provision the verification hostname.
    succeeds and is recorded on DC. If it fails, stop and leave public
    `/health` on Cloud Run.
 
-6. **Only after all the above gates pass**, set
+6. **Only after all the above gates pass**, including a fresh comparison
+   of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`, set
    `dc_failback.route_health = true` and run an interactive Terraform apply
    with `dc_failback.route_api = false`. At the approval
    prompt, require both the URL map's top-level default service and the
@@ -1241,7 +1247,8 @@ traffic switch to provision the verification hostname.
    For a planned failback, keep `maintenance_mode = true` and
    `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
-   Then set `dc_failback.route_api = true`, disable the verification canary
+   Recheck the admin subjects if the list or process changed since the
+   health switch. Then set `dc_failback.route_api = true`, disable the verification canary
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
