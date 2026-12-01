@@ -1,7 +1,9 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.endpoint;
 
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
@@ -21,8 +23,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class ClientRestEndpointUTest {
@@ -72,6 +76,38 @@ public class ClientRestEndpointUTest {
                 .andExpect(status().isPayloadTooLarge());
         }
         verifyNoInteractions(service);
+    }
+
+    @Test
+    public void clientWritesDoNotUseTheUserOwnershipInterceptor() throws Exception {
+        var identity = mock(IapIdentity.class);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+            .addFilters(new RequestBodyLimitFilter())
+            .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
+                new UserIapInterceptor(identity), new RequestBodyLimitFilter.Enforce()).build();
+        String json = "{\"clientId\":1,\"clientName\":\"fixture\",\"projects\":[]}";
+
+        for (String path : new String[]{"/client/new", "/client/update"}) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_FORM_URLENCODED).content("clientId=1"))
+                .andExpect(status().isUnsupportedMediaType());
+        }
+        mvc.perform(post("/client/1").contentType(MediaType.APPLICATION_JSON).content(json))
+            .andExpect(status().isMethodNotAllowed());
+        mvc.perform(delete("/client/1").contentType(MediaType.APPLICATION_JSON).content(json))
+            .andExpect(status().isBadRequest()).andExpect(header().string("Connection", "close"));
+        mvc.perform(delete("/client/1").header("Transfer-Encoding", "chunked"))
+            .andExpect(status().isBadRequest()).andExpect(header().string("Connection", "close"));
+        verifyNoInteractions(service, identity);
+
+        mvc.perform(post("/client/new").contentType(MediaType.APPLICATION_JSON).content(json))
+            .andExpect(status().isOk());
+        mvc.perform(post("/client/update").contentType(MediaType.APPLICATION_JSON).content(json))
+            .andExpect(status().isOk());
+        mvc.perform(delete("/client/1")).andExpect(status().isOk());
+        verify(service).createClient(argThat(client -> client.getId() == 1));
+        verify(service).updateClient(argThat(client -> client.getId() == 1));
+        verify(service).deleteClient(1);
+        verifyNoInteractions(identity);
     }
 
     @Test
