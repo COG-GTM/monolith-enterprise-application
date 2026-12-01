@@ -154,13 +154,20 @@ python scripts/migration/mysql_parity.py --json --max-lag-seconds 0
 Set `SOURCE_MYSQL_*` (DC) and `TARGET_MYSQL_*` (Cloud SQL) independently:
 `USER` and `PASSWORD` are required; `HOST`, `PORT`, and `DATABASE` default to
 `127.0.0.1`, `3306`, and `snowman`. Inject passwords from the scheduler's secret store.
-For Cloud SQL Auth Proxy, set the target host and port to the proxy's local listener,
-using its literal loopback IP. Only literal loopback addresses (`127.0.0.0/8` or `::1`)
-are exempt from verification. For other hosts, including `localhost`, set the endpoint's
-`SSL_CA` to its PEM CA file and use a host name that matches the server certificate.
-Without a CA, those hosts are refused unless their `ALLOW_INSECURE` is explicitly set to
-`1` (unverified connection; not for cutover). Grant schema-wide `SELECT` on both databases;
-the target also needs `REPLICATION CLIENT` to report MySQL replica status.
+
+When using Cloud SQL Auth Proxy, run the checker and proxy on the same dedicated host
+with no untrusted local users. Bind the proxy to `127.0.0.1` and point the checker at
+that address and the proxy's local port. The proxy encrypts its connection to Cloud SQL;
+without a CA, the checker relies on the dedicated host to protect the local connection.
+
+For extra hardening on either endpoint, set `SOURCE_MYSQL_SSL_CA` or
+`TARGET_MYSQL_SSL_CA` to a PEM CA file for MySQL TLS. When set, the checker verifies
+both the server certificate and its identity, even on loopback, so the certificate
+must match the configured host. A CA is optional for literal loopback addresses
+(`127.0.0.0/8` or `::1`). Other hosts, including `localhost`, require a CA unless their
+`ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not for cutover).
+Grant schema-wide `SELECT` on both databases; the target also needs `REPLICATION CLIENT`
+to report MySQL replica status.
 
 The checker streams every visible base table, including tables without primary keys.
 It counts rows and sums length-framed SHA-256 row hashes modulo 2²⁵⁶, so row order does
