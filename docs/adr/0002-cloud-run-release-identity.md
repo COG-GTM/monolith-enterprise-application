@@ -210,7 +210,9 @@ hostname with `--resolve` pinned to the Terraform load balancer IP and
 `--noproxy '*'`. Missing or failed reads block DNS cutover and legacy
 listener retirement. After DNS moves, readers verify on the primary
 Cloud Run IAP hostname. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
-allows only those approved canary principals; its IAP denial check gates the freeze
+allows only those approved canary principals. For a browser-only inventory,
+one approved programmatic verifier is the sole member for maintenance
+and client-enrichment reads, not writes. The IAP denial check gates the freeze
 and writer canaries. There is no early production writer handoff or early
 writer-canary gate on the freeze. Legacy writers, including `/user` writers,
 stay on DC until the freeze and drain there. Rehearse each IAP-backed writer
@@ -226,8 +228,12 @@ that writers actually use.
 The paging probe's IAP grant is for exact `/app/info` only; Cloud Armor
 permits only GET and HEAD there. The
 [operator isolation check](../../infra/gcp/README.md#paging-probe-isolation-check)
-requires both reads to succeed, POST and `/app/info/` to be denied, and
-an IAP-denied business GET to reach neither the app nor the DC listener.
+requires HTTP 503 and `Retry-After: 60` on the pinned pre-freeze Cloud Run
+maintenance revision and HTTP 200 after promotion before DNS. POST and
+`GET /app/info/` are denied. For DC, use the successful probe's listener
+log as a positive control and require no listener entry for the IAP-denied
+business GET or Armor-denied POST. Verify the IAP denial marker and live
+Cloud Armor policy without enabling DC backend request logging.
 Writes to `/client`, `/employee`, and `/project` require a valid IAP JWT for a
 configured audience in every mode; they do not require a new role. Cloud Run
 also requires a verified assertion on every path except exact `/health`,

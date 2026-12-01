@@ -718,6 +718,11 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    Exact `/health` on both hosts routes to the IAP-free health backend.
    Verify the live URL map and effective IAP grants.
    Limit `predns_iap_access_members` to approved programmatic writer-canary principals.
+   If all writers are browser-only, use one individually approved
+   programmatic verifier as the sole member for the maintenance and
+   client-enrichment reads. Give it no app-admin privileges and do not
+   use it for writes. Browser writes still use the isolated final-hostname
+   listener after DNS.
    Cloud Armor runs before IAP; do not copy normal production or read-only
    grants. Before enabling the pre-DNS, DC verification, or temporary writer
    host mapping, complete [#86's organization-scoped IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#iap-inheritance-preflight)
@@ -761,7 +766,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    through `predns_hostname`. Do not follow redirects or count an
    application-level denial. Record the TLS, routing, policy and
    allow/deny results; failure blocks the freeze. Send a
-   signed-in `GET /user/{userId}` as an approved canary principal. Require
+   signed-in `GET /user/{userId}` as an approved programmatic writer canary,
+   or `GET /client/{id}` for the known enrichment fixture as the designated
+   browser-only verifier. Require
    HTTP 503 with `Retry-After: 60` and correlate the 503 with that
    revision's request log. This proves assertion acceptance, not row
    access; the separate HTTP 200 proof still applies. In staging, send an
@@ -784,7 +791,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    the check, as in the transition to regular staging traffic.
    Repeat on the
    first production Snowman API revision with maintenance off and the exact
-   production audiences, before writer canaries or DNS cutover.
+   production audiences, before writer canaries or DNS cutover. For a
+   browser-only inventory use the designated verifier's pre-DNS client
+   read after promotion and require the expected upstream project ID.
 
    Before freezing, announce the planned read outage to affected readers
    and agree on abort criteria. Migrated readers on the DC verification
@@ -1088,7 +1097,13 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification).
    Before DNS, verify programmatically authenticated reads on the isolated
-   pre-DNS backend only from approved programmatic writer-canary principals.
+   pre-DNS backend from approved programmatic writer canaries, or from
+   the sole designated verifier for a browser-only inventory. Have that
+   approved identity read a known client with no local projects and require
+   the expected upstream project ID, not just HTTP 200. Before DNS moves,
+   repeat exact `GET` and `HEAD /app/info` as the paging probe on the
+   promoted Cloud Run revision: require HTTP 200, app-info JSON on GET
+   and no body on HEAD.
    After DNS, require a
    successful primary Cloud Run IAP read per reader, including each
    migrated DC reader, using a signed-in `GET /user/{id}` for user rows.
@@ -1380,10 +1395,22 @@ Before the write freeze, verify the live Snowman HTTPS
 health uptime policy is enabled, lists those channels, and can page
 on-call. Complete [#86's paging probe isolation check](../../infra/gcp/README.md#paging-probe-isolation-check):
 its IAP grant matches exact `/app/info`, and Cloud Armor permits only GET
-and HEAD there. Verify GET and HEAD succeed, POST and `GET /app/info/`
-are denied, and an Armor-permitted business read is denied by IAP.
-Match deny logs and confirm the requests reached neither the app nor the
-DC listener. Stop before freezing writes if verification fails. The policy
+and HEAD there. Before the first cutover freeze, pin the primary hostname
+to the load balancer IP and require both methods on the pinned Cloud Run
+maintenance revision to return HTTP 503 with `Retry-After: 60`; GET
+returns `{"status":"DRAINED"}` and HEAD has no body. Correlate with the
+pinned revision's request logs. Do not unpin for the check. In normal mode,
+require HTTP 200 for both; repeat on the promoted revision before DNS.
+Require POST and `GET /app/info/` to be denied, and an Armor-permitted
+business GET to be denied by IAP. For Cloud Run, correlate with load
+balancer logs and verify the denies did not reach the app. For DC, leave
+backend request logging off. Use distinct nonsecret User-Agents and
+confirm the successful GET appears in the DC TLS listener log, then
+check that neither denied request appears after allowing for log delivery.
+Require HTTP 403 with `X-Goog-IAP-Generated-Response: true` for the business
+read and verify the live Cloud Armor denial of the exact POST path and
+method, with HTTP 403 and no IAP marker in the staging test with temporary
+fences off. Stop before freezing writes if verification fails. The policy
 alerts when more than one uptime check location fails for 60 seconds.
 This Terraform requirement applies even with cutover, failback, and return
 controls disabled. Only actual staging and local environments may set

@@ -836,7 +836,10 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
 Use #86's dedicated `snowman-predns` backend on `predns_hostname`. Limit
 `predns_iap_access_members` to approved programmatic writer canary principals or vetted
-groups containing only those principals. Do not add read-only testers:
+groups containing only those principals. If all writers are browser-only,
+use one individually approved programmatic verifier as the sole member
+for the maintenance and client-enrichment reads. Give it no app-admin
+privileges and do not use it for writes. Do not add other read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
@@ -860,7 +863,9 @@ Then pin it by name, clear old tags and verify the live pin while
 production DNS remains on DC.
 Use #89 `5479dc1` or equivalent
 so app IAP verification runs before the drain. Require a signed-in
-`GET /user/{userId}` from an approved canary principal to return HTTP 503
+`GET /user/{userId}` from an approved programmatic writer canary (or
+`GET /client/{id}` for the known enrichment fixture from the designated
+browser-only verifier) to return HTTP 503
 with `Retry-After: 60`, matching the revision's request log. This proves
 assertion acceptance, not row access. In isolated Cloud Run staging, an
 unsigned request on that protected path through the pre-DNS load balancer
@@ -1070,7 +1075,12 @@ Inventory employee readers alongside `/user` readers. Before moving
 production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Before DNS, require HTTP 200 for an authorized
 `GET /user/{userId}` on `predns_hostname` from approved programmatic
-writer-canary principals only; this verifies app acceptance of the assertion. Also
+writer-canary principals when present; this verifies app acceptance of the
+assertion. Use an approved programmatic writer or, for a browser-only
+inventory, the designated verifier to read a known client without local
+projects and require the expected upstream project ID in the response.
+Repeat the [normal-mode paging probe GET and HEAD checks](infra/gcp/README.md#paging-probe-isolation-check)
+on the serving revision before DNS. Also
 require every production employee reader to use its own IAP credential
 for a signed `GET /employee/{id}` through the primary hostname pinned to
 the Terraform load balancer IP with `--resolve` and `--noproxy '*'`, with
@@ -1428,9 +1438,15 @@ IAP group and caller list, including inherited grants. Keep its existing
 IAP grant scoped to exact `/app/info` on the primary, DC verification, and
 DC API backends; Cloud Armor allows only GET and HEAD there. Add no roles.
 Follow [#86's paging probe isolation check](infra/gcp/README.md#paging-probe-isolation-check):
-verify GET and HEAD succeed, POST and `GET /app/info/` are denied, and a
+in normal mode verify GET and HEAD return HTTP 200, POST and
+`GET /app/info/` are denied, and a
 signed, Armor-permitted business GET is denied by IAP without reaching
-the app or DC listener. Match the load balancer logs. Stop before freezing
+the app or DC listener. On pinned Cloud Run maintenance before the first
+cutover freeze, expect HTTP 503 with `Retry-After: 60` for both GET and HEAD,
+with the drain JSON only on GET. On DC, prove listener logging with a
+successful probe, then use the IAP denial marker and live Cloud Armor
+policy to distinguish the denies; neither denied request may appear in
+the listener log. Keep DC backend logging off. Stop before freezing
 writes if isolation fails. Have #86
 restore it or move the probe to public exact `GET /health` without IAP or
 to a separate IAP backend or path, and align the failback checks before
