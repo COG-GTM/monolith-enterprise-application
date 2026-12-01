@@ -714,6 +714,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("http://127.0.0.2:8080/{clientId}", True),
             ("http://[::1]:8080/{clientId}", True),
             ("http://[::ffff:7f00:1]/{clientId}", True),
+            ("https://[::ffff:127.0.0.1]/{clientId}", False),
             ("http://example.test/{clientId}", False),
             ("http://[::2]/{clientId}", False),
             ("ftp://example.test/{clientId}", False),
