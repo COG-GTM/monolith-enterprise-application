@@ -52,13 +52,6 @@
             </dependency>
             <dependency>
                 <groupId>com.mycompany.entapp</groupId>
-                <artifactId>snowman-domain</artifactId>
-                <version>${project.version}</version>
-                <type>test-jar</type>
-                <scope>test</scope>
-            </dependency>
-            <dependency>
-                <groupId>com.mycompany.entapp</groupId>
                 <artifactId>snowman-infrastructure</artifactId>
                 <version>${project.version}</version>
             </dependency>

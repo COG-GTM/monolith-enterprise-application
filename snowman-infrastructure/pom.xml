@@ -16,12 +16,6 @@
             <artifactId>snowman-domain</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.mycompany.entapp</groupId>
-            <artifactId>snowman-domain</artifactId>
-            <type>test-jar</type>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <groupId>javax.ws.rs</groupId>
             <artifactId>javax.ws.rs-api</artifactId>
         </dependency>
