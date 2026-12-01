@@ -504,8 +504,9 @@ DNS/TLS, app, database and Slack destination are ready:
    Before production cutover, run both timed staging PITR rehearsals from the
    [outage-forced failback procedure](#outage-forced-failback-fence).
    For each, pause staging writers and verify the drain before writing the
-   last acknowledged marker on the Cloud SQL primary. Measure RPO from the
-   restore point to that marker's acknowledgment, not a replica timestamp.
+   last acknowledged marker on the Cloud SQL primary. Inject the outage
+   immediately after acknowledgment. Measure RPO from the restore point to
+   that acknowledgment plus the measured delay to outage injection.
    Time from the simulated outage until the primary canaries
    and `LATEST` handoff pass and Cloud Run serves normal traffic. An RPO
    over five minutes, an RTO over one hour, or missing evidence blocks cutover.
@@ -598,16 +599,18 @@ DNS/TLS, app, database and Slack destination are ready:
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
    main-host probe, not public uptime or DC API backend 5xx. Complete the
-   staging-only read-only routing rehearsal, verifying that the primary and
-   retained hostnames reach the DC API backend. Return traffic to Cloud Run
-   before the maintenance rehearsal. In production, repeat the DC API reads
+   staging-only read-only routing rehearsal with no canary backend. Verify
+   the primary and retained hostnames' signed reads and non-GET/HEAD deny.
+   Return traffic to Cloud Run without running the writer canary. In
+   production, repeat the DC API reads
    immediately after the API switch. Before switching API traffic, rehearse the
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
    as described in the failback procedure. Keep the verification backend
    read-only and verify the public DC API's non-GET/HEAD deny before setting
-   `dc_failback.route_api`. After verifying the primary API route on DC,
-   rehearse step 7: use only the dedicated canary principal and temporary
+   `dc_failback.route_api`. In the write-capable rehearsal only, check
+   canary-host isolation before the switch. After verifying the primary
+   API route on DC, rehearse step 7 using the dedicated principal and temporary
    writer backend, verify exact-row cleanup, then remove that backend
    before lifting the public deny. Rehearse the abort path as well. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
@@ -1438,6 +1441,30 @@ retire the temporary Compute certificate through the key-handling workflow.
 
 ### Before cutover to the promoted Cloud SQL instance
 
+**Staging reverse-replication password recovery gate.** Before freezing
+production writes, run this drill against real Secret Manager and Cloud SQL
+resources in an isolated staging environment using the real Terraform
+Google provider, not mocks. Start with an existing replica user, stop the
+reverse channel, and require connector enforcement to be `REQUIRED`.
+Increment `reverse_replication_password_version` and use the gated
+reverse-replication saved plan below to target both the SQL user and secret
+version. Deliberately fail the apply after Secret Manager creates the new
+version but before Cloud SQL updates the user. For example, use a staging-only
+apply identity that can create the secret version but lacks
+`cloudsql.users.update`. Verify and record the new Secret Manager version
+number and the failed SQL user update. If both operations succeeded or
+neither did, the drill did not exercise a partial failure.
+
+Retry with an authorized staging apply identity: increment
+`reverse_replication_password_version` again, generate a fresh gated plan,
+and apply both targets together with the channel still stopped and connectors
+still required. Do not retry the failed plan or reuse its version. Repeat
+the DBA grant check and follow the TLS setup below. From the staging replica,
+require a successful login as `snowman_reverse_replica` using the password
+from the latest Secret Manager version. Record the version numbers and
+login result, never the secret value. Missing evidence or a failed login
+blocks the production write freeze.
+
 Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
@@ -1919,8 +1946,7 @@ an operator from bypassing the saved-plan workflow.
    replace one side with the same version. Re-establish the verified GTID
    baseline below after any such account change before restarting replication.
    Never rotate the replication password during the failback window.
-   Rehearse partial provisioning recovery and credential verification in
-   staging before production failback.
+   Require the staging password recovery gate above before production cutover.
 2. Cloud SQL grants `cloudsqlsuperuser` by default when its API creates a
    built-in user without database roles. Before enabling direct connections
    or retrieving the password for use, have a DBA revoke that role and grant
@@ -2676,18 +2702,22 @@ logging owner check routing and view access before proceeding.
 ### Verify DC failback before shifting API traffic
 
 **Production prerequisite:** rehearse failback in staging with a stranded
-Quartz trigger in the staging database. Record that every older Cloud Run
-revision stopped before DC became writable or started Quartz, and that the DC
-scheduler removed the old fired-trigger row and fired the reporting job as
-described below. After the
+Quartz trigger in the staging database. In staging, stop the owning Cloud
+Run instance abruptly while the reporting job is executing to strand the
+first trigger. Record that every older Cloud Run
+revision stopped before DC became writable or started Quartz, and that the
+DC scheduler removed the old fired-trigger row and fired the reporting job
+as described below. Require
+the second, mid-execution kill and peer recovery in step 5 to pass. After the
 staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend
-with `dc_failback.api_read_only = true`, Quartz off, and writers paused.
-Require a signed-in API read through
-the primary and each retained hostname, and the primary-host paging probe,
-all reaching the DC app with HTTP 200. Restore staging API routing to Cloud
-Run after that check, before rehearsing the maintenance and write transition.
+with `dc_failback.api_read_only = true`, Quartz off, writers paused, and
+`dc_writer_replacement = null`. Require a signed-in API read through the
+primary and each retained hostname, and the primary-host paging probe,
+all reaching the DC app with HTTP 200. Verify the public DC API write
+deny as described in step 6, then restore staging API routing to Cloud Run
+before rehearsing the maintenance and write transition.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
@@ -3005,6 +3035,19 @@ backend and stop if anyone other than the canary principal has access.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    keep the existing health route; do not move API traffic.
 
+   **Staging only:** After the first recovery succeeds, run two clustered
+   DC Quartz instances against the same staging MySQL JobStore with distinct
+   scheduler instance IDs. Keep routine writers paused. Wait until one
+   instance is executing a reporting job, record its instance ID, fired
+   entry ID and scheduled fire time from `QRTZ_FIRED_TRIGGERS`
+   (`SCHED_NAME = 'snowman'`), then kill that instance mid-execution.
+   Keep it stopped and verify its fired row was stranded. Require the
+   surviving peer to clear that exact row. Use the peer's execution
+   evidence to verify it did not replay the interrupted scheduled run;
+   distinguish that fire time from a later normal scheduled fire. Record
+   the row and execution evidence, and stop the rehearsal if either
+   recovery check fails.
+
    Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
    Before applying the removals, use an authorized test credential for
@@ -3053,10 +3096,11 @@ backend and stop if anyone other than the canary principal has access.
    Recheck the admin subjects if the list or process changed since the
    health switch. Keep routine writers paused. Verify the live priority-10
    HTTP 502 deny for non-GET/HEAD on `snowman-dc-api` before switching.
-   Require the canary principal's signed read to succeed and an ordinary
-   API caller's signed read to receive an IAP-generated 403 on the canary
-   host. Stop if either the fence or the isolation fails. Then set
-   `dc_failback.route_api = true` and apply in Terraform.
+   Stop if the fence is not live. For the write-capable rehearsal and
+   production failback only, also require the canary principal's signed
+   read to succeed and an ordinary API caller's signed read to receive an
+   IAP-generated 403 on the canary host. Stop if that isolation fails.
+   Then set `dc_failback.route_api = true` and apply in Terraform.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
@@ -3127,6 +3171,11 @@ backend and stop if anyone other than the canary principal has access.
    on forced failback. Cloud Run health may be down without database access.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+
+   For the read-only staging rehearsal, require a signed harmless non-GET/HEAD
+   request on the primary and each retained API hostname to receive the Cloud
+   Armor HTTP 502. After these checks and the signed reads and paging probe
+   pass, restore staging API routing to Cloud Run without running step 7.
 
 7. Once the primary API route is verified on DC, keep routine writers
    paused. Require a signed harmless non-GET/HEAD request on the primary
@@ -3492,11 +3541,13 @@ Before injecting the outage, pause all other staging writers and verify
 their in-flight writes have drained. Write the rehearsal marker on the
 Cloud SQL primary and record its acknowledgment timestamp. Keep the
 other writers paused through the outage and record evidence that the
-primary acknowledged no later write. Measure the recovery point gap
-(RPO) from the selected restore point to the marker's acknowledgment,
-before any reconciliation. Do not use a DC replica timestamp. Missing
-evidence, an RPO over five minutes, or an RTO over one hour on either path
-blocks production cutover.
+primary acknowledged no later write. Inject the outage immediately after
+the acknowledgment and record the injection timestamp and the elapsed
+time since the acknowledgment. Before any reconciliation, calculate the
+rehearsal RPO as the gap from the selected restore point to the marker's
+acknowledgment plus that measured elapsed time. Do not use a DC replica
+timestamp. Missing evidence, a total RPO over five minutes, or an RTO
+over one hour on either path blocks production cutover.
 For the healthy-DC rehearsal, also verify coverage of the former
 primary's final GTID boundary before stopping the DC channel, as
 described above. A healthy listener is not evidence of catch-up.
@@ -4501,14 +4552,15 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    fresh Quartz check-in from every serving instance, strictly later than
    the checkpoint and within 22.5 seconds, before
    acknowledging `checks-passed`. If the helper, route change, or any
-   check fails, keep the rule enabled and writes frozen. End the
-   maintenance snooze before restoring both public routes to the
-   still-running DC app with `dc_failback.api_read_only = true`. If the
-   promotion helper has already restored the
-   maintenance pin automatically, callers can receive 503 until the
-   route rollback propagates. Otherwise wait for the rollback to propagate
-   and confirm DC health and signed-in reads before restoring the
-   maintenance pin manually.
+   check fails, keep the rule enabled and writes frozen, confirm the
+   maintenance pin is restored, and restore both public routes to the
+   still-running DC app. In the same interactive apply, set
+   `dc_failback.route_health = true`, `dc_failback.route_api = true`,
+   `dc_failback.api_read_only = true`, and
+   `dc_failback.write_canary_verified = false`, even if the failed switch
+   left the prior canary attestation in place. End the maintenance snooze before
+   applying the rollback; confirm DC health and signed-in reads before
+   investigating.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
    `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.
@@ -4520,11 +4572,9 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    uptime result, a manual signed-in GET /app/info from each production
    API caller, and a fresh passing main-host monitor result if configured.
    If any of these post-switch checks fails after traffic follows latest,
-   use the manual rollback in step 3: keep the write deny enabled and
-   writes frozen, end the snoozes, and restore both public routes to the
-   still-running DC app. Confirm DC health and signed-in reads before
-   restoring the maintenance pin. Only after all final checks pass, drain
-   and stop the DC app and confirm its JVM has exited.
+   use the manual rollback in step 3, including its same-apply reset of
+   the DC canary attestation. Only after all final checks pass, drain and
+   stop the DC app and confirm its JVM has exited.
 
 #### Verify live reverse replication
 

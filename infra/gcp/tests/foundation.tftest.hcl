@@ -138,9 +138,17 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/projects?password=&password=example",
         "https://snowman.example.org/projects?password=;example",
         "https://snowman.example.org/projects?password=%26example",
+        "https://example.test/user/1?p%61ssword=x",
+        "https://example.test/user/1?passw%4Frd=x",
         "https://snowman.example.org/projects?%2570assword=example",
         "https://snowman.example.org/projects?pass%2577ord=example",
         "https://snowman.example.org/projects?%2570a%73s%2557%6Fr%2564=example",
+        "https://example.test/user/1?%25%37%30assword=x",
+        "https://example.test/user/1?pa%25%37%33sword=x",
+        "https://example.test/user/1?%25%37%30%25%36%31ssword=x",
+        "https://example.test/user/1?id=1;%25%370%61%2573s%257%37%25%34%46r%256%34=x",
+        "https://example.test/user/1?passw%254%66rd=x",
+        "https://example.test/user/1?pa%25%635%25b%46sword=x",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -156,6 +164,9 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/projects?password=#fragment",
         "https://snowman.example.org/projects?%2570assword=",
         "https://snowman.example.org/projects?old_%2570assword=example",
+        "https://example.test/user/1?%25%37%30assword=",
+        "https://example.test/user/1?pa%25%37%33sword",
+        "https://example.test/user/1?%25%37%31assword=x",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
@@ -187,6 +198,9 @@ run "exclude_request_logs_with_password_query" {
         { method = "HEAD", url = "/read", referer = "/page?password=example", excluded = true },
         { method = "POST", url = "/client/new", referer = "/page?password=example", excluded = false },
         { method = "POST", url = "/client/new?password=example", referer = "/page", excluded = true },
+        { method = "POST", url = "/client/new?%25%37%30assword=x", referer = "/page", excluded = true },
+        { method = "GET", url = "/read", referer = "/page?pa%25%37%33sword=x", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?pa%25%37%33sword=x", excluded = false },
         ] : (
         can(regex(regex(
           "httpRequest[.]requestUrl =~ \"([^\"]+)\"",
@@ -4629,6 +4643,58 @@ run "reject_dc_api_writes_before_failback_canary_verification" {
   }
 
   expect_failures = [var.dc_failback]
+}
+
+run "restore_read_only_dc_routes_after_failed_cloud_run_return" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_api_read_only                      = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = true
+      route_api               = true
+      api_read_only           = true
+      write_canary_verified   = false
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["dc-api"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-api" }
+  }
+
+  assert {
+    condition = (
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_api[0].id &&
+      one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.dc_health[0].id &&
+      one([for rule in google_compute_security_policy.app["dc-api"].rule : rule.action == "deny(502)" && !rule.preview if rule.priority == 10]) &&
+      length(google_compute_backend_service.dc_writer) == 0
+    )
+    error_message = "A failed return must allow both routes to be restored to DC with writes fenced and no canary backend."
+  }
 }
 
 run "reject_dc_health_route_without_verification_backend" {

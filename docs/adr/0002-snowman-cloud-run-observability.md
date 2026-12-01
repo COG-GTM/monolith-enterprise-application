@@ -255,10 +255,11 @@ Before production cutover, time both rollback-window PITR paths. On the
 healthy-DC path use a restore point behind DC's applied transactions,
 and keep DC fenced and read-only. On both paths, measure RTO from the
 simulated outage until the primary canaries and `LATEST` handoff pass and
-Cloud Run serves normal traffic. Measure RPO from the restore point to
-the last acknowledged write marker on the Cloud SQL primary. Pause and
-drain other staging writers before writing the marker and verify there
-was no later acknowledged write. For the healthy-DC rehearsal, wait for
+Cloud Run serves normal traffic. Pause and drain other staging writers
+before writing the Cloud SQL primary marker and verify there was no later
+acknowledged write. Inject the outage immediately after acknowledgment.
+Measure RPO from the restore point to that acknowledgment plus the
+measured delay to outage injection. For the healthy-DC rehearsal, wait for
 DC's executed GTID set to cover the former primary's final post-drain
 boundary before stopping replication. If it
 cannot catch up within the RTO budget, the rehearsal fails.
@@ -455,8 +456,10 @@ non-checker 429 does not imply uptime failed, and health 429s are not
 API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. Verify the public DC API
-non-GET/HEAD deny before switching API routes. Run the writer canary only
-through the temporary backend using its dedicated IAP principal. Verify
+non-GET/HEAD deny before switching API routes. The read-only staging
+rehearsal has no canary backend. Verify canary-host isolation only for
+write-capable failback, then run its writer canary through the temporary
+backend using the dedicated IAP principal. Verify
 exact-row cleanup and remove that backend before lifting the public deny.
 The foundation creates a
 separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the
@@ -472,13 +475,21 @@ Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate
 for that hostname while varying the HTTP Host independently. The
 verification backend stays read-only regardless of API routing.
+In staging, also stop a DC Quartz instance mid-execution. Verify its
+peer clears the exact stranded fired-trigger row without replaying the
+interrupted scheduled run.
 Follow the foundation's
 [reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
 the replica verifies the Cloud SQL shared CA chain and the private
 `*.sql-psa.goog` hostname, a DBA attests to the verified superuser revoke
 before connector enforcement is relaxed, and the saved-plan gate applies
 only to allowlisted reverse-replication database work and its IAM
-dependencies. The gate blocks replication credential changes while
+dependencies. Before the production freeze, use the real Google provider
+in isolated staging to prove recovery from partial password rotation:
+the secret version is created, the SQL user update fails, then a fresh
+version and gated plan succeed and the replica logs in with the latest
+secret. Record version numbers and login evidence, not secret values.
+The gate blocks replication credential changes while
 enforcement is relaxed. Cloud Run and routing changes stay interactive
 except for the reviewed PITR health-only saved plans,
 with CI paused until the service and update job's recorded digests and the
@@ -495,7 +506,8 @@ Cloud Monitoring metric for the active certificate's expiry.
 
 Primary load-balancer request logging starts on its first apply; verify
 the required sink exclusions first. The exclusion applies to Snowman
-request logs with a non-empty password query value in
+request logs with a non-empty password query value, including encoded
+password keys with encoded hex digits, in
 `httpRequest.requestUrl` for any method or in `httpRequest.referer` for GET
 and HEAD only, regardless of response status or whether a status is recorded.
 This preserves the write audit trail at the accepted risk of retaining a
@@ -516,6 +528,9 @@ For the return to Cloud Run, confirm the old DC scheduler-enabled JVM and any
 in-flight Quartz work have stopped before starting Cloud Run with Quartz
 enabled. Keep the Quartz-disabled DC app available for rollback until the
 restored Cloud Run routes and post-switch checks pass.
+If the return rolls back to DC, restore both routes in the same
+interactive apply that sets `dc_failback.api_read_only = true` and
+clears `dc_failback.write_canary_verified`.
 
 ## Policy exceptions requested
 
