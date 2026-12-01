@@ -166,8 +166,10 @@ both the server certificate and its identity, even on loopback, so the certifica
 must match the configured host. A CA is optional for literal loopback addresses
 (`127.0.0.0/8` or `::1`). Other hosts, including `localhost`, require a CA unless their
 `ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not for cutover).
-Grant schema-wide `SELECT` on both databases. For DMS, grant `REPLICATION CLIENT` on
-the source to read its binlog position and on the target to read replica status.
+Grant schema-wide `SELECT` on both databases. Also grant the target account
+`REPLICATION CLIENT`, even on a standalone target: without replica status the checker
+cannot distinguish a standalone server from a replica and will not confirm a mismatch.
+For DMS, grant the source account `REPLICATION CLIENT` to read its binlog position.
 
 The checker streams every visible base table, including tables without primary keys.
 It counts rows and sums length-framed SHA-256 row hashes modulo 2²⁵⁶, so row order does
