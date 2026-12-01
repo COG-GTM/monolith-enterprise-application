@@ -11,6 +11,7 @@ db="$prefix-db"
 mq="$prefix-mq"
 app="$prefix-app"
 unmigrated="$prefix-unmigrated"
+occupied="$prefix-occupied"
 slow_response=
 password="smoke-$(openssl rand -hex 12)"'${x}'
 env_args=(
@@ -26,9 +27,10 @@ cleanup() {
     if (( status != 0 )); then
         docker logs --tail 70 "$app" >&2 || true
         docker logs --tail 30 "$unmigrated" >&2 || true
+        docker logs --tail 30 "$occupied" >&2 || true
     fi
     docker unpause "$db" >/dev/null 2>&1 || true
-    for container in "$app" "$unmigrated" "$mq" "$db"; do
+    for container in "$occupied" "$app" "$unmigrated" "$mq" "$db"; do
         docker rm -fv "$container" >/dev/null 2>&1 || true
     done
     docker network rm "$network" >/dev/null 2>&1 || true
@@ -167,6 +169,12 @@ probe_denied() {
 }
 retry 45 probe_denied
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
+    "${env_args[@]}" -e PORT=8085 "$image"
+[[ "$output" == *'BindException: Address already in use'* ]]
+[[ "$output" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
+echo 'Occupied port: startup exited 1 after closing Jetty and Spring'
+docker rm "$occupied" >/dev/null
 stop_app
 
 operator_header='Authorization: Bearer local.synthetic.operator'

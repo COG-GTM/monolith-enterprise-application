@@ -68,15 +68,23 @@ public class EnterpriseApplication {
         GracefulHandler graceful = new GracefulHandler();
         graceful.setHandler(web);
         server.setHandler(graceful);
+        try {
+            server.start();
+        } catch (Exception | Error failure) {
+            stop(server, spring);
+            throw failure;
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(server, spring), "snowman-shutdown"));
-        server.start();
         server.join();
     }
 
     private static void stop(Server server, XmlWebApplicationContext spring) {
         try {
-            server.stop();
-            spring.close();
+            try {
+                server.stop();
+            } finally {
+                spring.close();
+            }
             System.out.println("Shutdown complete: Jetty stopped and Spring context closed");
         } catch (Exception e) {
             System.err.println("Snowman shutdown failed: " + e.getClass().getSimpleName());
