@@ -110,9 +110,16 @@ public class PubSubTopicPublisher implements DisposableBean {
 
     @Override
     public void destroy() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(publishTimeoutMs, SHUTDOWN_WAIT_MS));
         try {
-            publisher.shutdown();
-            publisher.awaitTermination(Math.min(publishTimeoutMs, SHUTDOWN_WAIT_MS), TimeUnit.MILLISECONDS);
+            // shutdown() blocks while a timed-out publish is still retrying, so it must not hold up the JVM
+            Thread closer = new Thread(publisher::shutdown, "pubsub-shutdown-" + topicName.getTopic());
+            closer.setDaemon(true);
+            closer.start();
+            closer.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+            if (!closer.isAlive()) {
+                publisher.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            }
         } finally {
             if (emulatorChannel != null) {
                 emulatorChannel.shutdownNow();
