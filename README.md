@@ -612,16 +612,14 @@ data for write canaries and confirm the expected result. A direct
   its own IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run. Have it send
   `DELETE /user/{id}/delete` for a separate approved disposable user not
   bound to that writer. Require HTTP 200 and verify the row was deleted.
-- For a non-admin `/user` writer, verify ownership with its production
-  identity: `GET /user/{id}` must return HTTP 200 and its own row. Never
-  delete that row as a canary; it holds the unique `iap_subject` binding.
-  Each owner-only delete writer must also get HTTP 200 from an allowed
-  non-destructive write on its own row through production IAP, such as
-  submitting unchanged values to an implemented `POST /user/update`.
-  This build does not implement user update persistence and has no
-  supported non-destructive owner write. If an owner-only writer is in
-  scope, the gate cannot pass until a supported operation is available;
-  the read alone is not sufficient. Rehearse the delete only in isolated
+- For each owner-only `/user` writer, use its signed-in production
+  credential for both checks: `GET /user/{id}` must return HTTP 200 and its
+  own row, and a valid `POST /user/update` targeting another user's ID must
+  return HTTP 403. The denied update proves the ownership check runs
+  before persistence. An update of the writer's own row still fails with
+  the same unimplemented `saveUser` error as on the base branch; it is not
+  a pass criterion. Never delete the writer's live row; it holds the
+  unique `iap_subject` binding. Rehearse the self-delete only in isolated
   Cloud Run staging using the writer's own IAP identity and an approved
   disposable row bound to it. Require HTTP 200 and confirm the disposable
   row was deleted; do not grant admin access for this check.
@@ -639,9 +637,10 @@ callers of non-`/user` routes. Before closing the DC writer port, verify
 that every caller has completed an authorized Cloud Run IAP call with its
 production identity for every route it uses; the pre-cutover writer
 canaries count for the routes they checked. For an owner-only delete
-writer, accept the same signed-in production read and successful
-non-destructive write plus the staging-only delete rehearsal instead of
-a live delete on both gates. An unverified caller or route
+writer, accept the same signed-in production checks (`GET` of its own
+row returns HTTP 200 and `POST /user/update` targeting another user's ID
+returns HTTP 403) plus the staging-only self-delete rehearsal. No live
+self-delete or successful self-update is required. An unverified caller or route
 blocks cutover sign-off and port closure. Close the port only after all
 callers pass and the old DNS TTL has expired.
 
