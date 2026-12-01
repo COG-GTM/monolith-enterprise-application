@@ -503,7 +503,8 @@ and invoice each consume their message from that broker, match its correlation I
 deserialize the `ObjectMessage` body and match every field of the printed fixture:
 payroll the full `EmployeeDTO` plus the `pristine=true` property, invoice the full
 `ClientDTO`, nested projects and dates included. Project dates are `java.sql.Date`, as
-in database-loaded projects, so consumers must accept that class. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
+in database-loaded projects, so consumers must accept that class. `HARNESS_JMS_USERNAME`, `HARNESS_JMS_PASSWORD` (Surefire strips
+`JMS_USERNAME` and `JMS_PASSWORD` from the test JVM), the queue names and, with
 `MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings (project ID falling back to
 `GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
 because it sends nothing to the DC broker.
@@ -516,9 +517,9 @@ broker certificate:
 Read the password without echoing it so it stays out of shell history:
 
 ```
-read -rs JMS_PASSWORD && export JMS_PASSWORD
+read -rs HARNESS_JMS_PASSWORD && export HARNESS_JMS_PASSWORD
 HARNESS_JMS_BROKER_URL=ssl://<dc-broker>:61617 HARNESS_EMPLOYEE_ID=<id> HARNESS_CLIENT_ID=<id> \
-  JMS_USERNAME=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
+  HARNESS_JMS_USERNAME=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
 ```
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings

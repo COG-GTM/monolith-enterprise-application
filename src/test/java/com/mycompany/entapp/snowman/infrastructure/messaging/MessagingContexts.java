@@ -1,6 +1,8 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
 import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -31,6 +33,11 @@ final class MessagingContexts {
         GenericXmlApplicationContext context = new GenericXmlApplicationContext();
         context.getEnvironment().getPropertySources()
             .addFirst(new org.springframework.core.env.MapPropertySource("test", resolved));
+        Map<String, Object> environment = new HashMap<>(System.getenv());
+        environment.put("JMS_PASSWORD", String.valueOf(resolved.get("JMS_PASSWORD")));
+        context.getEnvironment().getPropertySources().replace(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, environment));
         new MessagingProviderInitializer().initialize(context);
         context.load("classpath:messaging-wiring-context.xml");
         context.refresh();

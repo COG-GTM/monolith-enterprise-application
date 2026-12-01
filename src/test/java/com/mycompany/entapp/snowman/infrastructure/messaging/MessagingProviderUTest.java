@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubInvoic
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubNotificationAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubTopicPublisher;
+import org.apache.activemq.ActiveMQConnectionFactory;
 import org.junit.Test;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.support.GenericXmlApplicationContext;
@@ -20,6 +21,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -41,6 +43,16 @@ public class MessagingProviderUTest {
     @Test
     public void rejectsUnknownProvider() {
         assertThrows(IllegalArgumentException.class, () -> MessagingProvider.resolve("kafka"));
+    }
+
+    @Test
+    public void brokerPasswordComesOnlyFromTheTestPropertiesNotTheInheritedEnvironment() {
+        try (GenericXmlApplicationContext context = MessagingContexts.start(Collections.emptyMap())) {
+            assertNull(context.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class).getPassword());
+        }
+        try (GenericXmlApplicationContext context = MessagingContexts.start(Map.of("JMS_PASSWORD", "harness-${x}"))) {
+            assertEquals("harness-${x}", context.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class).getPassword());
+        }
     }
 
     @Test

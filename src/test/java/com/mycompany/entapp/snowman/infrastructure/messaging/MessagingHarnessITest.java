@@ -25,8 +25,7 @@ import static org.junit.Assume.assumeTrue;
 public class MessagingHarnessITest {
 
     private static final List<String> PASS_THROUGH = List.of(
-        "MESSAGING_PROVIDER", "JMS_USERNAME", "JMS_PASSWORD",
-        "JMS_PAYROLL_QUEUE", "JMS_INVOICE_QUEUE",
+        "MESSAGING_PROVIDER", "JMS_PAYROLL_QUEUE", "JMS_INVOICE_QUEUE",
         "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC",
         "PUBSUB_NOTIFICATION_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
 
@@ -51,6 +50,13 @@ public class MessagingHarnessITest {
             String value = System.getenv(name);
             if (value != null) {
                 properties.put(name, value);
+            }
+        }
+        for (Map.Entry<String, String> credential : Map.of(
+                "HARNESS_JMS_USERNAME", "JMS_USERNAME", "HARNESS_JMS_PASSWORD", "JMS_PASSWORD").entrySet()) {
+            String value = System.getenv(credential.getKey());
+            if (value != null) {
+                properties.put(credential.getValue(), value);
             }
         }
         String gcpProject = System.getenv("GOOGLE_CLOUD_PROJECT");
