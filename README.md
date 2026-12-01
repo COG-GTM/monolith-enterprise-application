@@ -295,9 +295,15 @@ still rejects replacement. Then install and verify the read-only
 policy while the forced deny stays live. If active, remove only the forced deny and verify
 the replacement is unchanged. In staging and production, once traffic
 exercises the Cloud Run API policy and the verified non-maintenance
-revision is serving, require a signed write to receive Cloud Armor
-HTTP 502 and a signed GET to receive HTTP 200. Saved-plan review, not
+revision is serving, collect [priority-10 load-balancer log evidence](docs/migration/cloud-run-releases.md#priority-10-log-evidence)
+for a signed project-delete GET and a signed non-GET/HEAD write. For
+return from DC, check the primary and configured pre-DNS hostnames; for
+PITR, check the primary only. Require an ordinary signed read to return
+HTTP 200. Saved-plan review, not
 Terraform, enforces the order.
+When [retiring the DC reverse replica](docs/migration/cloud-run-releases.md#retire-the-dc-reverse-replica),
+clear `pitr_cloud_run_only` in the same saved plan that closes the rollback
+window and attests retirement. Stop if it changes Cloud Run or the URL map.
 Before preparing or verifying the candidate, run the fixed Liquibase
 status job as the operator, then approve the separate `update_dc_return`
 dispatch with the protected `APPROVED_LIQUIBASE_DIGEST`. CI runs the
@@ -983,7 +989,8 @@ releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
 Before routing any Cloud Run traffic to the writable API revision, enable
 `cutover_api_read_only` on the primary backend and verify the live
-priority-10 Cloud Armor `deny(502)` for methods other than GET or HEAD.
+priority-10 Cloud Armor `deny(502)` for non-GET/HEAD requests and the
+project delete path on every method.
 Keep the dedicated pre-DNS canary backend isolated from the temporary
 write block by leaving `return_api_read_only` off during cutover.
 Stop with Cloud Run pinned to maintenance if the two
@@ -1007,9 +1014,10 @@ Before DNS, require each programmatic writer to use its own production
 IAP credential on the dedicated pre-DNS backend to verify access on
 its routes. Recheck that backend's canary-only IAP grants and the ordinary
 user's IAP 403 before sending any writer canary. Also require an ordinary
-user's write through the primary load balancer to return HTTP 502 with a
-matching Cloud Armor deny log and no matching Cloud SQL row before or
-after. Record the approved disposable name before the request and do not
+user's write and a signed project-delete GET through the primary load
+balancer to return HTTP 502 with matching priority-10 deny logs. Verify
+no matching Cloud SQL client row before or after the write. Record the
+approved disposable name before the request and do not
 retry an inconclusive POST. Follow the [primary write block checks and
 exact-row cleanup](docs/migration/cloud-run-releases.md#primary-cutover-write-block).
 On failure, re-pin maintenance and keep the write block, DNS and writes

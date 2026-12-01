@@ -1083,8 +1083,8 @@ probes, never evidence of health.
    approved, run-specific disposable client name of at most 30 characters
    and verify zero exact matches in Cloud SQL. On that same endpoint,
    send a valid `POST /client/new` with `clientId: 0`, the recorded name,
-   and no projects. Require HTTP 502 and the matching primary Cloud Armor
-   deny log.
+   and no projects. Collect [priority-10 log evidence](#priority-10-log-evidence)
+   for that POST and a signed project-delete GET on the primary only.
    Verify zero matching client rows in Cloud SQL before and after the
    request. A missing deny log or an inconclusive check blocks all writer
    canaries; an application error or IAP denial does not count.
@@ -1571,22 +1571,36 @@ preflight plan, which must not be applied.
    as removing priority 0, or changes IAM, routing, or anything else.
    After applying, verify priority 0 is absent and priority 10 is unchanged.
 
-For a return from DC, run the canaries on each applicable Cloud Run API
-hostname. For [PITR recovery](#pitr-during-the-rollback-window), run them
-only on the primary IAP API hostname, never sending PITR writes to pre-DNS.
-In both the staging rehearsal and
-production, once the hostname reaches the Cloud Run policy and serves the verified
-non-maintenance revision, send a signed non-GET/HEAD write canary on a
-harmless path and a signed `GET /user/{id}` for a known authorized
-record. Require HTTP 502 from `return_api_read_only` for the write and
-HTTP 200 with the expected record for the read. Correlate the primary
-write with the priority-10 Cloud Armor denial in the load-balancer log.
-For pre-DNS, where request logging is disabled, record the HTTP results
-with the live policy check. A hostname still routed to DC cannot exercise
-this policy. Stop with routine writes and CI paused on either failure.
+<a id="priority-10-log-evidence"></a>
+
+**Priority-10 log evidence.** Send a signed `GET /project/{id}/delete` using
+a verified unused numeric project ID and a signed non-GET/HEAD write canary
+with disposable data. Require HTTP 502 and a matching load-balancer request
+log for each. Correlate hostname, method, path, and a unique non-secret
+User-Agent for each probe. Require
+`jsonPayload.enforcedSecurityPolicy.outcome="DENY"`,
+`jsonPayload.enforcedSecurityPolicy.name` equal to `snowman` on the primary
+or `snowman-predns` on pre-DNS,
+`jsonPayload.enforcedSecurityPolicy.priority=10`, and
+`jsonPayload.statusDetails="denied_by_security_policy"`.
+An HTTP 502 alone is not evidence. Keep the fence in place and routine
+writes and CI paused if either log is missing or differs.
+
+For return from DC, collect both logs and require a signed
+`GET /user/{id}` to return HTTP 200 with the expected authorized record
+on the primary and configured pre-DNS hostnames, in staging and production.
+Run these probes only when the hostname reaches the Cloud Run policy and
+serves the verified non-maintenance revision. Rehearse both hosts in
+staging and retain the logs before proceeding in production. Pre-DNS
+request logging is normally disabled; follow [#86's fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
+to verify the password-query exclusions on all applicable sinks, enable
+full pre-DNS request logging temporarily with routine traffic paused, and
+verify it is disabled again after the probes, even on failure, before
+any further Terraform apply. For [PITR recovery](#pitr-during-the-rollback-window),
+run the probes on the primary only, never sending PITR writes to pre-DNS.
 Keep this deny through the route changes and all post-switch checks.
 The primary-only `cutover_api_read_only` setting does not substitute for
-it. See [#86 at `2175336`](https://github.com/COG-GTM/monolith-enterprise-application/blob/21753365e96fba49b19983b5ddc647014721661c/infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
+it.
 
 ### PITR during the rollback window
 
@@ -1769,7 +1783,10 @@ Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when
    schedulers, then rebuild and verify reverse replication from the
    current Cloud SQL primary using a fresh boundary, both marker GTIDs,
    zero lag and the Quartz checks above. Clear `pitr_cloud_run_only`
-   only after re-attesting against the current instance.
+   only after re-attesting against the current instance. If retiring DC
+   instead, leave it enabled until the [retirement saved plan](#retire-the-dc-reverse-replica)
+   clears it while closing the rollback window and attesting retirement.
+   Do not clear it on its own with the recovery revision active.
 
 #### Verify PITR recovery on the primary hostname
 
@@ -1784,8 +1801,9 @@ Keep routine writers and CI paused throughout:
    from restored Cloud SQL. With an approved IAP identity authorized to
    create and delete clients, send a signed JSON `POST /client/new`
    with `clientId: 0`, that `clientName`, and `projects: []`, without
-   `Sec-Fetch-Site`. Require HTTP 502 from the primary Cloud Armor write
-   deny (correlate the load-balancer log) and verify the row is still absent.
+   `Sec-Fetch-Site`. Collect [priority-10 log evidence](#priority-10-log-evidence)
+   for that POST and a signed project-delete GET on the primary only.
+   Verify the client row is still absent.
 2. Keep the recovery revision pinned. Remove the recovery write denies
    in a reviewed apply, verify they are gone, and repeat the signed read.
    Require HTTP 200 and the same expected record.
@@ -2526,6 +2544,8 @@ set `return_api_read_only = false` in an
 interactive apply, verify the lift on both configured API backends, and
 resume client writes and normal CI.
 
+<a id="retire-the-dc-reverse-replica"></a>
+
 When the rollback window closes with Cloud Run authoritative, retire the
 active DC reverse replica, including any rebuilt on return, before
 permanent DC shutdown. Stop and reset only the channel that uses
@@ -2534,10 +2554,12 @@ Verify the channel and its filters are gone and will not be recreated
 on restart. Remove reverse-replication access and clear its host and grant
 inputs. After restoring Cloud Run API and health routing and clearing
 cutover, failback and return controls (including direct tag access), use a
-separate reviewed apply with `rollback_window_open = false`,
+separate saved plan with `pitr_cloud_run_only = false`,
+`rollback_window_open = false`,
 `cutover_reverse_replication_verified = false`,
 `cutover_reverse_replication_instance_name = null`, and
-`reverse_replica_retired = true`. That permits normal API and Quartz;
+`reverse_replica_retired = true`. Stop unless the plan shows no Cloud Run
+or URL-map changes, and apply only that reviewed plan. This permits normal API and Quartz;
 it does not permit tagged return or failback. Reset the input before a new
 migration. If an already verified normal API revision is pinned after
 retirement, use

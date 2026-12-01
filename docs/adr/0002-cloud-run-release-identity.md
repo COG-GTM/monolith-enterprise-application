@@ -406,7 +406,14 @@ health, IAP, deny, and fresh serving Quartz check-in checks. Within the
 rollback window, rebuild DC reverse replication from the consistent return
 seed before enabling Cloud Run Quartz or writes. Keep the deny until the DC
 app exits and DC executes both marker GTIDs, with exact row checks, zero lag
-and no errors. Retire the reverse replica before permanent DC shutdown.
+and no errors. For the [fence evidence](../migration/cloud-run-releases.md#priority-10-log-evidence),
+require matching load-balancer logs showing DENY, the expected policy,
+priority 10 and `denied_by_security_policy` for a signed project-delete GET
+and a signed non-GET/HEAD write on both the primary and configured pre-DNS
+hostnames. PITR probes remain primary-only.
+Retire the reverse replica before permanent DC shutdown: clear
+`pitr_cloud_run_only` in the same [saved plan that closes the rollback window](../migration/cloud-run-releases.md#retire-the-dc-reverse-replica).
+Stop if it changes Cloud Run or the URL map.
 Re-pin
 maintenance if a check fails. Only operators can delete the maintenance
 revision, after the post-tag handoff checks and verified restoration to
