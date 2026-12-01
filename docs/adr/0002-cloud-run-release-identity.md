@@ -95,7 +95,8 @@ The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 #86's `google_compute_backend_service_iam_member.app_ci` grants
 `compute.backendServices.get` so CI can compare the service's IAP audience
-with `GCP_PROJECT_NUMBER` and the live global Snowman backend ID.
+with the project number from the Cloud Run service's `metadata.namespace`
+and the live global Snowman backend ID.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

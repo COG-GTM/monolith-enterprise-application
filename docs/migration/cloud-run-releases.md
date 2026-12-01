@@ -20,7 +20,6 @@ projects and deployer identities so staging cannot release to production.
 | Variable | Value |
 | --- | --- |
 | `GCP_PROJECT_ID`, `GCP_REGION` | Terraform `project_id` and `region` (defaults to `us-central1`). |
-| `GCP_PROJECT_NUMBER` | Nonzero numeric Google Cloud project number for `GCP_PROJECT_ID`, from that project's settings. |
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
@@ -48,7 +47,8 @@ input. Set it to the single Cloud Run API backend path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
 nonzero numeric IDs. The workflow checks this setting without changing it
 before pushing images or running migrations. It compares the full audience
-path with `GCP_PROJECT_NUMBER` and the live global `snowman` backend ID, and verifies
+path with the project number from the Cloud Run service's `metadata.namespace`
+and the live global `snowman` backend ID, and verifies
 IAP is enabled on that backend. Update the Terraform input if the backend
 ID changes. The read-only backend lookup requires
 `compute.backendServices.get` on the main backend. #86 grants it through

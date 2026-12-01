@@ -30,7 +30,6 @@ jobs:
       queue: max
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
       GCP_REGION: ${{ vars.GCP_REGION }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
       GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
@@ -178,10 +177,11 @@ jobs:
           jq --exit-status '.iap.enabled == true' <<< "$backend" > /dev/null ||
             { echo "::error::Enable IAP on the public Snowman API backend before releasing." >&2; exit 1; }
           backend_id=$(jq --raw-output '.id' <<< "$backend")
-          [[ "$GCP_PROJECT_NUMBER" =~ ^[1-9][0-9]*$ ]] ||
-            { echo "::error::Set GCP_PROJECT_NUMBER to the deployment project's nonzero numeric project number." >&2; exit 1; }
+          project_number=$(jq --raw-output '.metadata.namespace // ""' <<< "$service")
+          [[ "$project_number" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::The Cloud Run service metadata.namespace must contain the deployment project's nonzero numeric project number." >&2; exit 1; }
           [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
-            jq --exit-status --arg audience "/projects/$GCP_PROJECT_NUMBER/global/backendServices/$backend_id" '
+            jq --exit-status --arg audience "/projects/$project_number/global/backendServices/$backend_id" '
               any(.spec.template.spec.containers[0].env[]?;
                 .name == "IAP_AUDIENCE" and
                 ((.value // "") | split(",") |

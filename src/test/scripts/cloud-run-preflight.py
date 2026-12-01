@@ -24,6 +24,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         if maintenance is not None:
             settings.append({"name": "MAINTENANCE_MODE", "value": maintenance})
         service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}}}
+        if project_number is not None:
+            service["metadata"] = {"namespace": project_number}
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
@@ -37,7 +39,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         """
         return subprocess.run(
             ["bash", "-eo", "pipefail", "-c", mock + script],
-            env={**os.environ, "GCP_PROJECT_ID": project, "GCP_PROJECT_NUMBER": project_number,
+            env={**os.environ, "GCP_PROJECT_ID": project,
                  "MOCK_SERVICE": json.dumps(service),
                  "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
             capture_output=True, text=True,
@@ -70,11 +72,13 @@ class CloudRunPreflightTest(unittest.TestCase):
         wrong_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2")
         self.assertEqual(wrong_project.returncode, 1)
         self.assertIn("current Snowman IAP project number and backend ID", wrong_project.stderr)
-        for number in ("", "0", "snowman-test"):
+        other_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2", project_number="9")
+        self.assertEqual(other_project.returncode, 0, other_project.stderr)
+        for number in (None, "", "0", "snowman-test"):
             with self.subTest(project_number=number):
                 invalid = self.run_preflight(url, project_number=number)
                 self.assertEqual(invalid.returncode, 1)
-                self.assertIn("Set GCP_PROJECT_NUMBER", invalid.stderr)
+                self.assertIn("The Cloud Run service metadata.namespace", invalid.stderr)
         iap_disabled = self.run_preflight(url, iap_enabled=False)
         self.assertEqual(iap_disabled.returncode, 1)
         self.assertIn("Enable IAP on the public Snowman API backend", iap_disabled.stderr)

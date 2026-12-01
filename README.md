@@ -146,8 +146,8 @@ and `google_service_account_iam_member.liquibase_ci`.
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
-deploy account and its WIF binding. Set `GCP_PROJECT_NUMBER` to the numeric
-project number corresponding to `GCP_PROJECT_ID` in each release environment.
+deploy account and its WIF binding. The preflight reads the live project
+number from the Cloud Run service's `metadata.namespace`.
 #86's `google_compute_backend_service_iam_member.app_ci` grants
 `compute.backendServices.get` on the main backend for the live IAP backend ID check.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
