@@ -521,9 +521,11 @@ all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
-Use a dedicated backend with canary-only grants on `predns_hostname`;
+Use #86's dedicated `snowman-predns` backend with canary-only grants in
+`predns_iap_access_members` on `predns_hostname`;
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-Do not proceed until #86 supplies the separate backend.
+The serving Cloud Run revision must accept both the main and the verified
+`predns_iap_audience` JWT audiences.
 
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
@@ -810,6 +812,10 @@ Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the
 [read-only DC listener, health, and IAP read checks](docs/migration/cloud-run-releases.md#dc-failback).
+Move and verify public health on the read-only DC on both the primary
+and any pre-DNS hostname before fencing either path. Start the time-bounded
+Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
+leave public uptime and DC alerts active.
 
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Health stays available, but ordinary API requests
@@ -836,8 +842,8 @@ Before deploying the Cloud Run maintenance revision, pass the
    Unrelated schedulers on the shared JobStore do not count toward these gates.
 4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
    writes drain, Cloud Run Quartz stops, and DC replication catches up through
-   the last Cloud Run write. Move and verify public health on read-only DC
-   before revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
+   the last Cloud Run write. Keep verified public health on read-only DC
+   while revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
    fence and binlog audit](docs/migration/cloud-run-releases.md#dc-failback)
    before removing the reverse-replication channel or allowing DC writes.
    Keep the Quartz-disabled DC listener serving health while starting a
@@ -857,7 +863,8 @@ Before deploying the Cloud Run maintenance revision, pass the
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC verification backend. A read is not the write gate.
    With `dc_failback.enable_canary_write = false`, remove and verify former
-   readers' access, including inherited access, in a separate apply. Then
+   readers' access, including inherited access, in a separate apply.
+   Verify each removed reader gets an IAP-generated HTTP 403 before enabling the POST. Then
    set `dc_failback.canary_write_path = "/client/new"` and enable the
    canary with `dc_failback.route_api = false`. As an approved migration
    operator, send `POST /client/new` through the verification hostname

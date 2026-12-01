@@ -138,10 +138,12 @@ before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
-grants CI only `compute.backendServices.get` on the main `snowman` backend
-so CI can compare each of the service's IAP audience entries
-with the project number from the Cloud Run service's `metadata.namespace`
-and the live global Snowman backend ID. Only that audience is allowed on Cloud Run.
+grants CI only `compute.backendServices.get` on the main `snowman` backend.
+CI verifies that audience against the live main backend and project number.
+When `snowman-predns` is enabled, an operator verifies its live JWT audience
+and copies Terraform's `predns_backend_iap_audience` to the protected
+`PREDNS_BACKEND_IAP_AUDIENCE` variable; CI requires the template to match
+both. CI does not read the separate backend or its IAM policy.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
 CI verifies it without changing it. Only the pre-cutover
@@ -232,14 +234,15 @@ main API host and the read-only DC verification host before the freeze.
 Before Cloud Run enters maintenance, pass the DC listener, health, and
 signed-in IAP read checks while DC MySQL is still read-only. Stop if any
 check fails.
-Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
-route Cloud Run to the resulting revision to freeze writes. Drain older
-instances and in-flight work and verify DC replication catches up.
 Terraform requires `dc_failback.verification_domain` for either DC route.
 Recheck the private listener and certificate if they or the hostnames
 changed after the read-only preflight. With DC still read-only, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
-Require a healthy public `GET /health` and a matching DC listener log.
+Require a healthy public `GET /health` and a matching DC listener log on
+the primary and any pre-DNS hostname before fencing. Start the time-bounded
+Cloud Run API and signed-in IAP paging snoozes before applying
+`maintenance_mode = true` and `quartz_enabled = false`. Pin that revision,
+drain older instances and in-flight work, and verify DC replication catches up.
 Then fence Cloud SQL workload access, drain sessions, verify the final
 replication boundary, and audit the binlog as described in the runbook.
 Only after the audit passes, remove the reverse-replication channel and

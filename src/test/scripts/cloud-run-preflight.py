@@ -115,7 +115,8 @@ class CloudRunPreflightTest(unittest.TestCase):
              "Cannot audit variables", [repo_call]),
         ]
         for name in ("APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
-                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED"):
+                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
+                     "PREDNS_BACKEND_IAP_AUDIENCE"):
             first_page = {"total_count": 31, "variables": [{"name": f"UNRELATED_{i}"} for i in range(30)]}
             last_page = {"total_count": 31, "variables": [{"name": name.lower(), "value": "do-not-log"}]}
             pages = [first_page, last_page]
@@ -145,7 +146,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
-                      serving_quartz="false"):
+                      serving_quartz="false", predns_audience=""):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -196,6 +197,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
+                     "PREDNS_BACKEND_IAP_AUDIENCE": predns_audience,
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
@@ -235,7 +237,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(audiences=audiences):
                 mixed = self.run_preflight(url, audience=audiences)
                 self.assertEqual(mixed.returncode, 1)
-                self.assertIn("only the current Snowman IAP project number and backend ID", mixed.stderr)
+                self.assertIn("current Snowman IAP project number and backend ID", mixed.stderr)
         duplicates = self.run_preflight(url, audience=f"{live_audience}, {live_audience}")
         self.assertEqual(duplicates.returncode, 0, duplicates.stderr)
         other_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2", project_number="9")
@@ -255,6 +257,26 @@ class CloudRunPreflightTest(unittest.TestCase):
         wrong_target = self.run_preflight(url, project="other-project")
         self.assertEqual(wrong_target.returncode, 1)
         self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)
+
+    def test_pre_dns_audience_must_match_the_verified_terraform_output(self):
+        main = "/projects/1/global/backendServices/2"
+        predns = "/projects/1/global/backendServices/3"
+        unexpected = "/projects/1/global/backendServices/4"
+        for values, configured, success in (
+            (f"{main},{predns}", predns, True),
+            (f"{predns}, {main}", predns, True),
+            (main, predns, False),
+            (predns, predns, False),
+            (f"{main},{predns}", "", False),
+            (f"{main},{predns},{unexpected}", predns, False),
+            (f"{main},{predns}", unexpected, False),
+            (main, main, False),
+            (main, "/projects/0/global/backendServices/0", False),
+            (main, "/projects/9/global/backendServices/3", False),
+        ):
+            with self.subTest(values=values, configured=configured):
+                result = self.run_preflight("ssl://host:61617", audience=values, predns_audience=configured)
+                self.assertEqual(result.returncode, int(not success), result.stderr)
 
     def test_maintenance_mode_blocks_releases(self):
         url = "ssl://host:61617"

@@ -29,9 +29,11 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
 | `HEALTH_HOST` | For production, use Terraform's `predns_hostname` before DNS cutover. Switch to Terraform's `domain` only after verifying primary DNS points to the production load balancer. Both need working DNS and valid TLS. Exact `/health` is public on these hosts; `additional_certificate_domains` aliases route it to IAP. Before Liquibase, the probe must reach Cloud Run. |
+| `PREDNS_BACKEND_IAP_AUDIENCE` | Set only in the matching protected environment when the dedicated backend is enabled. Use the verified Terraform output `predns_backend_iap_audience`. Leave unset when that backend is disabled. |
 
 Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
-`CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
+`CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, `CLOUD_RUN_RETURN_IAM_VERIFIED`, and
+`PREDNS_BACKEND_IAP_AUDIENCE` for
 environment scope. In each protected GitHub environment (`staging` and
 `production`), set `VARIABLE_SCOPE_AUDIT_TOKEN` to an expiring fine-grained
 token restricted to this repository with **Variables: read**. Do not set a
@@ -69,18 +71,21 @@ It pins `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS=4` and
 Supply broker credentials only
 through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWORD`.
 
-For Cloud Run, Terraform sets `IAP_AUDIENCE` from the required `iap_audience`
-input. Set it to the single Cloud Run API backend path
-(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
-nonzero numeric IDs. The workflow checks this setting without changing it
-before pushing images or running migrations. Every entry must match the same
-path, built from the Cloud Run service's `metadata.namespace` project number
-and the live global `snowman` backend ID. Duplicates pass; any other audience
-blocks the release. The workflow also verifies
-IAP is enabled on that backend. Update the Terraform input if the backend
-ID changes. The live IAP check only describes the main global `snowman`
-backend. [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
-grants CI only `compute.backendServices.get` on that backend.
+Terraform sets `IAP_AUDIENCE` from `iap_audience` for the main
+`snowman` backend and appends `predns_iap_audience` when the dedicated
+`snowman-predns` backend is enabled. Both are numeric JWT audience paths
+(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not
+the OAuth client ID. Before pushing images or migrating, CI requires the
+service template's audiences to match the live main backend and the
+protected `PREDNS_BACKEND_IAP_AUDIENCE` setting when present. CI verifies
+IAP is enabled on the main backend. A missing or stale pre-DNS value
+blocks a release whose template has both audiences.
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/identity.tf#L65-L82)
+grants `compute.backendServices.get` only on `snowman`, not
+`snowman-predns`. An operator verifies the pre-DNS backend ID and enabled
+IAP against the live backend and the Terraform output before setting the
+protected variable. Repeat on replacement and unset it when the backend
+is retired. CI does not read the pre-DNS backend or its IAP policy.
 
 Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -162,8 +167,12 @@ Snowman image repository, not at the project level. The preflight checks
 `artifactregistry.repositories.uploadArtifacts` on that repository before CI
 pushes either release image.
 Do not issue service-account keys or grant the deployer permission
-to change IAM bindings. The workflow does not change ingress; enforce the
-required ingress through GCP policy.
+to change IAM bindings. The workflow does not change ingress. Before
+enabling CI, have the policy administrator verify effective
+`run.allowedIngress` permits only `internal-and-cloud-load-balancing`.
+Prefer a centrally managed policy. Set `manage_cloud_run_ingress_policy = true`
+only with the policy owner's approval; it changes the project policy for
+all Cloud Run services. Do not grant organization policy access to CI.
 
 ## First rollout and ongoing releases
 
@@ -304,33 +313,43 @@ required ingress through GCP policy.
 
    <a id="pre-dns-iap-isolation"></a>
 
-   Before the freeze, require #86's separate IAP-enabled pre-DNS backend
-   on `predns_hostname`, serving the same Cloud Run service as the main
-   API backend. Do not proceed until #86 provides it; a separate hostname
-   or URL-map rule on the main backend is not isolation. Verify the live
+   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Require `predns_hostname` to use the dedicated IAP-enabled
+   `snowman-predns` backend and its own serverless NEG to the same Cloud
+   Run service. A separate hostname on the main backend is not isolation.
+   Exact `/health` on both hosts routes to the IAP-free health backend.
+   Verify the live
    URL map, DNS, managed TLS certificate, and effective IAP grants.
-   Permit only approved canaries, including the production identities
-   approved for writer canaries. Do not copy normal production grants;
+   Permit only approved canaries in `predns_iap_access_members`, including
+   the production identities approved for writer canaries. Do not copy normal production grants;
    rule out inherited access and group membership. While the dedicated
-   backend is in use, the app must accept the exact primary and pre-DNS
-   API audiences, not either DC backend audience. CI currently checks
-   only the primary audience; do not run a release with both audiences
-   until #86's backend and the corresponding CI check are wired.
+   backend is in use, verify the actual serving revision accepts the
+   exact primary and pre-DNS API audiences, not either DC backend audience.
+   Copy the verified `predns_backend_iap_audience` to the protected variable
+   before running CI with both audiences.
    Verify approved signed-in browser and service-token access with the
    pre-DNS backend's IAP configuration. Using an ordinary production user
    allowed on the primary backend but not approved for canaries, require
-   IAP HTTP 403 on signed-in `GET /app/info` through `predns_hostname`.
+   IAP HTTP 403 with `X-Goog-IAP-Generated-Response: true` on signed-in
+   `GET /app/info` through `predns_hostname`.
    Do not follow redirects or count an application-level denial. Record
    the TLS, routing, policy and allow/deny results; failure blocks the freeze.
 
-   At the freeze, fence DC MySQL with `super_read_only` or equivalent
-   controls covering application, Liquibase and operator writers. Drain
-   non-replication sessions except the DBA's read-only inspection session.
-   Verify there are no unresolved transactions or new writer sessions;
-   leave DMS connected. Only then record the source GTID set and binlog
+   Before freezing, require `gtid_mode = ON` and
+   `enforce_gtid_consistency = ON`. At the freeze, pause and drain DC writers.
+   Have the DBA revoke app and Liquibase write grants, retaining health
+   reads, and terminate sessions with open write transactions. Set and
+   verify `@@GLOBAL.super_read_only = ON` to fence operators. Check the
+   process list and `information_schema.innodb_trx` for remaining write
+   transactions. Leave verified health reads and DMS connected.
+   Only then record the source GTID set and binlog
    coordinates with `SHOW MASTER STATUS`. Rehearse the boundary checks in
    staging. Immediately before promotion, require the intended DMS job in
-   CDC with fresh zero lag and no replication errors. On the unpromoted
+   CDC with fresh zero lag and no replication errors. Require
+   destination-side evidence that DMS applied through the fenced DC
+   binlog file and position; a source/read position or zero lag alone
+   does not prove application. Stop if the evidence is unavailable.
+   On the unpromoted
    Cloud SQL destination, require
    `GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
    from an authorized read-only connection. The destination may have its
@@ -510,7 +529,8 @@ required ingress through GCP policy.
    before shifting traffic. The dedicated pre-DNS backend must keep
    canary-only IAP grants and normal WAF rules, without the temporary
    write block. Stop with maintenance pinned if the backends cannot be
-   fenced independently; this cutover sequence requires #86's support.
+   fenced independently. Verify primary `snowman` load-balancer request
+   logging is enabled at a 100% sample rate.
 
    Once the primary block is verified, route 100% of Cloud Run traffic to
    the exact API revision and confirm `return-check` still points to it. Remove the
@@ -564,7 +584,7 @@ required ingress through GCP policy.
    hostname, if primary DNS still points to DC. On that same endpoint,
    send a valid `POST /client/new` with `clientId: 0`, a unique approved
    disposable name, and no projects. Require HTTP 502 and correlate it to
-   the primary Cloud Armor deny log (enable request logging for the check).
+   the primary Cloud Armor deny log.
    Verify zero matching client rows in Cloud SQL before and after the
    request. A missing deny log or an inconclusive check blocks all writer
    canaries; an application error or IAP denial does not count.
@@ -717,8 +737,21 @@ service-caller read to return HTTP 200 from DC without redirects. The service
 caller uses a Google-signed OIDC ID token for `iap_programmatic_client_id`.
 Stop before entering Cloud Run maintenance if any check fails.
 
+With DC still read-only and Quartz off, apply only
+`dc_failback.route_health = true` in a separate interactive plan with
+`dc_failback.route_api = false`. Verify only exact `/health` routing and its
+URL-map tests change. Require unauthenticated HTTP 200/UP on the primary
+hostname and any configured `predns_hostname`; match a unique non-secret
+User-Agent, Host and exact path in a fresh DC listener log for each.
+Do not apply either fence until these checks pass. Keep health on DC.
+
 Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
-or a later image that retains both. Set
+or a later image that retains both. Start time-bounded snoozes for the
+Cloud Run API 5xx and signed-in IAP paging alerts before applying the
+maintenance revision: latest routing could start returning 503 before
+the explicit pin. Keep public uptime and DC alerts active, and end both
+snoozes if failback is abandoned. Announce the freeze and pause writers.
+Set
 #86's Terraform inputs `maintenance_mode = true` and `quartz_enabled = false`
 to deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
 `QUARTZ_ENABLED=false`. Verify it is the latest ready revision, pin 100% of
@@ -729,17 +762,9 @@ replication to catch up through the last Cloud Run write.
 
 Use the reverse-replication channel established at cutover. For planned
 failback the named maintenance pin is the API fence; leave
-`forced_failback_fence = false` (no HTTP 502 rule). While Cloud Run still
-has database access and DC is read-only with Quartz off, confirm the DC
-preflight is current. Apply only `dc_failback.route_health = true` in a
-separate interactive plan, with `dc_failback.route_api = false`. Verify only
-exact `/health` routing and its URL-map tests change. Require HTTP 200/UP
-from an unauthenticated public request on the primary hostname and match
-its unique User-Agent, Host and path in a fresh DC listener log. Stop before
-revoking Cloud SQL access if this fails; restore Cloud Run health routing
-if needed while it still has access. Once it passes, keep health on DC.
+`forced_failback_fence = false` (no HTTP 502 rule).
 Set `cloud_sql_failback_fence = true` and, with DC still read-only, follow
-[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
+[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
 finish Liquibase runs, revoke workload connection and write privileges as
 directed, drain Cloud SQL sessions and verify DC applied the captured
 boundary. Stop the replica channel without resetting it and audit the
@@ -760,9 +785,13 @@ listener, certificate, or hostnames have changed since the last check.
 After reopening DC, and before enabling the canary POST, empty
 `dc_verification_reader_iap_members` and remove any former readers from
 `dc_verification_iap_members` in a separate apply with the canary off.
-Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to verify former readers cannot inherit access. Terraform refuses to enable
 the write canary while `dc_verification_reader_iap_members` is nonempty.
+Before enabling the POST, require a read without redirects through the
+verification hostname to return IAP-generated HTTP 403 with
+`X-Goog-IAP-Generated-Response: true` for each removed reader. Require an
+approved migration operator still gets HTTP 200.
 
 <a id="dc-failback-write-canary"></a>
 
@@ -938,12 +967,13 @@ both DC routes unchanged, and writes frozen; clear
 
 On failure remove the tag and disable private URL access. On success, keep
 `return-check` private and attached until the helper confirms the exact API
-revision has 100% of Cloud Run traffic. This replaces #86's earlier traffic
-ordering: do not restore the public invoker or routes before the shift.
+revision has 100% of Cloud Run traffic. Do not restore the public invoker
+or routes before the shift.
 Before invoking the helper, confirm both public routes serve the read-only
 DC app and that the tagged service still has no public invoker. Keep both public routes on the
-read-only DC app until tag cleanup. At the helper prompt remove the temporary
-verifier and grants. After the helper confirms the tag is gone and the revision
+read-only DC app until tag cleanup. At the helper prompt clear
+`return_verification_target` and remove the temporary verifier and grants
+through #86's targeted cleanup. After the helper confirms the tag is gone and the revision
 still has 100%, record the database clock in epoch milliseconds
 (`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
 Then apply `return_tag_access = "prepared"` to disable the default URL.

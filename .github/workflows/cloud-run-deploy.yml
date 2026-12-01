@@ -50,6 +50,7 @@ jobs:
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       RETURN_VERIFICATION_JOB: snowman-return-verification
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
+      PREDNS_BACKEND_IAP_AUDIENCE: ${{ vars.PREDNS_BACKEND_IAP_AUDIENCE }}
       TARGET: ${{ inputs.target }}
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
       VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
@@ -79,7 +80,8 @@ jobs:
                   "APPROVED_LIQUIBASE_DIGEST",
                   "CLOUD_RUN_CUTOVER_COMPLETE",
                   "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED",
-                  "CLOUD_RUN_RETURN_IAM_VERIFIED"
+                  "CLOUD_RUN_RETURN_IAM_VERIFIED",
+                  "PREDNS_BACKEND_IAP_AUDIENCE"
                 ))] | unique | join(", ")
                 else error("incomplete or malformed variable inventory")
                 end
@@ -355,13 +357,21 @@ jobs:
           [[ "$project_number" =~ ^[1-9][0-9]*$ ]] ||
             { echo "::error::The Cloud Run service metadata.namespace must contain the deployment project's nonzero numeric project number." >&2; exit 1; }
           printf 'project_number=%s\n' "$project_number" >> "$GITHUB_OUTPUT"
-          [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
-            jq --exit-status --arg audience "/projects/$project_number/global/backendServices/$backend_id" '
+          [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::The Snowman IAP backend must report a nonzero numeric ID." >&2; exit 1; }
+          audience="/projects/$project_number/global/backendServices/$backend_id"
+          predns_audience=${PREDNS_BACKEND_IAP_AUDIENCE:-}
+          if [[ -n "$predns_audience" ]] &&
+            [[ ! "$predns_audience" =~ ^/projects/$project_number/global/backendServices/[1-9][0-9]*$ || "$predns_audience" == "$audience" ]]; then
+            echo "::error::Set PREDNS_BACKEND_IAP_AUDIENCE to the verified Terraform predns_backend_iap_audience for this project, distinct from the main backend." >&2
+            exit 1
+          fi
+          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" '
               [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
-                (.value // "") | split(",")[]] |
-              length > 0 and all(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)
+                (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] |
+              unique == ([$audience, $predns] | map(select(length > 0)) | sort)
             ' <<< "$service" > /dev/null ||
-            { echo "::error::Set Terraform iap_audience to only the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
+            { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID and, if set, PREDNS_BACKEND_IAP_AUDIENCE. Do not include any other audiences." >&2; exit 1; }
       - name: Check the release health route reaches Cloud Run
         if: inputs.target == 'production' && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''
         shell: bash
