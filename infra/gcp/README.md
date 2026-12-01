@@ -157,9 +157,17 @@ before starting DMS. Do not run a full apply during migration.
 2. Publish the two workload images and pin their digests, populate the two broker
    secret containers, and verify that the DC learns the private services range
    and that the administration client's prefix is learned and exported to
-   Cloud SQL. From the DC, connect through the VPN with a Cloud SQL connector
-   configured for private IP (for example, the Auth Proxy with `--private-ip`),
-   then prepare the staging database and IAM database grants as above.
+   Cloud SQL. Before connecting from the DC:
+   - Check that the principal running the Cloud SQL Auth Proxy has
+     `roles/cloudsql.client` on the staging project. If using IAM database
+     authentication, check that the login principal also has
+     `roles/cloudsql.instanceUser` and is registered as an IAM database user.
+   - From the same DC client, verify HTTPS access to `sqladmin.googleapis.com:443`
+     (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
+     response confirms connectivity). Verify TCP access to the instance's
+     private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
+   Start the Auth Proxy with `--private-ip`, then prepare the staging database
+   and IAM database grants as above.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
