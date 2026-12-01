@@ -5,11 +5,12 @@ import subprocess
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 
 BASE_URL = "http://127.0.0.1:8090"
+DIRECT_OPENER = build_opener(ProxyHandler({}))
 
 
 def request(method, path, *, payload=None, form=None, assertion=None):
@@ -23,7 +24,7 @@ def request(method, path, *, payload=None, form=None, assertion=None):
         req.data = urlencode(form).encode()
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
-        with urlopen(req, timeout=10) as response:
+        with DIRECT_OPENER.open(req, timeout=10) as response:
             return response.status, response.read()
     except HTTPError as response:
         with response:
