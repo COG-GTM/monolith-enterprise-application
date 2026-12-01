@@ -53,7 +53,7 @@ JPA associations (lazy loading), which go away only when the FKs/associations ar
 ## Liquibase
 
 `db/liquibase-changelog-schema.xml` includes one changelog per context, in FK order:
-`client` → `project` → `employee` → `user` → `appinfo` (`db/changelog/<context>/<context>.changelog.xml`).
+`client` → `project` → `employee` → `appinfo` → `user` (`db/changelog/<context>/<context>.changelog.xml`).
 
 - Changesets that already belonged to a single context were moved unchanged and keep their original
   `logicalFilePath` (`/src/main/resources/db/changelog/00X_*.xml`), so their id, author, file path and checksum
