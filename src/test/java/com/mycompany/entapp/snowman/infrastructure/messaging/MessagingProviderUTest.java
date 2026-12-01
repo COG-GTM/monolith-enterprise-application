@@ -47,7 +47,8 @@ public class MessagingProviderUTest {
 
     @Test
     public void brokerPasswordComesOnlyFromTheTestPropertiesNotTheInheritedEnvironment() {
-        try (GenericXmlApplicationContext context = MessagingContexts.start(Collections.emptyMap())) {
+        try (GenericXmlApplicationContext context = MessagingContexts.start(Collections.emptyMap(),
+                Map.of("JMS_PASSWORD", "live-broker-secret"))) {
             assertNull(context.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class).getPassword());
         }
         try (GenericXmlApplicationContext context = MessagingContexts.start(Map.of("JMS_PASSWORD", "harness-${x}"))) {

@@ -28,12 +28,16 @@ final class MessagingContexts {
         Map.entry("PUBSUB_PUBLISH_TIMEOUT_MS", "5000"));
 
     static GenericXmlApplicationContext start(Map<String, Object> properties) {
+        return start(properties, System.getenv());
+    }
+
+    static GenericXmlApplicationContext start(Map<String, Object> properties, Map<String, String> inherited) {
         Map<String, Object> resolved = new HashMap<>(DEFAULTS);
         resolved.putAll(properties);
         GenericXmlApplicationContext context = new GenericXmlApplicationContext();
         context.getEnvironment().getPropertySources()
             .addFirst(new org.springframework.core.env.MapPropertySource("test", resolved));
-        Map<String, Object> environment = new HashMap<>(System.getenv());
+        Map<String, Object> environment = new HashMap<>(inherited);
         environment.put("JMS_PASSWORD", String.valueOf(resolved.get("JMS_PASSWORD")));
         context.getEnvironment().getPropertySources().replace(
             StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
