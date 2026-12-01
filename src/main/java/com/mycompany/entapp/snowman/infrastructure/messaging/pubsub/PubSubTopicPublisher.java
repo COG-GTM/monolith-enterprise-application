@@ -15,6 +15,7 @@ import io.grpc.ManagedChannelBuilder;
 import org.springframework.beans.factory.DisposableBean;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -43,7 +44,13 @@ public class PubSubTopicPublisher implements DisposableBean {
         }
         this.topicName = TopicName.of(projectId.trim(), topicId.trim());
         this.publishTimeoutMs = publishTimeoutMs;
-        Publisher.Builder builder = Publisher.newBuilder(topicName);
+        Duration publishTimeout = Duration.ofMillis(publishTimeoutMs);
+        Publisher.Builder builder = Publisher.newBuilder(topicName)
+            .setRetrySettings(Publisher.Builder.DEFAULT_RETRY_SETTINGS.toBuilder()
+                .setInitialRpcTimeoutDuration(publishTimeout)
+                .setMaxRpcTimeoutDuration(publishTimeout)
+                .setTotalTimeoutDuration(publishTimeout)
+                .build());
         if (emulatorHost != null && !emulatorHost.isBlank()) {
             emulatorChannel = ManagedChannelBuilder.forTarget(emulatorHost.trim()).usePlaintext().build();
             builder.setChannelProvider(FixedTransportChannelProvider.create(GrpcTransportChannel.create(emulatorChannel)))
