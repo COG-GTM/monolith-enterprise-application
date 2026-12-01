@@ -47,6 +47,9 @@ public class PubSubTopicPublisher implements DisposableBean {
         if (topicId == null || topicId.isBlank()) {
             throw new IllegalArgumentException("Pub/Sub topic id must not be blank");
         }
+        if (publishTimeoutMs <= 0) {
+            throw new IllegalArgumentException("PUBSUB_PUBLISH_TIMEOUT_MS must be positive, got " + publishTimeoutMs);
+        }
         this.topicName = TopicName.of(projectId.trim(), topicId.trim());
         this.publishTimeoutMs = publishTimeoutMs;
         Duration publishTimeout = Duration.ofMillis(Math.max(publishTimeoutMs, MIN_RPC_TIMEOUT_MS));

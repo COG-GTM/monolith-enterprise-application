@@ -67,6 +67,13 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void rejectsNonPositivePublishTimeout() {
+        assertThrows(IllegalArgumentException.class, () ->
+            new com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubTopicPublisher(
+                "snowman-local", "payroll-system", "localhost:8085", 0));
+    }
+
+    @Test
     public void rejectsSpringProfileNamingTheOtherTransport() {
         GenericXmlApplicationContext context = new GenericXmlApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
