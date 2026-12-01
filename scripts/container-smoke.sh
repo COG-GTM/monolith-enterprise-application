@@ -119,6 +119,17 @@ done
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE FILENAME LIKE 'src/main/resources/db/changelog/%'")" == 10 ]]
 echo 'Liquibase release: 10 changesets; second invocation applied none'
 
+history_query='SELECT ID, AUTHOR, FILENAME, DATEEXECUTED, ORDEREXECUTED, EXECTYPE FROM DATABASECHANGELOG ORDER BY ORDEREXECUTED'
+history=$(db_query "$history_query")
+db_query "$( < scripts/legacy-liquibase-checksums.sql)"
+[[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '7:%'")" == 10 ]]
+legacy_upgrade=$(timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate)
+[[ "$legacy_upgrade" =~ Run:[[:space:]]+0 ]]
+[[ "$legacy_upgrade" =~ Previously[[:space:]]run:[[:space:]]+10 ]]
+[[ "$(db_query "$history_query")" == "$history" ]]
+[[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '9:%'")" == 10 ]]
+echo 'Liquibase legacy history: 10 v7 checksums upgraded to v9; no changesets rerun'
+
 run_app 8085 -e PORT=8085
 retry 45 probe_up
 echo 'Startup probe: GET /health on PORT=8085 returns 200 {"status":"UP"}'

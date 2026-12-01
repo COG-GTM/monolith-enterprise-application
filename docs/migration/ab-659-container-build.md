@@ -27,8 +27,9 @@ and add `--platform linux/amd64` when building a Cloud Run artifact on ARM.
 The smoke test creates a temporary local Docker network, MySQL 8.0 database and
 ActiveMQ Classic broker. It injects a generated synthetic database password, validates
 the missing-config and invalid-port exits, confirms the API does not initialize a blank
-schema, applies the releases twice, and exercises supported REST endpoints, a
-transactional Hibernate read and the ActiveMQ notification transport. It tests
+schema, checks fresh and legacy migration history, and exercises supported REST
+endpoints, a transactional Hibernate read and ActiveMQ notification, payroll and
+invoice contracts. It tests
 `PORT=8085`, default port 8090, a SQL outage, and SIGTERM under Docker. It does not
 reimplement the previously broken user writes, user read, Hibernate HTTP routes or
 Client System payload handling; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
@@ -94,6 +95,15 @@ success is required before deployment. The current changelog includes synthetic
 fixtures and is not an approved production data migration. Preserve the changelog
 paths and use a database snapshot or restore rehearsal for incompatible rollbacks.
 See ADR 0001 for go/no-go, retention and restore ownership.
+
+For the AB-658 baseline, Liquibase Maven plugin 3.0.5 stores changeset filenames
+under `src/main/resources/db/changelog/` and version 7 checksums. A local
+upgrade of a MySQL database populated by that plugin preserved all 10 changeset
+IDs, authors, and filenames. Liquibase 4.33 accepted the old history, reported
+0 changesets run and 10 previously run, and rewrote the stored checksums to
+version 9. The smoke test seeds the checksums captured from that plugin into its
+disposable database and checks the same transition. Do not run the fixture
+against a deployed database.
 
 ## Cloud Run validation (not executed: requires GCP project)
 
