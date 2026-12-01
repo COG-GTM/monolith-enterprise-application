@@ -319,14 +319,40 @@ all Cloud Run services. Do not grant organization policy access to CI.
    wrong-audience JWTs cannot write to protected routes. Stop and drain
    legacy writes before allowing writes on the hardened app sharing its
    database. Do not reopen the legacy listener as a fallback.
-   Before freezing writes, verify #86 has provisioned a separate
-   `snowman-liquibase-status` job fixed to `status --verbose`. Verify
-   that the approved cutover operator can run that job without overrides
-   using job-scoped `run.jobs.run`, can monitor its executions and read
-   its logs, and has neither effective `run.jobs.runWithOverrides` nor
-   execution access on the update job. Stop before freezing if the job
-   is missing or these permissions do not match. [#86's foundation README](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#L1123)
-   still documents a status override on the update job; do not use it.
+   <a id="liquibase-status-pre-freeze"></a>
+   Before freezing writes, verify the live jobs defined by [#86 at `1f9dfcf9`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/run.tf).
+   The fixed status job uses the update job's runtime identity, database
+   settings and VPC network. As an authorized job reader, run this
+   read-only check from the repository root, with `PROJECT_ID` and
+   `REGION` set to the production target:
+
+   ```bash
+   (
+     set -euo pipefail
+     : "${PROJECT_ID:?}" "${REGION:?}"
+     token=$(gcloud auth print-access-token)
+     describe_job() {
+       curl -q --fail --silent --show-error --header @- \
+         "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/$1" \
+         <<< "Authorization: Bearer $token"
+     }
+     { describe_job snowman-liquibase-status && describe_job snowman-liquibase; } |
+       jq --slurp --exit-status -f scripts/cloud-run-check-liquibase-status.jq
+   )
+   ```
+
+   Separately audit effective IAM on both jobs, including inherited and
+   group grants, per [#86's foundation runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/README.md#L1133).
+   Require the named operator to have only job-scoped execution and
+   monitoring access on the status job, no execution access on the
+   update job and no edits to either. Remove all effective
+   `run.jobs.runWithOverrides` access on either job for the operator and
+   CI. Stop before freezing if either live job is missing, its
+   configuration differs or effective IAM cannot be verified. Do not
+   enable or run Liquibase against an unpromoted DMS destination to clear
+   this gate. #86's current DMS sequence enables both jobs after promotion;
+   if that leaves production without the jobs before the freeze, stop
+   and resolve the sequencing with the foundation owner first.
    Before freezing writes, run `liquibase status --verbose` from the exact
    staging-published Liquibase digest for this dispatch against a staging or
    DC-snapshot copy containing DC's
@@ -546,11 +572,14 @@ all Cloud Run services. Do not grant organization policy access to CI.
    ```
 
    Stop if the copy or digest check fails. Configure the separate production
-   status job for `$target_image@$DIGEST` for the check, not the copy
+   status job by setting Terraform's `liquibase_image` to
+   `$target_image@$DIGEST` for the check, not the copy
    tag; if both environments share the repository, use the existing
    digest reference. Record the production digest reference with approval.
-   Verify the preflighted status job still uses the fixed command and
-   now targets the promoted database with the pinned digest. Run it
+   Repeat the live job and effective IAM checks. Verify the live status
+   job uses the pinned digest and both jobs target the promoted database.
+   As the named `liquibase_status_operator_member`, run
+   `gcloud run jobs execute snowman-liquibase-status --project="$PROJECT_ID" --region="$REGION" --wait`
    without overrides. Only production CI runs the fixed `update` after
    approval. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows

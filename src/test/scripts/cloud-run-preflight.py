@@ -84,6 +84,42 @@ class CloudRunPreflightTest(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 1, result.stderr)
 
+    def test_liquibase_status_job_uses_fixed_args_and_shares_update_runtime(self):
+        root = Path(__file__).resolve().parents[3]
+
+        def job(name, args):
+            env = database_env(liquibase=True) + [
+                {"name": "LIQUIBASE_COMMAND_CHANGELOG_FILE", "value": "src/main/resources/db/liquibase-changelog-schema.xml"},
+                {"name": "LIQUIBASE_SEARCH_PATH", "value": "/liquibase/changelog"},
+            ]
+            task = {"serviceAccount": "snowman-liquibase@snowman-test.iam.gserviceaccount.com",
+                    "vpcAccess": {"egress": "ALL_TRAFFIC", "networkInterfaces": [{"network": "snowman", "subnetwork": "liquibase"}]},
+                    "containers": [{"args": args, "env": env}]}
+            return {"name": f"projects/snowman-test/locations/us-central1/jobs/{name}", "template": {"template": task}}
+
+        update = job("snowman-liquibase", ["update"])
+        for case in ("ok", "missing", "wrong-args", "entrypoint", "db", "identity", "network"):
+            with self.subTest(case=case):
+                status = job("snowman-liquibase-status", ["status", "--verbose"])
+                task = status["template"]["template"]
+                container = task["containers"][0]
+                if case == "wrong-args":
+                    container["args"] = ["update"]
+                elif case == "entrypoint":
+                    container["command"] = ["sh"]
+                elif case == "db":
+                    container["env"][0]["value"] = "other-db"
+                elif case == "identity":
+                    task["serviceAccount"] = "other@example.test"
+                elif case == "network":
+                    task["vpcAccess"]["networkInterfaces"][0]["subnetwork"] = "other"
+                result = subprocess.run(
+                    ["jq", "--slurp", "--exit-status", "-f", str(root / "scripts/cloud-run-check-liquibase-status.jq")],
+                    input=json.dumps(update) if case == "missing" else json.dumps(status) + "\n" + json.dumps(update),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(case != "ok"), result.stderr)
+
     def test_verifier_script_hash_requires_exact_health_revision(self):
         root = Path(__file__).resolve().parents[3]
         fixtures = Path(__file__).parent / "fixtures"

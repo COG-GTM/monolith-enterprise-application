@@ -159,12 +159,11 @@ image for the cutover checks. If registries are isolated, follow the
 before running the separate production status job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. Stop before the write freeze until #86 defines a separate
-`snowman-liquibase-status` job with the fixed `status --verbose` command
-and removes the operator's `run.jobs.runWithOverrides` grant. The approved
-operator runs only that job with job-scoped `run.jobs.run`, without
-overrides. Do not use the override still documented by #86. The approved
-production CI job alone runs `update`.
+listed. [#86 defines the fixed `snowman-liquibase-status` job](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/run.tf).
+Before freezing writes, pass the [live job and IAM gate](docs/migration/cloud-run-releases.md#liquibase-status-pre-freeze).
+The approved operator runs only the status job with job-scoped
+`run.jobs.run`, without overrides. The approved production CI job alone
+runs `update`.
 Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
 `update`. Status does not validate the Quartz schema. This gate requires the #90
