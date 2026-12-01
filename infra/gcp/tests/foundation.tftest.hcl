@@ -1253,6 +1253,46 @@ run "reject_open_api_before_reverse_replication_is_verified" {
   expect_failures = [var.maintenance_mode]
 }
 
+run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only   = false
+    api_rate_limit        = { count = 1200, interval_sec = 60 }
+    forced_failback_fence = true
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      route_health        = false
+      route_api           = false
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.health
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-health" }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman" }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_backend_service.dc_health) == 1 &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
+      one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.health.id &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0])
+    )
+    error_message = "The preparatory plan must route health back to Cloud Run while keeping the API on Cloud Run and its forced deny live."
+  }
+}
+
 run "cloud_run_only_pitr_keeps_public_health_and_restores_iam_under_forced_deny" {
   command = plan
 

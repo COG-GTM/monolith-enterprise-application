@@ -2391,7 +2391,23 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
 #### Recover when DC cannot serve health
 
 1. Before the shared maintenance, forced-deny, and IAM adoption steps
-   above, keep both public routes on Cloud Run and set
+   above, confirm `dc_failback.route_api = false` and keep any live write
+   deny in place. If private return tag access was prepared or enabled,
+   close it using the [return cleanup](#return-traffic-to-cloud-run) without
+   changing either route, and verify that the default URL is disabled
+   and the public health invoker is restored.
+   If public `/health` already points to DC, first set only
+   `dc_failback.route_health = false`, leaving `pitr_cloud_run_only = false`
+   for this apply. Save and inspect a separate plan; approve only the exact
+   `/health` route and its URL-map tests moving to the Cloud Run health
+   backend. Reject changes to API routing, fences, or the Cloud Run service
+   or revisions. Apply only the reviewed plan. Inspect the live URL map
+   (`gcloud compute url-maps describe snowman --global --project=PROJECT_ID`)
+   and verify that the primary host's exact `/health` rule points to
+   `snowman-health` and its API still points to the Cloud Run API backend.
+   Stop if routing is not verified; a healthy response from the old
+   revision is not required before recovery.
+   With both public routes confirmed on Cloud Run, set
    `pitr_cloud_run_only = true`. Keep `return_tag_access = "disabled"`
    and the default Cloud Run URL disabled; skip private tag verification.
    Keep the rollback window open and the reverse-replication attestation
