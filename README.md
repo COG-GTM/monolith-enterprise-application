@@ -148,7 +148,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and #92's #86-compatible publication and verification workflow
+executor identity and a #92 workflow compatible with that identity split
 are merged.
 
 CI publishes the reviewed image to Artifact Registry and records the digest
@@ -160,8 +160,8 @@ against the baseline and full digest. It runs the checked job by its nonempty
 v2 `etag` without overrides, stops on conflict and polls the exact execution
 to success. The operator records the exact successful execution, digest and
 environment outside CI's write access. A second CI dispatch verifies the
-completion record matches this release before the app deployer rolls out the
-app.
+completion record matches this release using the separate job-scoped
+execution-reader identity. Only then does the app deployer roll out the app.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
