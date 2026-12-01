@@ -947,7 +947,12 @@ leave public uptime and DC alerts active.
    Its clustered JobStore releases stranded triggers; a lost tick is not
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
    both can run reporting twice.
-5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
+5. After the DC restart and listener switch, rerun the authenticated
+   paging-identity `GET /app/info` against the DC verification hostname.
+   Use the configured paging service account and IAP programmatic client;
+   require HTTP 200 and app-info JSON without redirects, and match the
+   request to the replacement JVM's logs. Do not move API traffic if it
+   fails. Also verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC verification backend. A read is not the write gate.
    With `dc_failback.enable_canary_write = false`, remove and verify former
    readers' access, including inherited access, in a separate apply.
