@@ -1103,7 +1103,11 @@ Before adopting the fresh restore, set
 DC read-only, and the API off DC. Import the restored instance as the
 active `cloud_sql_instance_name`, restore app and Liquibase database users,
 grants and connector access for that instance only, and verify both can
-connect to it. Verify and pin a maintenance revision with Quartz off
+connect to it. Update the affected protected GitHub environment's
+`CLOUD_SQL_INSTANCE_NAME` to the restored instance name and verify it
+matches Terraform's active instance before dispatching CI against the
+restored database. Keep normal releases paused through recovery.
+Verify and pin a maintenance revision with Quartz off
 before serving from the restored instance; do not run the DMS promotion
 or DC routing steps.
 
