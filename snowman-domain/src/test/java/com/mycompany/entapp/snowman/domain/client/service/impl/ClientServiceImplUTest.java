@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.client.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEvent;
 import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.client.model.Client;
@@ -14,6 +15,7 @@ import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -106,6 +108,11 @@ public class ClientServiceImplUTest {
         classUnderTest.deleteClient(clientId);
 
         Mockito.verify(clientRepository, times(1)).deleteClient(clientId);
+        ArgumentCaptor<DomainEvent> event = ArgumentCaptor.forClass(DomainEvent.class);
+        Mockito.verify(domainEventPublisher).publish(event.capture());
+        assertEquals("client", event.getValue().getContext());
+        assertEquals(DomainEvent.Type.DELETED, event.getValue().getType());
+        assertEquals(clientId, event.getValue().getAggregateId());
     }
 
     @Ignore("ClientServiceImpl.getClient throws NullPointerException instead of returning null when the client does not exist")
