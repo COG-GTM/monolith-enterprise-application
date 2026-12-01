@@ -111,7 +111,7 @@ def identifier(name):
 
 def column_expression(name, data_type):
     column = identifier(name)
-    return f"CAST({column} AS DOUBLE)" if data_type == "float" else column
+    return f"{column} + 0E0" if data_type == "float" else column
 
 
 def summarize(rows):

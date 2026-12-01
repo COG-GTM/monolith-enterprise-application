@@ -8,7 +8,7 @@ from mysql_parity import column_expression, compare, replica_lag, summarize
 
 class ChecksumTest(unittest.TestCase):
     def test_float_projection_preserves_stored_precision(self):
-        self.assertEqual(column_expression("a`b", "float"), "CAST(`a``b` AS DOUBLE)")
+        self.assertEqual(column_expression("a`b", "float"), "`a``b` + 0E0")
         self.assertEqual(column_expression("a`b", "double"), "`a``b`")
 
     def test_order_independent_with_duplicates(self):
