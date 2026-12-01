@@ -107,6 +107,7 @@ jobs:
         with:
           name: snowman-release-validator
           path: target/Snowman.jar
+          overwrite: true
           retention-days: 30
           if-no-files-found: error
 
