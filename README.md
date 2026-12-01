@@ -315,11 +315,15 @@ MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
 
-And to rollback those particular patches:
+To roll back through 007, follow the [007 rollback procedure](#roll-back-changeset-007)
+and confirm 008 and 007 are the two most recently applied changesets:
 
-```xml
-mvn compile liquibase:rollback -Dliquibase.rollbackCount=1
+```bash
+mvn compile liquibase:rollback -Dliquibase.rollbackCount=2
 ```
+
+A count of one only runs 008's no-op rollback. Do not roll back through 004
+on a live database.
 
 ### Runtime configuration
 
@@ -658,6 +662,8 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
+#### Roll back changeset 007
+
 Before rolling back changeset 007, stop application and operator writes and
 stop or replace every upgraded app instance that can reach the database.
 Pausing writes or serving maintenance alone is not enough: health checks
@@ -764,8 +770,8 @@ Before deploying the Cloud Run maintenance revision, pass the
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Health stays available, but ordinary API requests
    return 503, briefly blocking API writes.
-2. Confirm the maintenance revision is the latest ready revision and send 100%
-   of Cloud Run traffic to the latest revision. Remove every traffic tag
+2. Confirm the maintenance revision is the latest ready revision and pin
+   100% of Cloud Run traffic to it by name. Remove every traffic tag
    pointing to an older revision; a tagged URL can bypass the write freeze
    even when its revision receives 0% of ordinary traffic:
 
@@ -785,14 +791,18 @@ Before deploying the Cloud Run maintenance revision, pass the
    returns any rows that checked in within the last 22.5 seconds.
 4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
    writes drain, Cloud Run Quartz stops, and DC replication catches up through
-   the last Cloud Run write. The DC app stays out of maintenance mode so it
-   can serve the verification reads, with Quartz off. Remove
-   the reverse-replication channel as directed by #95 before allowing DC
-   writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   the last Cloud Run write. Move and verify public health on read-only DC
+   before revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
+   fence and binlog audit](docs/migration/cloud-run-releases.md#dc-failback)
+   before removing the reverse-replication channel or allowing DC writes.
+   Keep the Quartz-disabled DC listener serving health while starting a
+   replacement on a separate upstream port against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
    value (Cloud Run API, DC verification, and DC API, comma-separated),
-   and `QUARTZ_ENABLED=true` to start the DC scheduler. Record the deployed
+   and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
+   listener only after the replacement is healthy, and verify public health
+   on DC again. Record the deployed
    audience list in `dc_failback.configured_iap_audience`; refresh both if any
    backend is replaced.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
