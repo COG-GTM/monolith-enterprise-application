@@ -18,12 +18,15 @@ USER_PASSWORD_FIXTURE = "smoke-password-value"
 DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
 
-def request(method, path, *, payload=None, form=None, assertion=None, timeout=10):
+def request(method, path, *, payload=None, payload_size=None, form=None, assertion=None, timeout=10):
     req = Request(BASE_URL + path, method=method)
     if assertion is not None:
         req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
     if payload is not None:
         req.data = json.dumps(payload).encode()
+        if payload_size is not None:
+            req.data = req.data.ljust(payload_size)
+            check(len(req.data) == payload_size, f"JSON body exceeds requested size of {payload_size} bytes")
         req.add_header("Content-Type", "application/json")
     if form is not None:
         req.data = urlencode(form).encode()
@@ -307,8 +310,8 @@ def main():
         expect("POST", "/client/new", 200, payload={"clientName": client_name, "projects": []})
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         update = {"clientId": client_id, "clientName": updated_name, "projects": []}
-        padding = DEFAULT_REQUEST_BODY_MAX_BYTES + 1 - len(json.dumps(update).encode())
-        expect("POST", "/client/update", 413, payload={**update, "clientName": updated_name + "x" * padding})
+        expect("POST", "/client/update", 413, payload=update, payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1)
+        expect("POST", "/client/update", 200, payload=update, payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES)
         expect("POST", "/client/update", 200, payload=update)
         updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
