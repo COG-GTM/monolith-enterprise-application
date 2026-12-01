@@ -1691,11 +1691,9 @@ listener and verify that each has moved to an approved replacement
 serving its routes. The verification hostname does not serve these routes.
 The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
 hardened app does not evict the old instance's cached clients and projects.
-Keep legacy writers, including direct `/user` writers, on the legacy DC app
-until the production write freeze, even if their replacements are ready.
-If an early-handoff canary fails before the freeze, stop the handoff and
-keep the legacy DC app as the only writer until cutover. Do not move writers
-to the hardened app or retire the old listener.
+Early writer handoff is not supported: legacy writers, including direct
+`/user` writers, stay on the legacy DC app until the production write
+freeze, which does not wait for an early canary.
 Never route unauthenticated writers to hardened Jetty. The optional DC writer
 route is only for already IAP-backed replacements; it does not move legacy
 production writers before the freeze. To prepare the optional route, set
