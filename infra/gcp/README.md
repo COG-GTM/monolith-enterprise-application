@@ -260,7 +260,11 @@ DNS/TLS, app, database and Slack destination are ready:
    [private DC writer firewall check](#signed-in-dc-user-read-canary): DC
    operators apply and verify the exact-host `dc_writer_source_cidrs`
    allowlist (empty denies all). The listener is unauthenticated until
-   cutover, when its port must close.
+   its port closes at cutover. Rehearse the cutover procedure's port-closure
+   gate: verify every required method and route under the caller's production
+   identity, and require the evidence and notification record before treating
+   any operation as unsupported by both builds. A failed or missing required
+   check blocks closure; wait for the old DNS TTL to expire.
    Rehearse the
    [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
    After DNS and signed-in checks pass, follow the same cutover procedure to
@@ -1252,8 +1256,14 @@ the snooze once the applicable checks pass, unless it has already expired.
    canaries on the writable Cloud Run API. Each writer must use its own
    production credential on the approved pre-cutover HTTPS endpoint
    through the production Cloud Run IAP backend, not the tag, and verify
-   an authorized call on each route it uses. Use approved disposable
-   data for writes and confirm the expected result.
+   an authorized call for each supported method and route it uses. Use
+   approved disposable data for writes and confirm the expected result.
+   For each caller and operation claimed to be unsupported in both the
+   legacy and hardened builds, record source evidence for both builds or
+   equivalent staging evidence, the limitation, and who was notified and
+   when. Review that record before sign-off. Notification is not a passing
+   canary and cannot waive a check for an operation that works in either
+   build.
 
    Each cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
@@ -1282,16 +1292,20 @@ the snooze once the applicable checks pass, unless it has already expired.
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
    Before closing the unauthenticated DC writer port, require every caller
-   using the hardened private listener to make a successful authorized call
-   on the Cloud Run IAP API for each route it uses, not just `/user`.
+   using the hardened private listener to have verified an authorized call
+   under its production identity on the Cloud Run IAP API for every
+   supported method and route it uses, not just `/user`. The pre-DNS
+   writer canaries count for the operations they cover. Mark an operation
+   not applicable only when the record above proves both builds lack
+   support and documents the limitation and notification.
    For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
    the pre-DNS signed-in GET of its real row satisfies that route's gate; it
    must never delete that row. Exercise the delete route with the cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
-   An unverified caller blocks port closure and cutover sign-off. Keep DC
+   Any failed or missing required check blocks port closure and cutover sign-off. Keep DC
    in maintenance with writes blocked while resolving failures; do not
    use the private listener as a write fallback. Close the port only after
-   all callers pass.
+   all callers satisfy this gate and the old DNS TTL has expired.
 
 7. After DNS and the signed-in checks pass, release the temporary named
    revision pin so later Terraform revisions (including changes to
