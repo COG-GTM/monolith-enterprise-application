@@ -384,13 +384,16 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    `DBHealthCheck` opens a raw JDBC connection
    and queries `app_info` on every request. Verify the gate by interrupting
    SQL in isolated staging after startup and observing failure, then recovery.
-   Check the cached app-info version separately for route parity. Compare
-   the seeded `GET /user/1` result with the captured baseline above: HTTP
-   500 is the known exclusion, not success. Verify the cause in redacted
-   server evidence; do not require leaking the baseline stack trace or
-   copying its HTML error page. If the read gap is separately fixed, record
-   that intentional change and verify the successful response still honors
-   the sensitive-field exception. Exercise the supported JdbcTemplate
+   Check the cached app-info version separately for route parity. AB-660
+   closed the baseline user-read gap: HTTP 500 remains historical evidence,
+   not an acceptable candidate result. Create the synthetic read fixture
+   using the [AB-660 staging procedure](ab-660-access-verification.md#staging-ingress-and-logging--not-executed-requires-gcp-project).
+   With the approved administrator, require HTTP 200 for
+   `GET /user/$SNOWMAN_FIXTURE_ID` and a response containing only the
+   matching `userId` and `username` (`SNOWMAN_FIXTURE_USERNAME`). Use
+   `scripts/check-staging-access.sh` with the current target and fixture to
+   verify the status and response shape without printing the body. Do not
+   assume any seeded ID exists. Exercise the supported JdbcTemplate
    delete with SQL row reconciliation and Hibernate via a supported
    client/project read in a transaction. Treat user saves as unsupported
    unless separately implemented; keep legacy errors out of success counts.
