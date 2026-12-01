@@ -574,7 +574,13 @@ unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). Inventory all Cloud Run revisions that can reach the promoted
+defaults). If a maintenance rollout is needed, start time-bounded snoozes
+for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
+alerts after the write freeze and before applying the rollout. A service
+following latest can serve the maintenance revision as soon as it is ready.
+Keep public uptime and DC alerts active. End both snoozes after the
+post-DNS signed-in checks pass, or immediately if cutover is abandoned.
+Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
 not just the traffic target. Revision settings are immutable: changing
@@ -1369,16 +1375,19 @@ traffic switch to provision the verification hostname.
    in step 5. Otherwise pause CI deployments and use a Snowman image built
    from PR #89 commit `6149715` or later that retains the maintenance and
    Quartz switches.
+   Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
+   the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
+   paging alert. Keep public uptime and DC alerts active. End both snoozes
+   if the failback is abandoned; do not leave them running until expiry.
+   Announce the freeze and pause writers before applying: when traffic
+   follows latest, the apply itself can start serving HTTP 503 as soon as
+   the maintenance revision is ready, before the explicit pin.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    then apply with `dc_failback.route_health = false` and the DC canary still
    disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
    and `QUARTZ_ENABLED=false`, and record it as `MAINTENANCE_REVISION`.
-   Before pinning traffic, start time-bounded Cloud Monitoring snoozes for
-   the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
-   paging alert. Keep public uptime and DC alerts active. End both snoozes
-   if the failback is abandoned; do not leave them running until expiry.
    Pin 100% of Cloud Run traffic to the maintenance revision by name.
-   This starts the write freeze: the main API temporarily rejects reads and
+   On maintenance the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
    checks the database. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
@@ -1821,6 +1830,12 @@ access to the verifier service account; check for equivalent inherited
 grants before using the job.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Before any maintenance revision apply or route change that can expose
+maintenance on the main API, start time-bounded Cloud Monitoring snoozes
+for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
+alerts. Keep public uptime and DC alerts active, and continue checking
+signed-in reads while the main hostname still serves DC. End both snoozes
+if return is abandoned, before any route rollback.
 If the forced fence is active, keep DC routes and the API deny in place
 while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
 and `quartz_enabled = false`. Review the interactive plan and reject unrelated
@@ -2058,7 +2073,8 @@ fails, keep the rule enabled, re-pin to the maintenance revision, and
 restore both DC routes to the still-running DC app in an interactive
 apply. Confirm public health and signed-in reads on DC; keep writes frozen
 and investigate. Only after the routes and post-switch checks have passed,
-drain and stop the DC app and verify its JVM has exited. Then set
+end both snoozes, then drain and stop the DC app and verify its JVM has
+exited. Then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
