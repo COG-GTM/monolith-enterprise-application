@@ -202,6 +202,16 @@ required ingress through GCP policy.
    schema-compatible, revision-aware app image (or route to its existing
    verified revision). Confirm public `/health` reports that serving
    revision before running a normal release. Do not disable the preflight.
+   For a new staging service still serving #86's digest-pinned placeholder,
+   run a separate **Cloud Run CI/CD** dispatch from `master` with only
+   `staging_bootstrap` selected. The staging template must have maintenance
+   on and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
+   checks the new revision's digest and both settings, then routes to it
+   and checks exact-revision health before restoring latest routing.
+   When staging is ready for regular traffic, turn off maintenance through
+   Terraform and verify the serving revision before normal releases.
+   Bootstrap does not count as the staging release required for production.
+
    To release to production, dispatch **Cloud Run CI/CD** from `master` with
    `promote_to_production` selected. Production image releases require a
    successful live staging release in that dispatch, under the staging CI

@@ -14,6 +14,10 @@ on:
         description: Run the first production cutover with Cloud Run kept in maintenance
         type: boolean
         default: false
+      staging_bootstrap:
+        description: Replace the staging bootstrap image with Snowman in maintenance
+        type: boolean
+        default: false
       prepare_dc_return:
         description: Prepare tagged DC return in staging, or production if promotion is also selected
         type: boolean
@@ -39,6 +43,7 @@ jobs:
           ENABLE_GCP_DEPLOY: ${{ vars.ENABLE_GCP_DEPLOY }}
           PROMOTE_TO_PRODUCTION: ${{ inputs.promote_to_production }}
           FIRST_CUTOVER: ${{ inputs.first_cutover }}
+          STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
           PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return }}
           VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
         run: |
@@ -54,7 +59,12 @@ jobs:
             echo "::error::Prepare and verify DC return in separate dispatches."
             exit 1
           fi
-          if [[ "$PROMOTE_TO_PRODUCTION" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+          if [[ "$STAGING_BOOTSTRAP" == true &&
+            ( "$PROMOTE_TO_PRODUCTION" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ) ]]; then
+            echo "::error::staging_bootstrap must run as a separate staging-only dispatch."
+            exit 1
+          fi
+          if [[ "$PROMOTE_TO_PRODUCTION" == true || "$STAGING_BOOTSTRAP" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
             if [[ "$GITHUB_REF" != refs/heads/master || "${ENABLE_GCP_DEPLOY,,}" != true ]]; then
               echo "::error::Dispatch deployment from master with ENABLE_GCP_DEPLOY=true."
               exit 1
@@ -129,6 +139,7 @@ jobs:
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: staging
+      staging_bootstrap: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_bootstrap }}
       prepare_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_dc_return && !inputs.promote_to_production }}
       verify_dc_return_digest: ${{ !inputs.promote_to_production && inputs.verify_dc_return_digest || '' }}
 

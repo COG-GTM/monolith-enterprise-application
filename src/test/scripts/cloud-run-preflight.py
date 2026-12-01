@@ -7,6 +7,8 @@ import textwrap
 import unittest
 
 APP_DIGEST = "sha256:" + "a" * 64
+BOOTSTRAP_IMAGE = ("us-docker.pkg.dev/cloudrun/container/hello@"
+                   "sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63")
 VERIFIER_JOB = "projects/snowman-test/locations/us-central1/jobs/snowman-return-verification"
 VERIFIER_EXECUTION = VERIFIER_JOB + "/executions/snowman-return-verification-example"
 
@@ -20,12 +22,15 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_manual_dispatch_input_validation(self):
         script = self.workflow_script("Validate manual deployment inputs", "dc-smoke.yml")
         defaults = {"GITHUB_REF": "refs/heads/master", "ENABLE_GCP_DEPLOY": "true",
-                    "PROMOTE_TO_PRODUCTION": "false", "FIRST_CUTOVER": "false",
+                    "PROMOTE_TO_PRODUCTION": "false", "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false",
                     "PREPARE_DC_RETURN": "false", "VERIFY_DC_RETURN_DIGEST": ""}
         for changes, error in (
             ({"FIRST_CUTOVER": "true"}, "first_cutover requires promote_to_production"),
             ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true"}, ""),
             ({"PROMOTE_TO_PRODUCTION": "true", "ENABLE_GCP_DEPLOY": "True"}, ""),
+            ({"STAGING_BOOTSTRAP": "true"}, ""),
+            ({"STAGING_BOOTSTRAP": "true", "PROMOTE_TO_PRODUCTION": "true"},
+             "staging_bootstrap must run as a separate staging-only dispatch"),
             ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true", "PREPARE_DC_RETURN": "true"},
              "first_cutover cannot be combined with DC return"),
             ({"PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},
@@ -100,7 +105,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
-                      drain_verified="snowman-maintenance"):
+                      drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -125,6 +130,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ]}]}}
             for name, mode in serving_modes.items()
         }
+        for revision in revisions.values():
+            revision["spec"]["containers"][0]["image"] = serving_image
         service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}},
                    "status": {"traffic": traffic}}
         if project_number is not None:
@@ -147,6 +154,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 env={**os.environ, "GCP_PROJECT_ID": project, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                     "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
@@ -243,6 +251,21 @@ class CloudRunPreflightTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_staging_bootstrap_requires_the_placeholder_and_safe_template(self):
+        for image, quartz, maintenance, success in (
+            (BOOTSTRAP_IMAGE, "false", "true", True),
+            ("unapproved/image", "false", "true", False),
+            (BOOTSTRAP_IMAGE, "true", "true", False),
+            (BOOTSTRAP_IMAGE, "false", "false", False),
+        ):
+            with self.subTest(image=image, quartz=quartz, maintenance=maintenance):
+                result = self.run_preflight(
+                    "ssl://mq.example.test:61617", target="staging", staging_bootstrap=True,
+                    maintenance=maintenance, quartz=quartz, serving_image=image, drain_verified="",
+                    traffic=[{"revisionName": "snowman-active", "percent": 100, "latestRevision": True}],
+                )
+                self.assertEqual(result.returncode, int(not success), result.stderr)
 
     def test_first_cutover_requires_safe_template_and_pinned_maintenance(self):
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
@@ -423,7 +446,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "PREPARE_DC_RETURN": "false", "MOCK_IMAGE": image,
                          "MOCK_HTTP_STATUS": http_status, "MOCK_BODY": body,
-                         "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}})},
+                         "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}}), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)

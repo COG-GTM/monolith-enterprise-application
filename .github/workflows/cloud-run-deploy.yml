@@ -13,6 +13,9 @@ on:
       first_cutover:
         type: boolean
         default: false
+      staging_bootstrap:
+        type: boolean
+        default: false
       prepare_dc_return:
         type: boolean
         default: false
@@ -51,6 +54,8 @@ jobs:
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
       VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
+      STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
+      BOOTSTRAP_IMAGE: us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
       CLOUD_RUN_CUTOVER_COMPLETE: ${{ vars.CLOUD_RUN_CUTOVER_COMPLETE }}
       CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
       CLOUD_RUN_RETURN_IAM_VERIFIED: ${{ vars.CLOUD_RUN_RETURN_IAM_VERIFIED }}
@@ -100,7 +105,11 @@ jobs:
       - name: Check rollout configuration
         shell: bash
         run: |
-          if [[ "$FIRST_CUTOVER" == true ]]; then
+          if [[ "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == staging &&
+               "$PREPARE_DC_RETURN" != true && "$FIRST_CUTOVER" != true ]] ||
+              { echo "::error::Bootstrap is a separate manual staging mode."; exit 1; }
+          elif [[ "$FIRST_CUTOVER" == true ]]; then
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == production &&
                "$PREPARE_DC_RETURN" != true && "$CLOUD_RUN_CUTOVER_COMPLETE" != true ]] ||
               { echo "::error::First cutover is a separate manual production mode, only before cutover is complete."; exit 1; }
@@ -210,20 +219,22 @@ jobs:
         run: |
           service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json)
-          if [[ "$FIRST_CUTOVER" == true ]]; then
-            jq --exit-status '
+          if [[ "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            jq --exit-status --arg bootstrap "${STAGING_BOOTSTRAP:-}" '
               def setting($name; $value):
                 [.spec.template.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
               setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false") and
               all(.status.traffic[]; (.tag // "") == "") and
               ([.status.traffic[] | select((.percent // 0) > 0)] |
-                length == 1 and .[0].percent == 100 and .[0].latestRevision != true)
+                length == 1 and .[0].percent == 100 and ($bootstrap == "true" or .[0].latestRevision != true))
             ' <<< "$service" > /dev/null ||
               { echo "::error::First cutover requires a maintenance pin, no existing tags, and Terraform maintenance on with Quartz off." >&2; exit 1; }
             maintenance_revision=$(jq -er '.status.traffic[] | select(.percent == 100) |
               .revisionName | select(type == "string" and length > 0)' <<< "$service")
-            [[ "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$maintenance_revision" ]] ||
-              { echo "::error::Complete the operator revision drain before promotion, then set CLOUD_RUN_CUTOVER_DRAIN_VERIFIED to the exact maintenance revision in the protected production environment." >&2; exit 1; }
+            if [[ "$FIRST_CUTOVER" == true ]]; then
+              [[ "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$maintenance_revision" ]] ||
+                { echo "::error::Complete the operator revision drain before promotion, then set CLOUD_RUN_CUTOVER_DRAIN_VERIFIED to the exact maintenance revision in the protected production environment." >&2; exit 1; }
+            fi
           else
             jq --exit-status '
               all(.spec.template.spec.containers[0].env[]?;
@@ -255,10 +266,13 @@ jobs:
             serving_revision=$(gcloud run revisions describe "$revision" \
               --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
               { echo "::error::Cannot inspect serving Cloud Run revision $revision (requires run.revisions.get)." >&2; exit 1; }
-            jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" --arg cutover "$FIRST_CUTOVER" '
+            jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" --arg cutover "$FIRST_CUTOVER" \
+              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg bootstrap_image "${BOOTSTRAP_IMAGE:-}" '
               .metadata.name == $revision and
               (.spec.containers[0] | type == "object") and
-              (if $prepare == "true" or $cutover == "true" then
+              (if $bootstrap == "true" then
+                .spec.containers[0].image == $bootstrap_image
+              elif $prepare == "true" or $cutover == "true" then
                 any(.spec.containers[0].env[]?; .name == "MAINTENANCE_MODE" and .value == "true") and
                 any(.spec.containers[0].env[]?; .name == "QUARTZ_ENABLED" and .value == "false")
               else
@@ -267,7 +281,7 @@ jobs:
             ' <<< "$serving_revision" > /dev/null ||
               { echo "::error::Serving revision $revision does not match the requested release mode. Complete the operator-led return before a normal release." >&2; exit 1; }
           done <<< "$serving_revisions"
-          if [[ "$PREPARE_DC_RETURN" == true || "$FIRST_CUTOVER" == true ]]; then
+          if [[ "$PREPARE_DC_RETURN" == true || "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
             printf 'maintenance_revision=%s\n' "$serving_revisions" >> "$GITHUB_OUTPUT"
           fi
           # #86 (adbf46f) hard-codes ownership enforcement in infra/gcp/run.tf.
@@ -367,7 +381,6 @@ jobs:
                 any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision))
             ' "$health" > /dev/null; then
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
-            bootstrap_image=us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
             if serving_revision=$(jq --exit-status --raw-output '
               [.status.traffic[] | select((.percent // 0) > 0)] |
               select(length == 1 and .[0].percent == 100) |
@@ -376,7 +389,7 @@ jobs:
               serving_image=$(gcloud run revisions describe "$serving_revision" \
                 --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
                 --format='value(spec.containers[0].image)') &&
-              [[ "$serving_image" == "$bootstrap_image" ]]; then
+              [[ "$serving_image" == "$BOOTSTRAP_IMAGE" ]]; then
               if [[ "$http_status" == 200 ]] &&
                 grep -Fq '<title>Congratulations | Cloud Run</title>' "$health" &&
                 grep -Fq 'Congratulations, you successfully deployed a container image to Cloud Run' "$health"; then
@@ -466,7 +479,7 @@ jobs:
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
             tag=(--tag return-check --revision-suffix "return-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
           fi
-          if [[ "$FIRST_CUTOVER" == true ]]; then
+          if [[ "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
             gcloud run services describe "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
               jq --exit-status '
                 def setting($name; $value):
@@ -485,7 +498,7 @@ jobs:
           fi
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - name: Verify first cutover revision remains in maintenance
-        if: inputs.first_cutover
+        if: inputs.first_cutover || inputs.staging_bootstrap
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
