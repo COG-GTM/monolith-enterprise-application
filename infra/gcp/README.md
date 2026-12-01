@@ -2421,9 +2421,9 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    A signed primary API GET must still be denied with HTTP 502.
    Follow steps 3 and 4 of
    [post-retirement PITR](#recover-with-pitr-after-dc-retirement) to
-   account for valid post-restore commits, drain former-primary Quartz
-   revisions, and verify reconciliation through the final post-drain
-   commit boundary. Use any available DC evidence without overwriting DC.
+   drain former-primary Quartz revisions, establish the final post-drain
+   commit boundary, and then reconcile valid post-restore commits.
+   Use any available DC evidence without overwriting DC.
    Do not set `reverse_replica_retired` or perform the retirement path's
    IAM restore. Workload IAM was already restored under the forced deny.
 3. Install and verify the priority-10 write deny in
@@ -2595,18 +2595,10 @@ and verify through the primary hostname.
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
-3. Before serving normal traffic, have the DBA preserve available binlogs
-   and exports from the former Cloud SQL primary. Record the restore
-   point and identify the valid commits after it. With writers and Quartz
-   still paused, reconcile or reapply those changes to the restored
-   instance and verify the result against the preserved evidence. Do not
-   blindly replay the transaction that triggered recovery. If any
-   valid changes will not be recovered, including an unknown delta when
-   evidence is unavailable, record explicit data-owner approval for the
-   accepted loss. Keep writes fenced and stop unless each delta is
-   reconciled or covered by that recorded approval.
-4. Before deploying any revision with `QUARTZ_ENABLED=true`, clear all
-   tags pointing to revisions that use the former primary. Remove their
+3. Have the DBA preserve available binlogs and exports from the former
+   Cloud SQL primary and record the restore point. Do not start
+   reconciliation yet. Clear all tags pointing to revisions that use the
+   former primary. Remove their
    traffic and minimum instances, or delete the revisions. Inventory
    all former-primary revisions, including ones that were never tagged.
    Require zero active and idle instances per revision in
@@ -2623,15 +2615,18 @@ and verify through the primary hostname.
    the former primary is stopped. Keep writes fenced and Quartz off
    unless the applicable drain evidence is complete.
 
-   After the drain, confirm no other writers can still commit on the former
+4. After the verified drain, confirm no other writers can still commit on the former
    primary and record its final executed GTID set or committed binlog
    position. If the former primary is unreachable, use preserved logs only
    if they establish the final committed boundary. If the boundary is
-   known, compare it with the restore point and the reconciliation record.
-   Account for every commit through the boundary, including any late Quartz
-   commit missed by the first pass. Reconcile again and recheck if coverage
-   is incomplete. Stop unless each valid change is reconciled or covered
-   by recorded data-owner approval for its loss. If the final boundary
+   known, compare it with the restore point and account for every commit
+   through the boundary, including late Quartz commits. With writes fenced
+   and Quartz off, reconcile or reapply the valid changes to the restored
+   instance and verify the result against the preserved evidence. Do not
+   blindly replay the transaction that triggered recovery. Reconcile again
+   and recheck if coverage is incomplete. Stop unless each identifiable
+   valid change is reconciled or covered by recorded data-owner approval
+   for its loss. If the final boundary
    cannot be established, record what could not be verified and stop unless
    the data owner explicitly approves the unbounded loss beyond the verified
    evidence. Record that approval; an approval for a known delta does not
