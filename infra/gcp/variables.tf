@@ -168,6 +168,11 @@ variable "cloud_sql_failback_fence" {
     condition     = !var.cloud_sql_failback_fence || local.production_iap_probe_handoff_ready
     error_message = "Set iap_synthetic_probe_dns_handoff_verified before applying the production database fence when the signed-in IAP probe is configured."
   }
+
+  validation {
+    condition     = !var.cloud_sql_failback_fence || !var.reverse_replica_retired
+    error_message = "Do not apply the Cloud SQL failback fence after retiring the reverse replica."
+  }
 }
 
 variable "restore_workload_iam_under_forced_deny" {
@@ -1242,7 +1247,7 @@ variable "reverse_replica_retired" {
 
   validation {
     condition = !var.reverse_replica_retired || (
-      !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
+      !var.forced_failback_fence &&
       !var.cutover_api_read_only &&
       var.return_tag_access == "disabled" &&
       !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)

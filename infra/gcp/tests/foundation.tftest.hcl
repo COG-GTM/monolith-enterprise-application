@@ -2768,6 +2768,19 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   expect_failures = [var.reverse_replica_retired]
 }
 
+run "reject_cloud_sql_failback_fence_after_reverse_replica_retirement" {
+  command = plan
+
+  variables {
+    rollback_window_open     = false
+    reverse_replica_retired  = true
+    cloud_sql_failback_fence = true
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+  }
+
+  expect_failures = [var.cloud_sql_failback_fence]
+}
+
 run "reject_reverse_replica_retirement_with_cutover_fence" {
   command = plan
 
