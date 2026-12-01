@@ -768,6 +768,11 @@ Before switching either consumer, inventory publishers on the deployed
 `JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values, not only their defaults.
 Use broker producer connections and queue owners, and verify each publisher's
 delivery to the matching Pub/Sub topic, directly or via a JMS-to-Pub/Sub bridge.
+Each payroll and invoice consumer must pull and decode its harness message
+from its own subscription before switching. Match every printed fixture
+field, including nested projects and dates, and the `correlationId` message
+attribute; require `pristine=true` for payroll. Neither a confirmed publish
+nor Snowman's own test decoding satisfies this check.
 
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed

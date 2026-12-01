@@ -314,6 +314,11 @@ Before switching either consumer, inventory publishers on the actual
 Use broker producer connections and queue owners, not just Snowman's
 configuration. Confirm delivery on the matching Pub/Sub topic from every
 publisher, directly or via a JMS-to-Pub/Sub bridge, before switching.
+Each payroll and invoice consumer must also pull its harness message from
+its own subscription and decode it. Compare every printed fixture field,
+including nested projects and dates, and the `correlationId` message
+attribute. Require `pristine=true` for payroll. A confirmed publish or
+Snowman's own test decoding does not satisfy the consumer check.
 An unconfirmed copy may arrive later; do not assume it is safe to replay.
 The REST and JMS diagnostic counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
