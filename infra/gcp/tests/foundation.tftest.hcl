@@ -741,6 +741,7 @@ run "failback_prepares_dc_without_switching_health" {
       length(google_compute_backend_service.dc_verification) == 0 &&
       length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
       output.dc_app_iap_audience == null &&
+      output.dc_verification_endpoint == null &&
       length(google_compute_url_map.app.host_rule) == 1 &&
       google_compute_network.snowman.routing_mode == "GLOBAL" &&
       google_compute_network_endpoint_group.dc_health[0].network_endpoint_type == "NON_GCP_PRIVATE_IP_PORT" &&
@@ -881,6 +882,24 @@ run "configure_signed_in_dc_verification" {
     values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-verification" }
   }
 
+  override_resource {
+    target          = google_compute_global_address.app
+    override_during = plan
+    values          = { address = "192.0.2.50" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/main" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["verify.snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/verify" }
+  }
+
   assert {
     condition = (
       google_compute_backend_service.dc_verification[0].iap[0].enabled &&
@@ -911,6 +930,24 @@ run "configure_signed_in_dc_verification" {
       ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')"
     )
     error_message = "Only signed-in user lookups and the exact POST canary path may reach the DC verification service; the public health route must remain exact."
+  }
+
+  assert {
+    condition = (
+      output.dc_verification_endpoint.dns_record == {
+        name  = "verify.snowman.example.org"
+        type  = "A"
+        value = "192.0.2.50"
+      } &&
+      output.dc_verification_endpoint.certificate_name == google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].name &&
+      one(one(google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].managed).domains) == "verify.snowman.example.org" &&
+      one(one(google_compute_managed_ssl_certificate.app["snowman.example.org"].managed).domains) == "snowman.example.org" &&
+      tolist(google_compute_target_https_proxy.app.ssl_certificates) == tolist([
+        google_compute_managed_ssl_certificate.app["snowman.example.org"].id,
+        google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].id,
+      ])
+    )
+    error_message = "Expose the verification DNS record and attach separate certificates for the main and verification hostnames."
   }
 
   assert {

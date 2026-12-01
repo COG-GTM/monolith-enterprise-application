@@ -31,6 +31,18 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.app.address
 }
 
+output "dc_verification_endpoint" {
+  description = "DNS A record to create and managed certificate to verify for the DC verification hostname, or null when disabled."
+  value = local.dc_verification_domain == null ? null : {
+    dns_record = {
+      name  = local.dc_verification_domain
+      type  = "A"
+      value = google_compute_global_address.app.address
+    }
+    certificate_name = google_compute_managed_ssl_certificate.app[local.dc_verification_domain].name
+  }
+}
+
 output "dc_app_iap_audience" {
   description = "IAP_AUDIENCE for the DC app: Cloud Run API audience followed by the DC verification audience, or null if verification is disabled."
   value       = local.dc_iap_audiences == null ? null : join(",", local.dc_iap_audiences)

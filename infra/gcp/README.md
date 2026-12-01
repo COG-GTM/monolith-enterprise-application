@@ -348,6 +348,9 @@ before starting DMS. Do not run a full apply during migration.
 
 ### Verify DC failback before shifting API traffic
 
+Prepare DNS and TLS **before the failback window**; do not wait for the API
+traffic switch to provision the verification hostname.
+
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. Leave `route_health` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to that port from
@@ -371,8 +374,22 @@ before starting DMS. Do not run a full apply during migration.
    deployed value as `dc_failback.configured_iap_audience`. The Terraform
    check warns on an unset or stale recorded value; it does not read the
    running DC app. If either backend is replaced, update the DC app and
-   the recorded value before use. Apply the configuration, point verification
-   DNS at `load_balancer_ip`, and wait for the managed certificate to be active.
+   the recorded value before use. Apply the configuration and read
+   `terraform output -json dc_verification_endpoint`. In the authoritative
+   DNS zone, create its A record pointing to the load-balancer IP. Terraform
+   attaches a separate managed certificate to the same HTTPS proxy without
+   replacing the main hostname's certificate. Before starting failback,
+   confirm the name resolves to the output IP, the certificate is `ACTIVE`,
+   and HTTPS presents a valid certificate for the verification hostname:
+
+   ```sh
+   dig +short A VERIFICATION_DOMAIN
+   gcloud compute ssl-certificates describe CERTIFICATE_NAME --global \
+     --project=PROJECT_ID --format='value(managed.status)'
+   curl -sS -o /dev/null https://VERIFICATION_DOMAIN/user/USER_ID
+   ```
+
+   The last check is for TLS only; it does not replace the signed-in check.
 4. Follow the migration runbook to stop cloud writes before testing the DC
    app. From the ops host, verify that exact `/health` succeeds and a
    non-health API request is denied. Through the verification hostname,
