@@ -249,10 +249,24 @@ Liquibase `update` job. If data was lost, follow the PITR runbook
 or [after DC retirement](../migration/cloud-run-releases.md#pitr-after-dc-retirement).
 During the rollback window, use the
 [Cloud Run-only PITR branch](../migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health)
-only if DC itself cannot serve health. Keep public routes on Cloud Run
-and verify on the primary hostname under the forced deny, without a
-private tag. DC failback remains unavailable until repair and fresh
-reverse-replication attestation.
+only if DC itself cannot serve health. If health is already on DC, move
+only that route back in a separate reviewed saved plan and verify the
+live URL map. Keep the API on Cloud Run and verify on the primary hostname
+under the forced deny, without a private tag. Before removing that deny,
+verify the live template and 100% named pin against the approved digest,
+restored connector and verified environment. The saved plan must not
+change the Cloud Run service or revisions. DC failback remains unavailable
+until repair and fresh reverse-replication attestation.
+In every PITR path, remove former-primary tags and verify the revision
+and scheduler drain before taking the final commit boundary, reconciling,
+or enabling Quartz. On the Cloud Run-only and post-retirement paths,
+stop if the boundary is unknown unless the data owner records approval
+of the unbounded loss. If a PITR canary POST gets no response, restore the
+deny, drain in-flight writes, and rerun the exact-name lookup without
+retrying the POST.
+[Both rollback-window staging drills](../migration/cloud-run-releases.md#timed-staging-pitr-rehearsals)
+must show an RPO of at most five minutes and an RTO of at most one hour,
+measured until normal Cloud Run traffic resumes, before production cutover.
 Do not run `liquibase:rollback` against Cloud SQL.
 Use the [007 rollback procedure](../../README.md#roll-back-changeset-007)
 only for local and DC databases.

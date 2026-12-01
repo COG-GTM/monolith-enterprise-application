@@ -818,18 +818,26 @@ DMS promotion or PITR adoption. After PITR during the rollback window, rebuild r
 from the restored instance and reattest only after the GTID, zero-lag and
 Quartz checks. If DC cannot serve health, use the
 [Cloud Run-only PITR branch](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health):
-keep public routes on Cloud Run, verify on the primary hostname under
-the forced deny, and skip private tag verification. DC failback stays
-unavailable until DC is repaired and reverse replication is re-attested. A
-[timed staging PITR rehearsal](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
-with DC ahead of the restore point must recover normal service within one
-hour or production cutover is blocked.
-After DC retirement, [PITR recovery](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement)
-requires reconciling commits after the restore point or recording the data
-owner's approval of the loss. Remove former-primary tags and verify its
-instances and schedulers are drained before restarting Quartz. If the
-former primary is unreachable, record drain and no-connector evidence
-instead of live Quartz table checks.
+keep the API on Cloud Run and, if health was on DC, move only health back
+in a reviewed saved plan and verify the live URL map. Verify on the primary
+hostname under the forced deny and skip private tag verification. Before
+removing the forced deny, verify the template and the 100% named pin
+against the approved digest, restored connector and verified environment.
+Reject a saved plan with any Cloud Run service or revision change.
+DC failback stays unavailable until DC is repaired and reverse replication
+is re-attested. Run [both timed staging PITR rehearsals](docs/migration/cloud-run-releases.md#timed-staging-pitr-rehearsals).
+On either path, missing evidence, RPO over five minutes, or RTO over one
+hour blocks production cutover. RTO ends when normal Cloud Run traffic
+resumes after the canaries and `LATEST` rechecks.
+Both rollback-window paths and [PITR after DC retirement](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement)
+require removing former-primary tags and
+verifying the revision and scheduler drain before recording the final
+commit boundary, reconciling, or enabling Quartz. If the former primary is
+unreachable, record drain and no-connector evidence instead of live Quartz
+table checks. On the Cloud Run-only and post-retirement paths, an unknown
+final boundary requires recorded data-owner approval of the unbounded loss.
+If a PITR canary POST gets no response, restore the write deny, drain
+in-flight writes, and rerun the exact-name lookup. Never retry the POST.
 Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
