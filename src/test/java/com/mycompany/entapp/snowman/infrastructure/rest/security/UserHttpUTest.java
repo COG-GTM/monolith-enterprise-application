@@ -65,6 +65,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class UserHttpUTest {
@@ -184,11 +185,13 @@ public class UserHttpUTest {
             for (var write : resourceWrites()) {
                 for (String site : List.of("cross-site", "same-site")) {
                     app.perform(write.get().header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", site))
-                        .andExpect(status().isForbidden());
+                        .andExpect(status().isForbidden()).andExpect(header().string("Cache-Control", "no-store"))
+                        .andExpect(header().string("Vary", ASSERTION_HEADER));
                 }
             }
             app.perform(delete("/client/1").header("Sec-Fetch-Site", "cross-site"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Vary", ASSERTION_HEADER));
         }
         verifyNoInteractions(clientService, projectService, employeeService);
         var app = resourceMvc(true, true);
@@ -234,7 +237,9 @@ public class UserHttpUTest {
         String path = "/client/1";
         var app = resourceMvc(true, false);
         var mapper = new ObjectMapper();
-        var unsigned = app.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+        var unsigned = app.perform(get(path)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("Vary", ASSERTION_HEADER)).andReturn().getResponse();
         assertEquals(mapper.readTree("{\"clientId\":1,\"clientName\":\"Fixture\",\"projects\":[]}"),
             mapper.readTree(unsigned.getContentAsString()));
         verify(clientService).getLocalClient(1);
@@ -249,6 +254,8 @@ public class UserHttpUTest {
 
         String token = assertion(OTHER_SUBJECT, OWNER, DC_VERIFICATION_AUDIENCE, ISSUER, Instant.now(), signingKey);
         var signed = app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("Vary", ASSERTION_HEADER))
             .andReturn().getResponse();
         assertEquals("Upstream", mapper.readTree(signed.getContentAsString()).at("/projects/0/title").asText());
         verify(clientService).getClient(1);
@@ -266,7 +273,9 @@ public class UserHttpUTest {
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
         String path = "/employee/1";
         for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
-            app.perform(get(path)).andExpect(status().isUnauthorized());
+            app.perform(get(path)).andExpect(status().isUnauthorized())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Vary", ASSERTION_HEADER));
             app.perform(head(path)).andExpect(status().isUnauthorized());
             app.perform(get(path).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
         }
@@ -275,7 +284,9 @@ public class UserHttpUTest {
         for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
             for (String audience : List.of(AUDIENCE, DC_VERIFICATION_AUDIENCE)) {
                 String token = assertion(OTHER_SUBJECT, OWNER, audience, ISSUER, Instant.now(), signingKey);
-                app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+                app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().string("Vary", ASSERTION_HEADER));
             }
         }
         verify(employeeService, times(6)).getEmployee(1);
@@ -420,7 +431,8 @@ public class UserHttpUTest {
     @Test
     public void ownerCanReadWithoutExposingPasswordInJsonOrLogs() throws Exception {
         String result = mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
-            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("Vary", ASSERTION_HEADER)).andReturn().getResponse().getContentAsString();
         JsonNode json = new ObjectMapper().readTree(result);
         assertEquals(1, json.path("userId").asInt());
         assertEquals(OWNER, json.path("email").asText());

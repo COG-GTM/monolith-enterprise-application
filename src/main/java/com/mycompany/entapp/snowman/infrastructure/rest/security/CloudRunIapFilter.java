@@ -8,6 +8,7 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -54,16 +55,25 @@ public class CloudRunIapFilter implements Filter {
                 try {
                     request.setAttribute(VERIFIED_CALLER, identity.authenticate(assertion));
                 } catch (ResponseStatusException e) {
-                    ((HttpServletResponse) response).setStatus(e.getStatusCode().value());
+                    var httpResponse = (HttpServletResponse) response;
+                    preventCaching(httpResponse);
+                    httpResponse.setStatus(e.getStatusCode().value());
                     return;
                 }
             }
             if (assertion != null && isCrossOriginWrite(httpRequest)) {
-                ((HttpServletResponse) response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+                var httpResponse = (HttpServletResponse) response;
+                preventCaching(httpResponse);
+                httpResponse.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 return;
             }
         }
         chain.doFilter(request, response);
+    }
+
+    static void preventCaching(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.addHeader(HttpHeaders.VARY, ASSERTION_HEADER);
     }
 
     private static boolean isPublicPath(String path) {

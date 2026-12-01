@@ -46,19 +46,24 @@ public class UserIapInterceptor implements HandlerInterceptor {
         boolean postOrDelete = HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod());
         boolean write = postOrDelete || HttpMethod.PUT.matches(request.getMethod()) || HttpMethod.PATCH.matches(request.getMethod());
         if (UserRestEndpoint.class.isAssignableFrom(controller)) {
+            CloudRunIapFilter.preventCaching(response);
             boolean legacyUserWrite = !ownershipEnforced && assertion == null && postOrDelete;
             request.setAttribute(CALLER_ATTRIBUTE, legacyUserWrite
                 ? LEGACY_DC_ACCESS : verifiedCaller != null ? verifiedCaller : identity.authenticate(assertion));
         } else if (ClientRestEndpoint.class.isAssignableFrom(controller)) {
+            CloudRunIapFilter.preventCaching(response);
             if (verifiedCaller == null && (write || assertion != null)) {
                 verifiedCaller = identity.authenticate(assertion);
             }
             if (!write && verifiedCaller != null) {
                 request.setAttribute(CALLER_ATTRIBUTE, verifiedCaller);
             }
-        } else if (verifiedCaller == null && (EmployeeRestEndpoint.class.isAssignableFrom(controller)
-                || (write && ProjectRestEndpoint.class.isAssignableFrom(controller)))) {
-            identity.authenticate(assertion);
+        } else if (EmployeeRestEndpoint.class.isAssignableFrom(controller)
+                || (write && ProjectRestEndpoint.class.isAssignableFrom(controller))) {
+            CloudRunIapFilter.preventCaching(response);
+            if (verifiedCaller == null) {
+                identity.authenticate(assertion);
+            }
         }
         return true;
     }
