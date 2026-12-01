@@ -418,7 +418,8 @@ invoice message the harness printed has exactly one matching `DualPublishConfirm
 Count both within the rehearsal's window only, from the start of its first harness run to the end of
 its last, and give the positive control its own disposable IDs so its entries can't be mistaken for
 rehearsal ones. A rehearsal run counts only if it printed `Pub/Sub target: Google Cloud project
-<rehearsal project>` and both fixtures; a run against the emulator, a JMS-only run, or a run that
+<rehearsal project>, payroll topic <topic>, invoice topic <topic>`, each topic being the one its
+consumers subscribe to (a swapped pair still logs confirmations), and both fixtures; a run against the emulator, a JMS-only run, or a run that
 printed no fixture (for example a skipped harness) does not count.
 
 **Pre-switch publisher gate.** Snowman is not the only publisher to the payroll and invoice

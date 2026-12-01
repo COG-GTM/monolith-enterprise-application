@@ -74,9 +74,11 @@ public class MessagingHarnessITest {
             return "none (JMS only)";
         }
         String emulatorHost = context.getBeanFactory().resolveEmbeddedValue("${pubsub.emulatorHost}");
-        return emulatorHost != null && !emulatorHost.isBlank()
+        String target = emulatorHost != null && !emulatorHost.isBlank()
             ? "emulator " + emulatorHost
             : "Google Cloud project " + context.getBeanFactory().resolveEmbeddedValue("${pubsub.projectId}");
+        return target + ", payroll topic " + context.getBeanFactory().resolveEmbeddedValue("${pubsub.payrollTopic}")
+            + ", invoice topic " + context.getBeanFactory().resolveEmbeddedValue("${pubsub.invoiceTopic}");
     }
 
     private static int requiredId(String name) {
