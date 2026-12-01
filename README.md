@@ -102,8 +102,10 @@ To remove the local MySQL data and TLS files, run `docker compose down --volumes
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline. Reads and writes on `/employee` and writes
 on `/client` and `/project` require a verified IAP assertion even with user
-ownership enforcement off. Compose runs in DC mode, so `/client` and
-`/project` reads do not require an assertion as they do on Cloud Run. The
+ownership enforcement off. In Compose's DC mode, unsigned `/client` reads
+return only local data. Client-system enrichment requires a verified IAP
+assertion, and an invalid assertion returns HTTP 401. `/project` reads can
+still be unsigned in DC mode; Cloud Run requires an assertion for both. The
 default mode also tests legacy direct `/user` writes; it does not model
 hardened DC, which requires `USER_OWNERSHIP_ENFORCED=true`.
 Only Compose uses the test app target: the certs service generates an ES256
