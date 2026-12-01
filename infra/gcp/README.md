@@ -327,9 +327,9 @@ DNS/TLS, app, database and Slack destination are ready:
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
-   Rehearse the post-promotion Liquibase status override under the
-   approved operator identity, not the CI deploy identity, following
-   the cutover runbook.
+   Rehearse the post-promotion Liquibase status override and plain update
+   under the approved operator identity with the job-scoped permissions
+   in the cutover runbook. Do not grant CI overrides.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
    Verify the required sink exclusions before the first apply that enables
    primary request logging. Apply `cutover_api_read_only = true` before
@@ -338,8 +338,16 @@ DNS/TLS, app, database and Slack destination are ready:
    Cloud SQL row change, not a maintenance 503 or IAP denial. Verify the
    primary-only block leaves the approved pre-DNS writer canaries working.
    Keep the block until writer canaries and post-DNS checks pass.
-   Rehearse the
-   [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Rehearse the [announced first-cutover read outage](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Notify affected DC verification readers before the freeze and end
+   the window only after their signed-in reads pass on the primary
+   Cloud Run API after DNS moves. Expect the DC verification synthetic to
+   fail while the DC app drains. It does not page, and traffic to that
+   backend is outside the Cloud Run API SLOs and burn-rate alerts.
+   Do not wait for that monitor to pass or change paging for the
+   primary-host probe or public uptime because of the DC-only outage.
+   Use the existing maintenance snooze for any separately planned
+   Cloud Run API maintenance.
    After DNS and signed-in checks pass, follow the same cutover procedure to
    release the named API revision pin only if that verified revision is
    still the latest created and ready revision. Verify the primary-host
@@ -1013,7 +1021,7 @@ Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
-rows there. They use that hostname until the production DNS move.
+rows there. They use that hostname until the planned read outage begins.
 Before retiring the legacy listener, inventory client and project readers on the old
 listener and verify that each has moved to an approved replacement
 serving its routes. The verification hostname does not serve these routes.
@@ -1061,6 +1069,18 @@ Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
 read-only DC verification hostname.
+
+**Plan a first-cutover API read outage.** Before the freeze, announce the
+window to affected readers and agree on the abort criteria. Reads on the
+DC verification hostname stop when its hardened app enters maintenance
+to serve DC health during candidate verification. Any remaining reads on
+the legacy app stop when it is shut down. Do not keep either app serving
+reads, grant ordinary readers access to the pre-DNS canary backend, or
+use the private tag to avoid the outage. For affected readers, the window
+ends only after production DNS moves and their signed-in checks pass on
+the primary Cloud Run API. If the cutover is blocked or aborted, notify
+readers that the outage continues until a safe read path is verified;
+do not lift any database or write fence to restore reads.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1556,8 +1576,10 @@ If failback is aborted, end it before the route rollback. A later
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
    database connection intended for releases. Use an approved cutover
-   operator identity with `run.jobs.runWithOverrides` on this Liquibase
-   job and access to monitor the execution and read its logs. Do not use
+   operator identity with `run.jobs.runWithOverrides` for this status
+   check and `run.jobs.run` for the plain update in step 3, both on this
+   Liquibase job. The operator also needs access to monitor the executions
+   and read their logs. Do not use
    the CI deploy identity or grant it overrides. Override the args for
    this execution only, then read the logs. Require **no pending changesets
    apart from repeatable 008**:
@@ -1619,8 +1641,11 @@ If failback is aborted, end it before the route rollback. A later
    health backend using the [DC failback
    preparation](#verify-dc-failback-before-shifting-api-traffic),
    and confirm its listener serves `/health` from a maintenance-mode,
-   Quartz-disabled DC app against the read-only DC database. Allow the
-   pre-DNS Host header for exact `/health` on the DC TLS listener. In a
+   Quartz-disabled DC app against the read-only DC database. At this
+   point the DC verification hostname no longer serves API reads, even
+   though health is up. Confirm that affected readers were notified of
+   the planned outage. Allow the pre-DNS Host header for exact `/health`
+   on the DC TLS listener. In a
    separate interactive apply, set only `dc_failback.route_health = true`;
    leave `dc_failback.route_api = false` and tag access `disabled`.
    Use the certificate-backed `predns_hostname` and pin the connection to
@@ -1786,13 +1811,14 @@ If failback is aborted, end it before the route rollback. A later
    Any failed or missing check blocks DNS cutover and retirement. Keep DC
    in maintenance with writes blocked while resolving failures.
 
-   At the production DNS move, switch migrated readers from the DC IAP
-   verification hostname to the **primary IAP-protected API hostname backed
-   by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
-   returns the expected authorized record. Do not use the DC verification
+   At the production DNS move, direct migrated readers to the **primary
+   IAP-protected API hostname backed by Cloud Run**. Verify a signed-in
+   `GET /user/{id}` on the primary hostname returns the expected
+   authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
    Other production readers verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
+   End the announced read outage only after these signed-in checks pass.
    Configure writers to use their verified programmatic IAP clients on the
    primary hostname, but keep routine writes paused until step 7 lifts the
    primary write deny. Do not reopen the legacy writer listener.

@@ -147,6 +147,13 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
+Announce the first-cutover read outage to affected DC verification readers
+before the freeze. End it only when their signed-in reads pass on the
+primary Cloud Run API after DNS moves. The DC verification synthetic
+can fail in that window without paging, and its backend is outside the
+Cloud Run API SLOs. This does not change alerting for the primary API
+or public uptime.
+
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
