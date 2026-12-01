@@ -292,7 +292,9 @@ respectively; never use those values to bypass the production gate.
   through CI's fixed Liquibase `update` job. If data was lost, follow the
   [rollback-window PITR](#outage-forced-failback-fence) or
   [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
-  `liquibase:rollback` is for local and legacy DC databases only.
+  `liquibase:rollback` is for local or disposable databases only. Never run it
+  on legacy DC production data: changeset 004's rollback truncates the
+  `user` table. Use a reviewed forward changeset or restore from backup instead.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
   credentials. For the app and Liquibase, do not put userinfo or `user`,
@@ -711,6 +713,10 @@ schema, and grant neither the app nor Liquibase access. Include the probe
 schema in the DMS initial load and CDC and in later application-data
 seeds. Do not add it to the source binlog or reverse-channel exclusions.
 
+The following Liquibase rollback procedure is for local or disposable
+databases only. For legacy DC production schema recovery, use a reviewed
+forward changeset or restore from backup; do not run Liquibase rollback.
+
 If rolling back changeset 007, freeze changes to IAP bindings and record
 `SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
 Stop the upgraded build or replace it with a schema-compatible build
@@ -851,12 +857,15 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
-[production paging preflight](#production-paging-preflight). In the staging
-cutover rehearsal, run the step 6 post-DNS signed-in probe on the staging
-primary hostname from an IPv6-only network that uses DNS64 and requires
-NAT64 to reach the IPv4-only staging load balancer. Record the verified
-NAT64 peer address and successful authorized read. Do not freeze production
-writes if any check fails or a candidate digest changes.
+[production paging preflight](#production-paging-preflight). Before the
+freeze, identify which client networks use DNS64 and record the NAT64
+prefix for each of their DNS64 resolvers. If none uses DNS64, record that
+instead of running the NAT64 rehearsal. Otherwise, rehearse the step 6 DNS
+checks and post-DNS signed-in probe on the staging primary hostname from
+a representative IPv6-only network that uses DNS64 and requires NAT64 to
+reach the IPv4-only staging load balancer. Record the DNS results, verified
+NAT64 peer address, and successful authorized read. Do not freeze
+production writes if any required check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1686,8 +1695,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    IPv4 to be the only A answer in both checks. The authoritative servers
    must return no AAAA answers. A client resolver may return no AAAA
    answers or only DNS64-synthesized AAAA answers that encode exactly the
-   load balancer's IPv4 according to RFC 6052 using that resolver's NAT64
-   prefix (the well-known `64:ff9b::/96` if used, or its documented prefix).
+   load balancer's IPv4 according to RFC 6052 using the NAT64 prefix
+   recorded for that resolver before the freeze (the well-known
+   `64:ff9b::/96` if used, or its documented prefix).
    Any other AAAA answer fails the check. Wait out cached legacy answers
    and recheck; do not send IAP credentials or end the read outage until
    both checks pass.

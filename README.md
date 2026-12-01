@@ -410,8 +410,11 @@ Liquibase `update` job. If data was lost, use
 [PITR during the rollback window](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [PITR after DC retirement](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement).
 Do not run `liquibase:rollback` against Cloud SQL.
+For legacy DC production, use a reviewed forward changeset or restore
+from backup, not Liquibase rollback: changeset 004's rollback truncates
+the `user` table.
 
-For local or DC databases only, follow the [007 rollback procedure](#roll-back-changeset-007)
+For local or disposable databases only, follow the [007 rollback procedure](#roll-back-changeset-007)
 and confirm 008 and 007 are the two most recently applied changesets:
 
 ```bash
@@ -663,12 +666,14 @@ and remove legacy AAAA records. Before sending IAP credentials to the
 DNS-resolved primary hostname, require the load balancer's IPv4 as the
 only A answer from both authoritative and client-side DNS, and no
 authoritative AAAA answers. A client AAAA is acceptable only if it uses
-that resolver's NAT64 prefix and embeds exactly that IPv4 per RFC 6052.
+the NAT64 prefix recorded for that resolver before the freeze and embeds
+exactly that IPv4 per RFC 6052.
 Any other AAAA answer blocks the IAP probe. Wait out cached legacy
-answers and recheck. Before freezing production writes, record a
-successful signed-in staging read from an IPv6-only DNS64 network that
-uses NAT64 to reach the staging load balancer, including the connected
-peer address. After production DNS moves, require the authorized read
+answers and recheck. Before freezing production writes, record each
+DNS64 resolver's NAT64 prefix and rehearse the DNS checks and a signed-in
+staging read from a representative IPv6-only DNS64 network. Record the
+DNS results, NAT64 peer address, and authorized response, or record
+"no DNS64 clients" if none uses DNS64. After production DNS moves, require the authorized read
 from each affected DNS64 client network over NAT64, with the connected
 peer matching a validated synthesized AAAA answer. Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
@@ -1078,7 +1083,8 @@ with the verified subjects of the intended admins; there is no email fallback.
 
 #### Roll back changeset 007
 
-This procedure applies to local and DC databases only, not Cloud SQL.
+This procedure applies only to local or disposable databases, not
+legacy DC production or Cloud SQL.
 
 Before rolling back changeset 007, stop application and operator writes and
 stop or replace every upgraded app instance that can reach the database.
