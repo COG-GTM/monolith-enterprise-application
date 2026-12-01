@@ -29,6 +29,9 @@ public class MessagingHarnessITest {
         assumeTrue("HARNESS_JMS_BROKER_URL not set", brokerUrl != null && !brokerUrl.isBlank());
         int employeeId = requiredId("HARNESS_EMPLOYEE_ID");
         int clientId = requiredId("HARNESS_CLIENT_ID");
+        if (MessagingProvider.resolve(System.getenv("MESSAGING_PROVIDER")) == MessagingProvider.PUBSUB) {
+            throw new IllegalStateException("The DC consumer check needs JMS delivery: use MESSAGING_PROVIDER=activemq or both");
+        }
 
         Map<String, Object> properties = new HashMap<>();
         properties.put("JMS_BROKER_URL", brokerUrl);
