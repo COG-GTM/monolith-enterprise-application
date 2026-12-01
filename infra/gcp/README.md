@@ -185,7 +185,9 @@ exact-path binding and check for broader direct or inherited access using
 the [IAP inheritance preflight](#iap-inheritance-preflight). Check each
 API backend the probe is allowed to use: Cloud Run, DC verification if
 configured, and the main API routed to DC during the staging failback
-rehearsal. Do not follow redirects.
+rehearsal. Before production DNS moves, use `curl --noproxy '*' --resolve
+"${PRIMARY_HOST}:443:${LB_IP}"` for the primary Cloud Run checks. Do not
+follow redirects.
 
 - On each backend in normal mode, require `GET /app/info` to return HTTP
   200 with app-info JSON and `HEAD /app/info` to return HTTP 200 without
@@ -205,10 +207,22 @@ rehearsal. Do not follow redirects.
   Where Cloud Armor denies a path first, record that deny separately
   rather than treating it as an IAP deny. Test an Armor-permitted
   business read to prove the IAP restriction.
-- Correlate each denial with the load balancer log and confirm the app
-  or DC listener did not receive the request. Record the backend,
-  method, path, and result without recording credentials. Stop if a
-  denial is missing or a request reaches a business route.
+- For Cloud Run, correlate each denial with the load balancer log and
+  confirm the app did not receive the request. For DC verification and
+  DC API, leave backend request logging disabled. Use a distinct
+  nonsecret User-Agent for each request. First confirm a successful
+  probe GET appears in the DC TLS listener access log with its Host,
+  path, and User-Agent. Then require HTTP 403 with
+  `X-Goog-IAP-Generated-Response: true` for the business read rejected
+  by IAP. For the POST, verify that the live Cloud Armor policy denies
+  the exact path and method (an explicit deny or the verification
+  policy's default deny), and require HTTP 403 without the IAP header
+  in the staging check with temporary fences off. After allowing for
+  log delivery, confirm neither denied request appears in the DC
+  listener log. If the positive control is missing, absence is not
+  evidence. Record the backend, method, path, and result without
+  recording credentials. Stop if a denial is missing or a request
+  reaches a business route.
 
 ## Before a future staging deployment
 
