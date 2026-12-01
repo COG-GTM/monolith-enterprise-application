@@ -1320,8 +1320,17 @@ comparison, or retention check fails.
 )
 ```
 
-Re-run
-status with the same image against a fresh DC-snapshot copy; require **no
+Before promoting, have the designated cutover operator read the retained
+file as themselves from the workstation that will run the post-promotion
+gate. On that workstation, set `DC_CHANGESET_MANIFEST` to the retained
+absolute path and `DC_CHANGESET_SHA256` to the recorded hash; require
+`test -r "$DC_CHANGESET_MANIFEST"` and confirm
+`sha256sum < "$DC_CHANGESET_MANIFEST"` matches the recorded hash.
+Record the successful access check. If the operator cannot read the actual
+file there or the hash differs, keep the fence active and stop before
+promotion; the recorded hash alone is not sufficient.
+
+Re-run status with the same image against a fresh DC-snapshot copy; require **no
 pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
