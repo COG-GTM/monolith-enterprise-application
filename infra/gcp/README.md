@@ -500,8 +500,10 @@ DNS/TLS, app, database and Slack destination are ready:
    for the restored instance.
    Keep the API on Cloud Run and DC read-only. Rehearse the
    [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence) at the
-   points specified by the PITR procedure: restore workload IAM during
-   target adoption, then complete the edge handoff after reattestation.
+   points specified by the PITR procedure: run the workload IAM plan gate
+   and restore grants before applying dependent connector or revision
+   changes. Verify the maintenance pin and workload logins on the
+   restored instance, then complete the edge handoff after reattestation.
    Terraform permits IAM restoration under an active forced deny only
    in maintenance with Quartz off and the SQL-only fence cleared.
    Verify the live GET/HEAD-only policy on the primary and any configured
@@ -574,14 +576,12 @@ DNS/TLS, app, database and Slack destination are ready:
    reached the fenced DC binlog position before promotion. After the
    state handoff, verify the `cloud_sql_instance_name` and
    `cloud_sql_connection_name` outputs name the promoted instance.
-   Rehearse deploying and pinning the new maintenance revision in both
-   return paths; verify its live JDBC URL targets the promoted instance
-   and its maintenance and Quartz settings match the return procedure
-   before restoring workload IAM. Verify the connector and login grants
-   restore access only to the promoted instance, and neither workload
-   retains effective access to the former primary.
    Rehearse the same [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence)
-   without changing either route. Verify the live method-specific rule
+   without changing either route. Gate and apply the workload IAM plan
+   before the dependent connector and revision changes. Verify the new
+   maintenance pin, its live JDBC URL, Quartz off, and both workloads'
+   login access to the promoted instance only before the edge handoff.
+   Verify the live method-specific rule
    before removing any forced deny. Run the same signed write-502 and
    GET-200 checks in staging and production once the hostname reaches
    the Cloud Run API policy and serves the verified non-maintenance
@@ -939,6 +939,10 @@ pausing writers.
   `/liquibase/changelog` and `LIQUIBASE_COMMAND_CHANGELOG_FILE` to
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
+  To roll back a Cloud SQL schema change, ship a reviewed forward changeset
+  through CI's fixed Liquibase `update` job. If data was lost, follow the
+  [Cloud SQL PITR procedure](#outage-forced-failback-fence) instead.
+  `liquibase:rollback` is for local and legacy DC databases only.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
   credentials. For the app and Liquibase, do not put userinfo or `user`,
@@ -1721,7 +1725,10 @@ Review the saved plan and run this gate before applying that same file.
 The gate rejects changes outside its database-resource allowlist and
 changes to an existing instance's Cloud SQL database version. It rejects
 deletion or replacement of app or Liquibase Cloud SQL grants and IAM
-database users. It also
+database users. Use the separate
+[workload IAM restore plan](#hand-off-the-cloud-run-api-fence) for PITR
+instance-condition replacements; do not combine them with a reverse-replication
+apply. This gate also
 rejects account or secret-version changes unless connector enforcement is
 REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
@@ -3027,13 +3034,14 @@ Use the restored instance as the target for the import, IAM and connector,
 and maintenance revision steps only; do not run the DMS promotion or DC
 route-switch steps. Set `cloud_sql_instance_name` and import the restored
 instance into the existing Terraform resource address. Recreate or import
-the app and Liquibase IAM database users. Repoint both connectors.
-Before serving traffic, verify and pin a new Cloud Run maintenance
-revision with Quartz off that targets the restored instance. Restore and
-verify workload IAM using step 1 of the
+the app and Liquibase IAM database users. Restore and verify workload IAM
+using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
-and any forced deny still live. Verify both workloads can connect and log
-in to the restored instance.
+and any forced deny still live, before applying the connector and revision
+changes that depend on those grants. Repoint both connectors. Before
+serving traffic, verify and pin a new Cloud Run maintenance revision with
+Quartz off that targets the restored instance, and verify both workloads
+can connect and log in there.
 
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
@@ -3628,8 +3636,9 @@ backend 5xx, all four SLO burn policies, and the main signed-in IAP
 paging policy if configured. Keep public uptime and DC alerts active,
 and continue checking signed-in reads while the main hostname still
 serves DC. End the maintenance snooze if return is abandoned, before
-any route rollback.
-
+any route rollback. Complete step 1 of the
+API fence handoff below before applying the connector and revision changes
+that depend on workload IAM.
 In both planned and forced return, keep both DC routes and any active
 API deny in place while deploying a **new** Cloud Run maintenance revision
 with `maintenance_mode = true` and `quartz_enabled = false`. The revision
@@ -3642,12 +3651,12 @@ is ready and inspect its live `JDBC_URL` against the promoted instance's
 name, pin it to 100% of Cloud Run traffic, clear older tags, and verify the
 live pin and that older revisions and Quartz work have drained as in the
 planned failback. Stop if the new revision cannot be deployed, verified or
-pinned.
-Complete the API fence handoff below before continuing.
+pinned. Verify both workloads can connect and log in to the adopted
+instance, then complete steps 2 and 3 of the API fence handoff below.
 
 #### Hand off the Cloud Run API fence
 
-Keep the verified maintenance pin, Quartz off, both routes unchanged,
+Keep maintenance on, Quartz off, both routes unchanged,
 and routine Liquibase runs, client writes and CI paused. For each step,
 save a fresh plan with `terraform plan -out=FILE`, inspect it with
 `terraform show FILE`, and apply only the reviewed file with
@@ -3658,15 +3667,29 @@ if a plan or live check does not match the step.
    MySQL grants at their original scopes and verify them with
    `SHOW GRANTS`. Clear `cloud_sql_failback_fence`. If the forced deny
    is active, keep `forced_failback_fence = true` and set
-   `restore_workload_iam_under_forced_deny = true`. Save a plan with
+   `restore_workload_iam_under_forced_deny = true`. Verify the live
+   priority-0 deny on the primary and configured pre-DNS policies before
+   and after the IAM apply. Save a plan with
    `-target=google_project_iam_member.cloud_sql`. The only permitted
-   resource changes are restoring the four workload IAM grants. Verify
-   any priority-0 forced deny remains live on the primary and configured
-   pre-DNS policies. After IAM propagates, verify all four grant
-   conditions name only the adopted instance and both workloads can
-   connect and log in there, with no effective access to the former
-   primary through any direct, inherited or group grant.
-2. **Install and verify the method-specific deny.** Set
+   resource changes are creating missing grants or, with maintenance on,
+   Quartz off and the forced deny live, replacing any of the four grants
+   still scoped to the former instance. Such replacements may change only
+   the condition's instance name, not the project, member, role, condition
+   title or description. Do not allow standalone deletes, SQL user changes,
+   or any other resource change. Set `FORMER_INSTANCE` to the recorded
+   former instance name and run this gate before applying the reviewed file:
+
+   ```bash
+   set -o pipefail
+   terraform show -json workload-iam-restore.tfplan |
+     jq -e --arg former "$FORMER_INSTANCE" -f workload-iam-restore-plan.jq
+   ```
+
+   Stop if the gate fails. After IAM propagates, verify all four grant
+   conditions name only the adopted instance, with no effective access
+   to the former primary through any direct, inherited or group grant.
+2. **Install and verify the method-specific deny.** After verifying the
+   new maintenance pin and both workloads' login to the adopted instance, set
    `return_api_read_only = true` without changing the forced fence or
    IAM restoration input. The only permitted changes are adding the
    priority-10 rule on the primary and configured pre-DNS policies and
@@ -3907,12 +3930,13 @@ not a project-scoped CLI list or a wait on the regional long-running
 operation. Start one execution only:
 
 ```sh
-run_api() {
+run_api() (
+  { set +x; } 2>/dev/null
   local token
   token=$(gcloud auth print-access-token) || return
   curl --fail --silent --show-error --max-time 30 --header @- "$@" \
     <<< "Authorization: Bearer $token"
-}
+)
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
   jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \

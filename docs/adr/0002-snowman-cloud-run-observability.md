@@ -265,9 +265,11 @@ with the cutover record.
 For return and PITR, use the foundation's
 [saved-plan API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
 Terraform permits restoring workload IAM under the forced deny only in
-maintenance with Quartz off and the SQL-only fence cleared. Verify access
-to the adopted instance only, with no effective access to the former
-primary. Before removing the forced deny, verify the live GET/HEAD-only
+maintenance with Quartz off and the SQL-only fence cleared. Run the IAM
+plan gate and restore grants before applying dependent connector or
+revision changes. Before the edge handoff, verify the new maintenance pin
+and both workloads' access to the adopted instance only, with no effective
+access to the former primary. Before removing the forced deny, verify the live GET/HEAD-only
 policy alongside it. After removing the forced deny, require a
 `return_api_read_only` Cloud Armor 502 for a signed write canary and
 HTTP 200 for a signed GET in staging and production once the verified

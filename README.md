@@ -135,11 +135,15 @@ Running update patches:
 mvn liquibase:update
 ```
 
-And to rollback those particular patches:
+To roll back those patches on a local or legacy DC database only:
 
 ```xml
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
+
+For Cloud SQL, use a reviewed forward changeset through CI's fixed Liquibase
+`update` job, or follow the [Cloud SQL PITR runbook](infra/gcp/README.md#outage-forced-failback-fence)
+if data was lost. Do not run `liquibase:rollback` against Cloud SQL.
 
 ### <a name="scalability"></a>Scalability
 
