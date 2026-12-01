@@ -301,10 +301,14 @@ Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
 pre-cutover DC deploy so existing callers can still send `/user` writes
 directly to DC Jetty. Reads still require a verified IAP assertion and the
 usual owner-or-admin check; unauthenticated reads return HTTP 401.
-When the failback backends are provisioned, configure the DC
-app's `IAP_AUDIENCE` from `terraform output -raw dc_app_iap_audience` in
+At this hardened DC deploy, set the DC app's `IAP_AUDIENCE` from
+`terraform output -raw dc_app_iap_audience` in
 #86's `infra/gcp`. It contains the Cloud Run API, DC verification, and DC API
-backend audiences in that order. Cloud Run must leave ownership enforcement
+backend audiences in that order. Before retiring direct readers, use the DC
+verification hostname to make a signed-in `GET /user/{id}` as the owner (or an
+allowed admin). Require HTTP 200 and the expected user row without a
+`password` field before moving readers to the IAP path.
+Cloud Run must leave ownership enforcement
 unset or set it to `true`, and its `IAP_AUDIENCE` must remain the single
 Cloud Run API backend audience (Terraform input `iap_audience`).
 DMS copies the schema, Liquibase changelog, and backfilled
