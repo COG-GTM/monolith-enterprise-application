@@ -2097,10 +2097,9 @@ writes fenced; do not grant execution back to CI.
    Run the update only after the first check passes. Require a single
    100% traffic target with `latestRevision: true` that resolves to
    `API_REVISION`. Recheck health and a signed-in read on the primary
-   hostname. Only after those checks and the post-tag Quartz check pass,
-   remove any remaining tags from the maintenance revision, let in-flight
-   requests drain, delete it, and confirm it is absent and no longer
-   running. Keep routine writes and CI paused until these checks pass.
+   hostname and require the post-tag Quartz check to pass. Keep
+   `MAINTENANCE_REVISION` available to restore the verified pin if a
+   canary or listener closure check fails. Keep routine writes and CI paused.
    Keep the primary write deny in place through the preceding checks.
    Verify the serving revision has the reviewed Terraform-managed
    `ALLOWED_WRITE_ORIGINS` value, or omits it if the list is empty.
@@ -2146,6 +2145,9 @@ writes fenced; do not grant execution back to CI.
    if used. Then set `cutover_api_read_only = false` in a separate
    interactive apply. Verify the temporary deny is gone and the normal
    WAF and pre-DNS IAP isolation are unchanged.
+   Only after these checks pass, remove any remaining tags from
+   `MAINTENANCE_REVISION`, let in-flight requests drain, delete it,
+   and confirm it is absent and no longer running.
    Resume writes only through the
    verified IAP-backed replacements. Only now release the queued legacy
    `/user` deletes through those verified replacements.
