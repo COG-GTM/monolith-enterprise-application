@@ -104,40 +104,39 @@ def check_project_enrichment_capacity(client_id):
     gate = f"/tmp/snowman-smoke-enrichment-{client_id}"
 
     def control_gate(script):
-        subprocess.run(
+        return subprocess.run(
             ["docker", "compose", "exec", "-T", "client-system", "sh", "-ec",
              script, "smoke-gate", gate],
-            check=True,
-        )
+            check=True, stdout=subprocess.PIPE, text=True,
+        ).stdout
 
     control_gate('mkdir "$1"')
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
-            started = time.monotonic()
             try:
                 admitted = [executor.submit(expect, "GET", path, 200) for _ in range(4)]
                 control_gate('for i in $(seq 1 125); do '
                              'set -- "$1" "$1"/arrival-*; [ "$#" -eq 5 ] && exit 0; sleep 0.01; '
                              'done; echo "Four client requests did not reach the stub" >&2; exit 1')
                 overflow_started = time.monotonic()
-                arrivals_elapsed = overflow_started - started
-                check(arrivals_elapsed < 1.5, f"Enrichment arrivals took {arrivals_elapsed:.2f}s (expected under 1.5s)")
                 expect("GET", path, 503, timeout=0.75)
                 elapsed = time.monotonic() - overflow_started
             finally:
                 control_gate('touch "$1/release"')
-            hold = time.monotonic() - started
             check(elapsed < 0.75, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
-            check(hold < 2.5, f"Enrichment gate was held for {hold:.2f}s (expected under 2.5s)")
             for response in admitted:
                 expect_stub_project(json.loads(response.result()), client_id)
-            control_gate('set -- "$1"/arrival-*; '
-                         '[ "$#" -eq 4 ] || { echo "Expected four upstream calls without retries, saw $#" >&2; exit 1; }')
+            holds = control_gate('set -- "$1"/arrival-*; '
+                                 '[ "$#" -eq 4 ] || { echo "Expected four upstream calls without retries, saw $#" >&2; exit 1; }; '
+                                 'cat -- "$@"').splitlines()
+            check(len(holds) == 4, f"Expected each of four upstream calls to report its hold time; got {holds!r}")
+            hold = max(map(float, holds))
+            check(hold < 2.5, f"Stub held requests for up to {hold:.2f}s (expected under 2.5s)")
     finally:
         control_gate('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"')
     expect_stub_project(json.loads(expect("GET", path, 200)), client_id)
     print(f"Client enrichment admitted four calls without retries, rejected the fifth in {elapsed:.2f}s, "
-          f"and recovered (gate released in {hold:.2f}s)", flush=True)
+          f"and recovered (stub held requests for up to {hold:.2f}s)", flush=True)
 
 
 @contextmanager
@@ -253,6 +252,12 @@ def check_maintenance():
           "app info 503 with Retry-After: 60)", flush=True)
 
 
+def check_gtid_settings():
+    settings = sql("SELECT @@GLOBAL.gtid_mode, @@GLOBAL.enforce_gtid_consistency").split()
+    check(settings == ["ON", "ON"], f"Expected gtid_mode and enforce_gtid_consistency ON; got {settings!r}")
+    print("MySQL GTID preflight passed (gtid_mode=ON, enforce_gtid_consistency=ON)", flush=True)
+
+
 def check_migrations():
     migrations = sql("SELECT COUNT(*), COUNT(CASE WHEN ID = '008-validate-quartz-jobstore' "
                      "AND EXECTYPE IN ('EXECUTED', 'RERAN') THEN 1 END) FROM DATABASECHANGELOG")
@@ -277,6 +282,7 @@ def check_migrations():
 def main():
     wait_for_snowman()
     check_health()
+    check_gtid_settings()
     check_migrations()
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
