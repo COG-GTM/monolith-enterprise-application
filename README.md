@@ -181,6 +181,15 @@ Store the independently reviewed Cloud Run v2 update-job baseline there as
 `LIQUIBASE_REVIEWED_JOB_JSON` as one compact JSON line. Omit password entries for IAM authentication;
 any password entry must be a Secret Manager reference, never a literal.
 
+Before approving production publication, set the same variables separately
+in the protected `production` environment: record
+`LIQUIBASE_GUARD_STAGING_VERIFIED=true` only after reviewing the passing
+staging rehearsal, and set `LIQUIBASE_REVIEWED_JOB_JSON` to the independently
+reviewed full v2 production update-job baseline as one compact JSON line.
+Capture it after a no-drift Terraform plan with deployments paused. Do not
+reuse the staging baseline or populate it from a live job during release.
+The same password-entry rules apply.
+
 CI publishes the reviewed image to Artifact Registry and records the digest
 and environment, then stops without changing or running the job. The separate
 executor checks for unfinished executions before publication, checks fresh v2
