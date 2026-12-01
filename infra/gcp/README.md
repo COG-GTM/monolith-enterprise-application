@@ -83,6 +83,8 @@ scope; move needed grants to their intended individual backends.
 Compare applicable inherited access, including expanded groups, against
 the backend's intended access: `predns_iap_access_members` on the exact
 pre-DNS host and configured read-probe paths;
+`primary_reader_iap_members` on the exact primary host and configured
+read paths on the Cloud Run and DC API backends;
 `browser_writer_canary_members` for the isolated browser listener;
 `dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
 the probe's exact-path grant for DC verification; and
@@ -1914,10 +1916,22 @@ writes fenced; do not grant execution back to CI.
    through step 5.
 
 4. Before switching production DNS, confirm the production DC failback
-   backends are provisioned as described below. Apply the production `iap_access_members`
-   allowlist and verify that every existing human and service caller has
-   `roles/iap.httpsResourceAccessor` on both the production main API backend
-   and the DC API backend (not the DC verification backend). Keep the
+   backends are provisioned as described below. Apply `iap_access_members`
+   for callers approved for unscoped API access. Move migrated read-only
+   callers to `primary_reader_iap_members` instead; set
+   `primary_reader_paths` to their exact approved numeric `/user/{id}`
+   and `/employee/{id}` read paths. Verify the resulting
+   `roles/iap.httpsResourceAccessor` grants on both the production main
+   and DC API backends. Readers' grants match only the primary hostname
+   and those exact paths. Cloud Armor permanently allows only GET and HEAD
+   on the numeric user and employee read routes while the grants exist,
+   independent of the cutover and return flags. Do not grant unscoped access
+   to cover other read routes: in particular `DELETE /client/{id}` shares
+   its path with the read, and client and project readers need their
+   separately verified replacements described above. Run the
+   [IAP inheritance preflight](#iap-inheritance-preflight) on both API
+   backends and rule out any unscoped grant via direct, group, or inherited
+   access for migrated readers. Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
 5. After Quartz preflight succeeds and before switching production DNS,
@@ -2104,9 +2118,15 @@ writes fenced; do not grant execution back to CI.
    and recheck; do not send IAP credentials or end the read outage until
    both checks pass.
    Then direct migrated readers to the **primary IAP-protected API hostname
-   backed by Cloud Run**. Verify a signed-in
-   `GET /user/{id}` on the primary hostname returns the expected
-   authorized record. Do not use the DC verification
+   backed by Cloud Run** using only their scoped reader grants. Verify
+   each reader's signed GET on its approved path returns the expected
+   authorized record. Rehearse with the temporary fences off: require
+   IAP denial for a signed disposable client write outside the scope and
+   a Cloud Armor HTTP 403 for a signed non-GET/HEAD request on the exact
+   allowed read path; verify no request reaches the app or changes rows.
+   Before resuming production callers, confirm the scoped grants and
+   permanent method rules remain live after lifting the temporary fence.
+   Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
    Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
@@ -2707,8 +2727,9 @@ backend and stop if anyone other than the canary principal has access.
    any dedicated operator test service account as `serviceAccount:EMAIL`.
    Put approved pre-cutover direct readers in the separate
    `dc_verification_reader_iap_members` set, never in the operator set.
-   Grants for `iap_access_members` are on the
-   separate DC API backend, not the verification backend. Terraform requires
+   Grants for `iap_access_members` and the primary-host-only conditional
+   grants for `primary_reader_iap_members` are on the separate DC API
+   backend, not the verification backend. Terraform requires
    both `iap_synthetic_probe_service_account_email`
    (the dedicated same-project probe account) and `iap_programmatic_client_id`
    (the shared OAuth client) when the verification hostname is enabled.
@@ -3105,7 +3126,11 @@ backend and stop if anyone other than the canary principal has access.
    the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on the DC API backend
-   serve the primary and retained API hostnames. Keep the separate Cloud
+   serve the primary and retained API hostnames. Migrated read-only
+   callers keep the same conditional primary-host and exact read-path
+   grants during this route switch; verify their approved signed reads
+   and the permanent method rule even after lifting the DC write fence.
+   Keep the separate Cloud
    Armor policies attached: the DC API backend uses the production WAF,
    with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
    read-only method and path limits.

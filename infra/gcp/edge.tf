@@ -7,6 +7,7 @@ locals {
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
   api_policy_keys            = ["app", "predns", "dc-api", "dc-writer", "browser-canary"]
   api_read_only_expression   = "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+  primary_reader_iap_scope   = "request.host == ${jsonencode(lower(var.domain))} && (${join(" || ", [for path in var.primary_reader_paths : "request.path == ${jsonencode(path)}"])})"
   uptime_check_ip_batches = chunklist(distinct(sort([
     for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
     "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
@@ -116,6 +117,23 @@ resource "google_compute_security_policy" "app" {
       match {
         expr {
           expression = local.api_read_only_expression
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = contains(["app", "dc-api"], each.key) && length(var.primary_reader_iap_members) > 0 ? [1] : []
+
+    content {
+      action      = "deny(403)"
+      priority    = 20
+      preview     = false
+      description = "Enforce GET and HEAD on numeric user and employee read routes"
+
+      match {
+        expr {
+          expression = "request.path.matches('^/(user|employee)/[0-9]+$') && request.method != 'GET' && request.method != 'HEAD'"
         }
       }
     }
@@ -352,6 +370,18 @@ resource "google_iap_web_backend_service_iam_member" "access" {
   web_backend_service = google_compute_backend_service.app.name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
+}
+
+resource "google_iap_web_backend_service_iam_member" "primary_reader" {
+  for_each            = var.primary_reader_iap_members
+  web_backend_service = google_compute_backend_service.app.name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+
+  condition {
+    title      = "snowman-primary-reader"
+    expression = local.primary_reader_iap_scope
+  }
 }
 
 resource "google_compute_backend_service" "predns" {
