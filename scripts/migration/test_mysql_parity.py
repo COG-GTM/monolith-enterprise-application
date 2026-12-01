@@ -16,7 +16,7 @@ from mysql_parity import BundleOnlySocket, column_expression, compare, is_loopba
 from mysql_parity import EXIT_CODES, wait_for_position
 
 
-def mock_metadata(prefix, reader, *args):
+def mock_metadata(prefix, expected_uuid, reader, *args):
     return reader(MagicMock(), *args)
 
 
@@ -119,6 +119,25 @@ class ReplicaLagTest(unittest.TestCase):
 
 
 class LagGateTest(unittest.TestCase):
+    def test_lag_from_another_replica_does_not_pass(self):
+        table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
+        with (
+            patch("mysql_parity.connect"),
+            patch("mysql_parity.database_identity", side_effect=[
+                ("left", "db"), ("right", "db"), ("another", "db"),
+                ("left", "db"), ("right", "db"),
+            ]),
+            patch("mysql_parity.source_position", return_value=("binlog.000001", 42)),
+            patch("mysql_parity.tables", return_value={"example"}),
+            patch("mysql_parity.table_summary", return_value=table),
+            patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}) as lag,
+        ):
+            report = compare(MagicMock(), MagicMock(), set(), 0)
+        lag.assert_called_once()
+        self.assertEqual(report["tables"][0]["status"], "MATCH")
+        self.assertEqual(report["replication_lag"]["before"]["state"], "wrong_server")
+        self.assertEqual(report["status"], "LAG_FAILED")
+
     def test_failed_sample_on_either_side_of_scan_fails_lag_gate(self):
         available = {"state": "available", "seconds": 0}
         unavailable = ReadTimeoutError()
@@ -147,10 +166,10 @@ class DriftConfirmationTest(unittest.TestCase):
         status_connection._socket = MySQLTCPSocket()
         table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
 
-        def metadata(prefix, reader, *args):
+        def metadata(prefix, expected_uuid, reader, *args):
             if reader is wait_for_position:
                 return reader(status_connection, *args)
-            return mock_metadata(prefix, reader, *args)
+            return mock_metadata(prefix, expected_uuid, reader, *args)
 
         client, server = socket.socketpair()
         with (

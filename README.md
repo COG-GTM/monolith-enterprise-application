@@ -205,7 +205,9 @@ omit the limit to compare data on two standalone databases. The tool reads MySQL
 before and after the scans, with
 UTC timestamps. Both samples must be available and within any configured limit.
 Lag and binlog metadata use separate connections so a failed metadata query does
-not interrupt table scans.
+not interrupt table scans. The checker verifies that each metadata connection
+reaches the same MySQL server UUID as its scan connection. Lag from a different
+replica fails the check even without a lag limit.
 This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
 its source UUID and applied binlog position as well as the lag metric before
 configuring the bot.

@@ -19,6 +19,9 @@ except ImportError:
 else:
     CONNECTOR_AVAILABLE = True
 
+    class MetadataServerMismatch(Error):
+        pass
+
     class BundleOnlySocket(MySQLTCPSocket):
         def build_ssl_context(self, ssl_ca=None, **options):
             if not ssl_ca:
@@ -121,14 +124,18 @@ def replica_lag(target, source_uuid=None):
     return {"state": "available", "seconds": max(lag)}
 
 
-def read_metadata(prefix, reader, *args):
+def read_metadata(prefix, expected_uuid, reader, *args):
     with connect(prefix) as connection:
+        if database_identity(connection)[0] != expected_uuid:
+            raise MetadataServerMismatch()
         return reader(connection, *args)
 
 
-def sample_lag(metadata, source_uuid):
+def sample_lag(metadata, target_uuid, source_uuid):
     try:
-        lag = metadata("TARGET_MYSQL", replica_lag, source_uuid)
+        lag = metadata("TARGET_MYSQL", target_uuid, replica_lag, source_uuid)
+    except MetadataServerMismatch:
+        lag = {"state": "wrong_server", "seconds": None}
     except Error as exc:
         lag = {"state": "query_failed", "seconds": None, "mysql_errno": exc.errno}
     return {**lag, "sampled_at": datetime.now(timezone.utc).isoformat()}
@@ -153,9 +160,9 @@ def source_commits_visible(source):
     return bool(no_owned_gtids) if gtid_enabled else None
 
 
-def source_metadata(metadata, reader):
+def source_metadata(metadata, source_uuid, reader):
     try:
-        return metadata("SOURCE_MYSQL", reader)
+        return metadata("SOURCE_MYSQL", source_uuid, reader)
     except Error:
         return None
 
@@ -288,12 +295,13 @@ def scan_tables(source, target, source_tables, target_tables, names):
 
 def compare(source, target, excluded, max_lag, catch_up_timeout=30, *, metadata=read_metadata):
     source_id = database_identity(source)
-    if source_id == database_identity(target):
+    target_id = database_identity(target)
+    if source_id == target_id:
         raise ValueError("Source and target resolve to the same MySQL server and schema")
-    before = sample_lag(metadata, source_id[0])
+    before = sample_lag(metadata, target_id[0], source_id[0])
     standalone = before["state"] == "not_a_replica"
     start_snapshot(source)
-    position = None if standalone else source_metadata(metadata, source_position)
+    position = None if standalone else source_metadata(metadata, source_id[0], source_position)
     start_snapshot(target)
     source_tables, target_tables = tables(source), tables(target)
     names = source_tables | target_tables
@@ -311,15 +319,15 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30, *, metadata=
         source.rollback()
         target.rollback()
         try:
-            confirmation = metadata("TARGET_MYSQL", wait_for_position, source_id[0],
+            confirmation = metadata("TARGET_MYSQL", target_id[0], wait_for_position, source_id[0],
                                     position, catch_up_timeout, standalone)
         except Error:
             confirmation = "position_unavailable"
         if confirmation == "applied":
-            commits_visible = source_metadata(metadata, source_commits_visible)
+            commits_visible = source_metadata(metadata, source_id[0], source_commits_visible)
             start_snapshot(source)
             start_snapshot(target)
-            retry_position = source_metadata(metadata, source_position)
+            retry_position = source_metadata(metadata, source_id[0], source_position)
             source_tables, target_tables = tables(source), tables(target)
             results = scan_tables(source, target, source_tables, target_tables,
                                   (source_tables | target_tables) - excluded)
@@ -340,9 +348,10 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30, *, metadata=
                 else:
                     entry["status"] = ("DRIFT" if confirmation in ("applied", "not_a_replica")
                                        else "UNCONFIRMED")
-    after = sample_lag(metadata, source_id[0])
-    lag_ok = max_lag is None or all(
-        sample["seconds"] is not None and sample["seconds"] <= max_lag
+    after = sample_lag(metadata, target_id[0], source_id[0])
+    lag_ok = all(
+        sample["state"] != "wrong_server"
+        and (max_lag is None or (sample["seconds"] is not None and sample["seconds"] <= max_lag))
         for sample in (before, after)
     )
     drift = any(table["status"] == "DRIFT" for table in results)
