@@ -455,7 +455,7 @@ in database-loaded projects, so consumers must accept that class. `JMS_USERNAME`
 `GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
 because it sends nothing to the DC broker.
 Run the same harness, pointed at the deployed broker, to produce the fixtures for the
-owner-run live gate before moving writers: it sends through Snowman's 6.3.3 client,
+owner-run live gate before the production freeze (each writer's replacement is verified first): it sends through Snowman's 6.3.3 client,
 with nested projects in both fixtures.
 Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
 broker certificate:
