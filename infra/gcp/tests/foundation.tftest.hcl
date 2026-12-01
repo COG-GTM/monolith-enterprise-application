@@ -218,6 +218,8 @@ run "reject_duplicate_synthetic_probe_grant" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
@@ -229,6 +231,8 @@ run "reject_duplicate_dc_synthetic_probe_grant" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_verification_iap_members               = ["group:snowman-migration@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
@@ -240,6 +244,8 @@ run "reject_invalid_synthetic_probe_email" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "probe@example.org"
   }
 
@@ -250,10 +256,22 @@ run "reject_cross_project_synthetic_probe_email" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@other-project.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_main_synthetic_probe_without_oauth_client" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
 }
 
 run "reject_programmatic_iap_without_settings_ownership" {

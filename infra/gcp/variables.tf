@@ -610,8 +610,8 @@ variable "iap_programmatic_client_id" {
   }
 
   validation {
-    condition     = try(var.dc_failback.verification_domain, null) == null || var.iap_programmatic_client_id != null
-    error_message = "Set iap_programmatic_client_id when enabling the DC verification hostname."
+    condition     = var.iap_programmatic_client_id != null || (try(var.dc_failback.verification_domain, null) == null && var.iap_synthetic_probe_service_account_email == null)
+    error_message = "Set iap_programmatic_client_id for the synthetic probe or DC verification hostname."
   }
 }
 
