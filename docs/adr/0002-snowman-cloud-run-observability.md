@@ -522,11 +522,12 @@ pause CI and drain deploys. Use an untargeted health-only saved plan to
 return health to Cloud Run and verify the live URL map. For planned
 failback, probe live `/health` on the primary hostname and, whenever
 `predns_hostname` is set, on that hostname too. Use `curl --resolve` and
-`--noproxy '*'` against the load balancer. Require trusted TLS, HTTP 200,
+`--noproxy '*'` against the load balancer, with
+`--connect-timeout 10 --max-time 10` on each request. Require trusted TLS, HTTP 200,
 `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run` header
 on each. If the build reports its revision, confirm it matches a revision
 serving traffic in the Cloud Run service's live status. If any required
-probe fails, the rollback is incomplete. Stop failback.
+probe times out or otherwise fails, the rollback is incomplete. Stop failback.
 In the write-capable staging drill, pin Quartz-off maintenance, remove old
 tags, and verify older revisions have drained. Use a private staging-only
 service as the sole Quartz-enabled instance. Record its exact Cloud SQL

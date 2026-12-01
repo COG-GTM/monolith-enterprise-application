@@ -501,15 +501,21 @@ DNS/TLS, app, database and Slack destination are ready:
    `/health` on the primary and configured pre-DNS
    hosts to the IAP-disabled DC health backend and match both listener logs
    while DC remains read-only. In the planned-failback rollback rehearsal,
-   after the live URL-map check, run
-   `curl --resolve "HOST:443:LB_IP" --noproxy '*' https://HOST/health`
-   for the primary hostname and, whenever `predns_hostname` is set, for
-   that hostname too. Substitute the actual hostname and load balancer IP.
+   after the live URL-map check, run the following for the primary
+   hostname and, whenever `predns_hostname` is set, for that hostname
+   too. Set `HOST` and `LB_IP` to the actual hostname and load balancer IP.
+
+   ```sh
+   curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
+     --noproxy '*' \
+     --resolve "${HOST}:443:${LB_IP}" "https://${HOST}/health"
+   ```
+
    Require trusted TLS, HTTP 200,
    `{"status":"UP"}`, and exactly one `X-Snowman-Health-Origin: cloud-run`
    header on each. If the build reports its revision, confirm it matches
    a revision serving traffic in the Cloud Run service's live status. If
-   any required probe fails, the rollback is incomplete.
+   any required probe times out or otherwise fails, the rollback is incomplete.
    After verifying health on DC again, on the forced path rehearse the
    [foundation fence](#outage-forced-failback-fence) with
    `forced_failback_fence = true`. Target only the `app` and, if enabled,
@@ -3086,13 +3092,22 @@ backend and stop if anyone other than the canary principal has access.
    to verify the configured public health rules point to `snowman-health`
    and the API still points to Cloud Run. Before declaring rollback
    complete, send an unauthenticated HTTPS `GET /health` through the
-   primary hostname without following redirects. Whenever `predns_hostname`
-   is configured, repeat the probe on that hostname, setting `PREDNS_HOST`
+   primary hostname without following redirects (set `PRIMARY_HOST` to
+   that hostname):
+
+   ```sh
+   curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
+     "https://${PRIMARY_HOST}/health"
+   ```
+
+   Whenever `predns_hostname` is configured, repeat the probe on that
+   hostname, setting `PREDNS_HOST`
    to its configured value and pinning the request to the load balancer:
 
    ```sh
    LB_IP=$(terraform output -raw load_balancer_ip)
-   curl --silent --show-error --include --noproxy '*' \
+   curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
+     --noproxy '*' \
      --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"
    ```
 
@@ -3101,9 +3116,10 @@ backend and stop if anyone other than the canary principal has access.
    response header. For a build that supports revision-aware health,
    require the JSON `revision` to match a revision currently serving
    traffic, as shown by the Cloud Run service's live `status.traffic`.
-   If any required probe fails, treat rollback as incomplete even if the URL
-   map is correct. No maintenance pin exists to clean up. Stop the failback
-   and investigate. If the original DC health verification succeeds,
+   If any required probe times out or otherwise fails, treat rollback as
+   incomplete even if the URL map is correct. No maintenance pin exists to
+   clean up. Stop the failback and investigate. If the original DC health
+   verification succeeds,
    keep health on DC for the remainder of failback; fenced Cloud Run cannot
    reliably serve database-backed health.
 
