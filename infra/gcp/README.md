@@ -257,10 +257,10 @@ before starting DMS. Do not run a full apply during migration.
 
 1. After promotion and workload IAM login verification, provision the Liquibase
    job with the intended image digest. From a MySQL session on the promoted
-   application database, record the filenames imported from the source:
+   application database, record the changeset identities imported from the source:
 
    ```sql
-   SELECT DISTINCT FILENAME FROM DATABASECHANGELOG;
+   SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
    ```
 
 2. Run `liquibase status --verbose` with the same job, image and database
@@ -272,11 +272,12 @@ before starting DMS. Do not run a full apply during migration.
      --args=status,--verbose --wait
    ```
 
-3. Compare the pending changeset paths in the status output with the recorded
-   `FILENAME` values. Abort if status fails, if any already-applied changeset
-   (including those in 001 through 005) appears pending, or if you cannot
-   reconcile the paths. Fix the image or changelog path and rerun the check
-   before executing `update`.
+3. Compare each pending changeset's ID, author, and filename in the status
+   output with the recorded rows. For any previously applied ID and author,
+   a differing filename can indicate path drift, not a new changeset. Abort
+   if status fails, any already-applied changeset (including those in 001
+   through 005) appears pending, or you cannot reconcile the entries. Fix
+   the image or changelog path and rerun the check before executing `update`.
 
 ### First staging rollout after ARB approval
 
