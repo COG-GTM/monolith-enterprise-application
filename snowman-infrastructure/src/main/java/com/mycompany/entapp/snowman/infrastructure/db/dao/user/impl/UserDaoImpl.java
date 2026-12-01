@@ -50,7 +50,7 @@ public class UserDaoImpl implements UserDao {
     }
 
     @Override
-    public void removeUser(int userId) {
-        jdbcTemplate.update(DELETE_USER_WITH_USERID, userId);
+    public int removeUser(int userId) {
+        return jdbcTemplate.update(DELETE_USER_WITH_USERID, userId);
     }
 }

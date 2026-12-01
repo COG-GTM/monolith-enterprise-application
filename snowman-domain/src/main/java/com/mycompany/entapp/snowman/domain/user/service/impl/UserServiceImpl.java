@@ -41,8 +41,9 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void deleteUser(int userId) {
-        userRepository.removeUser(userId);
-        domainEventPublisher.publish(UserEvents.deleted(userId));
+        if (userRepository.removeUser(userId)) {
+            domainEventPublisher.publish(UserEvents.deleted(userId));
+        }
     }
 
 }

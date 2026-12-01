@@ -12,5 +12,5 @@ public interface UserDao {
 
     void saveUser(User user);
 
-    void removeUser(int userId);
+    int removeUser(int userId);
 }

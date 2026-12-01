@@ -13,5 +13,5 @@ public interface UserRepository {
 
     void saveUser(User user);
 
-    void removeUser(int userId);
+    boolean removeUser(int userId);
 }

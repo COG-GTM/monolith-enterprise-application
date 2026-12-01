@@ -28,7 +28,7 @@ public class UserRepositoryImpl implements UserRepository {
     }
 
     @Override
-    public void removeUser(int userId) {
-        userDao.removeUser(userId);
+    public boolean removeUser(int userId) {
+        return userDao.removeUser(userId) > 0;
     }
 }

@@ -81,11 +81,26 @@ public class UserServiceImplUTest {
         int userId = 1;
         User user = getUser(1);
 
-        Mockito.doNothing().when(userRepository).removeUser(userId);
+        Mockito.when(userRepository.removeUser(userId)).thenReturn(true);
 
         userService.deleteUser(userId);
 
         Mockito.verify(userRepository, Mockito.times(1)).removeUser(userId);
+        ArgumentCaptor<DomainEvent> event = ArgumentCaptor.forClass(DomainEvent.class);
+        Mockito.verify(domainEventPublisher).publish(event.capture());
+        assertEquals(DomainEvent.Type.DELETED, event.getValue().getType());
+        assertEquals(userId, event.getValue().getAggregateId());
+    }
+
+    @Test
+    public void testDeleteMissingUserPublishesNoEvent(){
+        int userId = 1;
+        Mockito.when(userRepository.removeUser(userId)).thenReturn(false);
+
+        userService.deleteUser(userId);
+
+        Mockito.verify(userRepository, Mockito.times(1)).removeUser(userId);
+        Mockito.verifyZeroInteractions(domainEventPublisher);
     }
 
     private User getUser(int userId) {
