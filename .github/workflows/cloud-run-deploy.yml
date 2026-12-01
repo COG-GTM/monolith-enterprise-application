@@ -583,7 +583,7 @@ jobs:
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') &&
             canary_id=$(jq -er 'select(.iap.enabled == true) | .id | strings | select(test("^[1-9][0-9]*$"))' <<< "$canary_backend") &&
             [[ "$canary_audience" == "/projects/$project_number/global/backendServices/$canary_id" ]] ||
-              { echo "::error::Require the live IAP-enabled browser canary backend and its exact audience. If the backend was retired, verify its audience is absent from the service and unset BROWSER_WRITER_CANARY_IAP_AUDIENCE in this GitHub environment." >&2; exit 1; }
+              { echo "::error::Require the live IAP-enabled browser canary backend, its backend-scoped reader grant, and its exact audience. If the backend was retired, verify its audience is absent from the service and unset BROWSER_WRITER_CANARY_IAP_AUDIENCE in this GitHub environment." >&2; exit 1; }
           fi
           predns_audience=
           predns_backend=
@@ -622,11 +622,13 @@ jobs:
             fence=return_api_read_only
             if [[ "$FIRST_CUTOVER" == true ]]; then
               fence=cutover_api_read_only
-              backends=(snowman)
             fi
             read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
             for backend in "${backends[@]}"; do
               policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
+              if [[ "$backend" == snowman-predns ]]; then
+                fence="the permanent pre-DNS policy"
+              fi
               gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
                 jq -e --arg policy "$policy" '.securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy))' > /dev/null &&
               gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |

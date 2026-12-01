@@ -188,8 +188,11 @@ primary IAP sign-off blocks the freeze.
 Route 100% of Cloud Run traffic to the verified API revision before DNS
 moves. Confirm an ordinary user's write through the primary load balancer
 gets HTTP 502 with matching deny logs and no database change before any
-writer canary. Before DNS, allow only approved programmatic writer canaries
-and their reads on the isolated pre-DNS backend. Keep the primary block
+writer canary. The isolated pre-DNS backend allows only programmatic
+read probes on the exact configured fixture paths for that hostname.
+Its permanent priority-10 deny never permits writes. An inventory with
+programmatic writers cannot freeze until a separate fail-closed production
+write-canary path is approved and rehearsed. Keep the primary block
 through the DNS change, post-DNS health and authenticated reads, and
 the write-deny probes on the final hostname. Before freeze, verify the real
 browser's same-origin authenticated primary read and rehearse the
@@ -210,7 +213,7 @@ hostname with `--resolve` pinned to the Terraform load balancer IP and
 `--noproxy '*'`. Missing or failed reads block DNS cutover and legacy
 listener retirement. After DNS moves, readers verify on the primary
 Cloud Run IAP hostname. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
-allows only those approved canary principals. For a browser-only inventory,
+allows only approved read-probe principals. For a browser-only inventory,
 one approved programmatic verifier is the sole member for maintenance
 and client-enrichment reads, not writes. The IAP denial check gates the freeze
 and writer canaries. There is no early production writer handoff or early
@@ -228,8 +231,9 @@ that writers actually use.
 The paging probe's IAP grant is for exact `/app/info` only; Cloud Armor
 permits only GET and HEAD there. The
 [operator isolation check](../../infra/gcp/README.md#paging-probe-isolation-check)
-requires HTTP 503 and `Retry-After: 60` on the pinned pre-freeze Cloud Run
-maintenance revision and HTTP 200 after promotion before DNS. POST and
+requires HTTP 503 and `Retry-After: 60` after confirming the named Cloud Run
+maintenance revision serves 100% and before freeze, and HTTP 200 after
+promotion before DNS. POST and
 `GET /app/info/` are denied. For DC, use the successful probe's listener
 log as a positive control and require no listener entry for the IAP-denied
 business GET or Armor-denied POST. Verify the IAP denial marker and live
@@ -401,7 +405,7 @@ after Cloud SQL restarts.
 API backends before routing changes, not on the separate DC verification
 backend. Before DNS cutover, verify every intended caller's grants and
 run programmatically authenticated reads on the isolated pre-DNS backend
-only as approved programmatic writer-canary principals. After DNS cutover, require the load balancer IPv4
+only as approved programmatic read-probe principals. After DNS cutover, require the load balancer IPv4
 as the only A answer from authoritative and client-side DNS, with no
 authoritative AAAA answers. A client AAAA passes only if it uses the
 NAT64 prefix recorded for that resolver before the freeze and embeds

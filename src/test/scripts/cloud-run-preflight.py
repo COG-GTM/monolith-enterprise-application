@@ -643,6 +643,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 "snowman-browser-canary --format=json(id,iap.enabled)")
                   [[ "$MOCK_CANARY_BACKEND_PRESENT" == true ]] && printf '%s\\n' '{"id":"4","iap":{"enabled":true}}' ;;
                 "snowman-predns --format=json")
+                  if [[ "$FIRST_CUTOVER" == true ]]; then
+                    jq -ec '. + {name:"snowman-predns", securityPolicy:"projects/snowman-test/global/securityPolicies/snowman-predns"}' <<< "$MOCK_PREDNS"
+                    return
+                  fi
                   case "$MOCK_RETURN_PREDNS" in
                     absent)
                       printf '%s\\n' 'ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:' \
@@ -1158,18 +1162,22 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if result.returncode:
                     self.assertIn("Complete the operator revision drain", result.stderr)
 
-    def test_first_cutover_requires_only_the_primary_write_fence(self):
-        for expression in (API_READ_ONLY_FENCE, "true"):
-            with self.subTest(expression=expression):
+    def test_first_cutover_requires_the_primary_and_permanent_pre_dns_write_fences(self):
+        for expression, predns_fence, error in (
+            (API_READ_ONLY_FENCE, True, ""),
+            ("true", True, "Enable cutover_api_read_only"),
+            (API_READ_ONLY_FENCE, False, "write block on snowman-predns"),
+        ):
+            with self.subTest(expression=expression, predns_fence=predns_fence):
                 result = self.run_preflight(
                     "ssl://host:61617", maintenance="true", quartz="false",
                     traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
                     serving_modes={"snowman-maintenance": "true"}, first_cutover=True,
-                    read_only_fence=expression, predns_fence=False,
+                    read_only_fence=expression, predns_fence=predns_fence,
                 )
-                self.assertEqual(result.returncode, int(expression != API_READ_ONLY_FENCE), result.stderr)
-                if result.returncode:
-                    self.assertIn("Enable cutover_api_read_only", result.stderr)
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                if error:
+                    self.assertIn(error, result.stderr)
 
     def test_first_cutover_verifies_revision_settings_and_does_not_route(self):
         script = self.workflow_script("Verify first cutover revision remains in maintenance")

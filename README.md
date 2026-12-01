@@ -750,8 +750,11 @@ a production handoff destination. Do not enable writes on the hardened app while
 legacy writers still use the shared database, or reopen the legacy listener
 as a fallback after the freeze. Keep hardened DC Quartz disabled before the
 freeze; disable legacy automatic restart and verify the legacy JVMs have exited
-at the freeze. During normal cutover, run only programmatic
-writer canaries pre-DNS. Run browser writer canaries on the final hostname
+at the freeze. Pre-DNS never takes writes. If the inventory includes
+programmatic writers, stop before the freeze until a separate fail-closed
+production write-canary path has been approved and rehearsed. Do not use
+pre-DNS, the private tag, or lift the primary deny as a substitute.
+Run browser writer canaries on the final hostname
 after DNS, under a verified principal-scoped write fence with routine
 writes paused. Restore the full block if any check fails. Run browser writer
 canaries from the real application origin with the browser-generated
@@ -842,8 +845,9 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
 Use #86's dedicated `snowman-predns` backend on `predns_hostname`. Limit
-`predns_iap_access_members` to approved programmatic writer canary principals or vetted
-groups containing only those principals. If all writers are browser-only,
+`predns_iap_access_members` to approved programmatic read-probe principals
+or vetted groups containing only those principals. Scope their grants to
+`predns_hostname` and the exact fixtures in `predns_read_probe_paths`. If all writers are browser-only,
 use one individually approved programmatic verifier as the sole member
 for the maintenance and client-enrichment reads. Give it no app-admin
 privileges and do not use it for writes. Do not add other read-only testers:
@@ -868,9 +872,9 @@ and pre-DNS assertion audiences (`iap_audience` and the
 `predns_backend_iap_audience` output, which matches `predns_iap_audience`).
 Then pin it by name, clear old tags and verify the live pin while
 production DNS remains on DC.
-Use #89 `5479dc1` or equivalent
+Use a build containing [#89 `26433f5`](https://github.com/COG-GTM/monolith-enterprise-application/commit/26433f556d83ab6493f6bf4d84d2e20cd42e10fe) or equivalent
 so app IAP verification runs before the drain. Require a signed-in
-`GET /user/{userId}` from an approved programmatic writer canary (or
+`GET /user/{userId}` from an approved programmatic read-probe principal (or
 `GET /client/{id}` for the known enrichment fixture from the designated
 browser-only verifier) to return HTTP 503
 with `Retry-After: 60`, matching the revision's request log. This proves
@@ -916,7 +920,8 @@ Keep `api_rate_limit` configured in production after DC retirement,
 even with every fence off.
 Configure on-call notification channels before the first production
 Terraform plan, including the targeted DMS bootstrap plan.
-Verify live paging before the freeze using the
+Verify live paging after confirming the named maintenance revision serves
+100% of Cloud Run traffic and before the freeze, using the
 [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
 Use the runbook's source IP, count, interval, and below/above-threshold
 HTTP results as DC switch evidence; DC API backend logging stays off.
@@ -991,6 +996,10 @@ Use #86's dedicated replication client certificate and key as configured
 for that account. Require the certificate hostname, private DNS mapping,
 CA bundle, and channel setup for both cutover and in-window return.
 Encryption without server identity verification is not sufficient.
+Before configuring the staging rehearsal, promoted, or rebuilt return
+channel, verify the SHA-256 of the installed pinned PEM against the
+approved bundle. Record the certificate hostname, absolute file path,
+and hash with the channel evidence.
 
 Before starting the channel, require
 `GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
@@ -1101,16 +1110,16 @@ Before routing any Cloud Run traffic to the writable API revision, enable
 `cutover_api_read_only` on the primary backend and verify the live
 priority-10 Cloud Armor `deny(502)` for non-GET/HEAD requests and the
 project delete path on every method.
-Keep the dedicated pre-DNS canary backend isolated from the temporary
-write block by leaving `return_api_read_only` off during cutover.
-Stop with Cloud Run pinned to maintenance if the two
-backends cannot be fenced independently.
+Keep the dedicated pre-DNS backend's permanent priority-10 deny and IAP
+grants restricted to the pre-DNS hostname and exact approved read-probe
+paths, independent of the primary cutover and return flags. Stop with
+Cloud Run pinned to maintenance if either policy cannot be verified.
 Inventory employee readers alongside `/user` readers. Before moving
 production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Before DNS, require HTTP 200 for an authorized
-`GET /user/{userId}` on `predns_hostname` from approved programmatic
-writer-canary principals when present; this verifies app acceptance of the
-assertion. Use an approved programmatic writer or, for a browser-only
+`GET /user/{userId}` on `predns_hostname` from an approved programmatic
+read-probe principal; this verifies app acceptance of the assertion.
+Use an approved read-probe principal or, for a browser-only
 inventory, the designated verifier to read a known client without local
 projects and require the expected upstream project ID in the response.
 Repeat the [normal-mode paging probe GET and HEAD checks](infra/gcp/README.md#paging-probe-isolation-check)
@@ -1128,10 +1137,10 @@ switch the migrated readers to the primary Cloud Run IAP hostname and verify a s
 cutover, move the verified writer replacements to the primary Cloud Run
 IAP hostname. They need IAP credentials and any endpoint-specific
 authorization.
-Before DNS, require each programmatic writer to use its own production
-IAP credential on the dedicated pre-DNS backend to verify access on
-its routes. Recheck that backend's canary-only IAP grants and the ordinary
-user's IAP 403 before sending any writer canary. Also require an ordinary
+Before DNS, require an approved pre-DNS principal to get HTTP 200 on a
+listed read-probe path and an IAP denial on an unlisted numeric fixture
+path. A bodyless POST to a listed path must receive HTTP 502 from the
+permanent priority-10 deny without reaching the app. Also require an ordinary
 user's write and a signed project-delete GET through the primary load
 balancer to return HTTP 502 with matching priority-10 deny logs. Verify
 no matching Cloud SQL client row before or after the write. Record the
@@ -1157,16 +1166,10 @@ and keep the maintenance revision until all post-DNS checks, including
 browser canaries, pass. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not sign off on cutover until each caller has verified an authorized Cloud
 Run IAP call with its production identity for every route it uses.
-Pre-DNS programmatic canaries count as route evidence only for writers who
-separately passed the primary IAP pre-freeze gate;
-`predns_iap_access_members` proves no primary access.
-Before DNS moves, each programmatic owner-only delete writer's own production IAP
-identity on `predns_hostname` must
-receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
-`POST /user/update` targeting another user's ID. Rehearse self-delete only
-in isolated staging with an approved disposable row bound to that writer.
-Do not grant admin for this check. Self-update is not a pass criterion:
-`saveUser` is unimplemented.
+Pre-DNS read probes do not count as writer canaries or primary access.
+Rehearse programmatic owner-only self-delete in isolated staging with an
+approved disposable row bound to that writer. Do not grant admin for this
+check. Self-update is not a pass criterion: `saveUser` is unimplemented.
 Use gated saved plans for targeted reverse-replication database work and
 its DB IAM dependencies, the [outage-forced API fence](docs/migration/cloud-run-releases.md#dc-failback),
 the failed pre-maintenance DC health rollback and the two rollback-window PITR health-only handoffs
@@ -1185,8 +1188,7 @@ moves. A pre-DNS canary read does not satisfy this main-backend check.
 Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
-Each programmatic cross-user delete writer uses its own production IAP
-identity on `predns_hostname` before DNS moves. Each browser admin uses
+Each browser admin uses
 its real origin on the final primary hostname after the fence probe.
 Each sends `DELETE /user/{id}/delete` for its own approved disposable
 test row, not the row bound to the writer. Require HTTP 200 and confirm
