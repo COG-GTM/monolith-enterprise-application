@@ -61,13 +61,13 @@ public class ClientServiceImplUTest {
 
     @Test
     public void rejectsInvalidOrRemotePlaintextProjectUrlsDuringSpringStartup() {
-        for (String url : List.of("/client/{clientId}/projects", "https:///projects",
-                "http://client-system.example.test/client/{clientId}/projects", "http://[::2]/projects",
-                "http://localhost.example.test/projects", "ftp://localhost/projects",
-                "https://example.test:65536/projects", "https://example.test/{clientId}/{other}")) {
+        for (String url : List.of("/client/{clientId}/projects", "https:///projects/{clientId}",
+                "http://client-system.example.test/client/{clientId}/projects", "http://[::2]/projects/{clientId}",
+                "http://localhost.example.test/projects/{clientId}", "ftp://localhost/projects/{clientId}",
+                "https://example.test:65536/projects/{clientId}", "https://example.test/{clientId}/{other}")) {
             try (var context = clientServiceContext(url)) {
                 var failure = assertThrows(BeanCreationException.class, context::refresh);
-                assertTrue(failure.getMostSpecificCause().getMessage().startsWith("CLIENT_SYSTEM_PROJECTS_URL"));
+                assertTrue(failure.getMostSpecificCause().getMessage().startsWith("CLIENT_SYSTEM_PROJECTS_URL must be"));
             }
         }
     }
@@ -78,10 +78,22 @@ public class ClientServiceImplUTest {
             context.refresh();
         }
         for (String url : List.of("http://localhost:8080/client/{clientId}/projects",
-                "http://127.0.0.2/projects", "http://[::1]/projects",
+                "http://127.0.0.2/projects/{clientId}", "http://[::1]/projects/{clientId}",
                 "https://client-system.example.test/client/{clientId}/projects")) {
             try (var context = clientServiceContext(url)) {
                 context.refresh();
+            }
+        }
+    }
+
+    @Test
+    public void rejectsUrlWithoutNamedClientPlaceholderDuringSpringStartup() {
+        for (String url : List.of("https://client-system.example.test/projects",
+                "https://client-system.example.test/projects#{clientId}")) {
+            try (var context = clientServiceContext(url)) {
+                var failure = assertThrows(BeanCreationException.class, context::refresh);
+                assertEquals("CLIENT_SYSTEM_PROJECTS_URL must contain the {clientId} placeholder in its path or query",
+                    failure.getMostSpecificCause().getMessage());
             }
         }
     }

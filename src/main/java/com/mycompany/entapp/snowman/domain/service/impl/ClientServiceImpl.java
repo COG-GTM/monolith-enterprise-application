@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
@@ -35,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -69,10 +71,16 @@ public class ClientServiceImpl implements ClientService {
     void setProjectsUrl(String projectsUrl) {
         String error = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback";
         URI uri;
+        UriComponents template;
         try {
-            uri = projectUri(projectsUrl, 1);
+            template = UriComponentsBuilder.fromUriString(projectsUrl).build();
+            uri = template.expand(Map.of("clientId", 1)).encode().toUri();
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(error);
+        }
+        if (!containsClientId(template.getPath()) && !containsClientId(template.getQuery())) {
+            throw new IllegalArgumentException(
+                "CLIENT_SYSTEM_PROJECTS_URL must contain the {clientId} placeholder in its path or query");
         }
         if (uri.getHost() == null || uri.getPort() > 65535
                 || !("https".equalsIgnoreCase(uri.getScheme())
@@ -80,6 +88,10 @@ public class ClientServiceImpl implements ClientService {
             throw new IllegalArgumentException(error);
         }
         this.projectsUrl = projectsUrl;
+    }
+
+    private static boolean containsClientId(String component) {
+        return component != null && component.contains("{clientId}");
     }
 
     private static boolean isLoopbackHost(String host) {
@@ -115,7 +127,7 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private static URI projectUri(String projectsUrl, int clientId) {
-        return UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
+        return UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(Map.of("clientId", clientId)).encode().toUri();
     }
 
     private String fetchProjects(int clientId, long deadline) {
