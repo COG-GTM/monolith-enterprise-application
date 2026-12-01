@@ -40,6 +40,13 @@ test('fails on IAP redirects and denials and on backend failure', async () => {
   }
 });
 
+test('reports the planned maintenance response as a failed read', async () => {
+  await rejects(
+    signedInRead(endpoint, audience, mockRequests(Response.json({ status: 'DRAINED' }, { status: 503 }))),
+    /^Error: Protected API returned HTTP 503$/,
+  );
+});
+
 test('fails when a successful response is not app info', async () => {
   await rejects(
     signedInRead(endpoint, audience, mockRequests(new Response('<html>Sign in</html>'))),

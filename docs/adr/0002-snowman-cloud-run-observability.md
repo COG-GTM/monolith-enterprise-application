@@ -128,27 +128,29 @@ signals and staging verification using the cloud-ready build's log events. To st
 delivery without changing application traffic or the existing probe, remove the
 channel IDs and review the resulting policy-only plan.
 
-During health-only failback the public probe reports DC readiness, while the
-IAP-protected API still goes to the Quartz-off Cloud Run revision. Public
-uptime paging stays enabled during drain and DC startup: `/health` still
-uses Cloud Run until DC passes its Quartz recovery, direct health, canary
-write, and both hosts' IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
-confirm older revisions and in-flight Quartz jobs have drained before
-starting DC. The IAP synthetic read checks Cloud Run at the main hostname until
-API cutback. Check fresh results from both monitors, then follow the pre-handoff
-runbook to verify authenticated `GET /app/info` on both hosts as the probe
-account and `GET /user/USER_ID` on DC as an authorized caller. API burn alerts and
-the Cloud Run p95 alert stay active. A green public probe
-does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
-to the same on-call channels. It depends on API traffic, not on the probe, and
-defaults to alerting when the 5xx rate exceeds 5% for five minutes; both values
-are configurable.
+During failback, public uptime paging stays enabled. The Cloud Run maintenance
+revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
+draining the API. Confirm older revisions and in-flight Quartz jobs have
+drained and reverse replication has caught up before allowing writes on DC.
+Keep public `/health` on Cloud Run until DC passes Quartz recovery, direct
+health, canary write, and the runbook's signed-in checks. A green public
+probe does not prove that the API is serving reads.
+
+Confirm a fresh passing main-host read before the freeze. During the freeze,
+verify an authenticated main-host `GET /app/info` returns the expected HTTP
+503 with `DRAINED` and the DC host returns valid app-info JSON with HTTP 200.
+Confirm the non-paging DC monitor passes before cutover. The main probe
+continues to require HTTP 200 and can page during the drain. The intentional
+503s also count against the API availability SLO and can fire its burn
+alerts and the Cloud Run API backend 5xx policy. Alert policies remain
+enabled, and DC API traffic shifted by ticket 9 is outside the Cloud Run SLOs.
 
 If post-switch verification fails, return `/health` to Cloud Run immediately.
 When returning traffic to Cloud Run, restore and verify public uptime and any
-shifted API routes on the healthy Quartz-off revision before stopping DC.
+shifted API routes on the maintenance revision before stopping DC.
 Confirm the DC app and its Quartz reporting job have stopped before
-re-enabling Cloud Run Quartz; then verify health and IAP again.
+leaving maintenance mode and re-enabling Cloud Run Quartz; then verify health
+and the signed-in main API read again.
 
 ## Policy exceptions requested
 

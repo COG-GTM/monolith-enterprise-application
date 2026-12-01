@@ -520,6 +520,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "MAINTENANCE_MODE"
+    ]) == "false"
+    error_message = "Do not put the default Cloud Run revision into maintenance mode."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }
@@ -1398,6 +1406,7 @@ run "failback_prepares_dc_without_switching_health" {
   command = plan
 
   variables {
+    maintenance_mode                          = true
     quartz_enabled                            = false
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
@@ -1421,6 +1430,7 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       length(google_compute_backend_service.dc_health) == 1 &&
       length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_network_security_backend_authentication_config.dc_verification) == 0 &&
       length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
       output.dc_app_iap_audience == null &&
       output.dc_verification_endpoint == null &&
@@ -1439,10 +1449,11 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       google_monitoring_alert_policy.uptime.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false to restore the route to Quartz-off Cloud Run") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     )
-    error_message = "Keep both alerts enabled during Quartz-off drain and DC startup, and document how to restore the health route."
+    error_message = "Keep both alerts enabled during the drain, and document the expected maintenance response and health route rollback."
   }
 }
 
@@ -1450,6 +1461,7 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
+    maintenance_mode                 = true
     quartz_enabled                   = false
     notification_channels            = ["projects/snowman-test/notificationChannels/123"]
     app_backend_5xx_ratio_threshold  = 0.1
@@ -1512,6 +1524,14 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "MAINTENANCE_MODE"
+    ]) == "true"
+    error_message = "Keep the Cloud Run API drained while the uptime route points to the DC."
+  }
+
+  assert {
     condition = (
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
@@ -1563,6 +1583,7 @@ run "keep_alerting_after_dc_health_handoff" {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    maintenance_mode                          = true
     quartz_enabled                            = false
     dc_failback = {
       ip_address   = "10.80.2.25"
@@ -1630,6 +1651,12 @@ run "configure_signed_in_dc_verification" {
   }
 
   override_resource {
+    target          = google_network_security_backend_authentication_config.dc_verification[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/locations/global/backendAuthenticationConfigs/snowman-dc-verification" }
+  }
+
+  override_resource {
     target          = google_compute_backend_service.dc_verification[0]
     override_during = plan
     values = {
@@ -1686,6 +1713,17 @@ run "configure_signed_in_dc_verification" {
       ])
     )
     error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
+  }
+
+  assert {
+    condition = (
+      google_network_security_backend_authentication_config.dc_verification[0].well_known_roots == "PUBLIC_ROOTS" &&
+      google_network_security_backend_authentication_config.dc_verification[0].location == "global" &&
+      one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config == "//networksecurity.googleapis.com/projects/snowman-test/locations/global/backendAuthenticationConfigs/snowman-dc-verification" &&
+      one(google_compute_backend_service.dc_verification[0].tls_settings).sni == "verify.snowman.example.org" &&
+      one(one(google_compute_backend_service.dc_verification[0].tls_settings).subject_alt_names).dns_name == "verify.snowman.example.org"
+    )
+    error_message = "The DC verification backend must authenticate the server certificate chain and verification hostname."
   }
 
   assert {

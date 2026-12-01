@@ -133,7 +133,7 @@ locals {
   burn_objectives = {
     availability = {
       goal  = google_monitoring_slo.availability.goal
-      steps = "Inspect 5xx responses on the load balancer's Cloud Run API backend. Check Cloud Run revisions and Cloud SQL connectivity, and compare the separate HTTPS uptime signal."
+      steps = "Inspect 5xx responses on the load balancer's Cloud Run API backend. During the planned failback drain, the maintenance revision's HTTP 503 responses count against this SLO. Check Cloud Run revisions and Cloud SQL connectivity, and compare the separate HTTPS uptime signal."
     }
     latency = {
       goal  = google_monitoring_slo.latency.goal
@@ -221,7 +221,7 @@ resource "google_monitoring_alert_policy" "uptime" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check readiness and database connectivity on the backend serving /health. During failback, /health stays on Cloud Run until the DC Quartz recovery, direct health, canary write and both hosts' IAP checks pass. If post-switch verification fails, set dc_failback.route_health = false to restore the route to Quartz-off Cloud Run and confirm public uptime before retrying. If /health points to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
+    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check readiness and database connectivity on the backend serving /health. During failback, /health stays on the Cloud Run maintenance revision until DC Quartz recovery, direct health, canary write and both hosts' IAP checks pass. If post-switch verification fails, set dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision and confirm public uptime before retrying. If /health points to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
   }
 }
 
