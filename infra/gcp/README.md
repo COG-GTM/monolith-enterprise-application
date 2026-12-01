@@ -4572,9 +4572,22 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    uptime result, a manual signed-in GET /app/info from each production
    API caller, and a fresh passing main-host monitor result if configured.
    If any of these post-switch checks fails after traffic follows latest,
-   use the manual rollback in step 3, including its same-apply reset of
-   the DC canary attestation. Only after all final checks pass, drain and
-   stop the DC app and confirm its JVM has exited.
+   keep writers frozen and the Cloud Run write deny enabled. Verify that
+   the [maintenance snooze](#create-a-maintenance-snooze) is active and
+   covers every policy in `maintenance_snooze_policy_names` through
+   rollback propagation, in case Cloud Run serves maintenance before the
+   DC routes take effect. Restore
+   read-only DC routing first: in one interactive apply set
+   `dc_failback.route_health = true`, `dc_failback.route_api = true`,
+   `dc_failback.api_read_only = true`, and
+   `dc_failback.write_canary_verified = false`. Reject Cloud Run changes in
+   that apply. Inspect the live URL map to verify the health route and each
+   API route point to their DC backends. Require public health and a
+   successful signed-in `GET /app/info` on the primary hostname, with
+   evidence both reached DC. Only then pin `MAINTENANCE_REVISION` and
+   [end the snooze](#end-the-freeze-snooze). Leave the DC API read-only
+   and stop to investigate. If all final return checks pass instead,
+   drain and stop the DC app and confirm its JVM has exited.
 
 #### Verify live reverse replication
 
