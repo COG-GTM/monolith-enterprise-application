@@ -2559,10 +2559,10 @@ For each rehearsal, record the recovery time (RTO): start at the
 simulated outage and stop only after the primary-host canaries and
 `LATEST` handoff pass and Cloud Run serves normal traffic. Record the
 start and end times and the route, revision, and fence evidence.
-Also record the restore-point timestamp and the last committed write
-timestamp on the relevant DC replica or former Cloud SQL primary before
-recovery. Measure the recovery point gap (RPO) from the restore point to
-that write, before any reconciliation. Missing evidence, an RPO over
+Before injecting the outage, record the timestamp of the last write
+acknowledged by the Cloud SQL primary. Measure the recovery point gap
+(RPO) from the selected restore point to that acknowledged write, before
+any reconciliation. Do not use a DC replica timestamp. Missing evidence, an RPO over
 five minutes, or an RTO over one hour on either path blocks production
 cutover.
 
