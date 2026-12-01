@@ -33,10 +33,14 @@ Before API DNS cutover, set production `HEALTH_HOST` to Terraform's
 `predns_hostname`; switch it to Terraform's `domain` only after verifying
 primary DNS points to the production load balancer. Do not use retained
 `additional_certificate_domains` aliases, which route `/health` to IAP.
-Before running Liquibase, CI checks that public
+Before running Liquibase in normal production and first-cutover releases,
+CI checks that public
 `/health` identifies a serving Cloud Run revision, except when the sole
 serving revision uses #86's exact bootstrap image and `/health` returns its
 distinctive Cloud Run placeholder page with HTTP 200.
+The `update_dc_return` dispatch keeps public health on DC and instead
+checks the live write deny, maintenance pin, and promoted database target
+before running Liquibase.
 Every normal production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
 executing the job. Staging publishes the digest in the same dispatch's job
