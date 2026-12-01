@@ -135,8 +135,14 @@ public class BrokerConnectionFactoryUTest {
         }
         assertThrows(IllegalArgumentException.class, () -> BrokerConnectionFactory.create(
             "failover:(ssl://primary.example.test:61617)?updateURIsURL=file:/broker-list", "user", "test"));
-        String httpsUrl = "https://broker.example.test:61617";
-        assertEquals(httpsUrl, BrokerConnectionFactory.create(httpsUrl, "user", "test").getBrokerURL());
+    }
+
+    @Test
+    public void rejectsUnpackagedHttpsTransportForRemoteCredentialedBrokers() {
+        assertThrows(IllegalArgumentException.class, () ->
+            BrokerConnectionFactory.create("https://broker.example.test:61617", "user", "test"));
+        assertThrows(IllegalArgumentException.class, () ->
+            BrokerConnectionFactory.create("failover:(https://broker.example.test:61617)", "user", "test"));
     }
 
     @Test

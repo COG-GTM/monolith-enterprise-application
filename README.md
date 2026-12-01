@@ -191,8 +191,8 @@ local client result unchanged.
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
 broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
-When either credential is set, non-loopback endpoints must use `ssl://` or
-`https://`. Credentialed failover uses only its configured endpoint list and
+When either credential is set, non-loopback endpoints must use `ssl://`.
+Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
 
 MySQL health is checked through the same pool used for application queries, with

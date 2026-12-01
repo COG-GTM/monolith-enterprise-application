@@ -18,7 +18,6 @@ import java.util.StringJoiner;
 public final class BrokerConnectionFactory {
 
     private static final Logger LOG = LoggerFactory.getLogger(BrokerConnectionFactory.class);
-    private static final Set<String> TLS_SCHEMES = Set.of("ssl", "https");
     private static final Set<String> LOOPBACK_SCHEMES = Set.of("tcp", "nio", "nio+ssl", "http");
 
     private BrokerConnectionFactory() {
@@ -65,11 +64,11 @@ public final class BrokerConnectionFactory {
             parameters.put("reconnectSupported", "false");
             return new URI(endpoints + "?" + URISupport.createQueryString(parameters));
         }
-        if (url.getHost() != null && (TLS_SCHEMES.contains(scheme)
+        if (url.getHost() != null && ("ssl".equals(scheme)
                 || (LOOPBACK_SCHEMES.contains(scheme) && isLoopback(url.getHost())))) {
             return url;
         }
-        throw new IllegalArgumentException("JMS credentials require ssl:// or https:// for a remote broker");
+        throw new IllegalArgumentException("JMS credentials require ssl:// for a remote broker");
     }
 
     private static boolean isLoopback(String host) {
