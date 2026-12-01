@@ -1,0 +1,106 @@
+import json
+import subprocess
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+
+BASE_URL = "http://127.0.0.1:8090"
+
+
+def request(method, path, *, payload=None, form=None):
+    req = Request(BASE_URL + path, method=method)
+    if payload is not None:
+        req.data = json.dumps(payload).encode()
+        req.add_header("Content-Type", "application/json")
+    if form is not None:
+        req.data = urlencode(form).encode()
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urlopen(req, timeout=10) as response:
+            return response.status, response.read()
+    except HTTPError as response:
+        with response:
+            return response.code, response.read()
+
+
+def expect(method, path, expected, **kwargs):
+    status, body = request(method, path, **kwargs)
+    assert status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}"
+    print(f"{method} {path} -> {status}", flush=True)
+    return body
+
+
+def wait_for_snowman():
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            status, body = request("GET", "/health")
+            if status == 200 and json.loads(body) == {"status": "UP"}:
+                return
+        except (URLError, TimeoutError):
+            pass
+        time.sleep(2)
+    raise SystemExit("Snowman did not report database health UP within 120 seconds")
+
+
+def sql(statement):
+    # Use the isolated Compose database to find or set up disposable write fixtures.
+    return subprocess.check_output([
+        "docker", "compose", "exec", "-T", "mysql", "sh", "-ec",
+        'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "$1"',
+        "mysql", statement,
+    ], text=True).strip()
+
+
+def main():
+    wait_for_snowman()
+    assert json.loads(expect("GET", "/health", 200)) == {"status": "UP"}
+    assert json.loads(expect("GET", "/app/info", 200))["version"] == "1.0.0"
+    cache = json.loads(expect("GET", "/cache/clientFindCache/clear", 200))
+    assert cache["statusCode"] == 200 and "disabled" in cache["description"]
+
+    client = json.loads(expect("GET", "/client/1", 200))
+    assert client["clientId"] == 1 and client["projects"][0]["title"] == "project 1"
+    client = json.loads(expect("GET", "/client/6", 200))
+    assert client["clientId"] == 6
+    # This project is returned only for the exact /client-system/client/6/projects path.
+    assert [(p["projectId"], p["title"]) for p in client["projects"]] == [(6001, "DC demo project")]
+    print("Client-system received bound client ID 6; Snowman attached the stub project", flush=True)
+
+    client_name = f"smoke-{uuid4().hex[:12]}"
+    expect("POST", "/client/new", 200, payload={"clientName": client_name, "projects": []})
+    client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
+    expect("POST", "/client/update", 200,
+           payload={"clientId": client_id, "clientName": client_name + "-updated", "projects": []})
+    expect("DELETE", f"/client/{client_id}", 200)
+
+    employee = json.loads(expect("GET", "/employee/1", 200))
+    assert employee["employeeId"] == 1
+    employee_id = int(sql("INSERT INTO employee (firstname, surname, employee_role_id) "
+                          "VALUES ('Smoke', 'Employee', 3); SELECT LAST_INSERT_ID()"))
+    employee_form = {"firstName": "Smoke", "secondName": "Employee", "role": "Software Developer"}
+    expect("POST", "/employee/create", 500, form=employee_form)
+    expect("POST", "/employee/update", 500, form={**employee_form, "employeeId": employee_id})
+    expect("DELETE", f"/employee/{employee_id}/delete", 200)
+
+    project = json.loads(expect("GET", "/project/1", 200))
+    assert project["projectId"] == 1 and project["title"] == "project 1"
+    project_id = int(sql("INSERT INTO project (project_title, date_started, client_id) "
+                         "VALUES ('Smoke project', '2020-01-01', 1); SELECT LAST_INSERT_ID()"))
+    expect("POST", "/project/create", 500, form={"title": "Smoke project"})
+    expect("POST", "/project/update", 500, form={"projectId": project_id, "title": "Smoke project"})
+    expect("DELETE", f"/project/{project_id}/delete", 200)
+
+    user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
+    expect("GET", "/user/1", 401)
+    expect("POST", "/user/create", 500, payload=user)
+    expect("POST", "/user/update", 401, payload=user)
+    expect("DELETE", "/user/1/delete", 401)
+    print("Simulated DC smoke test passed (19 endpoints)")
+
+
+if __name__ == "__main__":
+    main()
