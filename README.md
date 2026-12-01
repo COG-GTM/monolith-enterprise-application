@@ -948,8 +948,13 @@ its real origin on the final primary hostname after the fence probe.
 Each sends `DELETE /user/{id}/delete` for its own approved disposable
 test row, not the row bound to the writer. Require HTTP 200 and confirm
 deletion. For an owner-only browser writer, require a signed read of its
-live row and an application HTTP 403 on DELETE of a different disposable
-row; verify that row remains intact. Prove self-delete with a dedicated
+live row and a signed DELETE of a different disposable row. In the
+browser inspector, verify the request went directly to the final primary
+hostname with exactly one unmodified, browser-generated
+`Sec-Fetch-Site: same-origin`. Require HTTP 403 from Cloud Run in the
+matching load-balancer log (`statusDetails: response_sent_by_backend`)
+and verify the row remains intact. A 403 alone does not pass.
+Prove self-delete with a dedicated
 non-admin browser identity bound to a disposable row in isolated staging.
 For cross-user deletes, each writer's verified `sub` must
 be in `IAP_ADMIN_SUBJECTS`; another writer's success does not count. User create
@@ -1169,8 +1174,13 @@ Before changing maintenance inputs, move public health to read-only DC in
 its own reviewed interactive apply with no Cloud Run service or revision change.
 Verify health on the primary and any pre-DNS hostname before fencing
 either path. If it fails before maintenance or either fence, restore health
-to Cloud Run using an untargeted health-only plan, verify the live URL
-map, and stop failback. Start the time-bounded
+to Cloud Run using an untargeted health-only plan and verify the live URL
+map. Before declaring rollback complete, require an unauthenticated
+primary-host HTTPS `GET /health` with no redirects to return HTTP 200,
+`status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
+header. A revision-aware build must also name a revision serving live
+traffic. A failed probe leaves rollback incomplete. Stop failback and
+investigate. Otherwise, start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
 leave public uptime and DC alerts active.
 

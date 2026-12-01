@@ -1035,8 +1035,15 @@ probes, never evidence of health.
    identity to delete a separate approved disposable row not bound to that
    writer. Require HTTP 200 and verify deletion. For each owner-only browser
    delete writer, require a signed GET of its live row (HTTP 200) and a
-   signed DELETE of a different approved disposable row (application HTTP
-   403); verify the disposable row remains intact. Never delete or rebind
+   signed DELETE of a different approved disposable row. In the browser's
+   network inspector, confirm the DELETE went directly to the final primary
+   hostname with exactly one unmodified browser-generated
+   `Sec-Fetch-Site: same-origin`. Missing or different values fail; the
+   origin filter can return HTTP 403 before checking ownership. Require
+   HTTP 403 from Cloud Run for that DELETE, with a matching load-balancer
+   log showing `statusDetails: response_sent_by_backend`, and verify the
+   disposable row remains intact. Record only non-secret request metadata,
+   not cookies or tokens. A 403 alone is not a pass. Never delete or rebind
    the writer's live row. Prove self-delete in isolated staging from the
    real browser origin using a dedicated non-admin browser identity bound
    only to a disposable staging row; require HTTP 200 and verify deletion.
@@ -1233,7 +1240,13 @@ pin, pause CI and drain deploys. Set only `dc_failback.route_health = false`
 and apply a reviewed, untargeted saved plan limited to exact `/health`
 routing and its URL-map tests. Describe the live global `snowman` URL
 map; require public health rules to point to `snowman-health` and the
-API to remain on Cloud Run. Stop failback and investigate. Otherwise
+API to remain on Cloud Run. Before declaring rollback complete, make an
+unauthenticated HTTPS `GET /health` through the primary hostname without
+following redirects. Require HTTP 200, JSON `status: UP`, and exactly
+one `X-Snowman-Health-Origin: cloud-run` response header. If the build
+reports a revision, require it to match a revision with live traffic in
+the Cloud Run service's `status.traffic`. A failed probe leaves rollback
+incomplete even when the URL map is correct. Stop failback and investigate. Otherwise
 keep health on DC and do not apply either fence until all checks pass.
 
 Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
