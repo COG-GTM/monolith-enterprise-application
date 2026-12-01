@@ -148,6 +148,12 @@ Without both inputs, only the existing `/health` probe runs. Terraform
 requires both inputs before enabling a DC verification hostname. Native
 uptime-check OIDC cannot set this custom audience.
 
+Both signed-in probes require their hostname to resolve exclusively to
+the IAP load balancer's IPv4 address before obtaining a token. The request
+connects to that address while retaining the hostname for TLS and HTTP.
+The main probe can report a DNS mismatch before cutover without sending
+credentials to the old listener.
+
 The signed-in read alert uses the existing notification channels. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
@@ -358,15 +364,16 @@ DNS/TLS, app, database and Slack destination are ready:
    do not copy the primary API grants. Complete the organization-scoped
    [IAP inheritance preflight](#iap-inheritance-preflight) separately before
    opening any pre-DNS, DC verification, or temporary DC writer host mapping.
-   Require an approved canary's signed-in
-   read to succeed; verify other readers on the primary after DNS moves.
+   Verify other readers on the primary after DNS moves.
    An ordinary signed-in user allowed on the primary but
    not on the canary backend must get HTTP 403 with
    `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
    following redirects, before the freeze and again before writer canaries.
    Rehearse the pre-DNS maintenance check: an approved signed-in read
-   receives 503 with `Retry-After: 60`. An unsigned request through the
-   pre-DNS load balancer must receive an IAP-generated 401 or a 302 to
+   receives HTTP 503 `DRAINED` with `Retry-After: 60` while maintenance is
+   pinned. Require HTTP 200 with the expected authorized row only after
+   promotion, before writer canaries and DNS cutover. An unsigned request
+   through the pre-DNS load balancer must receive an IAP-generated 401 or a 302 to
    Google sign-in; do not follow redirects or bypass ingress.
    Confirm the monitors do not switch to that hostname. Probe exact
    `/health` using `curl --noproxy '*'` with `--resolve` against the new

@@ -1,27 +1,64 @@
 const { deepEqual, equal, rejects } = require('node:assert/strict');
+const dns = require('node:dns/promises');
+const { EventEmitter } = require('node:events');
+const https = require('node:https');
 const { createRequire } = require('node:module');
+const { Readable } = require('node:stream');
 const { test } = require('node:test');
-const { signedInRead } = require('../synthetics/iap-read/read');
+const { signedInRead: probeRead } = require('../synthetics/iap-read/read');
 
 const endpoint = 'https://snowman.example.org/app/info';
 const audience = '123456789012-fixture.apps.googleusercontent.com';
+const lbIp = '192.0.2.10';
 
 function mockRequests(apiResponse, metadataResponse = new Response('fixture-token'), apiEndpoint = endpoint) {
-  return async (url, options) => {
-    if (url instanceof URL) {
+  return {
+    lookup: async (hostname, options) => {
+      equal(hostname, new URL(apiEndpoint).hostname);
+      deepEqual(options, { all: true });
+      return [{ address: lbIp, family: 4 }];
+    },
+    request: async (url, options) => {
       deepEqual(url.origin, 'http://metadata.google.internal');
       deepEqual(url.pathname, '/computeMetadata/v1/instance/service-accounts/default/identity');
       deepEqual(url.searchParams.get('audience'), audience);
       deepEqual(options.headers, { 'Metadata-Flavor': 'Google' });
       return metadataResponse;
-    }
-    deepEqual(url, apiEndpoint);
-    deepEqual(options.method, 'GET');
-    deepEqual(options.redirect, 'manual');
-    deepEqual(options.headers.Authorization, 'Bearer fixture-token');
-    return apiResponse;
+    },
+    get: (url, options, onResponse) => {
+      equal(url.href, apiEndpoint);
+      equal(options.agent, false);
+      equal(options.family, 4);
+      options.lookup(url.hostname, {}, (error, address, family) => {
+        deepEqual([error, address, family], [null, lbIp, 4]);
+      });
+      equal(options.headers.Authorization, 'Bearer fixture-token');
+      const response = Readable.from(apiResponse.body ?? []);
+      response.statusCode = apiResponse.status;
+      onResponse(response);
+      return new EventEmitter();
+    },
   };
 }
+
+function signedInRead(url, audience, dependencies) {
+  return probeRead(url, audience, lbIp, dependencies);
+}
+
+test('refuses to mint or send a token before the hostname resolves only to the load balancer', async (t) => {
+  const request = t.mock.fn();
+  const get = t.mock.fn();
+  const lb = { address: lbIp, family: 4 };
+  const dc = { address: '192.0.2.20', family: 4 };
+  for (const addresses of [[], [dc], [lb, dc]]) {
+    await rejects(
+      signedInRead(endpoint, audience, { lookup: async () => addresses, request, get }),
+      /^Error: Probe hostname does not resolve exclusively to the IAP load balancer$/,
+    );
+  }
+  equal(request.mock.callCount(), 0);
+  equal(get.mock.callCount(), 0);
+});
 
 test('reads app info using a token minted for the IAP OAuth client', async () => {
   await signedInRead(endpoint, audience, mockRequests(Response.json({ id: 1, version: '1' })));
@@ -91,16 +128,19 @@ test('registers snowmanIapRead and returns synthetic results for accepted and re
 
   const originalEnv = { ...process.env };
   t.after(() => {
-    for (const key of ['IAP_READ_URL', 'IAP_AUDIENCE']) {
+    for (const key of ['IAP_READ_URL', 'IAP_AUDIENCE', 'IAP_LB_IP']) {
       if (Object.hasOwn(originalEnv, key)) process.env[key] = originalEnv[key];
       else delete process.env[key];
     }
   });
   process.env.IAP_READ_URL = endpoint;
   process.env.IAP_AUDIENCE = audience;
+  process.env.IAP_LB_IP = lbIp;
 
   let apiResponse = Response.json({ id: 1, version: '1' });
-  t.mock.method(globalThis, 'fetch', (...args) => mockRequests(apiResponse)(...args));
+  t.mock.method(dns, 'lookup', (...args) => mockRequests(apiResponse).lookup(...args));
+  t.mock.method(globalThis, 'fetch', (...args) => mockRequests(apiResponse).request(...args));
+  t.mock.method(https, 'get', (...args) => mockRequests(apiResponse).get(...args));
   async function invoke() {
     let result;
     await handler({ get: () => 'fixture-execution' }, { send: (body) => { result = body; } });

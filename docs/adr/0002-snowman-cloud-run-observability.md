@@ -34,6 +34,9 @@ The DC API grant is in place before routing moves so the main monitor can
 keep checking the main API hostname after failback. Terraform requires
 both probe inputs to configure DC verification, which adds a second monitor
 using the same source and identity to check the DC hostname without paging.
+Both probes fail without minting a token unless DNS resolves their hostname
+exclusively to the IAP load balancer's IPv4 address. They connect to that
+address using the original TLS and HTTP hostname.
 A configured probe account without the programmatic client ID fails validation.
 Native uptime-check OIDC cannot specify this audience.
 

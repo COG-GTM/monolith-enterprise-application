@@ -16,8 +16,17 @@ class PitrHealthPlanTest(unittest.TestCase):
             config = Path(directory)
             for source in ROOT.glob("*.tf"):
                 (config / source.name).symlink_to(source)
-            for name in (".terraform", ".terraform.lock.hcl", "modules", "synthetics", "verify-return-revision.py"):
+            for name in (".terraform.lock.hcl", "modules", "verify-return-revision.py"):
                 (config / name).symlink_to(ROOT / name)
+            terraform_dir = config / ".terraform"
+            terraform_dir.mkdir()
+            for name in ("modules", "providers"):
+                (terraform_dir / name).symlink_to(ROOT / ".terraform" / name)
+            probe_dir = config / "synthetics" / "iap-read"
+            shutil.copytree(
+                ROOT / "synthetics" / "iap-read", probe_dir,
+                ignore=shutil.ignore_patterns("node_modules"),
+            )
             # Allow teardown of mocked IAP settings without editing the real configuration.
             (config / "iap_cleanup_override.tf.json").write_text(json.dumps({
                 "resource": {"google_iap_settings": {
@@ -36,12 +45,27 @@ class PitrHealthPlanTest(unittest.TestCase):
                 text=True,
                 check=False,
             )
-        events = [json.loads(line) for line in result.stdout.splitlines()]
-        diagnostics = [
-            event["diagnostic"]["detail"] or event["@message"]
-            for event in events if event["type"] == "diagnostic"
-        ]
-        self.assertEqual(result.returncode, 0, "\n".join([result.stderr, *diagnostics]))
+            events = self.read_test_events(result)
+            first_archives = list(terraform_dir.glob("snowman-iap-probe-*.zip"))
+            self.assertEqual(len(first_archives), 1, first_archives)
+            first_zip, = first_archives
+            first_contents = first_zip.read_bytes()
+            with (probe_dir / "read.js").open("a", encoding="utf-8") as source:
+                source.write("\n// alternate probe source\n")
+            second_result = subprocess.run(
+                ["terraform", "test", "-json"],
+                cwd=config,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.read_test_events(second_result)
+            new_archives = set(terraform_dir.glob("snowman-iap-probe-*.zip")) - {first_zip}
+            self.assertEqual(len(new_archives), 1, new_archives)
+            second_zip, = new_archives
+            self.assertEqual(first_zip.read_bytes(), first_contents)
+            self.assertNotEqual(second_zip.read_bytes(), first_contents)
+
         def managed_changes(run):
             plans = [
                 event["test_plan"]
@@ -69,3 +93,12 @@ class PitrHealthPlanTest(unittest.TestCase):
             {address: actions for address, actions in changes.items() if actions != ["no-op"]},
             {"google_compute_url_map.app": ["update"]},
         )
+
+    def read_test_events(self, result):
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        diagnostics = [
+            event["diagnostic"]["detail"] or event["@message"]
+            for event in events if event["type"] == "diagnostic"
+        ]
+        self.assertEqual(result.returncode, 0, "\n".join([result.stderr, *diagnostics]))
+        return events

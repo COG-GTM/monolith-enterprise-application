@@ -406,6 +406,12 @@ run "monitor_signed_in_iap_read" {
   }
 
   override_resource {
+    target          = google_compute_global_address.app
+    override_during = plan
+    values          = { address = "192.0.2.10" }
+  }
+
+  override_resource {
     target          = random_id.iap_probe_build_role["read"]
     override_during = plan
     values          = { hex = "0123456789abcdef" }
@@ -527,6 +533,7 @@ run "monitor_signed_in_iap_read" {
     condition = (
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_LB_IP"] == output.load_balancer_ip &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:${var.iap_synthetic_probe_service_account_email}" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
@@ -3981,6 +3988,7 @@ run "configure_signed_in_dc_verification" {
       one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables == tomap({
         IAP_READ_URL = "https://verify.snowman.example.org/app/info"
         IAP_AUDIENCE = output.iap_programmatic_client_id
+        IAP_LB_IP    = output.load_balancer_ip
       }) &&
       one(google_cloudfunctions2_function.iap_probe["dc"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
       one(one(google_monitoring_uptime_check_config.iap_probe["dc"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["dc"].id &&

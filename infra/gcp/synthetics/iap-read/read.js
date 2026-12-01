@@ -1,4 +1,45 @@
-async function signedInRead(readUrl, audience, request = fetch) {
+const dns = require('node:dns/promises');
+const https = require('node:https');
+const { isIP, isIPv4 } = require('node:net');
+
+function requestAppInfo(url, ip, token, get) {
+  return new Promise((resolve, reject) => {
+    const request = get(url, {
+      agent: false,
+      family: 4,
+      lookup: (_hostname, _options, callback) => callback(null, ip, 4),
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(12000),
+    }, async (response) => {
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`Protected API returned HTTP ${response.statusCode}`));
+        return;
+      }
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('Protected API did not return application info'));
+      }
+    });
+    request.on('error', () => reject(new Error('Protected API request failed')));
+  });
+}
+
+async function signedInRead(readUrl, audience, lbIp, {
+  request = fetch, lookup = dns.lookup, get = https.get,
+} = {}) {
+  const target = new URL(readUrl);
+  if (target.protocol !== 'https:' || isIP(target.hostname) || !isIPv4(lbIp)) {
+    throw new Error('Probe load balancer configuration is invalid');
+  }
+  const addresses = await lookup(target.hostname, { all: true }).catch(() => []);
+  if (addresses.length === 0 || addresses.some(({ address }) => address !== lbIp)) {
+    throw new Error('Probe hostname does not resolve exclusively to the IAP load balancer');
+  }
+
   const identityUrl = new URL('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity');
   identityUrl.searchParams.set('audience', audience);
   identityUrl.searchParams.set('format', 'full');
@@ -11,17 +52,7 @@ async function signedInRead(readUrl, audience, request = fetch) {
   if (!identity.ok) {
     throw new Error(`Probe identity endpoint returned HTTP ${identity.status}`);
   }
-  const token = await identity.text();
-  const response = await request(readUrl, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(12000),
-  }).catch(() => { throw new Error('Protected API request failed'); });
-  if (response.status !== 200) {
-    throw new Error(`Protected API returned HTTP ${response.status}`);
-  }
-  const result = await response.json().catch(() => null);
+  const result = await requestAppInfo(target, lbIp, await identity.text(), get);
   if (!Number.isInteger(result?.id) || (result.version !== null && typeof result.version !== 'string')) {
     throw new Error('Protected API did not return application info');
   }
