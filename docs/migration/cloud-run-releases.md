@@ -2080,9 +2080,13 @@ At the next prompt, record the database clock in epoch milliseconds
 Apply `return_tag_access = "prepared"` to disable the default URL. Verify
 the URL is disabled and there are no tags before applying
 `return_tag_access = "disabled"` to restore the public health invoker.
-Restore both load-balancer routes to Cloud Run
-(`dc_failback.route_health = false` and `dc_failback.route_api = false`)
-with the write block still active, then enter `routes-ready`.
+With the write block still active, review and apply the interactive
+routing plan setting `dc_failback.route_health = false`,
+`dc_failback.route_api = false`, and
+`dc_failback.write_canary_verified = false` together. Do not clear the
+canary flag on its own while the DC API is still routed and writable.
+Confirm both load-balancer routes are on Cloud Run before entering
+`routes-ready`.
 The helper checks exact-revision HTTPS health and waits for the
 operator to confirm the signed GET and write-deny canaries from the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) on both configured
@@ -2090,8 +2094,11 @@ backends, and fresh `snowman` check-ins after the database checkpoint and within
 22.5 seconds, matched to serving instances via the revision's logs. CI
 does not query SQL. On any failure or interruption before confirmation it
 re-pins to maintenance; do not enter `checks-passed` if a check fails.
-Restore both DC routes to the still-serving read-only DC app on failure,
-finish tag/private URL cleanup, and leave the rule enabled. Only after #86 and #95's
+Restore both DC routes to the still-serving read-only DC app on failure
+with `dc_failback.api_read_only = true` and
+`dc_failback.write_canary_verified = false` in the same apply. Finish
+tag/private URL cleanup and leave the Cloud Run write deny enabled.
+Only after #86 and #95's
 post-switch checks pass, verify DNS and signed-in IAP on the production host
 and restore latest-revision routing with
 `bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$RETURN_REVISION"`.

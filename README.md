@@ -285,8 +285,9 @@ registry image without rebuilding or shifting traffic. Configure the verifier
 through Terraform for the live tag, then dispatch with `verify_dc_return_digest`
 set to the approved digest. Keep the read-only DC app serving until Cloud Run
 passes verification and routes switch. Remove the tag and disable the private
-`run.app` URL before restoring the
-public health and API routes. The promotion helper requires the live Cloud
+`run.app` URL before restoring the public health and API routes. Clear
+`dc_failback.write_canary_verified` in the same interactive apply that
+turns off both DC routes. The promotion helper requires the live Cloud
 Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
 `return_api_read_only` enabled until post-switch checks pass, the DC app
 JVM has exited, and both marker GTIDs and row changes have replicated on
