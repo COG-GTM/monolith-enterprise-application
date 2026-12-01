@@ -61,8 +61,16 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void acceptsPublishTimeoutsShorterThanTheInitialRetryDelay() throws Exception {
+        new com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubTopicPublisher(
+            "snowman-local", "payroll-system", "localhost:8085", 50).destroy();
+    }
+
+    @Test
     public void rejectsSpringProfileNamingTheOtherTransport() {
         GenericXmlApplicationContext context = new GenericXmlApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+            "test", java.util.Map.of(MessagingProvider.PROPERTY, "activemq")));
         context.getEnvironment().setActiveProfiles(MessagingProvider.PUBSUB_PROFILE);
         assertThrows(IllegalStateException.class, () -> new MessagingProviderInitializer().initialize(context));
     }
