@@ -467,6 +467,11 @@ gate for `/client` and `/project` in this rollout. As a scope decision,
 `GET /client/{id}` can return projects from client-system that the local
 `GET /project/{id}` cannot return.
 
+In either deployment mode, IAP-asserted requests other than GET or HEAD
+return HTTP 403 if `Sec-Fetch-Site` is `cross-site` or `same-site`.
+Same-origin forms remain supported. Programmatic IAP clients do not need
+to send fetch metadata.
+
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
 broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`,
@@ -779,9 +784,13 @@ and update are not implemented in this build. Stop the handoff if a check fails.
 
 Permanently retire the legacy listener only after the verified production
 IAP writer switch and expiry of the old DNS TTL. Keep DC in maintenance and
-listening until the old DNS TTL expires after the switch. All routes except
-`/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
-`Retry-After: 60` for requests without a password query parameter.
+listening until the old DNS TTL expires after the switch. For requests
+without a password query parameter, Cloud Run maintenance checks IAP
+before draining: protected paths return HTTP 401 without a valid
+assertion, or HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`
+with one. The exempt `/app/info` path returns that drain response without
+an assertion. DC maintenance returns the drain response on non-health
+paths without an assertion.
 `GET /health` still uses the normal read-only database probe and returns 200
 when it succeeds or 503 when it fails. Only the health context starts; the
 application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.

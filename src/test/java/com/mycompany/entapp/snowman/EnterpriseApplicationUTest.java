@@ -2,6 +2,7 @@ package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
 import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserHttpUTest;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -241,6 +242,36 @@ public class EnterpriseApplicationUTest {
                     process.waitFor(5, TimeUnit.SECONDS);
                 }
             }
+        }
+    }
+
+    @Test
+    public void cloudRunMaintenanceDrainsOnlyAuthenticatedProtectedRequests() throws Exception {
+        var fixture = UserHttpUTest.signedFixture();
+        var context = new ServletContextHandler("/");
+        context.addServlet(new ServletHolder(new HttpServlet() {}), "/");
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        server.setHandler(EnterpriseApplication.maintenanceHandler(context, fixture.filter()));
+        server.start();
+        try {
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            var client = HttpClient.newHttpClient();
+            for (String method : new String[]{"GET", "POST", "DELETE"}) {
+                for (String path : new String[]{"/user/1", "/client/new", "/employee/1/delete"}) {
+                    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                        .timeout(Duration.ofSeconds(3)).method(method, HttpRequest.BodyPublishers.noBody());
+                    var unsigned = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                    assertEquals(401, unsigned.statusCode());
+                    assertTrue(unsigned.headers().firstValue("Retry-After").isEmpty());
+                    var signed = client.send(request.header("X-Goog-IAP-JWT-Assertion", fixture.token()).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                    assertEquals(503, signed.statusCode());
+                    assertEquals("60", signed.headers().firstValue("Retry-After").orElseThrow());
+                    assertEquals("{\"status\":\"DRAINED\"}", signed.body());
+                }
+            }
+        } finally {
+            server.stop();
         }
     }
 

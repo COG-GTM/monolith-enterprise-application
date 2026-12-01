@@ -83,9 +83,13 @@ public class EnterpriseApplication {
     }
 
     static Handler maintenanceHandler(ServletContextHandler context) {
+        return maintenanceHandler(context, new CloudRunIapFilter());
+    }
+
+    static Handler maintenanceHandler(ServletContextHandler context, CloudRunIapFilter iapFilter) {
         var dispatchers = EnumSet.of(DispatcherType.REQUEST);
         context.addFilter(new FilterHolder(new PasswordQueryFilter()), "/*", dispatchers);
-        context.addFilter(new FilterHolder(new CloudRunIapFilter()), "/*", dispatchers);
+        context.addFilter(new FilterHolder(iapFilter), "/*", dispatchers);
         Filter maintenance = (request, response, chain) -> {
             String path = ((HttpServletRequest) request).getServletPath();
             if ("/health".equals(path) || "/health/".equals(path)) {
