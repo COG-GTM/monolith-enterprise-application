@@ -1675,9 +1675,14 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Before sending credentials on the DNS-resolved hostname, check A and
    AAAA answers from the authoritative servers and from the resolvers used
    by the signed-in probe and migrated readers. Require the load balancer's
-   IPv4 to be the only A answer and require no AAAA answers. Wait out any
-   cached legacy answers and recheck; do not send IAP credentials or end
-   the read outage while an old address still resolves.
+   IPv4 to be the only A answer in both checks. The authoritative servers
+   must return no AAAA answers. A client resolver may return no AAAA
+   answers or only DNS64-synthesized AAAA answers that encode exactly the
+   load balancer's IPv4 according to RFC 6052 using that resolver's NAT64
+   prefix (the well-known `64:ff9b::/96` if used, or its documented prefix).
+   Any other AAAA answer fails the check. Wait out cached legacy answers
+   and recheck; do not send IAP credentials or end the read outage until
+   both checks pass.
    Then direct migrated readers to the **primary IAP-protected API hostname
    backed by Cloud Run**. Verify a signed-in
    `GET /user/{id}` on the primary hostname returns the expected
@@ -2615,11 +2620,13 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. For healthy-DC PITR, stop the linked adoption procedure
-after verifying the new maintenance pin and both workload logins. Do not
-follow its final instruction to complete fence handoff steps 2 and 3;
-follow the PITR-specific order below and keep priority 0 live until
-after reverse replication is re-attested.
+the API to DC. In both the healthy-DC and Cloud Run-only PITR branches,
+stop the linked adoption procedure after verifying the new maintenance
+pin and both workload logins. Do not follow its final instruction to
+complete fence handoff steps 2 and 3;
+follow the applicable PITR branch below. Keep priority 0 live until
+reverse replication is re-attested (healthy DC), or until reconciliation
+is complete and the pinned recovery revision is verified (Cloud Run-only).
 If the unconditional deny is not already live, apply
 just the Cloud Armor policy change in
 [step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
