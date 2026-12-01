@@ -25,7 +25,7 @@ projects and deployer identities so staging cannot release to production.
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
-| `APPROVED_LIQUIBASE_DIGEST` | Required only in the protected GitHub `production` environment. The approver sets the exact approved Liquibase image digest as `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_LIQUIBASE_DIGEST` | Required for normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
@@ -180,8 +180,14 @@ required ingress through GCP policy.
    schema-compatible, revision-aware app image (or route to its existing
    verified revision). Confirm public `/health` reports that serving
    revision before running a normal release. Do not disable the preflight.
-   Production must match both staging digests before making any Cloud Run
-   changes. For the first production cutover, run the checks below.
+   To release to production, dispatch **Cloud Run CI/CD** from `master` with
+   `promote_to_production` selected. Staging publishes both digest references
+   in its job summary before the protected production job awaits approval.
+   Production loads the same run's build artifact and verifies both pushed
+   digests match staging before making any Cloud Run changes. Do not approve
+   a digest from an earlier staging-only run: a separate dispatch builds again.
+   For the first production cutover, start the production dispatch before
+   freezing writes and leave production awaiting approval during the checks below.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
@@ -200,7 +206,8 @@ required ingress through GCP policy.
    Verify the handoff by deleting a disposable user on that private endpoint:
    require HTTP 200 and confirm the row is gone from DC MySQL.
    Before freezing writes, run `liquibase status --verbose` from the exact
-   candidate job image against a staging or DC-snapshot copy containing DC's
+   staging-published Liquibase digest for this dispatch against a staging or
+   DC-snapshot copy containing DC's
    applied changelog. Require no pending changesets other than repeatable 008,
    and confirm 008 is already recorded as `EXECUTED` or `RERAN`. The image
    must pin `LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml`
@@ -245,15 +252,17 @@ required ingress through GCP policy.
    `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
    it does not run Quartz validation.
    If any check fails, stop the cutover; do not run `update`. Before approving
-   the deployment, the approver records the digest of the exact image that
-   passed the post-promotion checks in
-   `APPROVED_LIQUIBASE_DIGEST`. The workflow token cannot verify which scope
+   the deployment, the approver records the Liquibase digest from the same
+   run's staging summary in `APPROVED_LIQUIBASE_DIGEST`; for the first cutover
+   that exact image must have passed the post-promotion checks. If a new run
+   publishes a different digest, do not reuse the previous candidate's
+   validation or approval. The workflow token cannot verify which scope
    supplied the value. Before approving production, have a GitHub admin
    confirm the variable exists in the protected `production` environment
    and that no repository or organization variable of the same name is
    available to this repository. CI cannot distinguish the first
    cutover from a later release, so the approver must verify the value for
-   every production release and update it when the approved image changes.
+   every normal production release and update it when the approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
    update and execution. For the first cutover, use an image that includes
    [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),

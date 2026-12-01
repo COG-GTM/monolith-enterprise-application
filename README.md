@@ -129,9 +129,14 @@ a successful staging deploy in that run, and approval on the GitHub
 images built in that run. The Compose-only `dc-app` image is used for smoke tests
 and is never uploaded as a release artifact.
 
-For every production release, the approver must set
-`APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment.
-For the first cutover, use the digest of the image that passed
+Before approving a normal production release, the approver must set
+`APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment
+to the `sha256:…` value from that dispatch's staging job summary. Production
+uses the same build artifact and verifies both staging digests; a separate
+staging-only run is not a source for approval.
+For the first cutover, start that production dispatch before freezing writes,
+leave the production job awaiting approval, and use its staging Liquibase
+image for the cutover checks. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
 listed. Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
@@ -468,7 +473,8 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
-Before freezing writes, verify the exact candidate Liquibase image against a
+Before freezing writes, use the Liquibase digest published by staging in the
+production dispatch waiting for approval. Verify that exact image against a
 staging or DC-snapshot copy (only repeatable 008 may be pending), and compare
 all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).

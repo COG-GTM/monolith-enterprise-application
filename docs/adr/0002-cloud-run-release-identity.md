@@ -31,9 +31,14 @@ Production `HEALTH_HOST` must be Terraform's `domain` and route public
 `/health` identifies a serving Cloud Run revision, except when the sole
 serving revision uses #86's exact bootstrap image and `/health` returns its
 distinctive Cloud Run placeholder page with HTTP 200.
-Every production release must match the Liquibase image digest in the protected
+Every normal production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
-executing the job. Before the first cutover's write freeze, use the exact
+executing the job. Staging publishes the digest in the same dispatch's job
+summary before production approval. Production uses that dispatch's build
+artifact and checks both digests against staging. The approver records the
+same-run Liquibase digest before approving the protected job.
+Start the first cutover dispatch before the write freeze and keep production
+awaiting approval. Before freezing writes, use that exact staging-published
 candidate job image to check a staging or DC-snapshot copy for no pending
 changes except repeatable 008, and match all 14 resolved changelog filenames
 to DC's `DATABASECHANGELOG` by changeset ID and author. Once writes are
