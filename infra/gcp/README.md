@@ -113,8 +113,16 @@ the foundation. It sends the token on HTTPS `GET /app/info` through IAP
 and checks for a 200 application-info response without
 following redirects. The runtime account must belong to `project_id`.
 The foundation grants it IAP access only to exact `/app/info` on the main API
-backend and, when enabled, the separate DC verification backend. Do not add it to either
-`iap_access_members` or `dc_verification_iap_members`. There is no service
+backend. When `dc_failback.verification_domain` is configured, apply the
+same `iap_synthetic_probe_service_account_email` input during preparation
+with `dc_failback.route_api = false`. That input grants the account access
+to exact `/app/info` on both the DC verification backend and the separate
+`snowman-dc-api` backend. Before failback, verify the live
+`roles/iap.httpsResourceAccessor` binding for that account on
+`snowman-dc-api` has the condition `request.path == "/app/info"` and has
+had time to propagate. A grant on the verification backend alone does not
+pass this check. Do not add the account to either `iap_access_members` or
+`dc_verification_iap_members`. There is no service
 account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
 runtime and build service accounts. It also needs Role Administrator
