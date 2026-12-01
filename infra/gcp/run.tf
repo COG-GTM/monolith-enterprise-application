@@ -98,6 +98,11 @@ resource "google_cloud_run_v2_service" "app" {
         value = tostring(var.maintenance_mode)
       }
 
+      env {
+        name  = "USER_OWNERSHIP_ENFORCED"
+        value = "true"
+      }
+
       dynamic "env" {
         for_each = google_secret_manager_secret.app
         content {

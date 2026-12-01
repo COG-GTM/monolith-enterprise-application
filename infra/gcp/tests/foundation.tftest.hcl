@@ -397,6 +397,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "USER_OWNERSHIP_ENFORCED"
+    ]) == "true"
+    error_message = "Set user ownership enforcement explicitly on the normal Cloud Run revision."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }
@@ -1266,6 +1274,14 @@ run "failback_switches_only_the_existing_uptime_route" {
       env.value if env.name == "MAINTENANCE_MODE"
     ]) == "true"
     error_message = "Keep the Cloud Run API drained while the uptime route points to the DC."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "USER_OWNERSHIP_ENFORCED"
+    ]) == "true"
+    error_message = "Keep user ownership enforcement enabled on the maintenance revision."
   }
 
   assert {

@@ -162,6 +162,9 @@ or test real service behavior.
   band for standalone staging.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
   `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
+  Terraform sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in both normal
+  and maintenance mode. It cannot be disabled through Terraform; the
+  application refuses to start on Cloud Run with enforcement off.
 - When rotating broker credentials, keep the old pair active while creating the
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has
