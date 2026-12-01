@@ -6,6 +6,7 @@ import ch.qos.logback.core.AppenderBase;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
+import org.apache.activemq.transport.DefaultTransportListener;
 import org.apache.activemq.transport.TransportFactory;
 import org.apache.activemq.transport.failover.FailoverTransport;
 import org.apache.activemq.transport.tcp.SslTransportFactory;
@@ -48,6 +49,7 @@ public class BrokerConnectionFactoryUTest {
             var transport = TransportFactory.connect(URI.create("failover:(tcp://127.0.0.1:" + port
                 + ")?startupMaxReconnectAttempts=2&initialReconnectDelay=10&warnAfterReconnectAttempts=1"));
             try {
+                transport.setTransportListener(new DefaultTransportListener());
                 transport.start();
                 var json = new ObjectMapper().readTree(encoded.get(5, TimeUnit.SECONDS));
                 assertEquals("org.apache.activemq.transport.failover.FailoverTransport", json.path("loggerName").asText());
