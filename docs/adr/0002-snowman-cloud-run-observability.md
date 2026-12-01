@@ -257,8 +257,9 @@ and keep DC fenced and read-only. On both paths, measure RTO from the
 simulated outage until the primary canaries and `LATEST` handoff pass and
 Cloud Run serves normal traffic. Before reconciliation, measure RPO from
 the restore point to the former primary's final committed write after the
-verified drain. If relying on DC, compare executed GTID sets to prove it
-reached that source boundary; listener health alone is not evidence.
+verified drain. For the healthy-DC rehearsal, wait for DC's executed GTID
+set to cover that source boundary before stopping replication. If it
+cannot catch up within the RTO budget, the rehearsal fails.
 Missing evidence, an RPO over five minutes, or an RTO over one hour blocks
 cutover.
 When the read-only DC listener is healthy, move public health to DC in a
@@ -349,7 +350,9 @@ the maintenance revision, use the time-boxed snooze without silencing
 public uptime or DC API backend 5xx. If production already serves
 maintenance before the freeze, activate the cutover snooze for every
 policy in `maintenance_snooze_policy_names` before applying the
-notification channels, even if the signed-in probe is off.
+notification channels. This requirement is independent of probe
+configuration. If an upgrade would create policies not yet in that
+output, defer the apply until the primary API serves normal traffic.
 Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate

@@ -525,8 +525,9 @@ DNS/TLS, app, database and Slack destination are ready:
    Use a restore point behind DC's already-applied transactions and record
    that evidence. Remove former-primary tags and verify the revision and
    scheduler drain before the final commit boundary or any Quartz-on rollout.
-   Stop the DC reverse channel and verify it is idle before
-   capturing executed GTID sets. Preserve and reconcile DC commits newer
+   Wait for DC to execute through the former primary's final GTID boundary
+   within the rehearsal RTO budget. Only then stop the DC reverse channel,
+   verify it is idle, and capture its executed GTID set. Preserve and reconcile DC commits newer
    than the restore point before reseeding; stop with DC untouched if any
    difference is unaccounted for. Verify the rebuilt channel at zero lag, both executed
    marker GTIDs on DC and the pre-start Quartz checks before reattesting
@@ -918,20 +919,20 @@ pausing writers.
 Use `deployment_environment = "production"` (the default) in production.
 Before the production write freeze, configure a non-empty
 `notification_channels` list with the on-call Cloud Monitoring channel
-resource names. If the primary hostname already serves the maintenance
-revision, activate the
-[cutover snooze](#create-a-maintenance-snooze) **before applying** the
-channel list, even if the signed-in probe is off. Verify that the active
-snooze covers every policy in `maintenance_snooze_policy_names` through
-the approved cutover window: Cloud Run API backend 5xx, all four SLO
-burn-rate policies, and the signed-in probe if configured. Keep public
-uptime and DC API backend 5xx unsnoozed.
-If the probe is planned but its policy does not yet exist, provision it
-first in a separate apply with channels still empty, or defer setup until the
-primary API serves normal traffic. Do not create an unsnoozed paging probe
-against the maintenance revision. Require the first passing signed-in
-result once the primary API serves normal traffic, not while it returns
-the expected 503.
+resource names. Whenever the primary hostname serves the maintenance
+revision, an active [cutover snooze](#create-a-maintenance-snooze) is
+required **before applying** notification channels. The probe setting
+does not change this requirement. Verify coverage for every policy in
+`maintenance_snooze_policy_names` through the approved cutover window.
+Keep public uptime and DC API backend 5xx unsnoozed.
+
+If the apply would create any policy that belongs in the cutover snooze,
+its resource name is not in the current Terraform output. Defer that
+apply until the primary API serves normal traffic. This includes the
+first observability upgrade. Read the updated output after the apply and
+use it to create the snooze before the next maintenance rollout. For a
+configured probe, require a fresh passing signed-in result on normal
+traffic; an expected maintenance 503 is not a pass.
 
 In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
@@ -3221,6 +3222,13 @@ to remove former-primary revision tags and verify the revision and
 scheduler drain. This shares only the drain check, not the retirement
 settings. Keep the maintenance pin and denies in place until it passes.
 
+In the healthy-DC staging rehearsal, record the former primary's final
+executed GTID set after the drain. Before stopping reverse replication,
+wait for DC to report
+`GTID_SUBSET('<FORMER_PRIMARY_FINAL_GTID_SET>', @@GLOBAL.gtid_executed) = 1`.
+If DC does not reach that boundary within the rehearsal RTO budget, the
+rehearsal fails. Leave DC read-only and fenced; do not reseed it.
+
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
 queued relay work may remain, and the channel status must show no active
@@ -3437,8 +3445,9 @@ Use preserved logs if they establish that boundary. Measure the recovery
 point gap (RPO) from the restore point to that final source write. If
 using DC as recovery evidence, require
 `GTID_SUBSET('<FORMER_PRIMARY_FINAL_GTID_SET>', '<DC_EXECUTED_GTID_SET>') = 1`
-using DC's executed set before any reseed. A healthy listener or DC's last applied write
-alone does not establish the source boundary or prove DC reached it.
+while the channel is still running, before the stop and idle checks or
+any reseed. A healthy listener or DC's last applied write alone does not
+establish the source boundary or prove DC reached it.
 Missing evidence, an RPO over five minutes, or an RTO over one hour on
 either path blocks production cutover. Recorded data-owner approval for
 loss during actual recovery does not establish the rehearsal RPO.
