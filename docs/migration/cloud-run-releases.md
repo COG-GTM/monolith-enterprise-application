@@ -418,8 +418,12 @@ all Cloud Run services. Do not grant organization policy access to CI.
    Check the pinned image's immutable digest and test its `/health` on the
    live Cloud Run health route. Verify the live URL map points to the Cloud
    Run health backend, not DC, and correlate the request with Cloud Run
-   request logs for that pin. Require HTTP 200 and `UP`; if the legacy image
-   reports only status (no revision field), record that evidence with the
+   request logs for that pin. If the sole serving revision uses the exact
+   digest-pinned `BOOTSTRAP_IMAGE`, require HTTP 200 and its distinct
+   `Congratulations | Cloud Run` placeholder page with the deployment
+   success text, not Snowman JSON. Otherwise require Snowman HTTP 200
+   with `UP` and the pinned revision. If the legacy Snowman image reports
+   only status (no revision field), record that evidence with the
    pin. For this legacy case, configure and verify the exact response
    header `X-Snowman-Health-Origin: cloud-run` only on the Cloud Run
    `snowman-health` backend through Terraform, never on the shared URL map
