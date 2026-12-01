@@ -58,26 +58,8 @@ public class RequestBodyLimitFilterUTest {
             try (var socket = openRequest(port, "POST", "/client/new", 2, "{}")) {
                 assertEquals(200, status(socket));
             }
-            try (var socket = openRequest(port, "POST", "/client/new", 64, "{")) {
-                var writer = Executors.newSingleThreadScheduledExecutor();
-                try {
-                    var output = socket.getOutputStream();
-                    writer.scheduleAtFixedRate(() -> {
-                        try {
-                            output.write(' ');
-                            output.flush();
-                        } catch (IOException ignored) {
-                            // Jetty closes the timed-out connection.
-                        }
-                    }, 50, 50, TimeUnit.MILLISECONDS);
-                    long started = System.nanoTime();
-                    assertEquals(408, status(socket));
-                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                    assertTrue("Upload timed out in " + elapsedMs + "ms",
-                        elapsedMs >= timeoutMs - 100 && elapsedMs < 2000);
-                } finally {
-                    writer.shutdownNow();
-                }
+            for (String connection : new String[]{"close", "keep-alive"}) {
+                assertSlowUploadClosesConnection(port, timeoutMs, connection);
             }
             for (String path : new String[]{"/health", "/health/"}) {
                 try (var socket = openRequest(port, "GET", path, 64, "{")) {
@@ -90,14 +72,53 @@ public class RequestBodyLimitFilterUTest {
         }
     }
 
+    private static void assertSlowUploadClosesConnection(int port, int timeoutMs, String connection) throws IOException {
+        try (var socket = openRequest(port, "POST", "/client/new", 64, "{", connection)) {
+            var writer = Executors.newSingleThreadScheduledExecutor();
+            try {
+                var output = socket.getOutputStream();
+                writer.scheduleAtFixedRate(() -> {
+                    try {
+                        output.write(' ');
+                        output.flush();
+                    } catch (IOException ignored) {
+                        // Jetty closes the timed-out connection.
+                    }
+                }, 50, 50, TimeUnit.MILLISECONDS);
+                long started = System.nanoTime();
+                var response = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                assertEquals(408, Integer.parseInt(response.readLine().split(" ")[1]));
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertTrue("Upload timed out in " + elapsedMs + "ms",
+                    elapsedMs >= timeoutMs - 100 && elapsedMs < 2000);
+                writer.shutdownNow();
+                boolean closes = false;
+                String header;
+                while ((header = response.readLine()) != null && !header.isEmpty()) {
+                    closes |= "Connection: close".equalsIgnoreCase(header);
+                }
+                assertTrue("408 did not advertise Connection: close", closes);
+                assertEquals("408 did not complete its headers", "", header);
+                assertEquals("Upload connection remained open", -1, response.read());
+            } finally {
+                writer.shutdownNow();
+            }
+        }
+    }
+
     private static Socket openRequest(int port, String method, String path, int length, String partialBody)
             throws IOException {
+        return openRequest(port, method, path, length, partialBody, "close");
+    }
+
+    private static Socket openRequest(int port, String method, String path, int length, String partialBody,
+            String connection) throws IOException {
         var socket = new Socket("127.0.0.1", port);
         socket.setSoTimeout(2200);
         try {
-            socket.getOutputStream().write(("%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+            socket.getOutputStream().write(("%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: %s\r\n"
                 + "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s")
-                .formatted(method, path, length, partialBody).getBytes(StandardCharsets.US_ASCII));
+                .formatted(method, path, connection, length, partialBody).getBytes(StandardCharsets.US_ASCII));
             return socket;
         } catch (IOException e) {
             socket.close();
