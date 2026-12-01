@@ -190,7 +190,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "dc-api" ? [local.synthetic_probe_path] : []
+    for_each = each.key == "dc-api" || (each.key == "app" && var.iap_synthetic_probe_service_account_email != null) ? [local.synthetic_probe_path] : []
 
     content {
       action      = "deny(403)"

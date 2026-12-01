@@ -722,7 +722,7 @@ variable "iap_admin_subjects" {
 }
 
 variable "iap_access_members" {
-  description = "Google Workspace users or groups and service accounts allowed to access Snowman through IAP."
+  description = "Approved Google Workspace users or groups and service accounts, including production writer identities, allowed on the primary Snowman IAP backend and the DC API backend when configured."
   type        = set(string)
 
   validation {
@@ -752,8 +752,11 @@ variable "iap_synthetic_probe_service_account_email" {
   }
 
   validation {
-    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
-    error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(
+      [for member in setunion(var.iap_access_members, var.predns_iap_access_members) : lower(member)],
+      "serviceaccount:${lower(var.iap_synthetic_probe_service_account_email)}"
+    )
+    error_message = "Keep the synthetic probe out of the primary and pre-DNS caller lists; Terraform grants it access separately."
   }
 
   validation {
@@ -1033,7 +1036,6 @@ variable "dc_writer_replacement" {
       var.manage_dc_iap_settings && (var.dc_writer_replacement.failback_canary || (
         var.maintenance_mode && !var.pitr_cloud_run_only &&
         !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
-        !var.cutover_api_read_only &&
         !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
         !var.dc_failback.route_api && !var.dc_failback.route_health
       )), false
