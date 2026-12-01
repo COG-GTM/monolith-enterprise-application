@@ -313,10 +313,9 @@ DNS/TLS, app, database and Slack destination are ready:
    immediately after the API switch. Before the write canary, rehearse the
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
-   as described in the failback procedure. Verify the verification
-   canary uses approved disposable data and verify the expected row in DC
-   MySQL before the API switch. Verify the canary POST is disabled after
-   the full API switch. Restore
+   as described in the failback procedure. Use approved disposable data
+   for the canary and verify the expected row in DC MySQL before the API
+   switch. Verify the canary POST is disabled after the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -846,7 +845,8 @@ every host, disable its service or supervisor from restarting it, and verify eac
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
 hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
-is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
+is actively checking in to `QRTZ_SCHEDULER_STATE` for `SCHED_NAME = 'snowman'`
+on DC MySQL.
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
@@ -1235,7 +1235,8 @@ If failback is aborted, end it before the route rollback. A later
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
    FROM QRTZ_SCHEDULER_STATE
-   WHERE LAST_CHECKIN_TIME >
+   WHERE SCHED_NAME = 'snowman'
+     AND LAST_CHECKIN_TIME >
          CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
    ```
 
@@ -1798,7 +1799,8 @@ image digests before resuming CI.
    - Check the Cloud Run app logs for no new `ReportingSnapshotJob` starts
      after the drain. The app caps its shutdown wait at 8.5 seconds; elapsed
      time alone is not proof that the instances stopped or their jobs ended.
-     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` and record the
+     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` for
+     `SCHED_NAME = 'snowman'` and record the
      `INSTANCE_NAME` and trigger key (`SCHED_NAME`, `TRIGGER_NAME`,
      `TRIGGER_GROUP`) for any remaining Cloud Run rows. A row from a
      confirmed stopped instance is stranded, not a live execution, and
@@ -1838,7 +1840,7 @@ image digests before resuming CI.
    health through the listener. In forced failback, keep
    `dc_failback.route_health = false` until step 6.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
-   `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
+   `QRTZ_FIRED_TRIGGERS` must have no `SCHED_NAME = 'snowman'` rows for the recorded Cloud Run
    instances, and the DC scheduler must log a new reporting job fire.
    Do not require observing `WAITING`: the DC scheduler can reacquire a
    recovered trigger immediately. DC cluster recovery
@@ -2447,7 +2449,8 @@ Quartz initialization in revision-scoped logs. Use the freshness query
 to confirm one fresh `snowman` row per running Quartz-enabled instance of
 that revision, matching `INSTANCE_NAME` to the startup logs, and no other
 fresh rows. Confirm the recorded DC scheduler row is gone after recovery
-by inspecting `QRTZ_SCHEDULER_STATE` without the freshness filter. Verify
+by inspecting `QRTZ_SCHEDULER_STATE` with `SCHED_NAME = 'snowman'` but
+without the freshness filter. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
