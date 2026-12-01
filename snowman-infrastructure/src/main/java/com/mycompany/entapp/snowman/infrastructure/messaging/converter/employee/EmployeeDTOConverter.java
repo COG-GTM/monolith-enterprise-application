@@ -10,8 +10,8 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.converter.project.P
 import com.mycompany.entapp.snowman.domain.employee.model.Employee;
 import com.mycompany.entapp.snowman.domain.employee.model.EmployeeProject;
 import com.mycompany.entapp.snowman.domain.project.model.Project;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.employee.EmployeeDTO;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.project.ProjectDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 
 import java.util.ArrayList;
 import java.util.HashSet;

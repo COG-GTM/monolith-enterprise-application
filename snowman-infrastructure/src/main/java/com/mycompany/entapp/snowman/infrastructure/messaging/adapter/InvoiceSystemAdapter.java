@@ -6,7 +6,7 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging.adapter;
 
 import com.mycompany.entapp.snowman.infrastructure.messaging.InvoiceSystemPort;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.client.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;

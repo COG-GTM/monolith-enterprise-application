@@ -8,7 +8,7 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.converter.client;
 import com.mycompany.entapp.snowman.infrastructure.messaging.converter.project.ProjectDTOConverter;
 
 import com.mycompany.entapp.snowman.domain.client.model.Client;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.client.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 
 public final class ClientDTOConverter {
 

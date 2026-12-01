@@ -5,7 +5,7 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.client.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 
 public interface InvoiceSystemPort {
     void sendProjectInfo(ClientDTO clientDTO);

@@ -31,7 +31,7 @@ This document describes how the code and the Liquibase changelogs are split into
 
 Package layout:
 - domain: `com.mycompany.entapp.snowman.domain.<context>.{model,repository,service,service.impl,event}`
-- infrastructure: `com.mycompany.entapp.snowman.infrastructure.<layer>.<context>` (`db.dao`, `db.repository`, `rest.endpoint`, `rest.mappers`, `rest.resources`, `messaging.converter`, `messaging.dto`)
+- infrastructure: `com.mycompany.entapp.snowman.infrastructure.<layer>.<context>` (`db.dao`, `db.repository`, `rest.endpoint`, `rest.mappers`, `rest.resources`, `messaging.converter`). The JMS DTOs (`ClientDTO`, `EmployeeDTO`, `ProjectDTO`) stay in `infrastructure.messaging.dto`: they travel as Java-serialized `ObjectMessage`s, so their fully qualified class names are part of the contract with the Invoice/Payroll consumers.
 - shared kernel: `domain.exception`, `domain.event`
 
 ## Cross-context relations

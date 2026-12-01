@@ -6,7 +6,7 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging.converter.project;
 
 import com.mycompany.entapp.snowman.domain.project.model.Project;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.project.ProjectDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 
 import java.util.HashSet;
 import java.util.Set;
