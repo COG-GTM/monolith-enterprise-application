@@ -809,8 +809,11 @@ run "protected_foundation" {
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1200s"
-    error_message = "The Liquibase task must default to 20 minutes to leave headroom in the CI deploy window."
+    condition = (
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1080s" &&
+      google_cloud_run_v2_job.liquibase_status[0].template[0].template[0].timeout == "1080s"
+    )
+    error_message = "Both Liquibase tasks must default to 18 minutes to leave headroom in the CI deploy window."
   }
 
   assert {
@@ -969,12 +972,12 @@ run "accept_maximum_liquibase_task_timeout" {
 
   variables {
     enable_liquibase_job           = true
-    liquibase_task_timeout_seconds = 604800
+    liquibase_task_timeout_seconds = 1180
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "604800s"
-    error_message = "The job must use the configured timeout up to the 168-hour Cloud Run limit."
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1180s"
+    error_message = "The job must use the configured timeout up to the CI budget limit."
   }
 }
 
@@ -982,7 +985,7 @@ run "reject_liquibase_task_timeout_above_limit" {
   command = plan
 
   variables {
-    liquibase_task_timeout_seconds = 604801
+    liquibase_task_timeout_seconds = 1181
   }
 
   expect_failures = [var.liquibase_task_timeout_seconds]
@@ -1064,7 +1067,7 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
     liquibase_image                = null
     enable_liquibase_job           = true
     app_max_instances              = 3
-    liquibase_task_timeout_seconds = 1800
+    liquibase_task_timeout_seconds = 1140
   }
 
   plan_options {
@@ -1076,7 +1079,7 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
       google_cloud_run_v2_service.app.template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}" &&
       google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}" &&
       google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3 &&
-      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1800s"
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1140s"
     )
     error_message = "Terraform must update workload settings without reverting CI-owned images to the bootstrap image."
   }

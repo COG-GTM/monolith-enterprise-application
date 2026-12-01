@@ -983,10 +983,13 @@ pausing writers.
   job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
-  1,200 seconds (20 minutes) by default (Cloud Run maximum: 168 hours).
-  The default leaves five minutes in the 25-minute CI deploy window for
-  other steps and its 90-second safety margin. CI refuses to launch the job
-  unless the configured timeout still fits in the remaining window.
+  1,080 seconds (18 minutes) by default for both the update and status jobs.
+  The 25-minute CI deploy window reserves 320 seconds after Liquibase:
+  90 seconds for rollout and 230 seconds for the full health probe. The
+  default leaves another 100 seconds for earlier steps in a normal release
+  or staging bootstrap. The configurable task timeout is capped at 1,180
+  seconds; CI still refuses to launch Liquibase if the configured timeout
+  plus that reserve does not fit in the time actually remaining.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
