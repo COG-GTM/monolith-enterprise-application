@@ -1057,7 +1057,7 @@ run "prepare_predns_verification_with_only_health_on_dc" {
   override_resource {
     target          = google_compute_backend_service.app
     override_during = plan
-    values          = { id = "projects/snowman-test/global/backendServices/snowman" }
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
   }
 
   override_resource {
