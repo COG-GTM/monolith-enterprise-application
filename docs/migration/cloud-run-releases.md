@@ -448,16 +448,20 @@ all Cloud Run services. Do not grant organization policy access to CI.
    request logs for that pin. If the sole serving revision uses the exact
    digest-pinned `BOOTSTRAP_IMAGE`, require HTTP 200 and its distinct
    `Congratulations | Cloud Run` placeholder page with the deployment
-   success text, not Snowman JSON. Otherwise require Snowman HTTP 200
-   with `UP` and the pinned revision. If the legacy Snowman image reports
+   success text, not Snowman JSON. Otherwise require Snowman health for the
+   pinned revision. Expect HTTP 503 with `DOWN` if the pin targets the fresh
+   DMS destination whose app IAM database user is not registered yet.
+   This proves routing, not database readiness. Where the IAM database
+   user is already registered and has access, require HTTP 200 with `UP`.
+   If the legacy Snowman image reports
    only status (no revision field), record that evidence with the
    pin. [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/edge.tf#L341-L348)
    sets exactly one `X-Snowman-Health-Origin: cloud-run` header on
    `snowman-health` alone. Verify that marker on the live Cloud Run route
    and rehearse that the DC route does not emit it. CI fails closed without
-   the marker. Only the first-cutover pre-migration check permits this
-   legacy response; the newly deployed
-   revision must report its exact name.
+   the marker for a status-only response. The first-cutover CI check only
+   accepts status-only `UP`; the newly deployed revision must always
+   report its exact name.
    Do not promote if either check fails. Record the named maintenance pin
    in `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` in the protected production
    environment. First-cutover CI refuses to proceed unless the live pin
@@ -467,7 +471,13 @@ all Cloud Run services. Do not grant organization policy access to CI.
    if anything invalidates the inventory. Keep these protections until
    reverse replication is verified; do not make concurrent Terraform or
    routing changes. CI does not trigger DMS promotion.
-   After promotion, with writes still frozen, follow [#86's promoted
+   After promotion, with writes still frozen, apply #86's targeted
+   registration of the workload IAM database users (`register_iam_db_users = true`)
+   and verify their database grants. For a Snowman maintenance pin, repeat
+   the same health probe and require HTTP 200 with `UP` before approving
+   first-cutover CI. If the pin still points to another database or the
+   health check fails, stop. A bootstrap pin still serves its placeholder
+   page, so it cannot prove database readiness. Then follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
