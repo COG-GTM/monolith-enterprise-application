@@ -2081,6 +2081,9 @@ while `return_api_read_only = true`. A configured pre-DNS route must still
 return its priority-10 denial during the return rehearsal. Missing proof,
 an unexpected allow, or any public fence change blocks production.
 
+Use this same listener and authorization proof for the PITR write canary
+below, regardless of whether there are routine browser writers.
+
 ##### Close the isolated browser listener
 
 After the canaries pass, set `browser_writer_canary_enabled = false`
@@ -3078,7 +3081,9 @@ either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
 Require the verified DC health route before setting `return_tag_access`
 to `prepared` or `private`, and keep it there until tag access is
-`disabled` and the public Cloud Run invoker is restored. Adapt the
+`disabled` and the public Cloud Run invoker is restored. Complete the
+[PITR isolated listener preflight](#verify-pitr-recovery-on-the-primary-hostname)
+before staging the recovery revision. Adapt the
 [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
@@ -3142,7 +3147,9 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
 3. Install and verify the priority-10 write deny in
    [API fence handoff](#hand-off-the-cloud-run-api-fence) step 2 with
    priority 0 still live. Set `APPROVED_RETURN_IMAGE` to the full image
-   reference pinned to the approved app digest. Stage the normal-mode
+   reference pinned to the approved app digest. Complete the
+   [PITR isolated listener preflight](#verify-pitr-recovery-on-the-primary-hostname)
+   before staging the normal-mode
    recovery revision without a tag or traffic shift:
 
    ```sh
@@ -3187,10 +3194,17 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
 
 #### Verify PITR recovery on the primary hostname
 
+Before staging and pinning the normal-mode recovery revision, provision
+the isolated listener closed, complete its IAP preflight, and configure
+its verified audience through Terraform. Verify the recovery revision
+includes that audience before sending it traffic.
+
 With the write deny still live, require public health to report the
 recovered revision as UP and require fresh Quartz check-ins from only
 that revision. Run the PITR canaries through the **primary IAP API
-hostname only**; neither pre-DNS nor the DC verification hostname is needed.
+hostname only**: use the normal public listener for reads and deny probes,
+and the [isolated listener](#isolated-final-hostname-browser-writer-canaries)
+for writes. Do not use pre-DNS or the DC verification hostname.
 Keep routine writers and CI paused throughout:
 
 1. With the deny in place, require a signed `GET /user/{id}` to return
@@ -3204,30 +3218,41 @@ Keep routine writers and CI paused throughout:
    remains absent. Use the
    [priority-10 log evidence](#hand-off-the-cloud-run-api-fence) below
    for this write and a signed project-delete GET on the primary only.
-2. Keep the recovery revision pinned while the write deny is active; do not
-   release it until the canaries below pass.
-3. Review and apply removal of the recovery write denies. Repeat the
+2. Keep the recovery revision pinned and `return_api_read_only = true`.
+   After health and API are on Cloud Run, tag access is disabled, and
+   the forced and Cloud SQL fences are off, open only the isolated
+   listener. Reject a plan that changes Cloud Run or the live public
+   fence. Require the priority-10 public deny and an IAP deny for an
+   unapproved identity on the isolated listener.
+3. As an approved user pinned to the isolated IP in a browser, repeat the
    signed read and require HTTP 200 with the expected record. Reconfirm
-   the name is absent, then send the same signed write once. Require
-   HTTP 200 and exactly one matching row in restored Cloud SQL; record
+   the name is absent, then send the same JSON write once from the
+   primary origin without editing the browser-generated fetch metadata.
+   Require HTTP 200 and exactly one matching row in restored Cloud SQL; record
    its generated ID. Verify the ID still matches the exact recorded name
    and no projects reference it, then send signed `DELETE /client/{id}`
    for that ID. Require HTTP 200 and verify the row is gone.
 
-4. After the signed canary and exact-row cleanup pass, require that both
+4. After the signed canary and exact-row cleanup pass,
+[close the isolated listener](#close-the-isolated-browser-listener)
+while keeping the public write deny in place. Require that both
 the latest created and latest ready revision names still match the verified
 recovery revision. Run `gcloud run services update-traffic snowman
 --to-latest --project="$PROJECT_ID" --region="$REGION"`, then describe the
 service and require 100% `LATEST` traffic resolves to that same revision.
-Run health and the signed read checks again through the primary hostname.
-If the handoff or either check fails, restore the write deny and verified
+Run health, the signed read, and the ordinary public write-deny checks
+again through the primary hostname. Only then review and apply removal
+of the recovery write denies, with no changes to Cloud Run or routing.
+If the handoff or any check fails, restore the write deny and verified
 recovery pin; keep CI paused and stop.
 
-If any other check fails, restore the write deny and verified maintenance pin;
+If any other check fails, close the isolated listener, keep or restore
+the public write deny and restore the verified maintenance pin;
 keep writers paused and, if it has not been retired, DC fenced.
 Never retry a POST whose outcome is unknown. If a POST gets no response,
-verify the write deny is live again, then wait for in-flight write work
-to drain. Only then rerun the lookup for the exact recorded name on
+close the isolated listener and verify the public write deny is still live,
+then wait for in-flight write work to drain. Only then rerun the lookup
+for the exact recorded name on
 restored Cloud SQL; an earlier absence does not rule out a late commit.
 If the response was lost or API cleanup is unavailable, have the DBA
 delete only the verified ID and name after confirming a single match
@@ -3253,9 +3278,11 @@ with the rollback window open:
   place later, outside this path's recovery time objective.
 
 For each rehearsal, record the recovery time (RTO): start at the
-simulated outage and stop only after the primary-host canaries and
-`LATEST` handoff pass and Cloud Run serves normal traffic. Record the
-start and end times and the route, revision, and fence evidence.
+simulated outage and stop only after the scoped primary-host canaries and
+`LATEST` handoff pass, the isolated listener is closed, and Cloud Run
+serves normal traffic. Prepare the isolated backend before injecting
+either outage and record the public and isolated authorization evidence,
+start and end times, and route, revision, and fence evidence.
 Before injecting the outage, pause all other staging writers and verify
 their in-flight writes have drained. In the healthy-DC rehearsal,
 stop the DC reverse-replication channel before writing the final marker,
@@ -3384,20 +3411,23 @@ and verify through the primary hostname.
    evidence. Record that approval; an approval for a known delta does not
    cover it. Do not enable Quartz or serve normal traffic until the final
    check passes.
-5. With the write deny still live, stage the approved digest with normal
-   mode and Quartz on, without shifting traffic. Inspect its resolved
+5. With the write deny still live, complete the
+   [PITR isolated listener preflight](#verify-pitr-recovery-on-the-primary-hostname).
+   Stage the approved digest with normal mode and Quartz on, without
+   shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.
    Before any full apply, set `maintenance_mode = false` and
    `quartz_enabled = true` in the Terraform inputs to match the pinned
    recovery revision. Save an untargeted plan with `terraform plan -out=FILE`
    and inspect it with `terraform show FILE`. Stop unless Cloud Run is a
-   no-op. Review only; do not apply the saved plan. For the full interactive
-   apply that removes the recovery deny below, again stop unless the plan
-   leaves Cloud Run unchanged.
+   no-op. Review only; do not apply the saved plan. When opening and
+   closing the isolated listener or removing the recovery deny, stop
+   unless each plan leaves Cloud Run unchanged.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
-   verify the exact serving revision and Quartz before lifting the deny,
-   then require the signed checks and cleanup before resuming. If a check
+   verify the exact serving revision and Quartz before opening the
+   isolated listener, then require the signed checks, cleanup and closure
+   before lifting the public deny or resuming. If a check
    fails, keep or restore the write deny and verified maintenance pin; do
    not fall back to DC.
 

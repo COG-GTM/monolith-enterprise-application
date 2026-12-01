@@ -1448,12 +1448,32 @@ run "cloud_run_only_pitr_can_enable_quartz_without_dc_attestation" {
   command = plan
 
   variables {
-    pitr_cloud_run_only   = true
-    api_rate_limit        = { count = 1200, interval_sec = 60 }
-    return_api_read_only  = true
-    maintenance_mode      = false
-    quartz_enabled        = true
-    allowed_write_origins = ["https://browser.example.org:8443"]
+    pitr_cloud_run_only                = true
+    api_rate_limit                     = { count = 1200, interval_sec = 60 }
+    return_api_read_only               = true
+    maintenance_mode                   = false
+    quartz_enabled                     = true
+    allowed_write_origins              = ["https://browser.example.org:8443"]
+    browser_writer_canary_enabled      = true
+    browser_writer_canary_members      = ["user:pitr-canary@example.org"]
+    browser_writer_canary_iap_audience = "/projects/123456789012/global/backendServices/12345"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.browser_canary[0]
+    override_during = plan
+    values          = { generated_id = 12345, id = "isolated-pitr-backend" }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_global_forwarding_rule.browser_canary) == 1 &&
+      one(google_compute_url_map.browser_canary).default_service == "isolated-pitr-backend" &&
+      google_compute_url_map.app.default_service != "isolated-pitr-backend" &&
+      one(google_compute_backend_service.browser_canary).iap[0].enabled &&
+      toset(keys(google_iap_web_backend_service_iam_member.browser_canary)) == toset(["user:pitr-canary@example.org"])
+    )
+    error_message = "PITR writes must use the isolated IAP listener and admit only the approved recovery canary while ordinary writes remain fenced."
   }
 
   assert {
