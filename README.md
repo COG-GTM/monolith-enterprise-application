@@ -220,8 +220,10 @@ to be dedicated to Snowman, in foreign-key dependency order.
 The six-second client lookup budget starts before the database read, so the
 client-system call and any backoff use only the time left after the read.
 To leave time for the database read, pool acquisition is capped at 3000 ms:
-`JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout, but a higher
-value or zero uses the 3000 ms cap. A checkout timeout fails the lookup
+`JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout (minimum
+250 ms), but a higher value or zero uses the 3000 ms cap. Idle connection
+validation is capped at the smaller of 1000 ms and the checkout timeout.
+A checkout timeout fails the lookup
 without calling client-system.
 The caller also stops waiting at the six-second deadline, including if a
 transaction stalls while starting or committing. The read-only lookup sets

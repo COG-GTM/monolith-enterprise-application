@@ -26,8 +26,9 @@ public class MysqlTlsDataSource extends HikariDataSource {
 
     @Override
     public void setConnectionTimeout(long timeoutMs) {
-        super.setConnectionTimeout(timeoutMs == 0 ? MAX_POOL_ACQUISITION_MS
-            : Math.min(timeoutMs, MAX_POOL_ACQUISITION_MS));
+        long acquisitionMs = timeoutMs == 0 ? MAX_POOL_ACQUISITION_MS : Math.min(timeoutMs, MAX_POOL_ACQUISITION_MS);
+        super.setConnectionTimeout(acquisitionMs);
+        setValidationTimeout(Math.min(POOL_VALIDATION_MS, acquisitionMs));
     }
 
     @Override
@@ -52,6 +53,8 @@ public class MysqlTlsDataSource extends HikariDataSource {
         String key = PropertyKey.socketTimeout.getKeyName();
         boolean useDefault = mysqlUrl != null && mysqlUrl.getProperties().keySet().stream().noneMatch(key::equalsIgnoreCase);
         super.setJdbcUrl(jdbcUrl);
+        // Connector/J's isValid ping overrides the socket timeout with whole seconds.
+        setConnectionTestQuery(mysqlUrl == null ? null : "SELECT 1");
         if (useDefault) {
             addDataSourceProperty(key, "30000");
         } else {

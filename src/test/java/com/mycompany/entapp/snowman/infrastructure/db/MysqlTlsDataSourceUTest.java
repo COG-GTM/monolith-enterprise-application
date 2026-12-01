@@ -10,6 +10,7 @@ import org.springframework.core.env.StandardEnvironment;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.Statement;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -28,11 +29,23 @@ import static org.mockito.Mockito.when;
 public class MysqlTlsDataSourceUTest {
 
     @Test
+    public void validationUsesTheCheckoutTimeoutAtHikaris250MsMinimum() {
+        try (var pool = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
+            pool.setConnectionTimeout(250);
+            assertEquals(250, pool.getConnectionTimeout());
+            assertEquals(250, pool.getValidationTimeout());
+
+            pool.setConnectionTimeout(2000);
+            assertEquals(1000, pool.getValidationTimeout());
+        }
+    }
+
+    @Test
     public void clientCheckoutBoundsAnUnlimitedSocketTimeoutAndRestoresItOnReturn() throws Exception {
         var networkTimeout = new AtomicInteger();
         var physicalConnection = mock(Connection.class);
         when(physicalConnection.getNetworkTimeout()).thenAnswer(call -> networkTimeout.get());
-        when(physicalConnection.isValid(anyInt())).thenReturn(true);
+        when(physicalConnection.createStatement()).thenReturn(mock(Statement.class));
         when(physicalConnection.getAutoCommit()).thenReturn(true);
         doAnswer(call -> {
             networkTimeout.set(call.getArgument(1));
