@@ -102,7 +102,8 @@ docker compose down
 
 The one-shot Liquibase service applies the repository changelog after MySQL is
 ready; Snowman starts only after that service exits successfully and ActiveMQ
-and the stub are ready. Only Snowman is published to the host, at
+and the stub are ready. ActiveMQ only listens for OpenWire on the Compose
+network; the web console and Jolokia are disabled. Only Snowman is published to the host, at
 `http://127.0.0.1:8090`. The database credentials and seeded records are for this
 disposable local setup only. To remove the local MySQL data, run
 `docker compose down --volumes`.
