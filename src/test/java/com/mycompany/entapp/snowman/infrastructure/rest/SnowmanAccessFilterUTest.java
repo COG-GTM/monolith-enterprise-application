@@ -99,6 +99,10 @@ public class SnowmanAccessFilterUTest {
             assertResponse(port, "/user/1", "admin.test.token", 200);
             assertResponse(port, "/user/error", "admin.test.token", 500);
             assertResponse(port, "/not-a-route/" + CANARY, "admin.test.token", 400);
+            assertResponse(port, "/not-a-route/" + CANARY, "admin.test.token", 400,
+                "application/json", "{\"status\":400,\"message\":\"Request failed\"}");
+            assertResponse(port, "/not-a-route/" + CANARY, "admin.test.token", 400,
+                "text/plain", "Request failed (HTTP 400).");
         } finally {
             server.stop();
             logger.removeHandler(capture);
@@ -112,9 +116,17 @@ public class SnowmanAccessFilterUTest {
     }
 
     private static void assertResponse(int port, String path, String token, int status) throws Exception {
+        assertResponse(port, path, token, status, null, null);
+    }
+
+    private static void assertResponse(int port, String path, String token, int status, String accept,
+                                       String expectedBody) throws Exception {
         HttpURLConnection request = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
         request.setConnectTimeout(5000);
         request.setReadTimeout(5000);
+        if (accept != null) {
+            request.setRequestProperty("Accept", accept);
+        }
         if (token != null) {
             request.setRequestProperty("Authorization", "Bearer " + token);
         }
@@ -124,6 +136,10 @@ public class SnowmanAccessFilterUTest {
             try (Scanner stream = new Scanner(status >= 400 ? request.getErrorStream() : request.getInputStream(), "UTF-8")) {
                 String body = stream.useDelimiter("\\A").hasNext() ? stream.next() : "";
                 assertFalse(body.contains(CANARY));
+                if (expectedBody != null) {
+                    assertTrue(request.getContentType().startsWith(accept));
+                    assertEquals(expectedBody, body);
+                }
                 if (status == 200 && "/user/1".equals(path)) {
                     assertEquals(new ObjectMapper().readTree("{\"username\":\"demo\",\"userId\":1}"),
                         new ObjectMapper().readTree(body));
