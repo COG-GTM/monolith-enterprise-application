@@ -39,6 +39,11 @@ or test real service behavior.
   their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
+  Set `jms_broker_url` for the app to the broker's TLS listener (for example,
+  `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  ActiveMQ may log the URL on failover, so never embed credentials in it.
+  Cloud Run supplies the credentials only through the Secret Manager-backed
+  `JMS_USERNAME` and `JMS_PASSWORD` variables.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
@@ -67,8 +72,8 @@ or test real service behavior.
   For staging or after DMS promotion, create the two IAM database users out of band
   and grant only the required runtime DML or Liquibase DDL/changelog permissions.
   Create the database out of band for standalone staging and enable the job.
-  The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`,
-  and `JMS_PASSWORD` from its environment.
+  The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
+  `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
 - When rotating broker credentials, keep the old pair active while creating the
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has

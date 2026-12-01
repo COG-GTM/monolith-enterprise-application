@@ -7,6 +7,7 @@ variables {
   liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain             = "snowman.example.org"
   iap_access_members = ["group:snowman@example.org"]
+  jms_broker_url     = "failover:(ssl://broker.example.org:61617)?maxReconnectAttempts=3"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -62,6 +63,25 @@ run "protected_foundation" {
       !contains([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.name], "LIQUIBASE_COMMAND_PASSWORD")
     )
     error_message = "The app must set a literal empty JDBC password without a value source, and Liquibase must leave its password unset."
+  }
+
+  assert {
+    condition = (
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "JMS_BROKER_URL"
+      ]) == var.jms_broker_url &&
+      alltrue([
+        for name in ["JMS_USERNAME", "JMS_PASSWORD"] : one([
+          for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+          (env.value == null || env.value == "") &&
+          one(one(env.value_source).secret_key_ref).secret == google_secret_manager_secret.app[name].secret_id &&
+          one(one(env.value_source).secret_key_ref).version == var.broker_secret_versions[name]
+          if env.name == name
+        ]) == true
+      ])
+    )
+    error_message = "The app must receive the credential-free broker URL and the two pinned Secret Manager credentials separately."
   }
 
   assert {
@@ -177,6 +197,7 @@ run "bootstrap_dms_without_app_inputs" {
     app_image              = null
     liquibase_image        = null
     broker_secret_versions = null
+    jms_broker_url         = null
     private_services_range = {
       address       = "10.91.0.0"
       prefix_length = 20
@@ -232,6 +253,7 @@ run "reconcile_dms_backups_without_app_inputs" {
     app_image              = null
     liquibase_image        = null
     broker_secret_versions = null
+    jms_broker_url         = null
   }
 
   assert {
@@ -583,6 +605,7 @@ run "bootstrap_without_broker_secret_versions" {
 
   variables {
     broker_secret_versions = null
+    jms_broker_url         = null
     private_services_range = {
       address       = "10.92.0.0"
       prefix_length = 20
@@ -619,6 +642,56 @@ run "reject_app_without_broker_secret_versions" {
 
   variables {
     broker_secret_versions = null
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "reject_broker_url_userinfo" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_password_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?jms.Password=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_username_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?username=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_encoded_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?%70assword=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_app_without_broker_url" {
+  command = plan
+
+  variables {
+    jms_broker_url = null
   }
 
   expect_failures = [google_cloud_run_v2_service.app]
