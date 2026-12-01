@@ -39,9 +39,9 @@ This proves the probe logic only, not GCP firewall, DNS or IAM behaviour.
 
 ## Not executed: requires GCP project
 
-Run `scripts/gcp/connectivity-check.sh <project> <env>` after an ARB-approved apply. The operator needs `roles/run.developer`, `roles/logging.viewer` and a temporary `roles/iam.serviceAccountTokenCreator` on `snowman-probe-unauthorized` (revoke after the check). It executes both
+Run `scripts/gcp/connectivity-check.sh <project> <env>` after an ARB-approved apply. The operator needs `roles/run.developer`, `roles/logging.viewer`, `roles/compute.networkViewer`, `roles/dns.reader` and a temporary `roles/iam.serviceAccountTokenCreator` on `snowman-probe-unauthorized` (revoke after the check). It executes both
 probes, collects probe logs, checks for a Secret Manager `PERMISSION_DENIED` after confirming the
-operator can impersonate the unauthorized identity, rejects public service responses with HTTP 2xx/3xx,
+operator can impersonate the unauthorized identity, requires HTTP 404 (internal-only ingress) from every service URL requested from the internet, keeps going after a failed probe so all evidence is exported,
 and collects route/firewall/DNS snapshots for the [support record](foundation-support.md). Attach its
 output directory to the AB-661 evidence. The unauthorized probe's TCP result is authoritative;
 the firewall deny log query is supplemental and best-effort because Cloud Run Direct VPC egress may not

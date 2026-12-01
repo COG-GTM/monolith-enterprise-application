@@ -28,4 +28,5 @@ Rollback, before revoking the old credential: route service traffic to the previ
 
 Pass `runtime_secret_ids` / `migration_secret_ids` to the `foundation` module call in
 `infra/terraform/envs/<env>/main.tf` (the module defaults list the secrets above). The module creates the
-container and a per-secret accessor grant, never a project-level grant.
+container and a per-secret accessor grant, never a project-level grant. Pass the full list (defaults plus the new ID):
+an omitted ID is planned for deletion together with its stored versions.

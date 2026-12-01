@@ -47,7 +47,7 @@ The migration identity can reach Cloud SQL and Google APIs only, not the broker 
 
 | Zone | Record | Type | Value |
 | --- | --- | --- | --- |
-| `snowman.internal.` | `mysql` | A | Cloud SQL private IP (`private_dns_records` tfvar, AB-662) |
+| `snowman.internal.` | `mysql` | A | Cloud SQL private IP (`cloudsql_private_ip` input, AB-662) |
 | `snowman.internal.` | `activemq` | A | Broker IP (AB-663) |
 | `snowman.internal.` | `client-system` | A | Client System stub IP (AB-663) |
 | `googleapis.com.` | `restricted` | A | 199.36.153.4–7 |
