@@ -34,6 +34,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -167,8 +168,8 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
         } catch (TimeoutException expired) {
             closeConnection(request, response);
             response.setStatus(HttpServletResponse.SC_REQUEST_TIMEOUT);
-        } catch (ResponseStatusException tooLarge) {
-            response.setStatus(tooLarge.getStatusCode().value());
+        } catch (ResponseStatusException rejected) {
+            response.setStatus(rejected.getStatusCode().value());
         }
         return false;
     }
@@ -246,7 +247,11 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
                 }
             };
             var context = request.getServletContextHandler();
-            FormFields.from(replay, context.getMaxFormKeys(), context.getMaxFormContentSize());
+            try {
+                FormFields.from(replay, context.getMaxFormKeys(), context.getMaxFormContentSize()).join();
+            } catch (CompletionException invalidForm) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
         }
 
         private byte[] readJettyBody(Content.Source source) throws IOException, TimeoutException {

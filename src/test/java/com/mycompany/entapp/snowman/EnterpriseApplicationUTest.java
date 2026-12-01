@@ -421,6 +421,28 @@ public class EnterpriseApplicationUTest {
 
     @Test
     public void projectFormUsesRequestBodyLimitInsteadOfJettyDefaults() throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var output = files.newFile("project-form-probe.log").toPath();
+        var command = new ProcessBuilder(java, "-cp", classpath, ProjectFormProbe.class.getName(),
+            files.newFolder().toURI().toString()).redirectErrorStream(true).redirectOutput(output.toFile());
+        command.environment().put("REQUEST_BODY_MAX_BYTES", "210000");
+        var process = command.start();
+        try {
+            assertTrue("Project form probe timed out", process.waitFor(30, TimeUnit.SECONDS));
+            assertEquals(Files.readString(output), 0, process.exitValue());
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    public static class ProjectFormProbe {
+        public static void main(String[] args) throws Exception {
+            verifyProjectForms(args[0]);
+        }
+    }
+
+    private static void verifyProjectForms(String webRoot) throws Exception {
         int maxBytes = 210_000;
         var fixture = UserHttpUTest.signedFixture();
         var service = mock(ProjectService.class);
@@ -432,10 +454,11 @@ public class EnterpriseApplicationUTest {
         });
         spring.registerBean(MappedInterceptor.class,
             () -> new MappedInterceptor(null, new RequestBodyLimitFilter.Enforce()));
-        var context = new ServletContextHandler("/");
-        EnterpriseApplication.configureFormLimits(context, maxBytes);
+        var context = (WebAppContext) EnterpriseApplication.applicationHandler("false");
+        context.setDescriptor(null);
+        context.setBaseResourceAsString(webRoot);
         context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
-        context.addFilter(new FilterHolder(new RequestBodyLimitFilter(maxBytes)), "/*", EnumSet.of(DispatcherType.REQUEST));
+        context.addFilter(new FilterHolder(new RequestBodyLimitFilter()), "/*", EnumSet.of(DispatcherType.REQUEST));
         context.addServlet(new ServletHolder(new DispatcherServlet(spring)), "/");
         var server = new Server(new InetSocketAddress("127.0.0.1", 0));
         server.setHandler(context);
@@ -444,19 +467,20 @@ public class EnterpriseApplicationUTest {
             int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
             var uri = URI.create("http://127.0.0.1:" + port + "/project/update");
             var form = new StringBuilder("projectId=17&title=fixture");
-            for (int i = 0; i < 1001; i++) {
-                form.append("&unused").append(i).append("=x");
-            }
             form.append("&padding=");
             form.append("x".repeat(maxBytes - 1 - form.length()));
+            var manyKeys = new StringBuilder("projectId=17&title=fixture");
+            for (int i = 0; i < 999; i++) {
+                manyKeys.append("&unused").append(i).append("=x");
+            }
             var client = HttpClient.newHttpClient();
-            for (int expectedStatus : List.of(200, 413)) {
-                String body = expectedStatus == 200 ? form.toString() : form + "xx";
+            for (var testCase : Map.of(200, form.toString(), 413, form + "xx", 400, manyKeys.toString()).entrySet()) {
                 var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
                     .header("X-Goog-IAP-JWT-Assertion", fixture.token())
                     .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-                assertEquals(expectedStatus, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+                    .POST(HttpRequest.BodyPublishers.ofString(testCase.getValue())).build();
+                assertEquals(testCase.getKey().intValue(),
+                    client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
             }
             var project = ArgumentCaptor.forClass(Project.class);
             verify(service).updateProject(project.capture());

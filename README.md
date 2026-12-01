@@ -48,21 +48,35 @@ backend web service.
 - MySQL
  
  
-1. Start local MySQL and use an administrative account to create the application
-   database and grant access to the default development user:
+1. On a private development machine, start local MySQL and use an
+   administrative account to create the application database and locked
+   development accounts:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
-   script and its loopback-only accounts are for local development only.
-   The numeric loopback grants support TCP JDBC connections with
-   `skip_name_resolve` enabled. A connection forwarded into a container may
-   not appear as loopback to MySQL. Use deployment-specific accounts outside
-   local development.
-2. Export the local development database settings in the shell used for Maven
-   and the app:
+   script and its loopback-only accounts are for local development only;
+   never run it on a shared host or in a deployment. The grants are limited
+   to the app and Liquibase's required privileges on `snowman`.
+   The numeric loopback grants support local TCP JDBC connections with
+   `skip_name_resolve` enabled. A connection forwarded into a MySQL
+   container may not appear as loopback to the server. Use
+   deployment-specific accounts outside local development.
+2. In an administrative MySQL session, replace the placeholder with your
+   own strong local password before running the statement. Unlock only
+   the account for the host you use. Rotate any old quickstart passwords
+   as well; rerunning the init script does not change existing accounts.
+
+   ```sql
+   ALTER USER 'username'@'localhost' IDENTIFIED BY '<your-local-password>' ACCOUNT UNLOCK;
+   ```
+
+   Use `127.0.0.1` or `::1` instead of `localhost` in the statement if
+   that is how MySQL identifies your connection. Export the corresponding
+   settings in the shell used for Maven and the app:
 
    ```bash
    export JDBC_URL='jdbc:mysql://localhost:3306/snowman'
    export JDBC_USERNAME=username
-   export JDBC_PASSWORD=password
+   read -rs -p 'Local MySQL password: ' JDBC_PASSWORD
+   export JDBC_PASSWORD
    ```
 
 3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
@@ -70,8 +84,8 @@ backend web service.
 5. Start the app with `./run.sh`.
 
 For local app runs, if `JDBC_URL` is unset, `run.sh` supplies the local URL and
-fills in any unset username or password with the development values above.
-An explicit URL, including a Cloud SQL IAM URL, disables these defaults.
+fills in an unset username; it never supplies a password. An explicit URL,
+including a Cloud SQL IAM URL, disables these defaults.
 The packaged JAR does not supply defaults; containers launch Java directly.
 
 ### Simulate the data center locally
@@ -680,6 +694,9 @@ HTTP 500 before lookup only with ownership enforcement off; hardened DC
 returns HTTP 401. With ownership enforcement off, unsigned
 `DELETE /user/{id}/delete` returns an empty HTTP 200 for bound, unbound,
 and missing users. It never looks up or deletes a row or changes bindings.
+Jetty intentionally returns an empty HTTP 405 for TRACE and TRACK before
+IAP checks, password-query validation, or maintenance handling in every
+mode. Neither method mutates state or echoes request headers.
 On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
@@ -737,6 +754,20 @@ only for programmatic writers. The hardened build with #89 `5479dc1`
 rejects signed writes carrying `cross-site` or `same-site`.
 Signed `/employee` create and update still return the pre-existing HTTP
 500 seen on legacy main. Do not count either as a successful canary.
+
+**Primary IAP writer pre-freeze gate:** For every writer principal, use
+its production identity to make a signed, read-only GET to a protected
+route on the primary hostname. Pin the connection to the production load
+balancer IP before DNS moves, retaining the primary hostname for TLS and
+HTTP routing. Require the expected authenticated read response or, while
+the backend is in maintenance, an authenticated 503 correlated with the
+revision log. The latter proves primary IAP access, not route-level
+authorization. Staging or pre-DNS canary credentials do not substitute
+for this gate. Verify #86's effective primary backend IAP policy
+(`iap_access_members` and inherited/group grants), `load_balancer_ip`, the
+numeric `iap_audience`, and, for programmatic writers,
+`iap_programmatic_client_id`. Stop before freeze if any principal cannot
+prove primary access.
 
 **Browser writer pre-freeze gate:** Verify each real application origin
 (scheme, host, and effective port) equals the final primary API origin.
@@ -1076,6 +1107,9 @@ and keep the maintenance revision until all post-DNS checks, including
 browser canaries, pass. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not sign off on cutover until each caller has verified an authorized Cloud
 Run IAP call with its production identity for every route it uses.
+Pre-DNS programmatic canaries count as route evidence only for writers who
+separately passed the primary IAP pre-freeze gate;
+`predns_iap_access_members` proves no primary access.
 Before DNS moves, each programmatic owner-only delete writer's own production IAP
 identity on `predns_hostname` must
 receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
@@ -1383,6 +1417,19 @@ Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the
 [read-only DC listener, health, and IAP read checks](docs/migration/cloud-run-releases.md#dc-failback).
+Verify #86's dedicated paging probe account is outside every business-route
+IAP group and caller list, including inherited grants. Keep its existing
+IAP grant scoped to exact `/app/info` on the primary, DC verification, and
+DC API backends; add no roles. Require a signed GET to a protected
+business route to return IAP HTTP 403, not an app response, wherever that
+backend serves. Stop before freezing writes if isolation fails. Have #86
+restore it or move the probe to public exact `GET /health` without IAP or
+to a separate IAP backend or path, and align the failback checks before
+retrying. With the isolated probe account, require signed exact
+`GET /app/info` on the primary and read-only DC verification hostnames to
+return HTTP 200 without redirects and JSON with an integer `id` and a
+`version` that is a string or null. Use a Google-signed bearer ID token
+including the account email and `iap_programmatic_client_id` audience.
 Pass the [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
 Before changing maintenance inputs, move public health to read-only DC in
 its own reviewed interactive apply with no Cloud Run service or revision change.

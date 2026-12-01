@@ -102,13 +102,8 @@ public class EnterpriseApplication {
         webAppContext.setParentLoaderPriority(true);
         webAppContext.setThrowUnavailableOnStartupException(true);
         webAppContext.setErrorHandler(iapAwareErrorHandler());
-        configureFormLimits(webAppContext, RequestBodyLimitFilter.configuredMaxBytes());
+        webAppContext.setMaxFormContentSize(RequestBodyLimitFilter.configuredMaxBytes());
         return webAppContext;
-    }
-
-    static void configureFormLimits(ServletContextHandler context, int maxBytes) {
-        context.setMaxFormContentSize(maxBytes);
-        context.setMaxFormKeys(maxBytes);
     }
 
     static ErrorHandler iapAwareErrorHandler() {
