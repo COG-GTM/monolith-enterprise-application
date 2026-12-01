@@ -290,6 +290,18 @@ run "reject_invalid_synthetic_probe_email" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
+run "reject_builder_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [google_service_account.iap_probe_build["read"]]
+}
+
 run "monitor_signed_in_iap_read" {
   command = plan
 

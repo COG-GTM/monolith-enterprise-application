@@ -5,7 +5,8 @@ locals {
     { read = lower(var.domain) },
     local.dc_verification_domain == null ? {} : { dc = local.dc_verification_domain },
   )
-  iap_probe_names = { read = local.iap_probe_name, dc = "${local.iap_probe_name}-dc" }
+  iap_probe_names            = { read = local.iap_probe_name, dc = "${local.iap_probe_name}-dc" }
+  iap_probe_build_account_id = "snowman-iap-probe-build"
 }
 
 resource "google_project_service" "iap_probe" {
@@ -22,8 +23,15 @@ resource "google_project_service" "iap_probe" {
 
 resource "google_service_account" "iap_probe_build" {
   for_each     = local.iap_probe
-  account_id   = "snowman-iap-probe-build"
+  account_id   = local.iap_probe_build_account_id
   display_name = "Snowman signed-in synthetic build"
+
+  lifecycle {
+    precondition {
+      condition     = var.iap_synthetic_probe_service_account_email != "${local.iap_probe_build_account_id}@${var.project_id}.iam.gserviceaccount.com"
+      error_message = "Use a separate service account for the signed-in synthetic probe runtime; its email must not match the Terraform-managed build account."
+    }
+  }
 
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]
 }
