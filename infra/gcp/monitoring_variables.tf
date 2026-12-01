@@ -1,12 +1,12 @@
 variable "dual_publish_harness_resource_type" {
-  description = "Cloud Logging monitored resource type for the messaging harness in the rehearsal project (for example, cloud_run_job or gce_instance)."
+  description = "Monitored resource type shared by Cloud Logging and Cloud Monitoring for the messaging harness: cloud_run_job or gce_instance."
   type        = string
   default     = "cloud_run_job"
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_]*$", var.dual_publish_harness_resource_type))
-    error_message = "Set dual_publish_harness_resource_type to a Cloud Logging monitored resource type."
+    condition     = contains(["cloud_run_job", "gce_instance"], var.dual_publish_harness_resource_type)
+    error_message = "Set dual_publish_harness_resource_type to cloud_run_job or gce_instance."
   }
 }
 

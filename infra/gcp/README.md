@@ -286,11 +286,13 @@ only if it prints `Pub/Sub target: Google Cloud project <rehearsal project>`
 with the actual rehearsal project ID and both payroll and invoice fixtures.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
-After log ingestion catches up, exclude the control IDs and match each
-printed message to exactly one `DualPublishConfirmed` entry in Cloud Logging
-by port and `correlationId`, and record the unconfirmed counter total across
-all ports and harness instances in that window. Aggregate confirmation counts
-do not replace per-message matching. Zero unconfirmed copies alone can mean
+After ingestion catches up, query raw Cloud Logging entries using their
+event timestamps and the exact recorded start and end, not metric buckets.
+Exclude the control IDs. Match each printed message to exactly one
+`DualPublishConfirmed` entry by port and `correlationId`, and require zero
+`DualPublishUnconfirmed` entries across all ports and harness instances in
+that window. The counters and alert help monitor the rehearsal but are not
+the pass/fail evidence. Zero unconfirmed copies alone can mean
 the harness never dual-published (for example, no provider or broker URL).
 If either requirement fails, keep consumers on ActiveMQ and investigate
 before rerunning the rehearsal.
@@ -4328,6 +4330,9 @@ and verify through the primary hostname.
    plan (primary and pre-DNS if configured) that adds only the priority-10
    write deny. Verify it is live before adopting the restored instance;
    leave both DC routes and both failback fences off.
+   With this post-retirement write deny selected, Terraform can plan
+   recovery without a prior passing-probe attestation. Do not clear an
+   existing attestation or disable already-attested probe paging.
 2. Restore Cloud SQL into a fresh instance. Use only the instance import
    and IAM database user steps of
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
@@ -4389,6 +4394,11 @@ and verify through the primary hostname.
    no-op. Review only; do not apply the saved plan. For the full interactive
    apply that removes the recovery deny below, again stop unless the plan
    leaves Cloud Run unchanged.
+   For a configured probe without a prior attestation, require a fresh
+   pass against the pinned normal revision while the deny is still live.
+   Set the attestation and enable paging with the approved channels before
+   lifting the deny. An unattested first-probe configuration must not
+   be used to bypass the normal-mode paging checks.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
    verify the exact serving revision and Quartz before lifting the deny,
    then require the signed checks and cleanup before resuming. If a check

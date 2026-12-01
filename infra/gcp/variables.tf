@@ -791,10 +791,11 @@ variable "iap_synthetic_probe_bootstrap" {
 locals {
   production_iap_probe_handoff_ready = var.deployment_environment != "production" || length(local.iap_probe) == 0 || var.iap_synthetic_probe_dns_handoff_verified
 
+  iap_probe_retired_pitr_fence = !var.rollback_window_open && var.reverse_replica_retired && var.return_api_read_only
   iap_probe_dc_transition = try(var.dc_failback.route_api, false) || (
-    var.return_api_read_only && !var.pitr_cloud_run_only && !var.pitr_healthy_dc
+    var.return_api_read_only && !var.pitr_cloud_run_only && !var.pitr_healthy_dc && !local.iap_probe_retired_pitr_fence
   )
-  iap_probe_post_handoff = local.iap_probe_dc_transition || (!var.rollback_window_open && !var.iap_synthetic_probe_bootstrap)
+  iap_probe_post_handoff = local.iap_probe_dc_transition || (!var.rollback_window_open && !var.iap_synthetic_probe_bootstrap && !local.iap_probe_retired_pitr_fence)
 }
 
 variable "manage_app_iap_settings" {

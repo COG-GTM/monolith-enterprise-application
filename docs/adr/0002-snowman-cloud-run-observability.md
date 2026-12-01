@@ -706,8 +706,9 @@ the rehearsal cannot pass. Restore the valid topic and run with
 runs that print the rehearsal Google Cloud project as the Pub/Sub target
 and both payroll and invoice fixtures, not emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end
-of the last. After log ingestion catches up, exclude the control IDs and
-match every payroll and invoice
+of the last. After log ingestion catches up, query raw Cloud Logging entries
+by event timestamp within those exact bounds, not metric buckets. Exclude
+the control IDs and match every payroll and invoice
 message printed by the harness to exactly one `DualPublishConfirmed` entry
 in Cloud Logging by port and `correlationId`. Require exercised traffic and
 zero unconfirmed entries across every port and harness instance over the

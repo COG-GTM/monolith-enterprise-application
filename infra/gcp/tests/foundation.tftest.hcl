@@ -2803,6 +2803,46 @@ run "post_retirement_pitr_keeps_health_public_and_fences_api_writes" {
   }
 }
 
+run "plan_post_retirement_pitr_fence_before_probe_attestation" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition     = toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    error_message = "An unattested probe must not prevent the post-retirement PITR write deny."
+  }
+}
+
+run "reject_muted_attested_probe_during_post_retirement_pitr" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   command = plan
 
@@ -4503,6 +4543,16 @@ run "cloud_run_observability" {
     ])
     error_message = "The 5xx chart must show zero without a 5xx series when there is traffic and leave the fraction undefined without traffic."
   }
+}
+
+run "reject_harness_resource_type_that_changes_in_monitoring" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "dataflow_step"
+  }
+
+  expect_failures = [var.dual_publish_harness_resource_type]
 }
 
 run "reject_invalid_monitoring_inputs" {
