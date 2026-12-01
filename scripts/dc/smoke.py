@@ -333,8 +333,9 @@ def check_legacy_user_access():
     with user_fixture(bound=False) as (user_id, _, _):
         path = f"/user/{user_id}"
         unbound_delete = expect("DELETE", f"{path}/delete", 200)
-        expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
-        missing_delete = expect("DELETE", f"{path}/delete", 200)
+        check(sql(f"SELECT COUNT(*) FROM user WHERE id = {user_id} AND iap_subject IS NULL") == "1",
+              "Unsigned delete changed or removed the unbound user")
+        missing_delete = expect("DELETE", f"/user/{missing_id}/delete", 200)
         check(bound_delete == unbound_delete == missing_delete == b"",
               "Unsigned legacy user deletes did not return empty bodies")
     with user_fixture() as (user_id, _, _):
@@ -345,7 +346,7 @@ def check_legacy_user_access():
     print("Legacy /user smoke passed (unsigned read 401, signed owner read 200 without password, "
           "signed non-owner update/delete 403, signed owner update 500, signed admin delete 200; "
           "unsigned create/update 500, unsigned bound, unbound, and missing deletes return empty 200; "
-          "bound user and binding preserved)", flush=True)
+          "bound and unbound users and the binding preserved)", flush=True)
 
 
 def check_user_ownership():
