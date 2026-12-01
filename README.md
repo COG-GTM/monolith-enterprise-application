@@ -462,7 +462,8 @@ reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
 and binary logging enabled, with retention long enough for DC to catch up.
 Verify DC can reach Cloud SQL over TLS using the replication account and the
 instance's private `*.sql-psa.goog` name. The replica must trust the shared
-Google-managed Cloud SQL CA and use `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+Google-managed Cloud SQL CA and use `MASTER_SSL_VERIFY_SERVER_CERT=1`
+through MySQL 8.0.22 or `SOURCE_SSL_VERIFY_SERVER_CERT=1` from 8.0.23.
 Follow [#86's manual server-certificate rotation](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate):
 check expiry monthly and schedule rotation at least 60 days before expiry.
 Verify the servers have distinct replication identities. Before using GTID
@@ -549,11 +550,26 @@ Liquibase `update` that validates Quartz while writes remain frozen.
 Establish and verify DC reverse replication before switching DNS or allowing
 Cloud Run writes, following the
 [#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
-including the system-schema filter before `START REPLICA` and
+including the system-schema filter before starting the reverse channel and
 `skip_replica_start=ON` on DC MySQL.
+Configure the channel at the verified Cloud SQL GTID or binlog position
+without skipping or replaying writes. Use the commands for the DC MySQL
+version:
+
+| DC MySQL version | Configure | Start | Check | Stop | Remove |
+| --- | --- | --- | --- | --- | --- |
+| 8.0.17–8.0.21 | `CHANGE MASTER TO` with `MASTER_*` options | `START SLAVE` | `SHOW SLAVE STATUS` | `STOP SLAVE` | `RESET SLAVE ALL` |
+| 8.0.22 | `CHANGE MASTER TO` with `MASTER_*` options | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
+| 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
+
+Use `FOR CHANNEL 'channel_name'` on each statement for a named channel.
+Verify both replication threads are running without errors and DC has
+reached the recorded position.
+
 After confirming the DC Quartz JVM has stopped and cannot restart, require
-zero rows with a check-in in the last 22.5 seconds in the promoted primary's
-`QRTZ_SCHEDULER_STATE` before turning on Quartz via Terraform. Leave stale DC
+zero `SCHED_NAME = 'snowman'` rows with a check-in in the last 22.5 seconds
+in the promoted primary's `QRTZ_SCHEDULER_STATE` before turning on Quartz
+via Terraform. Leave stale DC
 rows for Quartz to clean up. #86 defaults to maintenance on and Quartz off;
 only set Terraform's `cutover_reverse_replication_verified` after the
 approved post-promotion Liquibase update runs and passes repeatable 008,
@@ -788,7 +804,8 @@ Before deploying the Cloud Run maintenance revision, pass the
    instances to stop.
 3. After confirming the Cloud Run Quartz instances have stopped and cannot
    restart, run the query below on Cloud SQL. Do not start DC Quartz if it
-   returns any rows that checked in within the last 22.5 seconds.
+   returns any Snowman rows that checked in within the last 22.5 seconds.
+   Unrelated schedulers on the shared JobStore do not count toward these gates.
 4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
    writes drain, Cloud Run Quartz stops, and DC replication catches up through
    the last Cloud Run write. Move and verify public health on read-only DC
@@ -810,19 +827,31 @@ Before deploying the Cloud Run maintenance revision, pass the
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
-   IAP-protected DC verification backend and run the signed-in canary before shifting
-   traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for the verification probe, the DC access-log proof, and the API switch
-   acceptance checks. Keep reader and operator IAP grants separate, and
-   remove and verify former readers' access before enabling the canary POST.
-   The POST stays off while `route_api` is on.
+   IAP-protected DC verification backend. A read is not the write gate.
+   With `dc_failback.enable_canary_write = false`, remove and verify former
+   readers' access, including inherited access, in a separate apply. Then
+   enable the canary with `dc_failback.route_api = false`. As an approved
+   migration operator, send the exact POST configured in
+   `dc_failback.canary_write_path` (for example, `POST /project/create`)
+   with approved disposable data. Require HTTP 200 and verify the expected
+   row in DC MySQL. If either check fails, disable the canary, keep health
+   on DC, and do not move API traffic.
+6. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
+   for DC access-log proof and the API switch acceptance checks. Set
+   `dc_failback.enable_canary_write = false` in the same apply that enables
+   `dc_failback.route_api`. If post-switch verification fails, freeze DC
+   writes and end any active failback snoozes before restoring the API
+   route to Cloud Run. Confirm its API 5xx and main signed-in IAP paging
+   policies are enabled and unsnoozed. Keep public health on DC and the
+   Cloud SQL fence active.
    Leave Cloud Run in maintenance during and after the shift. Follow the
    runbook for the separate Cloud SQL restart apply after the checks pass.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
 FROM QRTZ_SCHEDULER_STATE
-WHERE LAST_CHECKIN_TIME >
+WHERE SCHED_NAME = 'snowman'
+  AND LAST_CHECKIN_TIME >
       CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
 ```
 

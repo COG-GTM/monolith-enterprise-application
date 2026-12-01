@@ -396,12 +396,14 @@ required ingress through GCP policy.
    before and after the apply. #86 provisions the password through write-only
    inputs without storing new passwords in Terraform state.
    After the restart and connector check, install and verify #86's
-   system-schema filter on the stopped reverse channel before `START REPLICA`.
+   system-schema filter on the stopped reverse channel before starting it.
+   Use the [replication commands for the DC MySQL version](../../README.md#clustering).
    Reapply and verify the filter before starting the channel after any DC MySQL
    restart. Start the reverse channel from
    the verified Cloud SQL GTID set. The DC replica must trust the shared
    Google-managed Cloud SQL CA bundle and use the instance's private
-   `*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+   `*.sql-psa.goog` DNS name with `MASTER_SSL_VERIFY_SERVER_CERT=1`
+   through MySQL 8.0.22 or `SOURCE_SSL_VERIFY_SERVER_CERT=1` from 8.0.23.
    Follow [#86's manual certificate rotation procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate):
    check expiry monthly and schedule rotation at least 60 days before expiry,
    outside migration or failback.
@@ -409,15 +411,18 @@ required ingress through GCP policy.
    to take writes. On DC, require the I/O and SQL threads to be running without
    replication errors and the channel to have reached the recorded position.
    Confirm the DC JVM that ran Quartz has exited and cannot restart with
-   Quartz enabled. Then, before enabling Cloud Run Quartz, query the promoted
-   primary for scheduler rows that checked in within the last 22.5 seconds:
+   Quartz enabled. Record its `INSTANCE_NAME` from startup logs or the
+   scheduler table's `snowman` rows. Before enabling Cloud Run Quartz, query
+   the promoted primary for Snowman scheduler rows that checked in within
+   the last 22.5 seconds:
 
    <a id="quartz-freshness-query"></a>
 
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
    FROM QRTZ_SCHEDULER_STATE
-   WHERE LAST_CHECKIN_TIME >
+   WHERE SCHED_NAME = 'snowman'
+     AND LAST_CHECKIN_TIME >
          CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
    ```
 
@@ -461,7 +466,10 @@ required ingress through GCP policy.
    procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
    at 0% behind `return-check`; do not route a public hostname to the tag.
    Require one fresh `snowman` row per running Quartz-enabled instance,
-   matching startup logs, with no other fresh rows. On failure, clean up the
+   matching startup logs, with no other fresh Snowman rows. To verify the
+   recorded DC row is gone, keep the `SCHED_NAME` filter, replace the
+   freshness condition with a match on the recorded DC `INSTANCE_NAME`,
+   and require zero rows. On failure, clean up the
    verifier, tag and private URL access; keep maintenance pinned and writes
    frozen. On success, route 100% of Cloud Run traffic to the exact verified
    API revision and confirm `return-check` still points to it. Remove the
@@ -475,7 +483,7 @@ required ingress through GCP policy.
    Confirm the API revision still has 100% and passes exact-revision public
    health and signed-in IAP checks. Rerun the freshness query and require one
    fresh `snowman` check-in per serving instance after the recorded checkpoint,
-   matching revision startup logs, and no unexpected fresh rows.
+   matching revision startup logs, and no unexpected fresh Snowman rows.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
@@ -518,9 +526,9 @@ required ingress through GCP policy.
    Each migrated cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
-   each row was deleted; a shared canary does not count. If cache clear is
-   part of the handoff, also verify that approved operators are in
-   `iap_admin_subjects` and can use that route through IAP.
+   each row was deleted; a shared canary does not count. Do not add cache-only
+   operators to `iap_admin_subjects`: that grant also authorizes cross-user
+   deletion. The current cache-clear endpoint requires a verified IAP admin.
    If any writer, health or Quartz check fails, leave DNS unchanged and
    routine writes frozen and re-pin to maintenance:
 
@@ -696,7 +704,12 @@ After reopening DC, and before enabling the canary POST, empty
 Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to verify former readers cannot inherit access. Terraform refuses to enable
 the write canary while `dc_verification_reader_iap_members` is nonempty.
-Run the signed-in canary write after those checks pass.
+With `dc_failback.route_api = false`, enable the verification canary after
+those checks pass. Use an approved migration operator's signed-in identity
+to send the exact POST configured in `dc_failback.canary_write_path` using
+approved disposable data. Require HTTP 200 and verify the expected row in
+DC MySQL. If either check fails, disable the canary, keep health on DC, and
+do not move API traffic. The earlier read check is not a substitute.
 After the DC checks pass, keep `dc_failback.route_health = true` with
 `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
@@ -715,8 +728,10 @@ Set `dc_failback.enable_canary_write = false` for the API switch; Terraform
 keeps the verification canary POST off whenever `route_api` is on.
 While `route_api` is on, a separate 5xx alert policy watches DC API traffic
 without changing the Cloud Run API policy.
-If post-switch verification fails, freeze DC writes and immediately apply
-`dc_failback.route_api = false` to restore the API route to Cloud Run.
+If post-switch verification fails, freeze DC writes, end both failback
+snoozes if still active, and apply `dc_failback.route_api = false` to restore
+the API route to Cloud Run. Verify the Cloud Run API 5xx and main signed-in
+IAP synthetic paging policies are enabled and unsnoozed.
 For planned failback, keep public health on DC: the fenced Cloud Run app
 cannot query Cloud SQL. Verify public health and the maintenance response
 on restored API routes, then stop the cutover. Do not reopen Cloud Run writes.

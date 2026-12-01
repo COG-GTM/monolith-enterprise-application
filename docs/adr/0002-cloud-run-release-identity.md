@@ -64,7 +64,7 @@ requires the operator's protected drain attestation to match the live
 maintenance pin; it cannot list or delete revisions. Keep these
 protections until reverse replication is verified.
 After confirming the DC Quartz JVM has stopped and cannot restart, they
-require zero `QRTZ_SCHEDULER_STATE` rows with a check-in in the last
+require zero `QRTZ_SCHEDULER_STATE` rows with `SCHED_NAME = 'snowman'` and a check-in in the last
 22.5 seconds before enabling Quartz. Older DC rows are left for Quartz
 cluster recovery. Operators verify the approved post-promotion Liquibase
 update ran and passed repeatable 008 before setting #86's Terraform
