@@ -379,7 +379,7 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health after moving Cloud Run traffic to the Quartz-disabled revision and before starting the DC app. Set verification_domain to opt into the IAP-protected DC user check."
+  description = "Optional private DC app endpoint for failback. Set route_health only after the DC app passes its health and verification checks. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
     ip_address              = string
     port                    = number

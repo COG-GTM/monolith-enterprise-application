@@ -527,28 +527,27 @@ traffic switch to provision the verification hostname.
      --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
    ```
 
-   Keep the main API on Cloud Run throughout verification. Wait for all older
-   revisions to drain (zero active **and** idle instances). In Metrics Explorer, check
-   `run.googleapis.com/container/instance_count` for the project, region and
-   `snowman` service by revision; allow for monitoring lag and confirm the
-   data is from after the traffic shift.
-5. Set `dc_failback.route_health = true` and apply before starting the DC app.
-   Keep `quartz_enabled = false`. Verify exact `/health` is now routed to the
-   IAP-disabled DC hybrid NEG backend with the same Cloud Armor rate limit.
-   Expect the public uptime probe to fail until the DC app starts. The main
-   API still serves Cloud Run on the revision with `QUARTZ_ENABLED=false`.
+   Keep the main API and public `/health` on the Cloud Run revision with
+   `QUARTZ_ENABLED=false`. **Do not start the DC app** until both checks pass:
 
-   **Do not start the DC app** until all older Cloud Run revisions have drained
-   and Cloud Run has stopped firing `ReportingSnapshotJob`. Check Cloud Run
-   logs or the Cloud SQL Quartz scheduler state; missing or stale telemetry
-   alone is not proof. Quartz cannot coordinate across Cloud SQL and DC
-   MySQL. Verify DC MySQL has executed Cloud SQL's final GTID before making
-   it writable and starting the DC app.
+   - In Metrics Explorer, confirm zero active **and** idle instances for
+     every older revision. Use `run.googleapis.com/container/instance_count`
+     for the project, region and `snowman` service, grouped by revision.
+     Allow for monitoring lag and use data sampled after the traffic shift.
+   - On Cloud SQL, confirm `QRTZ_FIRED_TRIGGERS` has no rows for Cloud Run
+     scheduler instances (`INSTANCE_NAME`). Also check the Cloud Run app
+     logs for no new `ReportingSnapshotJob` starts after the drain. Missing
+     or stale telemetry alone is not proof. Quartz cannot coordinate across
+     Cloud SQL and DC MySQL.
 
-   Only after these checks pass and DC is running, set `dc_failback.enable_canary_write = true`
-   and apply. From the ops host, verify that exact `/health` succeeds and a
-   non-health API request is denied. Through the verification hostname,
-   sign in with IAP, confirm the canary write succeeds and is recorded,
+5. Verify DC MySQL has executed Cloud SQL's final GTID before making it
+   writable and starting the DC app. Keep `dc_failback.route_health = false`.
+   From the designated ops host, verify the DC app's exact `/health` returns
+   HTTP 200 and `{"status":"UP"}`, and a non-health API request is denied.
+   If DC is unhealthy, leave the public health route on Cloud Run and stop.
+
+   Then set `dc_failback.enable_canary_write = true` and apply. Through the
+   verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,
    and confirm `GET /user/USER_ID` succeeds for a permitted account. Separately,
    use the allowed test service account to mint a Google-signed OIDC ID token
    with its email included and the `iap_programmatic_client_id` Terraform
@@ -556,6 +555,10 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
+   Once the DC health, canary and IAP checks pass, set
+   `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.
+   Only exact `/health` moves to the IAP-disabled DC hybrid NEG backend, with
+   the same Cloud Armor rate limit.
    The API traffic switch remains a separate ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
@@ -597,7 +600,8 @@ gcloud run services update-traffic snowman \
   --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
 ```
 
-Verify Cloud Run health and IAP, restore the main API and public health routes
-to Cloud Run (`dc_failback.route_health = false` for health), and resume
-writes and CI only after the checks pass. Restore any
-needed revision tags only after verifying which revisions they expose.
+Once the Cloud Run app itself passes its health check, restore the public
+`/health` route to Cloud Run (`dc_failback.route_health = false`) and verify
+the public uptime probe. Verify Cloud Run IAP and restore the main API route.
+Resume writes and CI only after the checks pass. Restore any needed revision
+tags only after verifying which revisions they expose.
