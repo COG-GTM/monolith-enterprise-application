@@ -46,8 +46,30 @@ resource "google_org_policy_policy" "cloud_run_ingress" {
 }
 
 locals {
-  snowman_name               = "snowman"
-  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%(?:25)?[57]0)(?:a|%(?:25)?[46]1)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:w|%(?:25)?[57]7)(?:o|%(?:25)?[46]f)(?:r|%(?:25)?[57]2)(?:d|%(?:25)?[46]4)=[^&#]+"
+  snowman_name = "snowman"
+  password_key_hex_digit_patterns = merge(
+    { for digit in range(10) : tostring(digit) => "(?:${digit}|%3${digit})" },
+    { for index, digit in split("", "abcdef") : digit => "(?:${digit}|%[46]${index + 1})" }
+  )
+  password_key_character_encodings = {
+    p = ["50", "70"]
+    a = ["41", "61"]
+    s = ["53", "73", "c5 bf"]
+    w = ["57", "77"]
+    o = ["4f", "6f"]
+    r = ["52", "72"]
+    d = ["44", "64"]
+  }
+  password_key_character_patterns = {
+    for character, encodings in local.password_key_character_encodings : character => "(?:${join("|", concat([character], [
+      for encoding in encodings : join("", [
+        for byte in split(" ", encoding) :
+        "%(?:${byte}|25${join("", [for digit in split("", byte) : local.password_key_hex_digit_patterns[digit]])})"
+      ])
+    ]))})"
+  }
+  password_key_pattern       = join("", [for character in split("", "password") : local.password_key_character_patterns[character]])
+  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?${local.password_key_pattern}=[^&#]+"
   audit_log_services         = toset(["secretmanager.googleapis.com", "cloudsql.googleapis.com"])
   audit_log_types            = toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"])
 }

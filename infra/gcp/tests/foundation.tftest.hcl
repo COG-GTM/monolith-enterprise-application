@@ -137,9 +137,17 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/projects?password=&password=example",
         "https://snowman.example.org/projects?password=;example",
         "https://snowman.example.org/projects?password=%26example",
+        "https://example.test/user/1?p%61ssword=x",
+        "https://example.test/user/1?passw%4Frd=x",
         "https://snowman.example.org/projects?%2570assword=example",
         "https://snowman.example.org/projects?pass%2577ord=example",
         "https://snowman.example.org/projects?%2570a%73s%2557%6Fr%2564=example",
+        "https://example.test/user/1?%25%37%30assword=x",
+        "https://example.test/user/1?pa%25%37%33sword=x",
+        "https://example.test/user/1?%25%37%30%25%36%31ssword=x",
+        "https://example.test/user/1?id=1;%25%370%61%2573s%257%37%25%34%46r%256%34=x",
+        "https://example.test/user/1?passw%254%66rd=x",
+        "https://example.test/user/1?pa%25%635%25b%46sword=x",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -155,6 +163,9 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/projects?password=#fragment",
         "https://snowman.example.org/projects?%2570assword=",
         "https://snowman.example.org/projects?old_%2570assword=example",
+        "https://example.test/user/1?%25%37%30assword=",
+        "https://example.test/user/1?pa%25%37%33sword",
+        "https://example.test/user/1?%25%37%31assword=x",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
@@ -186,6 +197,9 @@ run "exclude_request_logs_with_password_query" {
         { method = "HEAD", url = "/read", referer = "/page?password=example", excluded = true },
         { method = "POST", url = "/client/new", referer = "/page?password=example", excluded = false },
         { method = "POST", url = "/client/new?password=example", referer = "/page", excluded = true },
+        { method = "POST", url = "/client/new?%25%37%30assword=x", referer = "/page", excluded = true },
+        { method = "GET", url = "/read", referer = "/page?pa%25%37%33sword=x", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?pa%25%37%33sword=x", excluded = false },
         ] : (
         can(regex(regex(
           "httpRequest[.]requestUrl =~ \"([^\"]+)\"",
