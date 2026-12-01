@@ -128,6 +128,24 @@ None for AB-659; ADR 0001 tracks the epic's GCP exceptions.
   scheduler/rollback proofs in the epic; update base and dependency pins as
   newer patches are approved.
 
+## Rollback to Liquibase 3.0.5
+
+AB-659 upgrades stored Liquibase checksums from version 7 to version 9. A
+rollback to the legacy release must clear those checksums before running its
+migration so the legacy plugin can regenerate them.
+From the legacy checkout (under JDK 8), set the JDBC variables for the
+rollback database and run the legacy plugin's checksum reset **before** its
+normal migration. Do this only after taking the rollback snapshot and
+confirming the schema and changelog are compatible; clearing checksums does
+not roll back schema or data.
+
+```bash
+mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:clearCheckSums \
+  "-Dliquibase.url=$JDBC_URL" "-Dliquibase.username=$JDBC_USERNAME" \
+  "-Dliquibase.password=$JDBC_PASSWORD" \
+  -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
+```
+
 ## Open questions
 
 - Confirm named app and release owners, library maintenance plan, staging

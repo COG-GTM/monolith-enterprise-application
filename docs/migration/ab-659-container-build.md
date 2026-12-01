@@ -105,6 +105,22 @@ version 9. The smoke test seeds the checksums captured from that plugin into its
 disposable database and checks the same transition. Do not run the fixture
 against a deployed database.
 
+### Rollback to Liquibase 3.0.5
+
+The legacy plugin cannot use the version 9 checksums written by AB-659.
+From the legacy checkout (under JDK 8), set the JDBC variables for the
+rollback database and run the legacy plugin's checksum reset **before** its
+normal migration. Do this only after taking the rollback snapshot and
+confirming the schema and changelog are compatible; clearing checksums does
+not roll back schema or data.
+
+```bash
+mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:clearCheckSums \
+  "-Dliquibase.url=$JDBC_URL" "-Dliquibase.username=$JDBC_USERNAME" \
+  "-Dliquibase.password=$JDBC_PASSWORD" \
+  -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
+```
+
 ## Cloud Run validation (not executed: requires GCP project)
 
 1. After region/resource approval and private SQL, broker, stub and identities are
