@@ -47,6 +47,42 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
                 self.assertIn(error, result.stdout)
 
+    def test_release_image_smoke_requires_the_expected_revision_and_api(self):
+        script = self.workflow_script("Smoke-test the production application entrypoint", "dc-smoke.yml")
+        mock = """docker() {
+          case "$1 $2" in
+            "compose -f") printf 'mode=%s revision=%s\\n' "$MAINTENANCE_MODE" "$SMOKE_REVISION" ;;
+            "compose ps") echo container ;;
+            "image inspect"|"inspect --format={{.Image}}") echo image-id ;;
+            *) return 1 ;;
+          esac
+        }
+        curl() {
+          case "${!#}" in
+            */health) printf '%s\\n' "$MOCK_HEALTH" ;;
+            */app/info) printf '%s\\n' "$MOCK_INFO" ;;
+            *) return 1 ;;
+          esac
+        }
+        python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance" ]]; }
+        """
+        health = {"status": "UP", "revision": "snowman-ci-release-probe"}
+        for body, info, success in (
+            (health, {"version": "1.0.0"}, True),
+            (dict(health, revision="stale"), {"version": "1.0.0"}, False),
+            ({"status": "UP"}, {"version": "1.0.0"}, False),
+            (health, {"status": "DRAINED"}, False),
+        ):
+            with self.subTest(body=body, info=info):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "MOCK_HEALTH": json.dumps(body), "MOCK_INFO": json.dumps(info)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(not success), result.stdout + result.stderr)
+                self.assertIn("mode=false revision=snowman-ci-release-probe", result.stdout)
+                self.assertEqual("mode=true revision=" in result.stdout, success)
+
     def test_production_approval_scope_audit_fails_closed(self):
         script = self.workflow_script("Audit production approval variable scopes")
         mock = """

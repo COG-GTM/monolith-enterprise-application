@@ -106,19 +106,23 @@ jobs:
       - name: Smoke-test the production application entrypoint
         run: |
           start_release() {
-            MAINTENANCE_MODE="$1" docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
+            MAINTENANCE_MODE="$1" SMOKE_REVISION="${2:-}" docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
           services:
             app:
               image: snowman-ci-release-app
+              environment:
+                K_REVISION: "${SMOKE_REVISION}"
           YAML
             test "$(docker inspect --format='{{.Image}}' "$(docker compose ps --quiet app)")" = "$(docker image inspect --format='{{.Id}}' snowman-ci-release-app)"
           }
-          start_release false
+          revision=snowman-ci-release-probe
+          start_release false "$revision"
           curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 2 --max-time 5 \
-            http://127.0.0.1:8090/health | jq -e '.status == "UP"' > /dev/null
+            http://127.0.0.1:8090/health |
+            jq -e --arg revision "$revision" '.status == "UP" and .revision == $revision' > /dev/null
           curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8090/app/info |
             jq -e 'type == "object" and has("version")' > /dev/null
-          echo "Production image normal startup passed (/health and /app/info 200)"
+          echo "Production image normal startup passed (/health UP for $revision and /app/info 200)"
           start_release true
           python3 scripts/dc/smoke.py --maintenance
       - name: Show stack logs on failure
