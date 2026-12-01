@@ -332,9 +332,29 @@ settings are persisted; changing the interval or start delay in the environment
 does not reschedule an already registered trigger.
 
 `QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
-Set `QUARTZ_ENABLED=false` on the Cloud Run failback revision before starting the
-DC scheduler. That revision continues serving HTTP, but does not create a
-Quartz scheduler, run jobs, check in, or access the Quartz tables.
+The flag is read when each instance starts; deploying a new revision does not
+stop Quartz on older revisions. During failback:
+
+1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
+   serving HTTP without creating a scheduler or accessing the Quartz tables.
+2. Route 100% of Cloud Run traffic to that revision. Confirm older revisions
+   have no instances running (set their minimum instances to zero if needed).
+   Zero traffic alone does not stop a scheduler on a live instance.
+3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
+   rows. Each row is treated as live until its last check-in is older than its
+   check-in interval plus a 7.5-second margin.
+4. Once Cloud Run Quartz is inactive and replication has caught up, start the
+   DC scheduler against writable DC MySQL. Its clustered JobStore releases
+   stranded triggers; a lost tick is not replayed. Cloud SQL and DC MySQL do
+   not share locks, so running Quartz on both can run reporting twice.
+
+```sql
+SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
+FROM QRTZ_SCHEDULER_STATE
+WHERE SCHED_NAME = 'snowman'
+  AND CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
+      <= LAST_CHECKIN_TIME + CHECKIN_INTERVAL + 7500;
+```
 
 See [Scalability](#scalability) for more info.
 
