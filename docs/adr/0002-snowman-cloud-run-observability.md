@@ -143,11 +143,13 @@ During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
-database access is revoked; do not snooze it.
-Keep public `/health` on Cloud Run until DC passes Quartz recovery, direct
-health, canary write, and the runbook's signed-in checks. After moving
-`/health`, match a public request to the DC listener access log before moving
-the API. A green public probe alone proves neither the backend nor API readiness.
+database access is revoked; do not snooze it. For planned failback, move
+public `/health` to the verified read-only DC app before revoking that
+access. For forced failback, keep public `/health` on Cloud Run until DC
+passes Quartz recovery, direct health, canary write, and the runbook's
+signed-in checks. In both paths, match a public health request to the DC
+listener log before moving the API. A green public probe alone proves neither
+the backend nor API readiness.
 
 Before the freeze, verify the paging probe already has the exact `/app/info`
 IAP grant on the DC API backend and confirm a fresh passing main-host read.
@@ -251,12 +253,13 @@ The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the
 integration counters, or affect native backend metrics and probe results.
 
-If post-switch verification fails, freeze DC writes and set
-`dc_failback.route_api` and `dc_failback.route_health` to false to restore
-both routes to Cloud Run. Keep the database fence in place: the API returns
-the maintenance response for planned failback or HTTP 502 for forced
-failback, and public health may be down. The DC caller grants can remain
-for future failback.
+If post-switch verification fails, freeze DC writes and keep the database
+fence in place. Set `dc_failback.route_api = false` to restore the API to
+Cloud Run. For planned failback, keep public health on DC; the API returns
+the maintenance response. For forced failback, also clear
+`dc_failback.route_health` and leave the Cloud Armor fence active; the API
+returns HTTP 502 and public health may be down. The DC caller grants can
+remain for future failback.
 For the return to Cloud Run, confirm the old DC scheduler-enabled JVM and any
 in-flight Quartz work have stopped before starting Cloud Run with Quartz
 enabled. Keep the Quartz-disabled DC app available for rollback until the

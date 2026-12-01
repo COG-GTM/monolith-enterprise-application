@@ -2165,7 +2165,8 @@ run "failback_prepares_dc_without_switching_health" {
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false and dc_failback.route_api = false") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "Keep the Cloud SQL database fence active for either path: the API returns the maintenance response after planned failback rollback or HTTP 502 after forced failback rollback") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For planned rollback, apply dc_failback.route_api = false, leave /health on DC, and expect the API maintenance response.") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "keep the Cloud Armor fence active. The API returns HTTP 502 and public health may stay down") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing result from this monitor on the serving backend") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
@@ -2876,11 +2877,17 @@ run "route_primary_api_and_health_to_dc" {
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman-predns"]) == "preflight.snowman.example.org" &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-predns"]) == google_compute_backend_service.app.id &&
       one(google_compute_backend_service.app.iap).enabled &&
-      toset([for test in google_compute_url_map.app.test : test.path if test.host == "preflight.snowman.example.org" && test.service == google_compute_backend_service.app.id]) == toset(["/user/1", "/health"]) &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "snowman-predns"]) == toset(["/health"]) &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "snowman-predns"]) == google_compute_backend_service.dc_health[0].id &&
+      { for test in google_compute_url_map.app.test : test.path => test.service if test.host == "preflight.snowman.example.org" } == {
+        "/health"       = google_compute_backend_service.dc_health[0].id
+        "/health/other" = google_compute_backend_service.app.id
+        "/user/1"       = google_compute_backend_service.app.id
+      } &&
       one(one(google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].managed).domains) == "preflight.snowman.example.org" &&
       contains(google_compute_target_https_proxy.app.ssl_certificates, google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].id)
     )
-    error_message = "The pre-DNS host must attach its certificate and use only the Cloud Run IAP backend, even while the primary and retained hostnames serve DC."
+    error_message = "The pre-DNS host must attach its certificate and use the active health backend for exact /health only. Its API must still use the Cloud Run IAP backend during failback."
   }
 
   assert {

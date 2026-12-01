@@ -264,14 +264,17 @@ DNS/TLS, app, database and Slack destination are ready:
    gate: verify every required method and route using the staging counterpart
    of each caller's identity and staging IAP grants. Do not carry staging
    grants or results into production. Require the evidence and notification
-   record before treating any operation as unsupported by both builds. A failed or missing required
-   check blocks closure; wait for the old DNS TTL to expire.
+   record before treating any operation as unsupported by both builds.
+   A failed or missing required check blocks closure; wait for the old DNS TTL to expire.
    Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
    with its managed certificate and signed-in calls through Cloud Run IAP.
-   Confirm the monitors do not switch to that hostname. Match public
-   `/health` to the DC listener log before removing the Cloud Run public
-   invoker, and keep the primary-host uptime check enabled while that
-   invoker is absent.
+   Confirm the monitors do not switch to that hostname. Probe exact
+   `/health` using `curl --resolve` against the new load balancer IP and
+   match the request in the DC listener log before removing the Cloud Run
+   public invoker. Keep the primary-host uptime check enabled while that
+   invoker is absent. Rehearse the foundation's pre-promotion DMS evidence
+   gate: zero lag, no errors, and execution of the captured DC GTID set
+   on Cloud SQL.
    Rehearse the
    [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
    After DNS and signed-in checks pass, follow the same cutover procedure to
@@ -295,7 +298,9 @@ DNS/TLS, app, database and Slack destination are ready:
    with `forced_failback_fence = true`. Record HTTP 502 without
    `Retry-After` on each Cloud Run API hostname. For planned failback,
    verify the named maintenance revision serves HTTP 503 on the API
-   without the Cloud Armor 502 rule. In both cases, rehearse the
+   without the Cloud Armor 502 rule. Move public health to verified read-only
+   DC and match the listener log before revoking Cloud SQL workload access.
+   In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
    Rehearse restoring the workload grants under the applicable API fence without
@@ -646,8 +651,8 @@ DNS/TLS, app, database and Slack destination are ready:
   organization-policy exception or project-level override before applying.
   Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
-  bypassing the edge. Only exact `/health` on the configured hostname bypasses
-  IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
+  bypassing the edge. Only exact `/health` on the primary or configured
+  pre-DNS hostname bypasses IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
@@ -672,7 +677,8 @@ DNS/TLS, app, database and Slack destination are ready:
   the old hostname in `additional_certificate_domains` until old clients have
   drained. Move it to `detached_certificate_domains` and apply to detach the
   certificate without deleting it. Remove it from that set and apply again to
-  delete the detached certificate. Only the primary hostname serves the uptime route.
+  delete the detached certificate. The uptime check always targets the
+  primary hostname.
 - Agree two DC public gateway IPs, the peer ASN, two non-overlapping link-local BGP
   /30 ranges, and the exact BGP route prefixes for DC MySQL, ActiveMQ, and client-system.
   Supply them as `dc_vpn`. Both tunnels advertise the workload subnets and the
@@ -844,7 +850,8 @@ is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. In a separate interactive apply, verify the
 plan attaches its managed certificate to the existing HTTPS proxy and
-maps the hostname only to the production `snowman` IAP backend, with no
+maps its API to the production `snowman` IAP backend and exact `/health`
+to the same health backend as the primary hostname, with no
 routing or DNS changes for existing hostnames. Publish the new hostname's
 A record using `terraform output -raw load_balancer_ip`. Wait for its
 certificate to be active and verify trusted HTTPS, that an unauthenticated
@@ -896,10 +903,32 @@ other than the DBA's read-only fence-check session. Verify there are no
 unresolved transactions and no new non-replication sessions. Do not
 interrupt the DMS replication connection. Only then record the source
 `Executed_Gtid_Set` and binlog coordinates with `SHOW MASTER STATUS;`.
-Keep the fence active, verify DMS applied through that boundary using the
-source GTID set and DMS replication status, and re-read the source GTID set
-before promotion; require exact equality using `GTID_SUBSET` in both
-directions. Stop if the fence, drain, catch-up, or boundary check fails.
+Keep the fence active. Rehearse the following checks on the same DMS
+migration configuration in staging before freezing production writes.
+Immediately before promotion, require all of the following:
+
+- The correct DMS job is in CDC, reporting fresh replication lag of zero
+  with no replication errors.
+- On the **unpromoted Cloud SQL destination** for that job, use an
+  authorized read-only operator connection and run this query with the
+  complete set recorded on DC:
+
+  ```sql
+  SELECT GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed)
+         AS source_boundary_applied;
+  ```
+
+  Require `source_boundary_applied = 1`. Cloud SQL may have its own GTIDs;
+  do not require equality here. Zero DMS lag alone does not prove the
+  destination executed the boundary.
+- Separately, re-read `@@GLOBAL.gtid_executed` on **DC MySQL** and require
+  exact equality with the captured boundary using `GTID_SUBSET` in both
+  directions. This proves the source stayed frozen, not that Cloud SQL
+  caught up.
+
+Record the job, sample time and both SQL results. If either SQL check
+fails, the lag is unavailable or nonzero, or the destination cannot
+expose the executed source GTIDs, keep the fence and stop before promotion.
 
 Once writes are fenced and DMS has drained, recheck
 the final DC changelog against the same manifest **before promotion**. Re-run
@@ -1230,13 +1259,26 @@ the snooze once the applicable checks pass, unless it has already expired.
    health backend using the [DC failback
    preparation](#verify-dc-failback-before-shifting-api-traffic),
    and confirm its listener serves `/health` from a maintenance-mode,
-   Quartz-disabled DC app against the read-only DC database. In a
+   Quartz-disabled DC app against the read-only DC database. Allow the
+   pre-DNS Host header for exact `/health` on the DC TLS listener. In a
    separate interactive apply, set only `dc_failback.route_health = true`;
    leave `dc_failback.route_api = false` and tag access `disabled`.
-   Verify a public `GET /health` on the primary hostname returns HTTP
-   200 and `{"status":"UP"}` and match a unique User-Agent in the DC
-   listener log. Do not change tag access unless that check passes.
-   Keep public health routed to DC while tag access is `prepared` or
+   Use the certificate-backed `predns_hostname` and pin the connection to
+   the new load balancer (set `PREDNS_HOST` to that hostname):
+
+   ```sh
+   LB_IP=$(terraform output -raw load_balancer_ip)
+   HEALTH_PROBE_ID="snowman-predns-health-$(date -u +%Y%m%dT%H%M%S)-$$"
+   curl --silent --show-error --include --noproxy '*' \
+     --resolve "${PREDNS_HOST}:443:${LB_IP}" \
+     --user-agent "${HEALTH_PROBE_ID}" "https://${PREDNS_HOST}/health"
+   ```
+
+   Require trusted TLS, HTTP 200 and `{"status":"UP"}`, and match the
+   User-Agent, pre-DNS Host and exact path in a fresh DC listener log.
+   A response from the old primary frontend is not evidence. Do not
+   change tag access unless the pinned check passes. Keep the new load
+   balancer's health backend routed to DC while tag access is `prepared` or
    `private`: both phases remove the public Cloud Run invoker.
 
    Use the private-tag and verifier setup in [Return traffic to Cloud
@@ -1284,8 +1326,10 @@ the snooze once the applicable checks pass, unless it has already expired.
    Finish restoring tag access via
    `prepared` then `disabled` as in the return cleanup. Verify the default
    URL is disabled and the public invoker is restored before setting
-   `dc_failback.route_health = false` in a separate apply. Verify public
-   `/health` now returns HTTP 200 and `UP` from Cloud Run. If that check
+   `dc_failback.route_health = false` in a separate apply. Verify the live
+   URL map points exact `/health` at the Cloud Run health backend, then
+   repeat the pinned pre-DNS health request and require HTTP 200 and `UP`.
+   If that check
    fails, restore the DC health route while resolving the failure; keep
    `dc_failback.route_api = false` throughout.
 
@@ -1761,15 +1805,37 @@ image digests before resuming CI.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. In both paths, complete the [Cloud SQL database
+5. **For planned failback, move public health to the verified read-only DC
+   app before revoking Cloud SQL access.** Require the read-only DC preflight
+   in step 3 to have passed and still be current. With DC MySQL still
+   read-only and DC Quartz off, apply only `dc_failback.route_health = true`
+   in a separate interactive plan; keep `dc_failback.route_api = false`.
+   Verify the plan changes only exact `/health` routing and its URL-map
+   tests, not either API backend. Leave Cloud SQL settings and replication
+   credentials unchanged in both routing applies; use the foundation's
+   separate [database-only applies](#reverse-replication-to-dc) for those
+   changes. Make an unauthenticated `GET /health`
+   on the primary hostname. Require HTTP 200 and `{"status":"UP"}`, and
+   match a unique, non-secret User-Agent, Host and exact path in a fresh
+   DC listener access log. Stop before revoking Cloud SQL access if this
+   check fails. If needed, restore the Cloud Run health route while its
+   workload still has database access. Keep health on DC once it passes:
+   Cloud Run maintenance health still queries Cloud SQL as the app user.
+
+   In both paths, complete the [Cloud SQL database
    fence](#cloud-sql-database-fence-for-both-failback-paths), including the
    binlog/GTID audit before channel removal and the final Cloud SQL recheck.
    Keep the applicable API fence active throughout: the named maintenance
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
    Only then, in either path, make DC MySQL writable and start or restart
-   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
-   `dc_failback.route_health = false`.
+   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`.
+   In planned failback, keep the Quartz-disabled DC instance serving
+   health while starting the Quartz-enabled instance on a separate
+   upstream port. Switch the existing TLS listener to the new instance
+   only after its health passes; keep the NEG unchanged and recheck public
+   health through the listener. In forced failback, keep
+   `dc_failback.route_health = false` until step 6.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
    `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
    instances, and the DC scheduler must log a new reporting job fire.
@@ -1777,7 +1843,7 @@ image digests before resuming CI.
    recovered trigger immediately. DC cluster recovery
    releases the stranded triggers without replaying the lost ticks
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
-   leave public `/health` on Cloud Run.
+   keep the existing health route; do not move API traffic.
 
    Before enabling the write canary, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
@@ -1795,10 +1861,10 @@ image digests before resuming CI.
    listed above. Stop if any unexpected access remains.
    Then set `dc_failback.enable_canary_write = true` and apply. Through the
    verification hostname, sign in with IAP and confirm the canary write
-   succeeds and is recorded on DC. If it fails, stop and leave public
-   `/health` on Cloud Run.
+   succeeds and is recorded on DC. If it fails, stop and keep the
+   existing health route; do not move API traffic.
 
-   Before changing either route, repeat the signed-in reads through the
+   Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require
    HTTP 200 and app-info JSON with an integer `id` and a string or null
    `version` from `GET /app/info` as the dedicated probe service account,
@@ -1806,26 +1872,17 @@ image digests before resuming CI.
    [signed-in `GET /user/{id}` canary](#signed-in-dc-user-read-canary)
    as an approved migration operator who is the owner or an allowed admin,
    and require the expected row without a `password` field. Do not follow
-   redirects. If either read fails, stop
-   and leave both public routes on Cloud Run.
+   redirects. If either read fails, stop and keep the existing health
+   route; do not move API traffic.
 
 6. **Only after all the above gates pass**, including a fresh comparison
-   of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`, set
-   `dc_failback.route_health = true` and run an interactive Terraform apply
-   with `dc_failback.route_api = false`. At the approval
-   prompt, require both the URL map's top-level default service and the
-   primary and retained API matchers' default services to remain unchanged. Reject
-   the plan if it changes Cloud Run, either API default, or any other API
-   routing. Both the health and API route plans must leave Cloud SQL settings
-   and replication credentials unchanged; use the foundation's separate
-   [database-only applies](#reverse-replication-to-dc) for those changes.
-   This apply moves only exact `/health` to the IAP-disabled DC
-   hybrid NEG backend with the same Cloud Armor rate limit. Make a public `GET /health` to the
-   primary hostname using a unique, non-secret User-Agent that the DC
-   listener records. Require HTTP 200 and `{"status":"UP"}`, and match the
-   same User-Agent, primary Host and exact path in a fresh DC listener access
-   log entry. Do not move API traffic without that proof: the uptime check
-   would also pass on a healthy Cloud Run backend.
+   of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`,
+   confirm public health is routed to DC. For forced failback, perform the
+   health-only apply and public probe with DC log verification described in
+   step 5 now, before moving API traffic. For planned failback, leave the
+   verified DC health route in place and repeat that public probe. Do not
+   move API traffic without DC log proof: uptime alone does not identify
+   which backend served the request.
    For a planned failback, keep `maintenance_mode = true` and
    `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
@@ -1835,7 +1892,8 @@ image digests before resuming CI.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
-   exact `/health` unauthenticated only on the primary hostname, and disables
+   exact `/health` unauthenticated only on the primary and configured
+   pre-DNS hostname, and disables
    the verification canary POST. Leave
    the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
@@ -1878,16 +1936,17 @@ image digests before resuming CI.
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
    If any post-switch verification fails, freeze DC writes and immediately
-   set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
-   Apply to restore public `/health` and any moved API traffic to Cloud Run.
+   set `dc_failback.route_api = false`. For planned failback, keep public
+   `/health` on DC; do not route it to the fenced Cloud SQL workload.
+   For forced failback, set `dc_failback.route_health = false` to restore
+   the previous health route. Apply without restoring Cloud SQL access.
    Keep the Cloud SQL database fence in place for either path. The restored
    API must return the maintenance response on planned failback or HTTP 502
    on forced failback. Cloud Run health may be down without database access.
-   Do not reopen
-   Cloud Run writes until the return procedure below is complete.
-   Stop the cutover and investigate before retrying. Keep the snooze time-boxed;
-   use [End the freeze snooze](#end-the-freeze-snooze) once the applicable
-   recovery checks pass.
+   Do not reopen Cloud Run writes until the return procedure below is complete.
+   Stop the cutover and investigate before retrying.
+   Keep the snooze time-boxed; use [End the freeze snooze](#end-the-freeze-snooze)
+   once the applicable recovery checks pass.
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
@@ -1930,7 +1989,8 @@ Do not repurpose the reverse-replication user. Stop if any required Cloud
 SQL control or audit evidence is unavailable.
 
 1. For planned failback, set `cloud_sql_failback_fence = true` and leave
-   `forced_failback_fence = false`; preserve the verified maintenance pin.
+   `forced_failback_fence = false` only after step 5 verifies public
+   health on DC. Preserve the verified maintenance pin.
    For outage-forced failback, keep `forced_failback_fence = true`.
    Apply the workload IAM revocations separately:
 
