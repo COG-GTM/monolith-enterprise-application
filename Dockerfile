@@ -6,9 +6,9 @@ RUN mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
 
 FROM liquibase/liquibase:4.29.2 AS liquibase
 COPY --from=build /root/.m2/repository/com/mysql/mysql-connector-j/*/mysql-connector-j-*.jar /liquibase/lib/
-COPY src/main/resources/db/liquibase-changelog-schema.xml /liquibase/changelog/
-COPY src/main/resources/db/changelog/ /liquibase/changelog/changelog/
-ENV LIQUIBASE_COMMAND_CHANGELOG_FILE=liquibase-changelog-schema.xml
+COPY src/main/resources/db/liquibase-changelog-schema.xml /liquibase/changelog/src/main/resources/db/
+COPY src/main/resources/db/changelog/ /liquibase/changelog/src/main/resources/db/changelog/
+ENV LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml
 ENV LIQUIBASE_SEARCH_PATH=/liquibase/changelog
 CMD ["update"]
 
