@@ -174,9 +174,11 @@ and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
 Restore the workload grants on return while the applicable API fence is
 still in place. The fence does not change the replication account. Rehearse the
-binlog audit in staging before relying on it in production. An opt-in DC
-writer replacement uses a dedicated IAP backend and cannot be enabled
-during cutover.
+binlog audit in staging before relying on it in production. Legacy writers
+stay on the legacy DC app until the freeze. Remove any optional DC IAP
+writer route before capturing the DMS boundary. After lifting the primary
+write deny, verify each writer's authorized primary IAP call before
+retiring the legacy listener.
 For cutover and return, follow the foundation's pre-freeze MySQL version
 and maintenance deny-period gates and verify live versions again after
 promotion. The optional Terraform deny period (at most 90 days) protects
