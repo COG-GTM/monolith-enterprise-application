@@ -327,7 +327,7 @@ ignores broker-pushed endpoint updates and reconnect commands.
 Snowman uses ActiveMQ Classic client 6.3.3. The
 [Apache ActiveMQ Classic advisories](https://activemq.apache.org/components/classic/security)
 include OpenWire fixes in 6.2.7 and a broker fix for CVE-2026-74761 in
-6.3.2 and 5.19.11. Use at least 6.3.3 on 6.x or 5.19.11 on 5.x,
+6.3.2 and 5.19.11. Use at least 6.3.2 on 6.x or 5.19.11 on 5.x,
 and verify each deployed broker and failover endpoint
 against the current advisories before rollout. The client upgrade does
 not patch a separate broker.
