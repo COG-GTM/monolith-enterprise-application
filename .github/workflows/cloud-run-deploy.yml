@@ -497,7 +497,8 @@ jobs:
                 length == 1 and .[0].percent == 100 and .[0].revisionName == $pin and .[0].latestRevision != true
               ' <<< "$traffic" > /dev/null &&
               jq -se 'length == 1 and .[0] == {status:"UP"}' "$health" > /dev/null &&
-              gcloud run revisions describe "$MAINTENANCE_REVISION" +                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+              gcloud run revisions describe "$MAINTENANCE_REVISION" \
+                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
                 jq -e --arg pin "$MAINTENANCE_REVISION" '
                   .metadata.name == $pin and
                   (.spec.containers[0].image | strings | test("@sha256:[0-9a-f]{64}\\z")) and

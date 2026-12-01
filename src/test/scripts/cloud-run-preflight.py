@@ -641,8 +641,13 @@ class CloudRunPreflightTest(unittest.TestCase):
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
             "run revisions describe")
               [[ "$4" == legacy-maintenance ]] || return 1
-              if [[ "${!#}" == --format=json ]]; then printf '%s\\n' "$MOCK_REVISION"
-              else jq -r '.spec.containers[0].image' <<< "$MOCK_REVISION"; fi ;;
+              case "$*" in
+                'run revisions describe legacy-maintenance --project snowman-test --region us-central1 --format=json')
+                  printf '%s\\n' "$MOCK_REVISION" ;;
+                'run revisions describe legacy-maintenance --project snowman-test --region us-central1 --format=value(spec.containers[0].image)')
+                  jq -r '.spec.containers[0].image' <<< "$MOCK_REVISION" ;;
+                *) return 1 ;;
+              esac ;;
             *) return 1 ;;
           esac
         }
@@ -668,7 +673,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             {"name": "QUARTZ_ENABLED", "value": quartz}]}]}}
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "FIRST_CUTOVER": str(first).lower(), "MAINTENANCE_REVISION": "legacy-maintenance",
+                    env={**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "FIRST_CUTOVER": str(first).lower(), "MAINTENANCE_REVISION": "legacy-maintenance",
                          "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": pin, "MOCK_BODY": json.dumps(body),
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}}),
                          "MOCK_REVISION": json.dumps(revision), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE},
