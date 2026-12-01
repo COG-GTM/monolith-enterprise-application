@@ -284,15 +284,18 @@ Only after the audit passes, remove the reverse-replication channel and
 restore and verify both DC workload accounts' original write grants with
 `read_only` still on. Briefly lift `super_read_only` for the DBA's grant
 change only, then restore it and recheck the fences and boundary before
-reopening DC writes, starting Quartz, or enabling the canary. Reopen the DC app with
-`USER_OWNERSHIP_ENFORCED=true`. Require the
-signed-in write canary before setting `dc_failback.route_api = true`.
-Follow the linked failback guidance for
-route scope and acceptance checks. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+reopening DC writes or starting Quartz. Reopen the DC app with
+`USER_OWNERSHIP_ENFORCED=true`. Keep the DC verification hostname
+read-only. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to validate each DC audience against its own live backend ID before routing.
-Exercise the DC API backend during the staging rehearsal and immediately
-after the production API switch. While that flag is on, the canary POST
-stays off and a separate 5xx alert policy watches DC API traffic. Restore
+Follow the failback runbook's route scope and acceptance checks when
+setting `dc_failback.route_api = true`. Only after verifying that the
+primary API route serves DC, run the
+[authenticated write canary and cleanup](../migration/cloud-run-releases.md#dc-failback-write-canary)
+through the primary API hostname, not the verification hostname. Keep routine
+writers paused until both pass. Exercise the DC API backend during the
+staging rehearsal and immediately after the production API switch. While
+`route_api` is on, a separate 5xx alert policy watches DC API traffic. Restore
 connector enforcement only once both routes are on DC and post-switch checks
 pass. Use a separate database-only apply and verify IAM connector access
 after Cloud SQL restarts.
