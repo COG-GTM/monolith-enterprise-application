@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1127,6 +1128,55 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if not accepted:
                     self.assertIn("must explicitly set MAINTENANCE_MODE=false before smoke testing", result.stdout)
 
+    def test_first_cutover_resolves_the_production_app_digest_without_retagging(self):
+        script = self.workflow_script("Push the release images to Artifact Registry")
+        repository = "us-central1-docker.pkg.dev/snowman-prod/snowman"
+        manifest = '{"schemaVersion":2}'
+        digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
+        mock = r"""
+        gcloud() {
+          case "$*" in
+            'auth configure-docker us-central1-docker.pkg.dev --quiet') ;;
+            'auth print-access-token') echo mock-token ;;
+            *) return 1 ;;
+          esac
+        }
+        curl() {
+          local header
+          read -r header
+          [[ "$header" == 'Authorization: Bearer mock-token' && "$*" == *'--header @-'* &&
+             "$*" == *"https://us-central1-docker.pkg.dev/v2/snowman-prod/snowman/snowman/manifests/$STAGING_APP_DIGEST" &&
+             -n "$MOCK_MANIFEST" ]] || return 1
+          printf '%s' "$MOCK_MANIFEST"
+        }
+        docker() {
+          [[ "$*" == *'/snowman-liquibase:'* ]] || { echo 'unexpected app tag/push' >&2; return 1; }
+          if [[ "$1" == push ]]; then
+            printf 'test: digest: %s size: 1\n' "$STAGING_LIQUIBASE_DIGEST"
+          fi
+        }
+        """
+        for staged, body in ((digest, manifest), (digest, ""), (digest, "{}"), ("invalid", manifest)):
+            with self.subTest(staged=staged, body=body), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "output"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script], cwd=temp,
+                    env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "true",
+                         "ARTIFACT_REGISTRY_REPOSITORY": repository, "STAGING_APP_DIGEST": staged,
+                         "STAGING_LIQUIBASE_DIGEST": VERIFIER_DIGEST, "GCP_REGION": "us-central1",
+                         "MOCK_MANIFEST": body, "GITHUB_OUTPUT": str(output),
+                         "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"),
+                         "GITHUB_SHA": "test", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"},
+                    capture_output=True, text=True,
+                )
+                allowed = staged == digest and body == manifest
+                self.assertEqual(result.returncode, int(not allowed), result.stdout + result.stderr)
+                if allowed:
+                    self.assertIn(f"app={repository}/snowman@{digest}\n", output.read_text())
+                else:
+                    self.assertIn("must resolve in the production repository", result.stdout)
+                    self.assertFalse(output.exists())
+
     def test_first_cutover_requires_matching_staging_health_digest(self):
         record = self.workflow_script("Record verified staging health digest")
         require = self.workflow_script("Require same-run staging health evidence for first cutover")
@@ -1149,19 +1199,23 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   summary.read_text())
                 else:
                     self.assertFalse(output.exists())
-                for pinned_digest in (APP_DIGEST, VERIFIER_DIGEST):
-                    with self.subTest(pinned_digest=pinned_digest):
+                for repository, pinned_digest in (("prod", APP_DIGEST), ("prod", VERIFIER_DIGEST),
+                                                  ("staging", APP_DIGEST)):
+                    with self.subTest(repository=repository, pinned_digest=pinned_digest):
                         production = {"metadata": {"name": "snowman-maintenance"},
+                                      "spec": {"containers": [{"image": f"{repository}/snowman@{pinned_digest}"}]},
                                       "status": {"imageDigest": f"registry/snowman@{pinned_digest}",
                                                  "conditions": [{"type": "Ready", "status": "True"}]}}
                         result = subprocess.run(
                             ["bash", "-eo", "pipefail", "-c", mock + require],
                             env={**env, "MAINTENANCE_REVISION": "snowman-maintenance",
+                                 "RELEASE_IMAGE": f"prod/snowman@{APP_DIGEST}",
                                  "STAGING_HEALTH_VERIFIED_DIGEST": digest,
                                  "MOCK_REVISION": json.dumps(production)},
                             capture_output=True, text=True,
                         )
-                        self.assertEqual(result.returncode, int(digest != APP_DIGEST or pinned_digest != APP_DIGEST),
+                        self.assertEqual(result.returncode,
+                                         int(digest != APP_DIGEST or pinned_digest != APP_DIGEST or repository != "prod"),
                                          result.stdout + result.stderr)
 
     def test_first_cutover_accepts_only_an_attested_safe_legacy_maintenance_pin(self):

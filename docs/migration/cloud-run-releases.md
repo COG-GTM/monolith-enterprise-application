@@ -379,7 +379,9 @@ probes, never evidence of health.
    denial before production. Staging publishes both digest references
    in its job summary before the protected production job awaits approval.
    Production loads the same run's build artifact and verifies both pushed
-   digests match staging before making any Cloud Run changes. Do not approve
+   digests match staging before making any Cloud Run changes. On first
+   cutover it resolves the operator-verified production app digest instead
+   of tagging or pushing the app again. Do not approve
    a digest from an earlier staging-only run: a separate dispatch builds again.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
@@ -555,10 +557,14 @@ probes, never evidence of health.
    expanded groups and conditional grants, and inspect shared and individual
    backend grants in the IAP console. Stop if access could exceed the intended
    principal and path scopes or if the evidence is incomplete.
-   Before publishing pre-DNS, stage the exact same-run staging-verified
-   digest from the production repository with no traffic, maintenance on
-   and Quartz off. If repositories are isolated, copy and independently
-   verify the digest first. Require the named revision to be Ready and
+   Before the freeze, if the repositories are separate, have the release
+   operator copy the same-run staging-verified app digest to production
+   with `crane copy "${STAGING_APP_REPO}@${APP_DIGEST}" "${PROD_APP_REPO}@${APP_DIGEST}"`
+   without tagging. Whether shared or separate, require
+   `crane digest "${PROD_APP_REPO}@${APP_DIGEST}"` to return `APP_DIGEST`.
+   Stop before the freeze if the copy or lookup fails. Before publishing
+   pre-DNS, stage that exact production reference with no traffic,
+   maintenance on and Quartz off. Require the named revision to be Ready and
    verify its resolved digest, both mode flags, and the exact main and
    pre-DNS audiences in that order. Then pin it at 100% by name, clear old
    tags, and verify the live pin. Keep production DNS on DC. Stop if the
@@ -946,7 +952,8 @@ probes, never evidence of health.
    Before sign-off, require each caller
    to verify an authorized Cloud Run IAP API call for every route it uses
    with its production identity. For an owner-only delete writer, apply the canary
-   criteria below instead of deleting its production row or granting admin.
+   criteria for its client type below or after DNS instead of deleting
+   its production row or granting admin.
    Before changing DNS or resuming routine writes, inventory every production
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; allow only approved canary
@@ -979,14 +986,14 @@ probes, never evidence of health.
    instead of deleting by name. Verify zero matches before a new gate attempt.
    Only exact `/health` bypasses IAP, using the active health backend. Each
    programmatic writer uses its own production credentials to
-   verify an authorized call on every route it uses. For each owner-only
+   verify an authorized call on every route it uses. For each programmatic owner-only
    delete writer, require a signed-in `GET /user/{id}` of its own row to
    return HTTP 200 and `POST /user/update` targeting another user's ID to
    return HTTP 403, using that writer's production IAP identity. Rehearse
-   self-delete only in isolated staging with its own identity and an approved
-   disposable row bound to it. Self-update is not a pass criterion because
+   self-delete only in isolated staging with a non-admin identity bound only
+   to an approved disposable row. Self-update is not a pass criterion because
    `saveUser` is unimplemented.
-   Each migrated cross-user delete writer uses its own
+   Each programmatic cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
    each row was deleted; a shared canary does not count. Do not add cache-only
@@ -1035,7 +1042,17 @@ probes, never evidence of health.
    Verify supported authorized browser writes on approved disposable data
    from the same origin and identity with `Sec-Fetch-Site` unchanged.
    HTTP 403 blocks authorized-write sign-off; retain the separate
-   expected-denial checks for unauthorized operations. If a check fails,
+   expected-denial checks for unauthorized operations. Each browser admin
+   who writes through `DELETE /user/{id}/delete` must use its own production
+   identity to delete a separate approved disposable row not bound to that
+   writer. Require HTTP 200 and verify deletion. For each owner-only browser
+   delete writer, require a signed GET of its live row (HTTP 200) and a
+   signed DELETE of a different approved disposable row (application HTTP
+   403); verify the disposable row remains intact. Never delete or rebind
+   the writer's live row. Prove self-delete in isolated staging from the
+   real browser origin using a dedicated non-admin browser identity bound
+   only to a disposable staging row; require HTTP 200 and verify deletion.
+   If a check fails,
    immediately restore and verify the deny and keep writers and CI paused.
    Only then resume writes through the verified IAP-backed
    replacements. Confirm each writer succeeds as its own production identity.
@@ -1121,16 +1138,22 @@ all DC backends use it for TLS SNI and certificate validation, independent
 of the HTTP host.
 Before production failback, pass and record
 [#86's staging Quartz rehearsal](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
-In the write-capable staging drill, begin the Cloud Run maintenance pin
-transition while the designated old instance is executing the reporting
-job. After verifying the Quartz-off maintenance pin and removing all old
-tags, verify that only the designated Quartz-enabled owner remains.
-With the job still executing, record its exact
+In the write-capable staging drill, verify the Quartz-off maintenance
+pin, remove old tags, and verify that the main service's older revisions
+have drained. Run a private staging-only service with one instance using
+the same staging Cloud SQL Quartz tables and an instrumented rehearsal
+image. Only that instance may run Quartz. Hold the job in flight after
+Quartz persists the fired row and record its exact
 `QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including entry ID,
-instance, fired and scheduled times, and trigger name and group. Then
-kill that owner, verify it stays stopped and the exact row remains on
-Cloud SQL, and keep the maintenance pin and tags unchanged. Rerun the
-drill if the owner drained or the row is missing.
+instance, fired and scheduled times, and trigger name and group. The
+staging DBA then releases the one-shot database control keyed to that
+entry ID. The hook must persist consumption and immediately halt the
+process inside the job without shutdown hooks. A replacement instance
+must leave Quartz off. Verify the exit, remove the rehearsal service,
+and verify the exact row remains on Cloud SQL. Keep the main maintenance
+pin and tags unchanged. The hook is specified but not built; the drill
+cannot pass without it and the recorded evidence. No fault endpoint or
+rehearsal image may be promoted.
 After the DC scheduler clears the trigger stranded by the Cloud Run
 instance, kill a clustered DC scheduler mid-execution in staging only
 if it is not the TLS listener's active upstream. Poll public
@@ -1473,8 +1496,20 @@ Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when
    confirm `dc_failback.route_api = false` and leave any live deny in place.
    If private tag access was prepared or enabled, close it without changing
    either route; verify the default URL is disabled and the public health
-   invoker is restored. If public health is on DC, keep
-   `pitr_cloud_run_only = false` for a separate untargeted saved plan setting only
+   invoker is restored. If public health is on DC, move it back before
+   setting the forced API fence if the deny is not live yet. If health is
+   on DC and the deny is already live with
+   `restore_workload_iam_under_forced_deny = false`,
+   keep both routes and the deny unchanged. With writers, CI and Liquibase
+   paused and drained, apply the four pending app and Liquibase Cloud SQL
+   IAM grant deletions separately with an interactive
+   `terraform apply -target=google_project_iam_member.cloud_sql`. Reject
+   any change other than deleting the remaining former-primary grants
+   (or a no-op if already gone). Verify priority 0 is still live and the
+   grants are gone. Do not revoke SQL privileges, alter reverse replication
+   or set `cloud_sql_failback_fence` in this step.
+   For the health move, keep `pitr_cloud_run_only = false` and save a
+   separate untargeted plan setting only
    `dc_failback.route_health = false`. Approve only the exact `/health`
    route and its URL-map tests moving to Cloud Run; reject changes to API
    routing, fences, or the Cloud Run service or revisions. Apply only that

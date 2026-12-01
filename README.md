@@ -681,8 +681,11 @@ groups containing only those principals. Do not add read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-Before publishing pre-DNS, stage the same-run staging-verified digest
-in production with no traffic, maintenance on and Quartz off. Verify
+Before the freeze, if the registries are separate, have the release
+operator copy the same-run staging-verified digest to production by
+digest, without tagging. Verify that it resolves to the same digest in
+production. Before publishing pre-DNS, stage that production image
+reference with no traffic, maintenance on and Quartz off. Verify
 the Ready revision, its resolved digest, mode flags, and `IAP_AUDIENCE`
 against the exact primary
 and pre-DNS assertion audiences (`iap_audience` and the
@@ -833,8 +836,12 @@ DMS promotion or PITR adoption. After PITR during the rollback window, rebuild r
 from the restored instance and reattest only after the GTID, zero-lag and
 Quartz checks. If DC cannot serve health, use the
 [Cloud Run-only PITR branch](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health):
-keep the API on Cloud Run and, if health was on DC, move only health back
-in a reviewed saved plan and verify the live URL map. Verify on the primary
+keep the API on Cloud Run and move health, if it was on DC, before the
+forced deny when possible. If the deny is already
+live and the four former-primary workload IAM grant deletions are
+pending, apply them separately first so the health plan changes only
+the URL map. Apply only the reviewed, untargeted health plan and verify
+the live URL map. Verify on the primary
 hostname under the forced deny and skip private tag verification. Before
 removing the forced deny, verify the template and the 100% named pin
 against the approved digest, restored connector and verified environment.
@@ -933,10 +940,16 @@ moves. A pre-DNS canary read does not satisfy this main-backend check.
 Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
-Each migrated cross-user delete writer must use its own production IAP identity on the
-`predns_hostname` before DNS moves to send `DELETE /user/{id}/delete` for a
-separate approved disposable user, not the row bound to that writer. Require
-HTTP 200 and confirm the row was deleted. Each writer's verified `sub` must
+Each programmatic cross-user delete writer uses its own production IAP
+identity on `predns_hostname` before DNS moves. Each browser admin uses
+its real origin on the final primary hostname after the fence probe.
+Each sends `DELETE /user/{id}/delete` for its own approved disposable
+test row, not the row bound to the writer. Require HTTP 200 and confirm
+deletion. For an owner-only browser writer, require a signed read of its
+live row and an application HTTP 403 on DELETE of a different disposable
+row; verify that row remains intact. Prove self-delete with a dedicated
+non-admin browser identity bound to a disposable row in isolated staging.
+For cross-user deletes, each writer's verified `sub` must
 be in `IAP_ADMIN_SUBJECTS`; another writer's success does not count. User create
 and update are not implemented in this build. Stop the handoff if a check fails.
 
@@ -1135,8 +1148,11 @@ the read-only API switch uses no writer backend and skips DC write
 grants, the Cloud SQL fence, DC promotion and Quartz on DC. Verify the
 normal Cloud Run revision and restore both routes and `LATEST` before
 resuming staging CI. In the write-capable rehearsal, verify the Quartz-off
-maintenance pin and remove old tags before capturing the exact Cloud SQL
-fired-trigger row and killing its owner. Require the exact row on DC
+maintenance pin, remove old tags and verify the main service drains.
+Record the exact Cloud SQL fired-trigger row, then use the specified
+one-shot in-process halt in a private staging-only service. The hook is
+not built; the drill cannot pass until it is available and exercised.
+Require the exact row on DC
 before revoking grants or removing the reverse channel. Rerun if it is
 missing or differs. For the second kill, stop only a non-upstream DC
 Quartz instance mid-execution. Public `/health`

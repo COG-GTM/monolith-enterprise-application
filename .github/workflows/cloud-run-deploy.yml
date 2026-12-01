@@ -641,6 +641,7 @@ jobs:
           STAGING_APP_DIGEST: ${{ inputs.staging_app_digest }}
           STAGING_LIQUIBASE_DIGEST: ${{ inputs.staging_liquibase_digest }}
         run: |
+          set +x
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
           images=(app liquibase)
           for image in "${images[@]}"; do
@@ -650,10 +651,28 @@ jobs:
               name+="-liquibase"
               local_image=snowman-ci-liquibase
             fi
-            tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-            docker tag "$local_image" "$tag"
-            docker push "$tag" | tee push.log
-            digest=$(awk '$2 == "digest:" && $4 == "size:" { print $3 }' push.log)
+            if [[ "$TARGET" == production && "$FIRST_CUTOVER" == true && "$image" == app ]]; then
+              digest="$STAGING_APP_DIGEST"
+              registry="${name%%/*}"
+              path="${name#*/}"
+              if [[ "$registry" != "$GCP_REGION-docker.pkg.dev" || ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+                ! token=$(gcloud auth print-access-token) || [[ -z "$token" ]] ||
+                ! manifest_hash=$(curl --fail --silent --show-error --max-time 30 \
+                  --header @- \
+                  --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+                  "https://$registry/v2/$path/manifests/$digest" \
+                  <<< "Authorization: Bearer $token" | sha256sum) ||
+                [[ "sha256:${manifest_hash%% *}" != "$digest" ]]; then
+                echo "::error::The same-run staging app digest must resolve in the production repository. Verify the operator's digest-only copy before continuing."
+                exit 1
+              fi
+              unset token
+            else
+              tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+              docker tag "$local_image" "$tag"
+              docker push "$tag" | tee push.log
+              digest=$(awk '$2 == "digest:" && $4 == "size:" { print $3 }' push.log)
+            fi
             if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::Docker did not report a unique digest for $image"
               exit 1
@@ -675,6 +694,7 @@ jobs:
         if: inputs.target == 'production' && inputs.first_cutover
         shell: bash
         env:
+          RELEASE_IMAGE: ${{ steps.publish.outputs.app }}
           RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
           STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
@@ -686,8 +706,9 @@ jobs:
           fi
           gcloud run revisions describe "$MAINTENANCE_REVISION" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
-            jq -e --arg revision "$MAINTENANCE_REVISION" --arg digest "$RELEASE_DIGEST" '
+            jq -e --arg revision "$MAINTENANCE_REVISION" --arg digest "$RELEASE_DIGEST" --arg image "$RELEASE_IMAGE" '
               ($revision | length > 0) and .metadata.name == $revision and
+              ($image | length > 0) and .spec.containers[0].image == $image and
               any(.status.conditions[]?; .type == "Ready" and .status == "True") and
               (.status.imageDigest | split("@") | last) == $digest
             ' > /dev/null ||
