@@ -488,7 +488,9 @@ for the pending-changeset checks and the required post-promotion
 Liquibase `update` that validates Quartz while writes remain frozen.
 Establish and verify DC reverse replication before switching DNS or allowing
 Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+[#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+including the system-schema filter before `START REPLICA` and
+`skip_replica_start=ON` on DC MySQL.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
