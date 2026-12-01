@@ -56,6 +56,11 @@ resource "google_cloud_run_v2_service" "app" {
         value = google_service_account.run["app"].account_id
       }
 
+      env {
+        name  = "JDBC_PASSWORD"
+        value = ""
+      }
+
       dynamic "env" {
         for_each = google_secret_manager_secret.app
         content {
