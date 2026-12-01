@@ -84,9 +84,18 @@ The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
 IAP routes. Only Compose uses the test app target: the certs service generates
 an ES256 signing key in local volumes, and the app receives only its public key.
-The key is reused across restarts. To rotate or recover it, stop the app,
-remove only the `iap-private` and `iap-public` Compose volumes, and recreate
-the stack with the command above.
+The key is reused across restarts. To rotate or recover it, bring down the
+stack without `--volumes` so Compose removes the containers but preserves MySQL
+data. Then remove only the two IAP volumes for the current Compose project and
+recreate the stack:
+
+```sh
+project=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+docker compose down
+docker volume rm "${project}_iap-private" "${project}_iap-public"
+docker compose up --build --force-recreate -d
+```
+
 Smoke signs assertions for the Compose-only audience and verifies that a
 disposable user can be read by its IAP subject but not by another subject or
 an unauthenticated caller. It also verifies that seeded client 6 and a newly
