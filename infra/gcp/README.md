@@ -389,6 +389,12 @@ caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
+Before the initial load, have the DBA create the dedicated
+`snowman_replication_probe.markers` table on DC in staging and production.
+Use an InnoDB table with a unique marker key, outside the application
+schema, and grant neither the app nor Liquibase access. Include the probe
+schema in the DMS initial load and CDC and in later application-data
+seeds. Do not add it to the source binlog or reverse-channel exclusions.
 
 If rolling back changeset 007, freeze changes to IAP bindings and record
 `SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
@@ -592,7 +598,20 @@ Use an approved read-only MySQL login profile for the DC query:
 ```
 
 Stop before freezing writes if status fails, any other changeset is pending,
-or the comparison fails. Before the freeze, require
+or the comparison fails. Before freezing DC writes for either cutover or
+return, run `SELECT VERSION();` on DC and the unpromoted Cloud SQL target.
+Require a replication-compatible MySQL 8.0 pair and compare the numeric
+major, minor and patch: Cloud SQL must be no newer than DC. If it is,
+upgrade and recheck DC or reschedule. Verify the Cloud SQL maintenance
+deny period is live and covers cutover (or return) through the end of
+the rollback window, and schedule planned maintenance outside that
+period. Reschedule if this protection cannot be secured or recheck the
+versions if maintenance occurs. Confirm
+`snowman_replication_probe.markers` exists on both DC and the target
+with the same definition, using read-only checks. Stop before freezing
+writes if any of those checks fails.
+
+Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
 on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
@@ -2018,35 +2037,49 @@ Do not grant that operator job updates, execution overrides, or act-as
 access to the verifier service account; check for equivalent inherited
 grants before using the job.
 
-Pause routine writers and Liquibase and block direct DC writers. Have the
-DBA set and verify `@@GLOBAL.read_only = ON` and
-`@@GLOBAL.super_read_only = ON` on DC MySQL. Keep the public DC listener
-serving health and signed-in reads. If its app has Quartz enabled, start a
+Provision a fresh Cloud SQL destination for a new continuous DMS job from
+DC. Leave the former Cloud SQL primary fenced and out of service. Let the
+new job complete the initial load and enter CDC. Apply the same pre-freeze
+MySQL version, maintenance and probe-table checks from the cutover above.
+The foundation manages one active instance and does not provision the
+second target or the DMS job. Before the return, agree on and rehearse
+the Terraform state handoff with the database owner: preserve the former
+instance and use the promoted target's actual instance identity for the
+managed resource and its dependents. Do not approve any plan to replace or
+delete either database. Verify that the app and Liquibase IAM users,
+connector URLs and all new Cloud Run revisions will target the new
+instance before restoring workload access. Keep the old target fenced.
+
+Pause routine writers and Liquibase and block direct DC writers. Keep the
+public DC listener serving only health and reads. If its app has Quartz enabled, start a
 separate hardened DC instance on a private upstream port with
-`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=false` against the same
-read-only database. Verify its health and signed-in reads, switch the
+`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=false` with read-only
+database access. Verify its health and signed-in reads, switch the
 existing TLS listener's upstream to it without changing the listener or
 NEG, and verify public health and signed-in reads again. Drain and stop
 only the former scheduler-enabled JVM. Confirm it exited, cannot restart
 with Quartz enabled, and no DC Quartz run is in flight. Stop the return
 if DC cannot keep serving without its scheduler.
 
+After DC Quartz is stopped and drained, have the DBA set and verify
+`@@GLOBAL.read_only = ON` and `@@GLOBAL.super_read_only = ON`.
 Drain all in-flight DC writes and confirm no write transactions remain.
 Then capture the complete DC `Executed_Gtid_Set` and binlog file and
 position with `SHOW MASTER STATUS;`. Keep DC fenced against local
 writes through the return, including the final DC app drain.
 
-Reconcile DC's final writes to Cloud SQL with a DC-to-Cloud SQL DMS
-continuous migration configured and rehearsed to expose the destination's
-applied source coordinates, or with Cloud SQL configured as an external
-replica of DC. For an external replica, use the SQL applier's
+Wait for the new DMS job to apply DC's final writes to the fresh target.
+Rehearse how to obtain its destination applier coordinates before the
+production freeze. Use the SQL applier's
 `Relay_Master_Log_File` and `Exec_Master_Log_Pos` fields (or
 `Relay_Source_Log_File` and `Exec_Source_Log_Pos` on newer MySQL) from
-the replication channel status; do not use the receiver's read position.
-Before taking the Cloud SQL
-seed, rebuilding reverse replication, or moving either public route to
-Cloud Run, record both checks against the same final DC boundary:
+the destination replication channel status if exposed. Before promotion,
+and therefore before taking the Cloud SQL seed, rebuilding reverse
+replication, or moving either public route to Cloud Run, record all of
+the following against the same final DC boundary:
 
+- Require the new DMS job to be in CDC, with fresh zero lag and no
+  replication errors.
 - On Cloud SQL, require
   `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
   to return `1`. Cloud SQL may have additional GTIDs.
@@ -2055,9 +2088,9 @@ Cloud Run, record both checks against the same final DC boundary:
   zero lag, and GTID containment alone do not prove application through
   those coordinates.
 
-Recheck that the source boundary has not moved before using the seed.
-If either check fails, evidence is unavailable, or the DC boundary has
-changed, keep writes frozen and do not proceed.
+Recheck that the DC source boundary has not moved before promoting the
+new DMS destination. If any check fails, the evidence is unavailable,
+or the DC boundary has changed, keep writes frozen and do not proceed.
 
 A logical copy alone cannot satisfy the applied-position gate. If a logical
 copy is used to prepare a new replication baseline, verify destination
@@ -2097,8 +2130,8 @@ but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
 
 While both API write denies are live and before starting Cloud Run Quartz,
-rebuild DC reverse replication. Freeze DC local and operator writes,
-disable DC Quartz and verify that it has drained. Recreate or verify the
+rebuild DC reverse replication. Confirm DC local and operator writes
+remain frozen and DC Quartz is still off. Recreate or verify the
 dedicated Cloud SQL replication account, Secret Manager version and grants,
 using the reverse-replication procedure under
 [Before cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
@@ -2350,10 +2383,10 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    the DC app and confirm its JVM has exited.
 
 With `return_api_read_only = true` and routine writes still frozen, use
-an approved probe table present on both Cloud SQL and DC MySQL. Verify
-that neither its database nor its table is excluded by the live reverse
-channel's filters using the version-specific status command above; do not
-use any of the excluded system schemas. Confirm a run-specific marker is absent
+`snowman_replication_probe.markers`. Verify it is present on both Cloud
+SQL and DC MySQL and is not excluded by the live reverse channel's
+filters using the version-specific status command above.
+Confirm a run-specific marker is absent
 on both databases. In one transaction, insert and commit just that marker
 on Cloud SQL. Record the transaction's GTID from the source binlog and require
 DC MySQL to have executed it and contain the exact marker row. Then delete
