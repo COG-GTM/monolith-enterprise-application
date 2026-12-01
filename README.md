@@ -183,8 +183,9 @@ The local loopback default is unchanged. URLs using
 `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
 the Cloud SQL connector handles encryption and server authentication.
 
-The application pool gives Connector/J a 30-second socket read timeout for
-direct MySQL and Cloud SQL URLs, including connections used by Quartz. This is
+The application pool defaults to a 30-second Connector/J socket read timeout
+for direct MySQL and Cloud SQL URLs, including connections used by Quartz.
+An explicit `socketTimeout` in `JDBC_URL` takes precedence. This is
 a limit on waiting for a database read, separate from the pool acquisition
 timeout. Maven Liquibase runs outside the application pool and is unaffected.
 

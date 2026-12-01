@@ -4,6 +4,7 @@ import com.mysql.cj.conf.ConnectionUrl;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class MysqlTlsDataSourceUTest {
@@ -26,6 +27,25 @@ public class MysqlTlsDataSourceUTest {
                 var url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties());
                 assertEquals("30000", url.getMainHost().getProperty("socketTimeout"));
             }
+        }
+    }
+
+    @Test
+    public void jdbcUrlSocketTimeoutTakesPrecedenceOverThePoolDefault() {
+        try (var dataSource = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
+            for (String jdbcUrl : new String[]{
+                "jdbc:mysql://localhost/snowman?socketTimeout=1200",
+                "jdbc:mysql://address=(host=localhost)(socketTimeout=1200)/snowman",
+                "jdbc:mysql:///snowman?socketFactory=com.google.cloud.sql.mysql.SocketFactory"
+                    + "&cloudSqlInstance=project:region:demo&socketTimeout=1200"
+            }) {
+                dataSource.setJdbcUrl(jdbcUrl);
+                var url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties());
+                assertEquals("1200", url.getMainHost().getProperty("socketTimeout"));
+                assertNull(dataSource.getDataSourceProperties().getProperty("socketTimeout"));
+            }
+            dataSource.setJdbcUrl("jdbc:mysql://localhost/snowman");
+            assertEquals("30000", dataSource.getDataSourceProperties().getProperty("socketTimeout"));
         }
     }
 
