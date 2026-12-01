@@ -129,8 +129,10 @@ for object deserialization in the probe JVM. The synthetic project fixture
 checks IDs, titles and both project dates.
 The script builds the executable shaded archive, resolves its dependencies,
 starts disposable MySQL/ActiveMQ, runs Liquibase, builds a local-only Docker
-image and starts the JAR entry point with a separate SLF4J binding so firing
-timestamps are visible. It tests loopback-published HTTP routes and deliberate
+image. On the AB-660 branch, the harness mounts a synthetic verifier only in
+the disposable HTTP probe container; it is neither part of the shaded JAR nor
+the Docker image and does not exercise Google token verification. No privileged
+route is opened by the shipped app. The harness tests loopback-published HTTP routes and deliberate
 synthetic error cases, runs a test producer/consumer on the isolated broker
 and captures status codes (not user payloads). It does not use any existing
 database/broker or GCP credentials. Each invocation uses a fresh private
@@ -239,29 +241,41 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    Capture the code on each 1 Hz tick as shown below. Count code 1 as
    downtime and investigate code 3 before attributing it to the application.
    Do not sign off a window with gaps that prevent evaluating the gate.
-   Send the header over stdin so it never appears in curl arguments.
-   `staging_curl METHOD URL` accepts only the token audience itself or a
+   Set `SNOWMAN_TOKEN_AUDIENCE` to the distinct application audience in
+   [ADR 0003's access runbook](ab-660-access-verification.md). Send both
+   bearer headers over stdin so they never appear in curl arguments.
+   `staging_curl METHOD URL` only sends them to the Cloud Run service URL or a
    path on that origin. It does not follow redirects. Run from Bash with
    tracing disabled:
 
    ```bash
    set -o pipefail
-   refresh_staging_token() {
-       local token expires now
-       STAGING_ISSUER_FAILED=1
-       token=$(gcloud auth print-identity-token \
-           --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
-           --audiences="$BASE_URL" --include-email) || return 1
-       expires=$(printf '%s\n' "$token" | jq -Rer '
+   staging_token_expiry() {
+       jq -Rer '
            split(".") | select(length == 3) | .[1] |
            gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
            .exp | select(type == "number" and . > 0 and floor == .)
-       ') || return 1
+       '
+   }
+   refresh_staging_token() {
+       local platform app platform_expires app_expires now
+       STAGING_ISSUER_FAILED=1
+       [[ -n "${SNOWMAN_TOKEN_AUDIENCE:-}" && "$SNOWMAN_TOKEN_AUDIENCE" != "$BASE_URL" ]] || return 1
+       platform=$(gcloud auth print-identity-token \
+           --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
+           --audiences="$BASE_URL") || return 1
+       app=$(gcloud auth print-identity-token \
+           --impersonate-service-account="$INVOKER_SERVICE_ACCOUNT" \
+           --audiences="$SNOWMAN_TOKEN_AUDIENCE") || return 1
+       platform_expires=$(printf '%s\n' "$platform" | staging_token_expiry) || return 1
+       app_expires=$(printf '%s\n' "$app" | staging_token_expiry) || return 1
        now=$(date +%s) || return 1
-       (( expires > now )) || return 1
-       STAGING_TOKEN=$token
-       STAGING_TOKEN_EXP=$expires
+       (( platform_expires > now && app_expires > now )) || return 1
+       STAGING_PLATFORM_TOKEN=$platform
+       STAGING_APP_TOKEN=$app
+       STAGING_TOKEN_EXP=$((platform_expires < app_expires ? platform_expires : app_expires))
        STAGING_TOKEN_URL=$BASE_URL
+       STAGING_APP_AUDIENCE=$SNOWMAN_TOKEN_AUDIENCE
        STAGING_TOKEN_INVOKER=$INVOKER_SERVICE_ACCOUNT
        STAGING_ISSUER_FAILED=0
    }
@@ -269,7 +283,8 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
        local method=$1 url=$2 now
        local -a method_args
        [[ $# == 2 ]] || return 125
-       [[ ${STAGING_TOKEN_URL:-} == "$BASE_URL" &&
+       [[ ${STAGING_TOKEN_URL:-} == "$BASE_URL" && -n "${SNOWMAN_TOKEN_AUDIENCE:-}" &&
+          ${STAGING_APP_AUDIENCE:-} == "$SNOWMAN_TOKEN_AUDIENCE" &&
           ${STAGING_TOKEN_INVOKER:-} == "$INVOKER_SERVICE_ACCOUNT" ]] || return 125
        if [[ "$url" != "$STAGING_TOKEN_URL" && "$url" != "$STAGING_TOKEN_URL/"* ]]; then
            echo 'Refusing to send a staging token outside its audience' >&2
@@ -282,7 +297,8 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
        else
            method_args=(--request "$method")
        fi
-       printf 'Authorization: Bearer %s\n' "$STAGING_TOKEN" |
+       printf 'X-Serverless-Authorization: Bearer %s\nAuthorization: Bearer %s\n' \
+           "$STAGING_PLATFORM_TOKEN" "$STAGING_APP_TOKEN" |
            curl -q --silent --show-error --globoff --max-time 5 -H @- \
                --write-out '\n%{http_code}' "${method_args[@]}" -- "$url"
    }
@@ -335,8 +351,8 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    printf 'availability sample: %s (exit %s)\n' "$sample_class" "$sample_rc"
    ```
 
-   Repeat without a token using `curl -q` (must be denied). Set
-   `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker, mint its token
+   Repeat without tokens using `curl -q` (must be denied). Set
+   `INVOKER_SERVICE_ACCOUNT` to the approved read-only invoker, mint its tokens
    with `refresh_staging_token`, and confirm it
    can still get `/health` before testing denials.
    `staging_curl DELETE "$BASE_URL/user/$TEST_USER_ID/delete"`
