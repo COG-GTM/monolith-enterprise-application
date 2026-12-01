@@ -394,18 +394,22 @@ Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 state; leave Cloud Run's audience unchanged. Set
 `USER_OWNERSHIP_ENFORCED=false` for this pre-cutover DC rollout to preserve
 legacy writes; reads still require IAP and owner-or-admin authorization.
-Keep `QUARTZ_ENABLED=false` on the hardened instance until the old
-direct-Jetty listener is retired.
+Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
+including through restarts, until the old direct-Jetty listener is retired
+and the old JVM has exited.
 
 Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
-`password` field. After the canary passes, move the notified readers to IAP
-and confirm they can read their authorized rows. Keep the old listener up
-until **both** the canary and the reader checks pass; only then replace the
-old instance. If DC needs Quartz before the write freeze, verify the old
-scheduler has stopped before restarting the hardened instance with
-`QUARTZ_ENABLED=true`. Confirm only the hardened scheduler is actively
-checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
+`password` field. After the canary passes, move the notified readers to the
+**DC IAP verification hostname** and confirm they can read their authorized
+rows there. They use that hostname until the production DNS move.
+Keep the old listener up until **both** the canary and the reader checks
+pass. Then retire the old listener, stop the old app on every host, disable
+its service or supervisor from restarting it, and verify each old JVM has
+exited. A Quartz table check does not prove the old in-memory scheduler has
+stopped. Only then, if DC needs Quartz before the write freeze, restart the
+hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
+is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
 
 **Before the write freeze**, run `liquibase status --verbose` from the exact
 digest-pinned cutover job image against a staging or DC-snapshot copy that
@@ -679,7 +683,14 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    client ID registered on that production backend as its audience. Use an
    approved pre-cutover HTTPS endpoint that routes to that same production
    backend and presents a valid certificate without changing live DNS.
-   Stop if the endpoint is not ready or any caller has not passed.
+   Include the migrated DC readers in this check; their usual reads on the
+   DC verification hostname do not count. Stop if the endpoint is not ready
+   or any caller has not passed.
+6. At the production DNS move, switch migrated readers from the DC IAP
+   verification hostname to the **primary IAP-protected API hostname backed
+   by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
+   returns the expected authorized record. Do not use the DC verification
+   hostname as a fallback for reads while DC is in maintenance.
 
 ### First staging rollout after ARB approval
 
@@ -809,7 +820,8 @@ traffic switch to provision the verification hostname.
    when explicitly enabled.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
-   principals and explicitly include any separate failback test caller as
+   principals and the approved pre-cutover direct-reader principals that need
+   the verification hostname. Explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; grants for `iap_access_members` are on the
    separate DC API backend, not the verification backend. Terraform requires
    both `iap_synthetic_probe_service_account_email`
