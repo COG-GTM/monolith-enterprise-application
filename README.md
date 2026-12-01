@@ -681,15 +681,28 @@ the primary backend and is not approved for canaries send a write to the
 primary API hostname. If public DNS still points to DC, pin the
 connection to the production load balancer IP while retaining the
 primary hostname for TLS and HTTP routing. Confirm a signed-in read
-works on that same endpoint first. For the write, use a valid
-`POST /client/new` with `clientId: 0`, an approved unique disposable
-name, and an empty projects list. Require HTTP 502 from the primary
+works on that same endpoint first. Generate and record an approved,
+run-specific disposable client name (at most 30 characters) before the
+request, and confirm zero exact matches in Cloud SQL. Use that name in a
+valid `POST /client/new` with `clientId: 0` and an empty projects list.
+Require HTTP 502 from the primary
 Cloud Armor rule, not an IAP denial, DC maintenance response, or
 application error. Correlate the request with the load balancer's
 Cloud Armor deny log (enable request logging for this check), and
 verify that the disposable name has zero matching rows in Cloud SQL
 both before and after the probe. A failed or inconclusive check blocks
 writer canaries.
+
+On any non-502 result or any matching row, including when the response
+is lost and the outcome is unknown, do not retry the POST. Keep writes
+frozen and the primary block enabled, and pin Cloud Run back to the
+named maintenance revision. After the probe has drained, have the Cloud
+SQL DBA look up the exact recorded name with
+`SELECT id FROM client WHERE client_name = ?`. If exactly one row exists,
+verify it is the disposable client and no projects reference it; delete
+only that row by its verified ID and name. If multiple rows match, stop
+and reconcile them rather than deleting by name. Repeat the lookup and
+require zero matches before retrying the gate.
 
 Each writer must use its own intended production
 credential (browser sign-in or approved programmatic IAP credentials) and
