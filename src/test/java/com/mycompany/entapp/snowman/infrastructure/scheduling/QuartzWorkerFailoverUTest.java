@@ -100,7 +100,6 @@ public class QuartzWorkerFailoverUTest {
                 assertTrue(job.isConcurrentExecutionDisallowed());
                 assertFalse(job.requestsRecovery());
 
-                assertTrue("Survivor ran while worker still held the trigger", ticks(survivorEvents).isEmpty());
                 TriggerKey trigger = TriggerKey.triggerKey("simpleTrigger");
                 var held = jdbc.queryForObject("""
                     SELECT ENTRY_ID, SCHED_TIME FROM QRTZ_FIRED_TRIGGERS
@@ -108,13 +107,23 @@ public class QuartzWorkerFailoverUTest {
                       AND TRIGGER_NAME = ? AND TRIGGER_GROUP = ?
                     """, (row, index) -> new HeldTrigger(row.getString(1), row.getLong(2)),
                     schedulerName, killPoint.name(), trigger.getName(), trigger.getGroup());
-                assertEquals(killPoint == KillPoint.ACQUIRED ? List.of()
-                    : List.of(new Tick(held.scheduled(), false, trigger, held.fireId())), ticks(workerEvents));
+                var workerTicks = ticks(workerEvents);
+                assertEquals(killPoint == KillPoint.ACQUIRED ? 0 : 1, workerTicks.size());
+                if (killPoint == KillPoint.EXECUTING) {
+                    Tick interrupted = workerTicks.get(0);
+                    assertEquals(trigger, interrupted.trigger());
+                    assertEquals(held.fireId(), interrupted.fireId());
+                    assertEquals(held.scheduled(), interrupted.scheduled());
+                    assertFalse(interrupted.recovering());
+                }
                 worker.destroyForcibly();
                 assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
+                long killCompleted = System.currentTimeMillis();
 
                 await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(25));
                 var resumed = ticks(survivorEvents);
+                assertTrue("Survivor started before the killed worker exited", resumed.stream()
+                    .allMatch(tick -> tick.started() > killCompleted));
                 assertEquals("Cluster recovery must clear the killed worker's fire record",
                     Integer.valueOf(0), jdbc.queryForObject("""
                         SELECT COUNT(*) FROM QRTZ_FIRED_TRIGGERS WHERE SCHED_NAME = ? AND ENTRY_ID = ?
@@ -190,14 +199,14 @@ public class QuartzWorkerFailoverUTest {
             return Files.readAllLines(events).stream().filter(line -> !line.isEmpty()).map(line -> {
                 String[] fields = line.split(",");
                 return new Tick(Long.parseLong(fields[0]), Boolean.parseBoolean(fields[1]),
-                    TriggerKey.triggerKey(fields[2], fields[3]), fields[4]);
+                    TriggerKey.triggerKey(fields[2], fields[3]), fields[4], Long.parseLong(fields[5]));
             }).toList();
         } catch (IOException e) {
             throw new AssertionError(e);
         }
     }
 
-    private record Tick(long scheduled, boolean recovering, TriggerKey trigger, String fireId) {
+    private record Tick(long scheduled, boolean recovering, TriggerKey trigger, String fireId, long started) {
     }
 
     private record HeldTrigger(String fireId, long scheduled) {
@@ -254,10 +263,11 @@ public class QuartzWorkerFailoverUTest {
 
         @Override
         protected void executeInternal(JobExecutionContext context) {
+            long started = System.currentTimeMillis();
             try {
                 TriggerKey trigger = context.getTrigger().getKey();
-                Files.writeString(events, "%d,%b,%s,%s,%s%n".formatted(context.getScheduledFireTime().getTime(),
-                    context.isRecovering(), trigger.getName(), trigger.getGroup(), context.getFireInstanceId()),
+                Files.writeString(events, "%d,%b,%s,%s,%s,%d%n".formatted(context.getScheduledFireTime().getTime(),
+                    context.isRecovering(), trigger.getName(), trigger.getGroup(), context.getFireInstanceId(), started),
                     StandardOpenOption.APPEND);
                 if (barrier != null) {
                     holdAt(barrier);
