@@ -305,6 +305,12 @@ DNS/TLS, app, database and Slack destination are ready:
    grants or results into production. Require the evidence and notification
    record before treating any operation as unsupported by both builds.
    A failed or missing required check blocks closure; wait for the old DNS TTL to expire.
+   For both first cutover and return, rehearse the
+   [revision-aware health preflight](#revision-aware-health-preflight)
+   with the exact approved app image digest. Route staging health to Cloud
+   Run and record HTTP 200, `status: UP`, and the serving revision from
+   `/health`. Missing evidence or a changed digest blocks the production
+   write freeze until the staging check passes for the selected digest.
    Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
    with its managed certificate and dedicated Cloud Run IAP backend. Grant
    only counterparts of approved write-canary principals through `predns_iap_access_members`;
@@ -591,6 +597,24 @@ Stop if any principal outside the intended list could gain access or an
 inherited grant would broaden a path-limited grant. Stop if IAM, group
 membership, or condition evidence is incomplete. Terraform manages the
 explicit backend grants, not effective access through these other policies.
+
+## Revision-aware health preflight
+
+In the staging rehearsal for first cutover or return, deploy the exact
+approved app image by digest to Cloud Run. Verify the serving staging
+revision's resolved image digest (`status.imageDigest`) matches the
+approved digest. With staging health routed to that revision rather than
+DC, send an HTTPS `GET /health` without following redirects. Require HTTP
+200 and JSON with `status: UP` and a `revision` equal to the serving
+staging revision name (the app reports Cloud Run's `K_REVISION`). Record
+the digest, revision, and result. A status-only response, missing or
+mismatched revision, or proof from a different digest does not pass.
+
+Immediately before freezing production writes, verify that the digest
+selected for the tagged candidate matches the passing staging record.
+If evidence is missing or the digest changed, repeat the staging check
+and do not start the freeze until it passes. This preflight does not
+replace the in-VPC exact-revision check on the production tag.
 
 ## Before a future staging deployment
 
@@ -1139,6 +1163,10 @@ ends only after production DNS moves and their signed-in checks pass on
 the primary Cloud Run API. If the cutover is blocked or aborted, notify
 readers that the outage continues until a safe read path is verified;
 do not lift any database or write fence to restore reads.
+
+Before the production freeze, complete the
+[revision-aware health preflight](#revision-aware-health-preflight)
+for the approved cutover app image.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -2883,6 +2911,10 @@ the Terraform state handoff with the database owner. The
 `cloud_sql_instance_name` input defaults to `snowman-mysql`; changing it
 while the former instance is still bound in state would plan a replacement.
 Keep the old target fenced.
+
+Before pausing production writes, complete the
+[revision-aware health preflight](#revision-aware-health-preflight)
+for the approved return app image.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a

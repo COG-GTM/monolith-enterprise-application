@@ -151,6 +151,14 @@ Complete the organization-scoped [IAP inheritance preflight](../../infra/gcp/REA
 before opening any pre-DNS, DC verification, or temporary DC writer host
 mapping.
 
+Before freezing writes for first cutover or return, complete the
+[revision-aware health preflight](../../infra/gcp/README.md#revision-aware-health-preflight)
+in staging with the exact approved app image digest. Require `/health` on
+the staging Cloud Run revision to return HTTP 200, `status: UP`, and that
+revision's name. Missing evidence or a changed digest blocks the freeze
+until the check passes for the selected digest. This does not replace the
+in-VPC exact-revision check on the production tag.
+
 Before the freeze, announce the first-cutover read outage to affected DC
 verification readers and prepare the production DNS change. Submit it as
 soon as all required post-promotion gates and writer canaries pass. End the
