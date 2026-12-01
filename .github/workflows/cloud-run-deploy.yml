@@ -121,6 +121,7 @@ jobs:
               .name != "MAINTENANCE_MODE" or .value == "false")
           ' <<< "$service" > /dev/null ||
             { echo "::error::End Cloud Run maintenance mode through Terraform before releasing." >&2; exit 1; }
+          # #86 (adbf46f) hard-codes ownership enforcement in infra/gcp/run.tf.
           jq --exit-status '
             all(.spec.template.spec.containers[0].env[]?;
               .name != "USER_OWNERSHIP_ENFORCED" or .value == "true")

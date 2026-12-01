@@ -55,9 +55,10 @@ ID changes. The read-only backend lookup requires
 `google_compute_backend_service_iam_member.app_ci` using the custom role
 `google_project_iam_custom_role.ci_backend_reader`.
 
-Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only. Cloud
-Run must enforce ownership; #86 is expected to set
-`USER_OWNERSHIP_ENFORCED=true` explicitly. CI accepts an unset value (the
+Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only.
+[#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
+sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in both normal and
+maintenance modes, with no input that disables it. CI accepts an unset value (the
 app's enabled default) or an explicit `true` and rejects other values.
 Normal releases do not set or clear it.
 
