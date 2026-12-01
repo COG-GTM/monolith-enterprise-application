@@ -47,7 +47,7 @@ locals {
     }, {
     for metric, title in {
       jms_transport_interrupted = "JMS transport interruptions (5m count)"
-      jms_transport_resumed     = "JMS transport resumptions (5m count)"
+      jms_transport_resumed     = "JMS transport resumed (includes initial connects; 5m count)"
       rest_retries              = "Client-system REST retries (5m count)"
       } : title => {
       timeSeriesFilter = {

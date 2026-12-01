@@ -119,7 +119,7 @@ locals {
     }
     latency = {
       goal  = google_monitoring_slo.latency.goal
-      steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS transport interruptions and recoveries, and recent rollouts."
+      steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS transport interruptions, and recent rollouts."
     }
   }
   burn_windows = {
@@ -242,7 +242,7 @@ resource "google_logging_metric" "integration_events" {
       event       = "activemq_transport_interrupted"
     }
     jms_transport_resumed = {
-      description = "ActiveMQ transport resumptions"
+      description = "ActiveMQ transport resumed callbacks, including initial connections"
       logger      = "com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
       event       = "activemq_transport_resumed"
     }

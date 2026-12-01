@@ -657,6 +657,18 @@ run "cloud_run_observability" {
   }
 
   assert {
+    condition = (
+      strcontains(google_logging_metric.integration_events["jms_transport_resumed"].description, "including initial connections") &&
+      one([
+        for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter, "logging.googleapis.com/user/${google_logging_metric.integration_events["jms_transport_resumed"].name}")
+        if widget.title == "JMS transport resumed (includes initial connects; 5m count)"
+      ])
+    )
+    error_message = "The resumed metric and its chart must identify initial connections as part of the count."
+  }
+
+  assert {
     condition = one([
       for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
       (

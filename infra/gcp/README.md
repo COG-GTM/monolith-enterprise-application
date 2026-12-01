@@ -56,9 +56,11 @@ The integration counters use the structured Cloud Logging output from the
 [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
 `ClientServiceImpl` emits `client_system_rest_retry` once per actual retry;
 `BrokerConnectionFactory` emits `activemq_transport_interrupted` and
-`activemq_transport_resumed` for transport transitions, not for each connection
-attempt. The counters match the logger and exact `formattedMessage`. The
-foundation sets `JMS_BROKER_URL` from the required deployment input
+`activemq_transport_resumed` for transport callbacks, not for each connection
+attempt. Use interruptions as the primary broker failure signal. Resumed
+callbacks include initial connections during healthy rollouts, so their count
+alone does not indicate recovery. The counters match the logger and exact
+`formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
 `jms_broker_url`. Supply a credential-free `failover:(ssl://...)` URL to exercise
 broker failover and recovery; Terraform does not select the scheme or endpoints.
 
@@ -87,9 +89,10 @@ DNS/TLS, app, database and Slack destination are ready:
    the hour-long window. An edge-only failure doesn't count toward the SLO.
    Generate slow authenticated requests separately to exercise the latency
    alerts. Verify incidents and Slack delivery after metric ingestion.
-   Exercise an ActiveMQ transport interruption
-   and recovery with an adapter invocation, and
-   induce a retryable client-system failure. Verify all three integration counters.
+   Exercise an ActiveMQ transport interruption with an adapter invocation and
+   verify the interruption counter. Confirm broker recovery with a successful
+   adapter invocation, not the resumed counter alone. Induce a retryable
+   client-system failure and verify the REST retry counter.
 
 ## Before a future staging deployment
 
