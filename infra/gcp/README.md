@@ -732,8 +732,10 @@ an operator from bypassing the saved-plan workflow.
    GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
    of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
-   Before MySQL 8.0.23, use `CHANGE MASTER TO` and the corresponding
-   `MASTER_*` options.
+   On MySQL 8.0.17–8.0.22, use `CHANGE MASTER TO` and the corresponding
+   `MASTER_*` options; use `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
+   from 8.0.23 onwards. End either statement with `FOR CHANNEL ''`, using
+   the configured channel name if it is not the default.
    MySQL must verify both the CA chain and the certificate hostname. In
    staging, confirm the channel connects with the PSA name and shared CA
    bundle and rejects a mismatching hostname (resolving to the same private
@@ -742,19 +744,20 @@ an operator from bypassing the saved-plan workflow.
    password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs.
 
-   Before `START REPLICA`, configure and verify a filter on the stopped
+   Before starting replication, configure and verify a filter on the stopped
    reverse-replication channel to exclude MySQL and Cloud SQL system
    schemas. Confirm the source's system schemas with the DBA and extend
    the list for any additional Cloud SQL-managed schemas. Use the
-   configured channel name in both commands; `''` is the default channel.
+   configured channel name; `''` is the default channel.
 
    ```sql
    CHANGE REPLICATION FILTER
      REPLICATE_IGNORE_DB = (mysql, cloudsqladmin, information_schema, performance_schema, sys)
      FOR CHANNEL '';
-   SHOW REPLICA STATUS FOR CHANNEL '';
    ```
 
+   Check the filter with `SHOW SLAVE STATUS FOR CHANNEL '';` on
+   8.0.17–8.0.21 or `SHOW REPLICA STATUS FOR CHANNEL '';` on 8.0.22+.
    Require `Replicate_Ignore_DB` to list all intended exclusions before
    starting the channel. Do not use the filter as a substitute for the
    post-grant GTID baseline; statement filters depend on the default
@@ -772,10 +775,9 @@ an operator from bypassing the saved-plan workflow.
 
    Rehearse a DC MySQL restart in staging and verify the channel stays
    stopped. Reapply and verify the filter before starting the channel
-   again after any restart. Once verified, run `START REPLICA FOR CHANNEL '';`
-   (substitute the channel name if configured). On 8.0.17–8.0.21, use
-   `SHOW SLAVE STATUS` and `START SLAVE` in place of the corresponding
-   `REPLICA` commands.
+   again after any restart. Once verified, run `START SLAVE FOR CHANNEL '';`
+   on 8.0.17–8.0.21 or `START REPLICA FOR CHANNEL '';` on 8.0.22+.
+   Substitute the configured channel name if it is not the default.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
@@ -1614,16 +1616,12 @@ SQL control or audit evidence is unavailable.
    current binary-log file and position together with its
    `Executed_Gtid_Set` as the candidate boundary. Wait for
    `GTID_SUBSET('<BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1` on DC.
-   Stop only the Cloud SQL channel on DC:
-
-   ```sql
-   STOP REPLICA FOR CHANNEL '';
-   ```
-
-   Substitute the configured channel name if it is not the default.
-   Use `SHOW REPLICA STATUS FOR CHANNEL '';` (or the configured name) to
-   confirm both threads are stopped. On 8.0.17–8.0.21, use `STOP SLAVE` and
-   `SHOW SLAVE STATUS` instead. Recheck the version-specific startup setting
+   Stop only the Cloud SQL channel on DC. On 8.0.17–8.0.21, use
+   `STOP SLAVE FOR CHANNEL '';` and `SHOW SLAVE STATUS FOR CHANNEL '';`.
+   On 8.0.22+, use `STOP REPLICA FOR CHANNEL '';` and
+   `SHOW REPLICA STATUS FOR CHANNEL '';`. Substitute the configured channel
+   name if it is not the default. Confirm both threads are stopped. Recheck
+   the version-specific startup setting
    from reverse-replication setup; stop if you cannot verify that automatic
    startup is disabled. Do not restart production MySQL for this check.
    Recheck that DC contains the boundary,
@@ -1678,14 +1676,9 @@ SQL control or audit evidence is unavailable.
 6. Verify Cloud SQL's live executed set still equals the audited
    post-revoke set (use `GTID_SUBSET` in both directions) and the processlist
    still shows zero workload connections. Only then remove the stopped
-   channel on DC:
-
-   ```sql
-   RESET REPLICA ALL FOR CHANNEL '';
-   ```
-
-   Use `RESET SLAVE ALL` on 8.0.17–8.0.21. Substitute the configured
-   channel name if needed. Repeat the source
+   channel on DC using `RESET SLAVE ALL FOR CHANNEL '';` on 8.0.17–8.0.21
+   or `RESET REPLICA ALL FOR CHANNEL '';` on 8.0.22+. Substitute the
+   configured channel name if needed. Repeat the source
    executed-set and processlist checks immediately before making DC
    writable in step 5 of the failback section. If either has changed, do
    not promote; reconcile before proceeding. Keep the fence active while
@@ -1770,7 +1763,8 @@ window outside migration or failback.
 
    Verify IAM Connector access for the app and Liquibase and, if a DC
    replica is active, reconnect and confirm replication using the PSA DNS
-   name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`. If clients cannot connect,
+   name with `MASTER_SSL_VERIFY_SERVER_CERT=1` on DC MySQL 8.0.17–8.0.22 or
+   `SOURCE_SSL_VERIFY_SERVER_CERT=1` on 8.0.23+. If clients cannot connect,
    follow Google's [shared-CA rollback procedure](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#rollback-certificate-rotation-cas).
    Update the next rotation deadline after verification.
 
