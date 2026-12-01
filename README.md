@@ -227,9 +227,9 @@ input `ci_deploy_service_account_email` to the same ticket 0 deploy service
 account email. Terraform grants that account `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When Liquibase is enabled, Terraform grants CI `run.jobs.get` on the update
-job to check its configuration. No CI principal gets `iam.serviceAccounts.actAs`
-on the Liquibase runtime account.
+When Liquibase is enabled, the operator's executor checks the live job
+configuration. CI has no Liquibase job read grant or
+`iam.serviceAccounts.actAs` on the Liquibase runtime account.
 The separate [job-scoped execution-reader role](infra/gcp/identity.tf) grants
 only `run.executions.get` and `run.executions.list` on the two Liquibase jobs.
 Do not grant project-wide permissions or Liquibase job updates, execution,

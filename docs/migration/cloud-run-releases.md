@@ -26,7 +26,7 @@ projects and deployer identities so staging cannot release to production.
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER`, `GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT` | Independent WIF provider and existing service account for the Liquibase execution reader, matching Terraform's `ci_liquibase_publisher_service_account_email`. Used only on resume. Do not use the deployer, executor, or runtime account. |
-| `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. |
+| `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. When retiring the backend, remove its audience from the service through Terraform and unset this variable in the corresponding GitHub environment before resuming CI. If only closing the listener and keeping its backend and audience, leave the variable set. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
@@ -355,12 +355,14 @@ From the same master commit, dispatch again in the same target and mode with
 `liquibase_publication_run` and the full `liquibase_execution` resource
 name printed by the executor. For production app releases use the same
 `staging_release_run` in both dispatches. CI confirms the original workflow
-completed successfully for this commit and mode, checks the live job against
-the reviewed configuration and publication, and verifies the exact execution
-was created after publication and after the operator's update, succeeded
-with the approved digest, and is still the job's latest. A job change after
-execution creation blocks resume. An execution can use either the project ID or
-the corresponding project number. Do not proceed unless resume succeeds.
+completed successfully for this commit and mode, validates the reviewed
+baseline, and verifies that the exact execution was created after publication,
+succeeded with the approved digest and pinned update command and arguments, and
+is still the update job's latest. The operator's executor checks the live job
+before and after the image-only update, then runs by the checked etag. CI has
+execution reads only and cannot check for post-execution job edits; keep job
+edits paused until resume completes. An execution can use either the project ID
+or the corresponding project number. Do not proceed unless resume succeeds.
 
 ## First rollout and ongoing releases
 
@@ -1276,7 +1278,9 @@ the corresponding project number. Do not proceed unless resume succeeds.
    Reconcile disposable writes and follow the [failback procedure](#dc-failback);
    do not reopen the legacy listener.
    Only after all applicable post-DNS checks pass, including browser canaries,
-   close and verify the isolated listener. Then lift the public fence with a
+   close and verify the isolated listener. If retiring the backend, remove
+   its Terraform audience and unset `BROWSER_WRITER_CANARY_IAP_AUDIENCE`
+   before resuming CI. Then lift the public fence with a
    separate reviewed interactive apply and have
    an authorized operator remove any remaining maintenance revision tags,
    wait for in-flight requests to drain, delete the maintenance revision,
