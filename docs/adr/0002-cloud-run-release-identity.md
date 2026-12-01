@@ -101,6 +101,18 @@ with current runtime configuration and explicitly route traffic to the resulting
 revision. Verify `/health` after switching traffic; coordinate schema rollback or
 DC failback with the approved cutover runbook.
 
+After rollback, traffic stays pinned to the selected revision. Later
+configuration-only revisions, such as those created by Terraform applies,
+receive no traffic. Run a fixed release so the workflow restores
+latest-revision routing after it verifies the release is healthy, or
+deliberately restore it once you have verified that the latest revision is
+known-good:
+
+```bash
+gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
+  --project "$GCP_PROJECT_ID" --region "$GCP_REGION"
+```
+
 ## Policy exceptions requested
 
 | Rule | Resources | Justification | Expiry |
