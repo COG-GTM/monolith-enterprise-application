@@ -177,10 +177,12 @@ public class RuntimeSettingsTest {
             env.put("JMS_BROKER_URL", url);
             assertEquals(url, RuntimeSettings.load(env, null).broker().url());
         }
-        for (String url : new String[]{"http://broker", "vm://broker", "tcp:broker", "failover:(tcp://broker,http://broker)"}) {
+        for (String url : new String[]{"http://broker", "vm://broker", "tcp:broker", "tcp://broker",
+                "ssl://:61617", "nio://broker:0", "nio+ssl://broker:65536",
+                "failover:(tcp://broker:61616,http://broker:80)", "failover:(tcp://broker:61616,ssl://secondary)"}) {
             env.put("JMS_BROKER_URL", url);
             var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
-            assertEquals("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with those transports",
+            assertEquals("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with a host and port for every endpoint",
                     error.getMessage());
         }
     }

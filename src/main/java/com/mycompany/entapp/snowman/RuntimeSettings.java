@@ -83,14 +83,15 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         String value = required(env, "JMS_BROKER_URL");
         URI uri = uri("JMS_BROKER_URL", value);
         if (!isBrokerTransport(uri) && !isFailoverTransport(uri)) {
-            throw new InvalidSetting("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with those transports");
+            throw new InvalidSetting("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with a host and port for every endpoint");
         }
         return value;
     }
 
     private static boolean isBrokerTransport(URI uri) {
         return uri.getScheme() != null && BROKER_TRANSPORTS.contains(uri.getScheme())
-                && uri.getHost() != null && uri.getUserInfo() == null;
+                && uri.getHost() != null && uri.getPort() >= 1 && uri.getPort() <= 65535
+                && uri.getUserInfo() == null;
     }
 
     private static boolean isFailoverTransport(URI uri) {
