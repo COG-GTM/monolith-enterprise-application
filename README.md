@@ -377,6 +377,15 @@ running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
 channel removal below. Only then switch DNS and allow Cloud Run writes.
 
+For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
+DC IAP verification hostname. At the DNS move, switch those readers to
+the primary IAP-protected API hostname that now routes to Cloud Run. Use
+the same IAP sign-in and ensure those readers have access on the Cloud Run
+API backend before the switch. The Cloud Run API audience is already in
+the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
+API hostname; the DC verification hostname is not a fallback for reads
+while DC is in maintenance.
+
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
