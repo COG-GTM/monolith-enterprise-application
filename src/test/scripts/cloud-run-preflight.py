@@ -246,7 +246,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ({"PROMOTE_TO_PRODUCTION": "true"}, "requires the successful staging release run ID"),
             ({"LIQUIBASE_PUBLICATION_RUN": "42"}, "Provide both"),
             ({"LIQUIBASE_EXECUTION": "example"}, "Provide both"),
-            ({"LIQUIBASE_PUBLICATION_RUN": "42", "LIQUIBASE_EXECUTION": "example"}, ""),
+            ({"LIQUIBASE_PUBLICATION_RUN": "42", "LIQUIBASE_EXECUTION": "example"}, "Provide both"),
+            ({"LIQUIBASE_PUBLICATION_RUN": "42/2", "LIQUIBASE_EXECUTION": "example"}, ""),
             ({"STAGING_BOOTSTRAP": "true"}, ""),
             ({"STAGING_BOOTSTRAP": "true", "PROMOTE_TO_PRODUCTION": "true"},
              "staging_bootstrap must run as a separate staging-only dispatch"),
@@ -1475,7 +1476,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(digest=digest, prefix=prefix), tempfile.TemporaryDirectory() as temp:
                 output, summary = Path(temp) / "output", Path(temp) / "summary"
                 env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
-                       "RUNNER_TEMP": temp, "LIQUIBASE_DIGEST": VERIFIER_DIGEST, "LIQUIBASE_PUBLICATION_RUN": "42",
+                       "RUNNER_TEMP": temp, "LIQUIBASE_DIGEST": VERIFIER_DIGEST, "LIQUIBASE_PUBLICATION_RUN": "42/2",
+                       "IMAGE_ARCHIVE": "snowman-images-attempt-1",
                        "RELEASE_DIGEST": APP_DIGEST, "RELEASE_REVISION": "snowman-stage",
                        "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                        "MOCK_REVISION": prefix + json.dumps({"metadata": {"name": "snowman-stage"},
@@ -1488,6 +1490,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(json.loads((Path(temp) / "staging.json").read_text()), {
                         "app_digest": APP_DIGEST, "liquibase_digest": VERIFIER_DIGEST,
                         "health_verified_digest": APP_DIGEST, "publication_run": "42",
+                        "image_archive": "snowman-images-attempt-1",
                     })
                     self.assertIn(f"HTTP 200 / UP on serving revision `snowman-stage` at digest `{APP_DIGEST}`.",
                                   summary.read_text())
@@ -1885,7 +1888,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         job_name=projects/snowman-test/locations/us-central1/jobs/snowman-liquibase
         export RUNNER_TEMP="$(mktemp -d)"
         trap 'rm -rf -- "$RUNNER_TEMP"' EXIT
-        export GITHUB_OUTPUT=/dev/null GITHUB_RUN_ID=42 APP_DIGEST="" GCP_PROJECT_NUMBER=1234
+        export GITHUB_OUTPUT=/dev/null GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 APP_DIGEST="" GCP_PROJECT_NUMBER=1234
+        export IMAGE_ARCHIVE="snowman-images-attempt-1"
         export FIRST_CUTOVER=${FIRST_CUTOVER:-false} STAGING_BOOTSTRAP=${STAGING_BOOTSTRAP:-false}
         export UPDATE_DC_RETURN=${UPDATE_DC_RETURN:-false} STAGING_RELEASE_RUN=""
         export PUBLISHED=2026-01-01T00:00:00Z
@@ -1919,13 +1923,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                 --arg command "${MOCK_EXECUTION_COMMAND:-}" \
                 --arg args "${MOCK_EXECUTION_ARGS:-}" \
                 --argjson env "${MOCK_EXECUTION_ENV:-$MOCK_DEFAULT_ENV}" \
+                --argjson settings "${MOCK_EXECUTION_SETTINGS:-"{}"}" \
+                --argjson volumes "${MOCK_EXECUTION_VOLUMES:-"[]"}" \
                 --arg image "${MOCK_EXECUTION_IMAGE:-$LIQUIBASE_IMAGE}" \
                 --arg start "${MOCK_EXECUTION_START:-2026-01-01T00:00:01Z}" \
                 --arg success "${MOCK_EXECUTE_SUCCESS:-true}" '
                 {name:$name,job:$job,taskCount:1,succeededCount:(if $success == "true" then 1 else 0 end),
-                  template:{containers:[{image:$image,env:$env,
+                  template:{volumes:$volumes,containers:[({image:$image,env:$env,
                     command:(if $command == "" then ["/liquibase/docker-entrypoint.sh"] else ($command|fromjson) end),
-                    args:(if $args == "" then ["update"] else ($args|fromjson) end)}]},createTime:$start,startTime:$start,
+                    args:(if $args == "" then ["update"] else ($args|fromjson) end)} + $settings)]},createTime:$start,startTime:$start,
                   completionTime:"2026-01-01T00:05:00Z",
                   conditions:[{type:"Completed",state:"CONDITION_SUCCEEDED"}]}' ;;
             *) return 1 ;;
@@ -1990,6 +1996,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(summary.exists(), not error)
                 if not error:
                     self.assertIn(f"Liquibase published for {target}: {image}", summary.read_text())
+                    self.assertIn("publication 42/2", summary.read_text())
 
     def test_staging_liquibase_verifies_the_execution_project(self):
         script = self.workflow_script("Publish or verify the Liquibase release")
@@ -2018,6 +2025,13 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_IMAGE": "other@" + APP_DIGEST}, "image differs"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ARGS": '["status","--verbose"]'}, "pinned Liquibase update"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_COMMAND": '["other"]'}, "pinned Liquibase update"),
+            ("1234", "us-central1", "snowman-liquibase",
+             {"MOCK_EXECUTION_VOLUMES": '[{"name":"changelog","secret":{"secret":"unreviewed"}}]'}, "execution volumes"),
+            ("1234", "us-central1", "snowman-liquibase",
+             {"MOCK_EXECUTION_SETTINGS": '{"volumeMounts":[{"name":"changelog","mountPath":"/liquibase/changelog"}]}'},
+             "execution container settings"),
+            ("1234", "us-central1", "snowman-liquibase",
+             {"MOCK_EXECUTION_SETTINGS": '{"workingDir":"/unreviewed"}'}, "execution container settings"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
                 database_env("other-instance", liquibase=True))}, "JDBC URL"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": "[]"}, "JDBC URL"),
@@ -2076,7 +2090,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         name = numeric_job + "/executions/checked"
         image = "registry/snowman-liquibase@" + APP_DIGEST
         jdbc_url = database_env(liquibase=True)[0]["value"]
-        reviewed_job = {"template": {"template": {"containers": [{"env": [
+        reviewed_job = {"template": {"template": {"containers": [{
+            "command": ["/liquibase/docker-entrypoint.sh"], "args": ["update"], "env": [
             {"name": "LIQUIBASE_COMMAND_URL", "value": jdbc_url},
             {"name": "LIQUIBASE_COMMAND_PASSWORD", "valueSource": {
                 "secretKeyRef": {"secret": "migration-password", "version": "7"}}},
@@ -2260,11 +2275,72 @@ class CloudRunPreflightTest(unittest.TestCase):
         for name in ("snowman-${{ inputs.target }}-publication", "snowman-staging-evidence"):
             self.assertIn("name: " + name + "-attempt-${{ github.run_attempt }}\n", workflow)
 
+    def test_explicit_publication_attempt_never_falls_back(self):
+        mock = r"""
+        gh() {
+          case "$*" in
+            *'/actions/workflows/dc-smoke.yml --jq .id') echo 51 ;;
+            *'/actions/runs/42') printf '%s\n' "$MOCK_RUN" ;;
+            *'/actions/runs/42/attempts/2') printf '%s\n' "$MOCK_ATTEMPT" ;;
+            'run download 42 --repo org/repo --name snowman-staging-publication-attempt-2 --dir output')
+              printf '%s\n' "$7" ;;
+            *) return 1 ;;
+          esac
+        }
+        source scripts/cloud-run-download-evidence.sh "$@"
+        """
+        run = {"id": 42, "run_attempt": 3, "workflow_id": 51, "head_sha": "master-sha", "head_branch": "master",
+               "head_repository": {"full_name": "org/repo"}, "event": "workflow_dispatch",
+               "status": "completed", "conclusion": "failure"}
+        for reference, conclusion in (("42/2", "success"), ("42/2", "failure"), ("42/4", "success"), ("42/02", "success")):
+            with self.subTest(reference=reference, conclusion=conclusion):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock, "_", reference, "snowman-staging-publication", "output"],
+                    env={**os.environ, "GITHUB_SHA": "master-sha", "GITHUB_REPOSITORY": "org/repo", "GITHUB_RUN_ID": "43",
+                         "MOCK_RUN": json.dumps(run), "MOCK_ATTEMPT": json.dumps(dict(run, run_attempt=2, conclusion=conclusion))},
+                    capture_output=True, text=True,
+                )
+                success = reference == "42/2" and conclusion == "success"
+                self.assertEqual(result.returncode, int(not success), result.stderr)
+                self.assertEqual(result.stdout, "snowman-staging-publication-attempt-2\n" if success else "")
+
+    def test_production_selects_the_staging_attested_archive_not_a_rerun(self):
+        load = self.workflow_script("Load the exact-commit staging health evidence")
+        select = self.workflow_script("Select the release image archive")
+        mock = r"""
+        bash() {
+          [[ "$*" == scripts/cloud-run-download-evidence.sh\ 44\ snowman-staging-evidence\ * ]] || return 1
+          printf '%s\n' "$MOCK_STAGING" > "${!#}/staging.json"
+        }
+        """
+        for archive in ("snowman-images-attempt-1", "", "snowman-images"):
+            with self.subTest(archive=archive), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "output"
+                evidence = dict(app_digest=APP_DIGEST, liquibase_digest=VERIFIER_DIGEST,
+                                health_verified_digest=APP_DIGEST, publication_run="42", image_archive=archive)
+                env = {**os.environ, "GITHUB_OUTPUT": str(output), "TMPDIR": temp, "STAGING_RELEASE_RUN": "44",
+                       "MOCK_STAGING": json.dumps(evidence), "BUILD_ARCHIVE": "snowman-images-attempt-9",
+                       "GITHUB_RUN_ID": "45", "TARGET": "production"}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock + load],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(archive != "snowman-images-attempt-1"), result.stderr)
+                fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                if result.returncode == 0:
+                    self.assertEqual(fields["app_digest"], APP_DIGEST)
+                    self.assertEqual(fields["liquibase_digest"], VERIFIER_DIGEST)
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", select],
+                                        env={**env, "STAGING_ARCHIVE": fields.get("image_archive", ""),
+                                             "STAGING_ARCHIVE_RUN": fields.get("publication_run", "")},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(archive != "snowman-images-attempt-1"), result.stderr)
+                if result.returncode == 0:
+                    self.assertTrue(output.read_text().endswith("name=snowman-images-attempt-1\nrun=42\n"))
+
     def test_resume_publication_is_bound_to_target_mode_and_approved_digests(self):
         script = self.workflow_script("Load the successful Liquibase publication record")
         mock = """
         bash() {
-          [[ "$*" == scripts/cloud-run-download-evidence.sh\\ 42\\ snowman-production-publication\\ * ]] || return 1
+          [[ "$*" == scripts/cloud-run-download-evidence.sh\\ 42/2\\ snowman-production-publication\\ * ]] || return 1
           printf '%s\n' "$MOCK_PUBLICATION" > "${!#}/publication.json"
         }
         """
@@ -2272,22 +2348,24 @@ class CloudRunPreflightTest(unittest.TestCase):
                            region="us-central1", job="snowman-liquibase", first_cutover="false",
                            staging_bootstrap="false", return_update="false", staging_run="41",
                            liquibase_digest=VERIFIER_DIGEST, app_digest=APP_DIGEST,
-                           published="2026-01-01T00:00:00Z")
+                           published="2026-01-01T00:00:00Z", publication="42/2", image_archive="snowman-images-attempt-1")
         for fields in ({}, {"target": "staging"}, {"project": "other"}, {"project_number": "2345"},
                        {"region": "us-east1"}, {"job": "snowman-liquibase-status"}, {"first_cutover": "true"},
                        {"staging_bootstrap": "true"}, {"return_update": "true"}, {"staging_run": "40"},
-                       {"liquibase_digest": APP_DIGEST}, {"app_digest": VERIFIER_DIGEST}, {"published": ""}):
+                       {"liquibase_digest": APP_DIGEST}, {"app_digest": VERIFIER_DIGEST}, {"published": ""},
+                       {"publication": "42/1"}, {"image_archive": "snowman-images-attempt-2"}, {"image_archive": ""}):
             with self.subTest(fields=fields), tempfile.TemporaryDirectory() as temp:
                 output = Path(temp) / "output"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "GITHUB_OUTPUT": str(output), "TMPDIR": temp, "TARGET": "production",
-                         "LIQUIBASE_PUBLICATION_RUN": "42", "GCP_PROJECT_ID": "snowman-test",
+                         "LIQUIBASE_PUBLICATION_RUN": "42/2", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
                          "LIQUIBASE_JOB": "snowman-liquibase", "ARTIFACT_REGISTRY_REPOSITORY": "registry",
                          "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false", "UPDATE_DC_RETURN": "false",
                          "STAGING_RELEASE_RUN": "41", "STAGING_APP_DIGEST": APP_DIGEST,
                          "STAGING_LIQUIBASE_DIGEST": VERIFIER_DIGEST, "APPROVED_LIQUIBASE_DIGEST": VERIFIER_DIGEST,
+                         "STAGING_ARCHIVE": "snowman-images-attempt-1",
                          "MOCK_PUBLICATION": json.dumps({**publication, **fields})},
                     capture_output=True, text=True,
                 )

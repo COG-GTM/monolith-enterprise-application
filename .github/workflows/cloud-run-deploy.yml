@@ -10,6 +10,8 @@ on:
         type: string
       liquibase_publication_run:
         type: string
+      image_archive:
+        type: string
       liquibase_execution:
         type: string
       first_cutover:
@@ -248,16 +250,37 @@ jobs:
             [("app_digest=" + (.app_digest | digest)),
              ("liquibase_digest=" + (.liquibase_digest | digest)),
              ("health_verified_digest=" + (.health_verified_digest | digest)),
-             ("publication_run=" + (.publication_run | strings | select(test("^[1-9][0-9]*\\z"))))] |
-             select(length == 4) | join("\n")
-          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT"
+             ("publication_run=" + (.publication_run | strings | select(test("^[1-9][0-9]*\\z")))),
+             ("image_archive=" + (.image_archive | strings | select(test("^snowman-images-attempt-[1-9][0-9]{0,8}\\z"))))] |
+             select(length == 5) | join("\n")
+          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Staging evidence is missing the verified digests or exact image archive."; exit 1; }
+      - name: Select the release image archive
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        id: image_archive
+        shell: bash
+        env:
+          STAGING_ARCHIVE: ${{ steps.staging_evidence.outputs.image_archive }}
+          STAGING_ARCHIVE_RUN: ${{ steps.staging_evidence.outputs.publication_run }}
+          BUILD_ARCHIVE: ${{ inputs.image_archive }}
+        run: |
+          if [[ "$TARGET" == production ]]; then
+            name=$STAGING_ARCHIVE
+            run=$STAGING_ARCHIVE_RUN
+          else
+            name=$BUILD_ARCHIVE
+            run=$GITHUB_RUN_ID
+          fi
+          [[ "$name" =~ ^snowman-images-attempt-[1-9][0-9]{0,8}$ && "$run" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::Missing the exact release image archive."; exit 1; }
+          printf 'name=%s\nrun=%s\n' "$name" "$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
         id: images
         continue-on-error: true
         with:
-          name: snowman-images
-          run-id: ${{ inputs.target == 'production' && steps.staging_evidence.outputs.publication_run || github.run_id }}
+          name: ${{ steps.image_archive.outputs.name }}
+          run-id: ${{ steps.image_archive.outputs.run }}
           github-token: ${{ github.token }}
       - name: Stop if the release images are unavailable
         if: steps.images.outcome == 'failure'
@@ -797,29 +820,37 @@ jobs:
           GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
           STAGING_APP_DIGEST: ${{ steps.staging_evidence.outputs.app_digest }}
           STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
+          STAGING_ARCHIVE: ${{ steps.staging_evidence.outputs.image_archive }}
         run: |
+          [[ "$LIQUIBASE_PUBLICATION_RUN" =~ ^[1-9][0-9]*/[1-9][0-9]{0,8}$ ]] ||
+            { echo "::error::Select the exact publication run-ID/attempt."; exit 1; }
           evidence=$(mktemp -d)
           bash scripts/cloud-run-download-evidence.sh "$LIQUIBASE_PUBLICATION_RUN" "snowman-$TARGET-publication" "$evidence"
           jq -ers --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
             --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg repo "$ARTIFACT_REGISTRY_REPOSITORY" \
             --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" --arg return_update "$UPDATE_DC_RETURN" \
             --arg staging "$STAGING_RELEASE_RUN" --arg staging_app "$STAGING_APP_DIGEST" \
-            --arg staging_liquibase "$STAGING_LIQUIBASE_DIGEST" --arg approved "$APPROVED_LIQUIBASE_DIGEST" '
+            --arg staging_liquibase "$STAGING_LIQUIBASE_DIGEST" --arg approved "$APPROVED_LIQUIBASE_DIGEST" \
+            --arg publication "$LIQUIBASE_PUBLICATION_RUN" --arg staging_archive "$STAGING_ARCHIVE" '
               def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
               select(length == 1) | .[0] |
               select(.target == $target and .project == $project and .project_number == $number and
                 .region == $region and .job == $job and .first_cutover == $cutover and
-                .staging_bootstrap == $bootstrap and .return_update == $return_update and .staging_run == $staging) |
+                .staging_bootstrap == $bootstrap and .return_update == $return_update and .staging_run == $staging and
+                .publication == $publication) |
               (.liquibase_digest | digest) as $liquibase |
               (.published | strings | select(test("^[0-9TZ:.\\-]+\\z"))) as $published |
               (if $return_update == "true" then
-                select(.app_digest == "" and $liquibase == $approved) | ""
+                select(.app_digest == "" and $liquibase == $approved and .image_archive == "") | ""
               else (.app_digest | digest) end) as $app |
+              (if $return_update == "true" then ""
+              else (.image_archive | strings | select(test("^snowman-images-attempt-[1-9][0-9]{0,8}\\z"))) end) as $archive |
               select($target != "production" or $return_update == "true" or
-                ($app == $staging_app and $liquibase == $staging_liquibase and $liquibase == $approved)) |
+                ($app == $staging_app and $liquibase == $staging_liquibase and $liquibase == $approved and
+                 $archive == $staging_archive)) |
               ["app_digest=" + $app, "app=" + $repo + "/snowman@" + $app,
                "liquibase=" + $repo + "/snowman-liquibase@" + $liquibase,
-               "liquibase_digest=" + $liquibase, "published=" + $published] | join("\n")
+               "liquibase_digest=" + $liquibase, "published=" + $published, "image_archive=" + $archive] | join("\n")
             ' "$evidence/publication.json" >> "$GITHUB_OUTPUT" ||
             { echo "::error::Publication evidence is missing or does not match the selected target and release mode."; exit 1; }
       - name: Require exact-commit staging health evidence for first cutover
@@ -870,6 +901,7 @@ jobs:
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
         env:
+          IMAGE_ARCHIVE: ${{ steps.image_archive.outputs.name }}
           TARGET: ${{ inputs.target }}
           LIQUIBASE_IMAGE: ${{ steps.publication_evidence.outputs.liquibase || steps.publish.outputs.liquibase }}
           APP_DIGEST: ${{ steps.publish.outputs.app_digest }}
@@ -931,17 +963,19 @@ jobs:
           check_reviewed_job
           if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
             published=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+            publication="$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
             jq -n --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
               --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg published "$published" \
               --arg digest "${LIQUIBASE_IMAGE##*@}" --arg app "$APP_DIGEST" \
               --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" \
               --arg return_update "$UPDATE_DC_RETURN" --arg staging "$STAGING_RELEASE_RUN" \
+              --arg publication "$publication" --arg archive "$IMAGE_ARCHIVE" \
               '{target:$target, project:$project, project_number:$number, region:$region, job:$job, published:$published,
                 liquibase_digest:$digest, app_digest:$app, first_cutover:$cutover, staging_bootstrap:$bootstrap,
-                return_update:$return_update, staging_run:$staging}' > "$RUNNER_TEMP/publication.json"
-            printf 'Liquibase published for %s: %s at %s (run %s).\n' \
-              "$TARGET" "$LIQUIBASE_IMAGE" "$published" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-            printf 'Next: the named operator uses the guarded executor outside CI to set this image by digest and run against the checked etag, then dispatches resume with this run ID and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
+                return_update:$return_update, staging_run:$staging, publication:$publication, image_archive:$archive}' > "$RUNNER_TEMP/publication.json"
+            printf 'Liquibase published for %s: %s at %s (publication %s).\n' \
+              "$TARGET" "$LIQUIBASE_IMAGE" "$published" "$publication" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Next: use this digest only after this attempt succeeds. The named operator uses the guarded executor outside CI, then dispatches resume with this publication run-ID/attempt and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           job_resource="${job_url#https://run.googleapis.com/v2/}"
@@ -1268,6 +1302,7 @@ jobs:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
           RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
           LIQUIBASE_DIGEST: ${{ steps.publication_evidence.outputs.liquibase_digest }}
+          IMAGE_ARCHIVE: ${{ steps.publication_evidence.outputs.image_archive }}
         run: |
           gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
             jq -es --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
@@ -1278,9 +1313,9 @@ jobs:
             { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
           printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
           jq -n --arg app "$RELEASE_DIGEST" --arg liquibase "$LIQUIBASE_DIGEST" \
-            --arg publication "$LIQUIBASE_PUBLICATION_RUN" \
+            --arg publication "${LIQUIBASE_PUBLICATION_RUN%/*}" --arg archive "$IMAGE_ARCHIVE" \
             '{app_digest:$app, liquibase_digest:$liquibase, health_verified_digest:$app,
-              publication_run:$publication}' > "$RUNNER_TEMP/staging.json"
+              publication_run:$publication, image_archive:$archive}' > "$RUNNER_TEMP/staging.json"
           printf 'Staging health: HTTP 200 / UP on serving revision `%s` at digest `%s`.\n' \
             "$RELEASE_REVISION" "$RELEASE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

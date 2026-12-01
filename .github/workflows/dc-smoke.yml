@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       liquibase_publication_run:
-        description: Successful digest-publication run ID (required with execution to resume)
+        description: Successful publication as run-ID/attempt (required with the execution to resume)
         type: string
         default: ''
       liquibase_execution:
@@ -73,9 +73,9 @@ jobs:
           STAGING_RELEASE_RUN: ${{ inputs.staging_release_run }}
         run: |
           if [[ -n "${LIQUIBASE_PUBLICATION_RUN:-}${LIQUIBASE_EXECUTION:-}" ]]; then
-            [[ "$LIQUIBASE_PUBLICATION_RUN" =~ ^[1-9][0-9]*$ && -n "$LIQUIBASE_EXECUTION" &&
+            [[ "$LIQUIBASE_PUBLICATION_RUN" =~ ^[1-9][0-9]*/[1-9][0-9]{0,8}$ && -n "$LIQUIBASE_EXECUTION" &&
               "$PREPARE_DC_RETURN" != true && -z "$VERIFY_DC_RETURN_DIGEST" ]] ||
-              { echo "::error::Provide both the publication run ID and the execution for a Liquibase resume."; exit 1; }
+              { echo "::error::Provide both the publication run-ID/attempt and the execution for a Liquibase resume."; exit 1; }
           fi
           if [[ "$PROMOTE_TO_PRODUCTION" == true && "$STAGING_BOOTSTRAP" != true && "$PREPARE_DC_RETURN" != true &&
             -z "$VERIFY_DC_RETURN_DIGEST" && "${UPDATE_DC_RETURN:-}" != true ]]; then
@@ -143,6 +143,8 @@ jobs:
     name: Container build and simulated DC smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      image_archive: ${{ steps.release_images.outputs.name }}
     env:
       COMPOSE_PROJECT_NAME: snowman-ci
     steps:
@@ -237,15 +239,17 @@ jobs:
         if: always()
         run: docker compose down --volumes
       - name: Export the release images
+        id: release_images
         if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
         shell: bash
-        run: docker save snowman-ci-release-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
+        run: |
+          docker save snowman-ci-release-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
+          printf 'name=snowman-images-attempt-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
         with:
-          name: snowman-images
+          name: ${{ steps.release_images.outputs.name }}
           path: snowman-images.tar.gz
-          overwrite: true
           compression-level: 0
           retention-days: 30
           if-no-files-found: error
@@ -262,6 +266,7 @@ jobs:
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: staging
+      image_archive: ${{ needs.smoke.outputs.image_archive }}
       staging_bootstrap: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_bootstrap }}
       prepare_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_dc_return && !inputs.promote_to_production }}
       prepare_dc_return_digest: ${{ !inputs.promote_to_production && inputs.prepare_dc_return_digest || '' }}

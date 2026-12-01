@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-run=$1
+reference=$1
 artifact=$2
 directory=$3
+run=${reference%/*}
+requested_attempt=
+if [[ "$reference" == */* ]]; then
+  requested_attempt=${reference##*/}
+  [[ "$requested_attempt" =~ ^[1-9][0-9]{0,8}$ ]] ||
+    { echo "::error::Evidence attempt must be a positive attempt number." >&2; exit 1; }
+fi
 [[ "$run" =~ ^[1-9][0-9]*$ && "$run" != "$GITHUB_RUN_ID" ]] ||
   { echo "::error::Evidence must come from a previous Cloud Run CI/CD run." >&2; exit 1; }
 workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/dc-smoke.yml" --jq '.id')
@@ -25,7 +32,10 @@ read_run_field() {
 }
 latest_attempt=$(gh api "$run_api" |
   read_run_field '.run_attempt | numbers | tostring | select(test("^[1-9][0-9]{0,8}\\z"))') || invalid_evidence
-for ((attempt = 1; attempt <= latest_attempt; attempt++)); do
+first_attempt=${requested_attempt:-1}
+last_attempt=${requested_attempt:-$latest_attempt}
+(( last_attempt <= latest_attempt )) || invalid_evidence
+for ((attempt = first_attempt; attempt <= last_attempt; attempt++)); do
   conclusion=$(gh api "$run_api/attempts/$attempt" |
     read_run_field 'select((.run_attempt | tostring) == $attempt and .status == "completed") |
       .conclusion | strings | select(length > 0)' "$attempt") || invalid_evidence

@@ -158,12 +158,14 @@ migration and the reverse-replication zero-lag canary. With release
 automation enabled, changes to `master` deploy to staging
 after both checks pass. CI publishes the digest and stops; the named operator
 runs the guarded Liquibase executor outside CI, then dispatches resume with
-`liquibase_publication_run` and `liquibase_execution`. CI verifies the
+`liquibase_publication_run` (the successful run ID and attempt, e.g. `12345/2`)
+and `liquibase_execution`. CI verifies the
 execution before rolling out the app. Normal production releases require
 manual dispatches from `master` with **promote_to_production** selected,
 `staging_release_run` identifying a successful staging rollout of the exact
 commit, and protected `production` environment approval. Production checks
-both digests against that staging record. Production `update_dc_return`, `prepare_dc_return` and
+both digests against that staging record and uses the exact tested image
+archive it identifies. Production `update_dc_return`, `prepare_dc_return` and
 `verify_dc_return_digest` dispatches
 go to the same production approval after Maven and smoke, but skip the
 staging rollout requirement and rely on the prior rehearsal and return

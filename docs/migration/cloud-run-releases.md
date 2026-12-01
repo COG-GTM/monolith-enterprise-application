@@ -331,7 +331,7 @@ Keep other releases, job executions, and Terraform changes paused from
 publication through resume. GitHub's per-environment concurrency covers a
 dispatch, not the gap between dispatches. Publish in the protected target
 environment without resume inputs. CI pushes the images to Artifact Registry
-and records the environment, digest, publication time and run ID after
+and records the environment, digest, publication time, run ID and attempt after
 checking the job and idle execution list. For a DC return update it confirms
 the approved image is already in the registry instead of pushing it again.
 It stops before updating or starting the job, changing the app or moving traffic.
@@ -355,16 +355,20 @@ The separately scoped status operator may use the
 [foundation status procedure](../../infra/gcp/README.md#liquibase-job-drift-gate).
 
 From the same master commit, dispatch again in the same target and mode with
-`liquibase_publication_run` and the full `liquibase_execution` resource
+`liquibase_publication_run` in `run-ID/attempt` form as printed in the successful
+publication attempt's summary, and the full `liquibase_execution` resource
 name printed by the executor. For production app releases use the same
-`staging_release_run` in both dispatches. CI uses the publication and staging
-health artifacts from the first successful attempt of each selected workflow
-run on the exact master commit. Later reruns do not replace that evidence.
+`staging_release_run` in both dispatches. On the exact master commit, CI uses the
+selected successful publication attempt and the first successful attempt of
+the selected staging health run. A rerun cannot replace either artifact.
+The staging record binds both image digests to the exact smoke-tested image
+archive so production downloads that archive, even if staging smoke is rerun.
 If that attempt's artifact is missing or expired, start a new dispatch.
 CI checks the release mode, validates the reviewed
 baseline, and verifies that the exact execution was created after publication,
-succeeded with the approved digest and pinned update command and arguments, and
-is still the update job's latest. The operator's executor checks the live job
+succeeded with the approved digest and pinned update command and arguments,
+matches the reviewed volumes and non-image container settings, and is still
+the update job's latest. The operator's executor checks the live job
 before and after the image-only update, then runs by the checked etag. CI has
 execution reads only and cannot check for post-execution job edits; keep job
 edits paused until resume completes. An execution can use either the project ID
@@ -2411,7 +2415,7 @@ and the return write block on. Do not make concurrent Terraform changes.
 CI checks the live fences and database and publishes the approved digest
 already in the target registry. The named executor runs only the fixed
 `snowman-liquibase` update without overrides; repeat the dispatch with
-`update_dc_return`, its publication run ID and the exact execution name.
+`update_dc_return`, its publication run ID and attempt, and the exact execution name.
 Neither dispatch deploys the app or moves traffic. Require verification and confirm
 `snowman:008-validate-quartz-jobstore` ran and passed in its logs before
 proceeding. Stop if any check fails. The later prepare and verify
