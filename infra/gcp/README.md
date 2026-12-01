@@ -93,7 +93,10 @@ DNS/TLS, app, database and Slack destination are ready:
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
-3. Generate controlled 5xx from requests that reach the Cloud Run container.
+3. Generate controlled 5xx with authenticated requests to protected API
+   paths that reach the Cloud Run container. Do not use `/health` to
+   generate these errors: it routes to a separate load-balancer backend
+   and its responses do not count toward `app_backend_5xx`.
    The API backend alert requires the load balancer's 5xx fraction to exceed
    `app_backend_5xx_ratio_threshold` (default 5%) for
    `app_backend_5xx_duration_seconds` (default five minutes). The fast
