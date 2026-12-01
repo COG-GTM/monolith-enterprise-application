@@ -427,10 +427,12 @@ queues, and a consumer moved to Pub/Sub never sees a message that another publis
 only over JMS. Before any payroll or invoice consumer switches to Pub/Sub, inventory every
 external publisher to the payroll and invoice queues those consumers actually read (the deployed
 `JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE`, `payroll-system-queue` and `invoice-system-queue`
-by default) (from the DC broker's
-producer connections and the queue owners, not only Snowman's configuration). Each must be
+by default) (from the producer connections on every broker serving those queues, the DC broker
+and any GCE rehost alike, and from the queue owners, not only Snowman's configuration). Each must be
 confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
-covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A publisher
+covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. For each
+bridged publisher, the production consumer of that queue must also decode a message that came
+through the bridge and match its full body to what the publisher sent over JMS. A publisher
 that is missing from the inventory or not yet confirmed blocks every consumer switch on that
 queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
 consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
