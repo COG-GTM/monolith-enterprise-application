@@ -886,6 +886,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    `liquibase status --verbose` against a fresh DC snapshot and require no
    pending changesets apart from repeatable 008. Do not promote if either
    check fails. Do not run Liquibase on the unpromoted DMS destination.
+   While the fence remains active, [retain the frozen DC changeset manifest](../../README.md#retain-the-frozen-dc-changeset-manifest)
+   and record its path and SHA-256 alongside the DMS boundary before
+   promotion.
    Before promotion, inventory **every** production Cloud Run revision that
    can reach the promoted primary, including prestarted, tagged, and
    min-instance revisions at 0% traffic. Apply `maintenance_mode = true` and
@@ -951,8 +954,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    [drift guard and checked etag](../../infra/gcp/README.md#liquibase-job-drift-gate)
    without overrides. Only the named executor runs the fixed `update`
    after production publication and approval. Require no pending changesets apart from
-   repeatable 008, verify all 14 promoted rows
-   match the pre-freeze manifest, and confirm 008 is recorded as
+   repeatable 008, [verify the retained frozen DC manifest checksum and
+   compare all 14 promoted rows against it](../../README.md#compare-the-promoted-changeset-manifest),
+   and confirm 008 is recorded as
    `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
    it does not run Quartz validation.
    If any check fails, stop the cutover; do not run `update`. Before approving
@@ -1502,7 +1506,8 @@ trigger group, and no regression in fire times. The subsequent normal
 fire must have a later scheduled time.
 
 For the separate read-only staging rehearsal, start with both routes on
-Cloud Run and record its normal revision, digest and Quartz setting.
+Cloud Run and record the original routes, traffic policy, normal revision,
+digest and Quartz setting.
 Pause CI and routine writers and use the planned Cloud Run maintenance
 pin with Quartz off. Keep `cloud_sql_failback_fence = false`,
 `forced_failback_fence = false`, `dc_failback.api_read_only = true`,
@@ -1520,9 +1525,13 @@ routes unchanged, restore normal mode and the recorded Quartz setting.
 Verify the Ready revision uses the recorded digest and Quartz setting,
 pin it by name at 100%, then return both routes to Cloud Run in one
 interactive apply. Verify exact-revision public health, signed primary
-and retained API reads, and the paging probe on Cloud Run. Only then
-restore `LATEST` and confirm all traffic still resolves to the verified
-revision. End any active failback snoozes before resuming CI and writers.
+and retained API reads, and the paging probe on Cloud Run. Confirm reverse
+replication still runs, both DC MySQL read-only settings remain on and DC
+Quartz remains off. If staging originally followed `LATEST`, restore that
+policy only after confirming the verified revision is still latest-ready;
+verify it still serves 100%. End both rehearsal snoozes and verify monitoring
+is active before resuming CI and writers. Keep them paused if cleanup cannot
+be verified.
 A failed rehearsal still blocks production failback.
 The canary-host checks below apply only to write-capable failback.
 Pass the [API rate-limit preflight](#api-rate-limit-preflight) before

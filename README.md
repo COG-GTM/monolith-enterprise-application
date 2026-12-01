@@ -958,6 +958,31 @@ Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase
 on the unpromoted DMS destination.
+
+<a id="retain-the-frozen-dc-changeset-manifest"></a>
+While the DC write fence is still active and before promotion, export the
+frozen DC changeset identities. Use the verified read-only `snowman-dc`
+login path for `DC_SCHEMA`. Set `CUTOVER_RECORD_DIR` to an existing absolute
+directory in the retained operator record, restricted to authorized
+operators and accessible after promotion. Do not use the rehearsal's
+temporary directory. Record the printed file path and SHA-256 in the
+cutover record alongside the DMS boundary. Stop if export or retention fails.
+
+```bash
+set -euo pipefail
+: "${DC_SCHEMA:?Set the frozen DC application schema}"
+: "${CUTOVER_RECORD_DIR:?Set the restricted, retained operator record directory}"
+[[ "$CUTOVER_RECORD_DIR" == /* && -d "$CUTOVER_RECORD_DIR" ]]
+umask 077
+manifest=$(mktemp "$CUTOVER_RECORD_DIR/dc-changelog-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+mysql --login-path=snowman-dc --database="$DC_SCHEMA" --batch --raw --skip-column-names \
+  -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' \
+  | LC_ALL=C sort > "$manifest"
+[[ $(wc -l < "$manifest") -eq 14 ]]
+hash=$(sha256sum < "$manifest")
+printf 'DC_CHANGESET_MANIFEST=%s\nDC_CHANGESET_SHA256=%s\n' "$manifest" "${hash%% *}"
+```
+
 Before promotion, inspect every Cloud Run revision that can reach the primary,
 including tagged, prestarted, and min-instance revisions at zero traffic.
 All that remain must have `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`
@@ -969,10 +994,29 @@ Record the exact pinned maintenance revision in the protected production
 variable `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` only after both checks pass.
 CI checks that this attestation matches the live pin; the custom CI role
 cannot list or delete revisions.
+<a id="compare-the-promoted-changeset-manifest"></a>
 After promotion and before switching DNS, recheck the exact MySQL
-versions and keep writes frozen if Cloud SQL is newer than DC. Check the promoted database
-against the same manifest and record the exact validated image
-digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
+versions and keep writes frozen if Cloud SQL is newer than DC. Compare the
+promoted database with the retained frozen DC manifest, not a new DC export.
+Set `DC_CHANGESET_MANIFEST` and `DC_CHANGESET_SHA256` from the cutover record.
+Use a verified read-only MySQL login path named `snowman-promoted` for
+`PROMOTED_SCHEMA` on the promoted instance. Stop with writes frozen if the
+manifest is missing or either check fails.
+
+```bash
+set -euo pipefail
+: "${DC_CHANGESET_MANIFEST:?Set the retained DC manifest path from the cutover record}"
+: "${DC_CHANGESET_SHA256:?Set its recorded SHA-256}"
+: "${PROMOTED_SCHEMA:?Set the promoted application schema}"
+hash=$(sha256sum < "$DC_CHANGESET_MANIFEST")
+[[ "${hash%% *}" == "$DC_CHANGESET_SHA256" ]]
+promoted=$(mysql --login-path=snowman-promoted --database="$PROMOTED_SCHEMA" --batch --raw --skip-column-names \
+  -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' | LC_ALL=C sort)
+printf '%s\n' "$promoted" | diff -u "$DC_CHANGESET_MANIFEST" -
+```
+
+Record the exact validated image digest as `APPROVED_LIQUIBASE_DIGEST` in
+the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 for the pending-changeset checks and the required post-promotion
 Liquibase `update` that validates Quartz while writes remain frozen.
@@ -1457,11 +1501,31 @@ configure at least one minimum instance so jobs can run without HTTP traffic.
 
 During failback:
 
-Before production failback, pass the [staging rehearsals](docs/migration/cloud-run-releases.md#dc-failback):
-the read-only API switch uses no writer backend and skips DC write
-grants, the Cloud SQL fence, DC promotion and Quartz on DC. Verify the
-normal Cloud Run revision and restore both routes and `LATEST` before
-resuming staging CI. In the write-capable rehearsal, verify the Quartz-off
+Before production failback, pass the [staging rehearsals](docs/migration/cloud-run-releases.md#dc-failback).
+For the read-only rehearsal, record the original staging routes, Cloud Run
+traffic policy, image digest and normal Quartz setting before step 1. Keep
+`dc_failback.api_read_only = true`, `dc_failback.write_canary_verified = false`
+and `dc_writer_replacement = null`. Stop before step 4: do not fence Cloud SQL,
+stop or reset DC replication, restore DC write grants, lift either DC
+MySQL read-only setting, or start Quartz on DC. With public health on DC
+and Cloud Run pinned to maintenance, verify the DC API write deny before
+routing staging API traffic to DC. Require signed reads and the exact
+paging probe to succeed, and a signed harmless non-GET/HEAD request to
+receive Cloud Armor HTTP 502 on the primary and each retained API hostname.
+Do not run the write canary.
+
+On success or abort, keep CI and writers paused. Pin a Ready normal Cloud
+Run revision with the recorded digest and Quartz setting before restoring
+both routes to Cloud Run in a separate apply. Verify exact-revision health,
+signed reads and the primary paging probe; confirm DC replication is still
+running, both DC read-only settings are still on, and DC Quartz is off.
+Restore `LATEST` only if originally configured and the verified revision is
+still latest-ready; confirm it still serves 100%. End both snoozes and
+verify monitoring before resuming staging CI or writers. A failed rehearsal
+blocks production failback; keep CI and writers paused if cleanup cannot be
+verified. Steps 4 onward apply only to write-capable failback.
+
+In the write-capable rehearsal, verify the Quartz-off
 maintenance pin, remove old tags and verify the main service drains.
 Record the exact Cloud SQL fired-trigger row, then use the specified
 one-shot in-process halt in a private staging-only service. The hook is
