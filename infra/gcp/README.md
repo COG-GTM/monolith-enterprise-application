@@ -661,7 +661,10 @@ Retry with an authorized staging apply identity: increment
 `reverse_replication_password_version` again, generate a fresh gated plan,
 and apply both targets together with the channel still stopped and connectors
 still required. Do not retry the failed plan or reuse its version. Repeat
-the DBA grant check and follow the TLS setup below. From the staging replica,
+the DBA grant check, then follow step 3 of the reverse-replication setup
+below: switch to direct TLS in a separate gated, database-only apply
+targeting only `google_sql_database_instance.snowman`. Wait for readiness
+and verify connector access as described there. Only then, from the staging replica,
 require a successful login as `snowman_reverse_replica` using the password
 from the latest Secret Manager version. Record the version numbers and
 login result, never the secret value. Missing evidence or a failed login
@@ -1167,8 +1170,15 @@ an operator from bypassing the saved-plan workflow.
    use a consistent Cloud SQL application-data seed with its recorded GTID
    set and restore or reconcile DC MySQL to that seed before starting GTID
    auto-position. Do not import the Cloud SQL system schemas or accounts. Verify
-   the DC's executed set contains that verified baseline so the source's
-   Cloud SQL–specific account changes are not replayed on DC. Do not mark
+   DC's executed set contains that verified seed baseline so neither seed
+   transactions nor Cloud SQL–specific account changes are replayed on DC.
+   Before starting the channel, run on DC and require a result of `1`:
+
+   ```sql
+   SELECT GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) AS seed_applied;
+   ```
+
+   Do not mark
    unreconciled GTIDs as executed or reuse a baseline taken before the account
    changes. Stop if the baseline cannot be verified.
 3. Have a DBA issue a dedicated Cloud SQL client certificate for the DC
@@ -1214,11 +1224,12 @@ an operator from bypassing the saved-plan workflow.
    procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with that exact
    certificate DNS name (not an IP or alias) as `SOURCE_HOST`, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
-   GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
+   `SOURCE_AUTO_POSITION=1`, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
    of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
    On MySQL 8.0.17–8.0.22, use `CHANGE MASTER TO` and the corresponding
-   `MASTER_*` options; use `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
+   `MASTER_*` options, including `MASTER_AUTO_POSITION=1`; use
+   `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
    from 8.0.23 onwards. End either statement with `FOR CHANNEL ''`, using
    the configured channel name if it is not the default.
    MySQL must verify both the CA chain and the certificate hostname. In
