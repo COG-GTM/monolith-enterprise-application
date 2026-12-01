@@ -12,8 +12,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.build.outputTimestamp>2026-11-30T00:00:00Z</project.build.outputTimestamp>
         <spring.version>6.2.18</spring.version>
-        <jetty.version>12.0.33</jetty.version>
-        <jackson.version>2.21.2</jackson.version>
+        <jetty.version>12.0.38</jetty.version>
+        <jackson.version>2.21.6</jackson.version>
         <mockito.version>5.21.0</mockito.version>
     </properties>
 
