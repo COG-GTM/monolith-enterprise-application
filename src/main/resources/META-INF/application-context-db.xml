@@ -23,7 +23,13 @@
         </property>
     </bean>
 
-    <bean id="dataSource" parent="dataSourceConfig" />
+    <bean id="dataSource" parent="dataSourceConfig">
+        <property name="dataSourceProperties">
+            <props>
+                <prop key="connectionAttributes">snowman_pool:api</prop>
+            </props>
+        </property>
+    </bean>
 
     <bean id="transactionManager"
           class="org.springframework.orm.jpa.JpaTransactionManager">

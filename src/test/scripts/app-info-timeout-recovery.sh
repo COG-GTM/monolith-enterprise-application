@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Run from the repository root with a packaged JAR and an empty app_info table
-# in a fully migrated, disposable local MySQL container.
+# in a fully migrated, disposable local MySQL container with Performance Schema enabled.
 fixture=${1:?Pass the local MySQL container name}
 schema=${2:?Pass the disposable schema name}
 : "${JDBC_USERNAME:?Set the fixture's JDBC username}"
@@ -17,6 +17,14 @@ log=${APP_LOG:-$HOME/snowman-app-info-recovery.log}
 
 mysql() {
     docker exec -i "$fixture" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -sN --unbuffered "$1"' mysql "$schema"
+}
+
+api_sessions() {
+    mysql <<< "SELECT p.ID
+        FROM information_schema.PROCESSLIST AS p
+        JOIN performance_schema.session_connect_attrs AS a ON a.PROCESSLIST_ID = p.ID
+        WHERE p.DB = '$schema' AND p.USER = '$JDBC_USERNAME'
+          AND a.ATTR_NAME = 'snowman_pool' AND a.ATTR_VALUE = 'api' ${1:-};"
 }
 
 [[ $(mysql <<< 'SELECT COUNT(*) FROM app_info;') == 0 ]]
@@ -56,12 +64,12 @@ curl -sS --max-time 9 -o /dev/null -w 'HTTP %{http_code} in %{time_total}s\n' "$
 request=$!
 broken_id=''
 for i in $(seq 1 12); do
-    broken_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME' AND STATE LIKE 'Waiting%' AND INFO LIKE 'SELECT%FROM app_info';")
+    broken_id=$(api_sessions "AND p.STATE LIKE 'Waiting%' AND p.INFO LIKE 'SELECT%FROM app_info'")
     if [[ -n "$broken_id" ]]; then break; fi
     sleep .07
 done
 [[ "$broken_id" =~ ^[0-9]+$ ]]
-printf 'MySQL connection in flight: %s\n' "$broken_id"
+printf 'API MySQL connection in flight: %s\n' "$broken_id"
 docker pause "$fixture" >/dev/null
 paused=1
 wait "$request"
@@ -81,9 +89,13 @@ echo '$ curl /app/info (MySQL resumed)'
 result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
 printf '%s\n' "$result"
 [[ "$result" == $'{"id":1,"version":"recovered"}\nHTTP 200' ]]
-replacement_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME' AND ID <> CONNECTION_ID();")
+echo '$ curl /health (MySQL resumed)'
+status=$(health)
+printf '%s\n' "$status"
+[[ "$status" == $'{"status":"UP"}\nHTTP 200' ]]
+replacement_id=$(api_sessions)
 [[ "$replacement_id" =~ ^[0-9]+$ && "$replacement_id" != "$broken_id" ]]
-printf 'Replacement MySQL connection: %s\n' "$replacement_id"
+printf 'Replacement API MySQL connection: %s\n' "$replacement_id"
 
 docker stop "$fixture" >/dev/null
 echo '$ curl /health (MySQL stopped)'

@@ -11,6 +11,14 @@
     <import resource="application-context-cache.xml" />
     <import resource="application-context-messaging.xml" />
 
+    <bean id="healthDataSource" parent="dataSourceConfig" autowire-candidate="false">
+        <property name="maximumPoolSize" value="1" />
+        <property name="initializationFailTimeout" value="-1" />
+    </bean>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.db.health.DBHealthCheck">
+        <constructor-arg ref="healthDataSource" />
+    </bean>
+
     <!-- enabling @Controllers scanning -->
     <context:component-scan base-package="com.mycompany.entapp.snowman">
         <context:include-filter type="annotation" expression="jakarta.ws.rs.Path"/>

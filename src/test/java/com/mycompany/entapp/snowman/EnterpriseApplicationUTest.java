@@ -187,9 +187,10 @@ public class EnterpriseApplicationUTest {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var connector = Pattern.compile("Started ServerConnector[^\n]*\\{[^{}]*:(\\d+)\\}");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        for (String quartz : new String[]{"false", "true"}) {
+        for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table"}) {
+            boolean healthy = !"missing-probe-table".equals(scenario);
             Path output = files.newFile().toPath();
-            var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName())
+            var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName(), scenario)
                 .redirectErrorStream(true).redirectOutput(output.toFile());
             var env = command.environment();
             env.remove("JDK_JAVA_OPTIONS");
@@ -200,7 +201,7 @@ public class EnterpriseApplicationUTest {
             env.remove("K_REVISION");
             env.put("MAINTENANCE_MODE", "true");
             env.put("USER_OWNERSHIP_ENFORCED", "true");
-            env.put("QUARTZ_ENABLED", quartz);
+            env.put("QUARTZ_ENABLED", Boolean.toString("quartz-on".equals(scenario)));
             env.put("PORT", "0");
             env.put("LOG_LEVEL", "INFO");
             env.put("JDBC_DRIVER_CLASS_NAME", "org.h2.Driver");
@@ -220,7 +221,10 @@ public class EnterpriseApplicationUTest {
                     Thread.sleep(25);
                 }
                 assertTrue(Files.readString(output), port > 0);
-                assertMaintenanceResponse(client, port, "GET", "/health", 200, "{\"status\":\"UP\"}");
+                for (String path : new String[]{"/health", "/health/"}) {
+                    assertMaintenanceResponse(client, port, "GET", path,
+                        healthy ? 200 : 503, healthy ? "{\"status\":\"UP\"}" : "{\"status\":\"DOWN\"}");
+                }
                 assertMaintenanceResponse(client, port, "POST", "/user/update", 503, "{\"status\":\"DRAINED\"}");
                 assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 503, "{\"status\":\"DRAINED\"}");
                 assertMaintenanceResponse(client, port, "GET", "/client/1", 503, "{\"status\":\"DRAINED\"}");
@@ -249,7 +253,9 @@ public class EnterpriseApplicationUTest {
                     System.getenv("JDBC_USERNAME"), System.getenv("JDBC_PASSWORD"));
                     var statement = connection.createStatement()) {
                 statement.execute("CREATE TABLE app_info (version VARCHAR(20))");
-                statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
+                if (!"missing-probe-table".equals(args[0])) {
+                    statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
+                }
                 EnterpriseApplication.main(args);
             }
         }

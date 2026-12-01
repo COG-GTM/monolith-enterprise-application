@@ -379,8 +379,11 @@ When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
 
-MySQL health is checked through the same pool used for application queries, with
-at most one active probe per instance and its result shared for one second.
+MySQL health uses a dedicated one-connection pool with the same JDBC settings
+as the application pool, so API pool saturation does not make the probe fail.
+Allow for that extra connection per normal instance. Maintenance mode starts
+only a health pool. At most one probe runs per instance, and its result is
+shared for one second.
 `/health` requests arriving during an active probe return the last result
 without waiting, or HTTP 503 if no probe has finished yet.
 `GET /health` returns HTTP 200 when the probe succeeds and HTTP 503 when it
@@ -395,7 +398,7 @@ and one health connection per maintenance instance. Reserve capacity for
 Liquibase, replication, and operators separately.
 
 The server drains in-flight HTTP requests on SIGTERM, then closes the
-application context, scheduler and connection pool.
+application context, scheduler and connection pools.
 Quartz does not wait for running jobs. If cleanup stalls, for example on an
 unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
 within Cloud Run's 10-second shutdown window.
