@@ -161,6 +161,7 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     available_memory      = "2Gi"
     max_instance_count    = 1
     timeout_seconds       = 20
+    ingress_settings      = "ALLOW_INTERNAL_AND_GCLB"
     environment_variables = {
       IAP_AUDIENCE = var.iap_programmatic_client_id
       IAP_READ_URL = "https://${each.value}${local.synthetic_probe_path}"

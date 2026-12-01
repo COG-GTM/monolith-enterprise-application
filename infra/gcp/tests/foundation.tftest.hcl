@@ -1086,6 +1086,7 @@ run "prepare_predns_verification_with_only_health_on_dc" {
     predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
     iap_access_members                        = ["user:ordinary@example.org"]
     additional_certificate_domains            = ["old.snowman.example.org"]
+    manage_cloud_run_ingress_policy           = true
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "prepared"
     manage_app_iap_settings                   = true
@@ -1160,6 +1161,16 @@ run "prepare_predns_verification_with_only_health_on_dc" {
       one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
     )
     error_message = "Moving only health to DC must not retarget the uptime check or either signed-in probe."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_cloudfunctions2_function.iap_probe)) == toset(["read", "dc"]) &&
+      alltrue([for probe in google_cloudfunctions2_function.iap_probe :
+        one(probe.service_config).ingress_settings == "ALLOW_INTERNAL_AND_GCLB"
+      ])
+    )
+    error_message = "Both probe functions must use internal and Cloud Load Balancing ingress to satisfy run.allowedIngress."
   }
 }
 
