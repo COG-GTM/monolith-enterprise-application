@@ -252,9 +252,13 @@ MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
 `/health` requests arriving during an active probe return the last result
 without waiting, or HTTP 503 if no probe has finished yet.
-`GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
-HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
-requests on SIGTERM, then closes the application context, scheduler and connection pool.
+`GET /health` returns HTTP 200 when the probe succeeds and HTTP 503 when it
+fails. Locally, the JSON is `{"status":"UP"}` or `{"status":"DOWN"}`. On Cloud
+Run it includes the revision from `K_REVISION`, for example
+`{"status":"UP","revision":"snowman-00001-abc"}` or
+`{"status":"DOWN","revision":"snowman-00001-abc"}`.
+The server drains in-flight HTTP requests on SIGTERM, then closes the
+application context, scheduler and connection pool.
 
 All `/user` operations require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
