@@ -15,6 +15,7 @@ from uuid import uuid4
 BASE_URL = "http://127.0.0.1:8090"
 DIRECT_OPENER = build_opener(ProxyHandler({}))
 USER_PASSWORD_FIXTURE = "smoke-password-value"
+DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
 
 def request(method, path, *, payload=None, form=None, assertion=None, timeout=10):
@@ -305,8 +306,10 @@ def main():
     with clean_up_row("client", f"client_name IN ('{client_name}', '{updated_name}')"):
         expect("POST", "/client/new", 200, payload={"clientName": client_name, "projects": []})
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
-        expect("POST", "/client/update", 200,
-               payload={"clientId": client_id, "clientName": updated_name, "projects": []})
+        update = {"clientId": client_id, "clientName": updated_name, "projects": []}
+        padding = DEFAULT_REQUEST_BODY_MAX_BYTES + 1 - len(json.dumps(update).encode())
+        expect("POST", "/client/update", 413, payload={**update, "clientName": updated_name + "x" * padding})
+        expect("POST", "/client/update", 200, payload=update)
         updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
