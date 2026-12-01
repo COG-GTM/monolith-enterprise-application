@@ -425,7 +425,9 @@ printed no fixture (for example a skipped harness) does not count.
 **Pre-switch publisher gate.** Snowman is not the only publisher to the payroll and invoice
 queues, and a consumer moved to Pub/Sub never sees a message that another publisher still sends
 only over JMS. Before any payroll or invoice consumer switches to Pub/Sub, inventory every
-external publisher to `payroll-system-queue` and `invoice-system-queue` (from the DC broker's
+external publisher to the payroll and invoice queues those consumers actually read (the deployed
+`JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE`, `payroll-system-queue` and `invoice-system-queue`
+by default) (from the DC broker's
 producer connections and the queue owners, not only Snowman's configuration). Each must be
 confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
 covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A publisher
