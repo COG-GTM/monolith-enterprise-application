@@ -87,7 +87,7 @@ resource "google_service_account_iam_member" "liquibase_ci" {
 }
 
 resource "google_project_iam_member" "cloud_sql" {
-  for_each = local.sql_roles
+  for_each = var.forced_failback_fence ? {} : local.sql_roles
   project  = var.project_id
   role     = each.value.role
   member   = google_service_account.run[each.value.workload].member
@@ -128,8 +128,30 @@ resource "google_cloud_run_v2_service_iam_member" "iap" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "public" {
+  count    = var.return_tag_access == "disabled" ? 1 : 0
   location = google_cloud_run_v2_service.app.location
   name     = google_cloud_run_v2_service.app.name
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+moved {
+  from = google_cloud_run_v2_service_iam_member.public
+  to   = google_cloud_run_v2_service_iam_member.public[0]
+}
+
+resource "google_service_account" "return_verification" {
+  count        = var.return_verification_image == null ? 0 : 1
+  account_id   = "snowman-return-verifier"
+  display_name = "Snowman Cloud Run return verification"
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "return_verification" {
+  count    = var.return_verification_image == null ? 0 : 1
+  location = google_cloud_run_v2_service.app.location
+  name     = google_cloud_run_v2_service.app.name
+  role     = "roles/run.invoker"
+  member   = google_service_account.return_verification[0].member
 }

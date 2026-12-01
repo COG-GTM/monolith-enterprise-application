@@ -1,7 +1,7 @@
-def connector_mode($state):
+def database_values($state):
   [$state.root_module.resources[]? |
     select(.address == "google_sql_database_instance.snowman") |
-    .values.settings[0].connector_enforcement] | first // null;
+    .values] | first // null;
 
 def mutates:
   .change.actions != ["no-op"] and .change.actions != ["read"];
@@ -29,13 +29,17 @@ def changes_replication_credentials:
     mutates and (.address == "google_sql_user.reverse_replication[0]" or
                  .address == "google_secret_manager_secret_version.reverse_replication[0]"));
 
-connector_mode(.prior_state.values) as $before |
-connector_mode(.planned_values) as $after |
+database_values(.prior_state.values) as $prior_db |
+database_values(.planned_values) as $planned_db |
+$prior_db.settings[0].connector_enforcement as $before |
+$planned_db.settings[0].connector_enforcement as $after |
 [.resource_changes[]? | select(mutates and (allowed_database_change | not)) | .address] as $outside_allowlist |
 if ($outside_allowlist | length) > 0 then
   error("Changes outside the reverse-replication allowlist: " + ($outside_allowlist | join(", ")))
 elif ($after != "REQUIRED" and $after != "NOT_REQUIRED") then
   error("The plan must show the intended Cloud SQL connector mode.")
+elif ($prior_db != null and $prior_db.database_version != $planned_db.database_version) then
+  error("Do not change the Cloud SQL database version in a reverse-replication plan.")
 elif changes_replication_credentials and
     ($after != "REQUIRED" or ($before != "REQUIRED" and
       ($before != null or (any(.resource_changes[]?;

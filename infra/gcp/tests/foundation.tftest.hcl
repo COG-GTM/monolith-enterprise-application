@@ -831,6 +831,159 @@ run "reject_mysql_84_during_rollback_window" {
   expect_failures = [var.cloud_sql_database_version]
 }
 
+run "forced_failback_fences_cloud_run_and_preserves_replication" {
+  command = plan
+
+  variables {
+    forced_failback_fence                     = true
+    enable_liquibase_job                      = true
+    require_cloud_sql_connector               = false
+    reverse_replication_host                  = "10.80.0.15"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    reverse_replication_grants_verified = {
+      host             = "10.80.0.15"
+      password_version = 1
+    }
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition = (
+      one([for rule in google_compute_security_policy.app["app"].rule : rule.action if rule.priority == 0]) == "deny(502)" &&
+      one([for rule in google_compute_security_policy.app["app"].rule : one(rule.match).versioned_expr if rule.priority == 0]) == "SRC_IPS_V1" &&
+      one([for rule in google_compute_security_policy.app["app"].rule : toset(one(one(rule.match).config).src_ip_ranges) if rule.priority == 0]) == toset(["*"]) &&
+      alltrue([for key, policy in google_compute_security_policy.app : alltrue([for rule in policy.rule : rule.action != "deny(502)"]) if key != "app"])
+    )
+    error_message = "Only the Cloud Run API must have an unconditional highest-priority 502 deny."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 0 &&
+      toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"]) &&
+      one(google_sql_user.reverse_replication).name == "snowman_reverse_replica" &&
+      one(google_sql_user.reverse_replication).host == var.reverse_replication_host &&
+      one(google_sql_user.reverse_replication).password_wo_version == var.reverse_replication_password_version &&
+      one(google_secret_manager_secret.reverse_replication).secret_id == "snowman-reverse-replication-password" &&
+      one(google_secret_manager_secret_version.reverse_replication).secret_data_wo_version == var.reverse_replication_password_version
+    )
+    error_message = "The fence must remove workload IAM roles without removing either database user or changing the reverse-replication account or secret."
+  }
+}
+
+run "forced_failback_fence_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition = (
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.action != "deny(502)"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      })
+    )
+    error_message = "Normal operation must keep API access and both Cloud SQL IAM grants for each workload."
+  }
+}
+
+run "return_safeguards_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job.return_verification) == 0 &&
+      length(google_cloud_run_v2_service_iam_member.return_verification) == 0 &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_cloud_run_v2_service_iam_member.public) == 1 &&
+      alltrue([for rule in google_compute_security_policy.app["app"].rule : rule.priority != 10])
+    )
+    error_message = "Normal operation must not expose the tag, provision a verifier, or block API writes."
+  }
+}
+
+run "prepare_private_return_tag_access" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "prepared"
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.default_uri_disabled && length(google_cloud_run_v2_service_iam_member.public) == 0
+    error_message = "Remove the public invoker before enabling the direct URL."
+  }
+}
+
+run "verify_return_revision_while_blocking_api_writes" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "private"
+    return_api_read_only      = true
+  }
+
+  override_resource {
+    target          = google_service_account.return_verification[0]
+    override_during = plan
+    values = {
+      email  = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      !google_cloud_run_v2_service.app.default_uri_disabled &&
+      google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      !google_cloud_run_v2_service.app.invoker_iam_disabled &&
+      length(google_cloud_run_v2_service_iam_member.public) == 0 &&
+      one(google_cloud_run_v2_service_iam_member.return_verification).role == "roles/run.invoker" &&
+      one(google_cloud_run_v2_service_iam_member.return_verification).name == google_cloud_run_v2_service.app.name &&
+      one(google_cloud_run_v2_service_iam_member.return_verification).member == one(google_service_account.return_verification).member
+    )
+    error_message = "Tag access must still require internal ingress and authenticated invocation."
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].egress == "ALL_TRAFFIC" &&
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].network_interfaces[0].network == google_compute_network.snowman.name &&
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].network_interfaces[0].subnetwork == google_compute_subnetwork.run["app"].name &&
+      google_compute_subnetwork.run["app"].private_ip_google_access &&
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].service_account == one(google_service_account.return_verification).email &&
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].containers[0].image == var.return_verification_image &&
+      one(google_cloud_run_v2_job.return_verification).template[0].template[0].containers[0].args[1] == file("${path.module}/verify-return-revision.py")
+    )
+    error_message = "The verifier must execute its probe in the app subnet through Direct VPC egress."
+  }
+
+  assert {
+    condition = (
+      length([
+        for rule in google_compute_security_policy.app["app"].rule : rule
+        if rule.priority == 10 && rule.action == "deny(502)" &&
+        try(one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'", false)
+      ]) == 1 &&
+      alltrue([for rule in google_compute_security_policy.app["health"].rule : rule.priority != 10])
+    )
+    error_message = "The return fence must deny non-GET/HEAD only on the Cloud Run API."
+  }
+}
+
 run "reject_mysql_84_with_dc_failback_configured" {
   command = plan
 
@@ -1486,9 +1639,9 @@ run "monitoring_only_health_route" {
 
   assert {
     condition = (
-      google_cloud_run_v2_service_iam_member.public.role == "roles/run.invoker" &&
-      google_cloud_run_v2_service_iam_member.public.member == "allUsers" &&
-      google_cloud_run_v2_service_iam_member.public.name == google_cloud_run_v2_service.app.name &&
+      one(google_cloud_run_v2_service_iam_member.public).role == "roles/run.invoker" &&
+      one(google_cloud_run_v2_service_iam_member.public).member == "allUsers" &&
+      one(google_cloud_run_v2_service_iam_member.public).name == google_cloud_run_v2_service.app.name &&
       google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
       google_cloud_run_v2_service.app.default_uri_disabled &&
       !google_cloud_run_v2_service.app.invoker_iam_disabled

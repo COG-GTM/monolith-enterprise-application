@@ -28,6 +28,39 @@ resource "google_compute_security_policy" "app" {
   for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"])
   name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
+  dynamic "rule" {
+    for_each = each.key == "app" && var.forced_failback_fence ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 0
+      description = "Block the Cloud Run API during outage-forced failback"
+
+      match {
+        versioned_expr = "SRC_IPS_V1"
+        config {
+          src_ip_ranges = ["*"]
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "app" && var.return_api_read_only ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 10
+      description = "Keep Cloud Run API read-only while verifying the return"
+
+      match {
+        expr {
+          expression = "request.method != 'GET' && request.method != 'HEAD'"
+        }
+      }
+    }
+  }
+
   rule {
     action      = "deny(403)"
     priority    = 1000
