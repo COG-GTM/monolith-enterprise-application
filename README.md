@@ -183,6 +183,11 @@ The local loopback default is unchanged. URLs using
 `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
 the Cloud SQL connector handles encryption and server authentication.
 
+The application pool gives Connector/J a 30-second socket read timeout for
+direct MySQL and Cloud SQL URLs, including connections used by Quartz. This is
+a limit on waiting for a database read, separate from the pool acquisition
+timeout. Maven Liquibase runs outside the application pool and is unaffected.
+
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from
 tables that already existed. To remove them manually, stop all schedulers using

@@ -1,11 +1,25 @@
 package com.mycompany.entapp.snowman.infrastructure.db;
 
+import com.mysql.cj.conf.ConnectionUrl;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
 public class MysqlTlsDataSourceUTest {
+
+    @Test
+    public void suppliesSocketReadTimeoutToConnectorJWithAndWithoutCloudSqlSocketFactory() {
+        for (String jdbcUrl : new String[]{
+            "jdbc:mysql://localhost/snowman",
+            "jdbc:mysql:///snowman?socketFactory=com.google.cloud.sql.mysql.SocketFactory&cloudSqlInstance=project:region:demo"
+        }) {
+            try (var dataSource = new MysqlTlsDataSource(jdbcUrl)) {
+                var url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties());
+                assertEquals("30000", url.getMainHost().getProperty("socketTimeout"));
+            }
+        }
+    }
 
     @Test
     public void rejectsRemoteMysqlWithoutCertificateVerificationBeforeOpeningThePool() {
