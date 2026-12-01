@@ -2837,6 +2837,31 @@ run "plan_post_retirement_pitr_fence_before_probe_attestation" {
   }
 }
 
+run "plan_post_retirement_pitr_during_first_probe_bootstrap" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+    )
+    error_message = "Post-retirement PITR must permit the write deny while the first probe remains non-paging."
+  }
+}
+
 run "reject_muted_attested_probe_during_post_retirement_pitr" {
   command = plan
 
@@ -5029,6 +5054,13 @@ run "keep_alerting_after_dc_health_handoff" {
       ])
     )
     error_message = "The freeze snooze must target only Cloud Run API backend 5xx, the four SLO burn policies, and the main signed-in policy."
+  }
+
+  assert {
+    condition = toset(output.ticket_8_staging_snooze_policy_names) == toset([
+      for id in [1, 2, 3, 4, 6] : "projects/snowman-test/alertPolicies/${id}"
+    ])
+    error_message = "The Ticket 8 staging snooze must exclude the signed-in policy while covering backend 5xx and all burn policies."
   }
 
   assert {

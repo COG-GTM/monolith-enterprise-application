@@ -788,9 +788,10 @@ variable "iap_synthetic_probe_bootstrap" {
   validation {
     condition = !var.iap_synthetic_probe_bootstrap || (
       var.deployment_environment == "production" && !var.rollback_window_open && length(local.iap_probe) > 0 &&
-      !local.iap_probe_dc_transition && !var.forced_failback_fence && !var.return_api_read_only
+      !local.iap_probe_dc_transition && !var.forced_failback_fence &&
+      (!var.return_api_read_only || local.iap_probe_retired_pitr_fence)
     )
-    error_message = "Use first-probe bootstrap only for a configured production probe after the rollback window closes, with no active transition or recovery fences."
+    error_message = "Use first-probe bootstrap only for a configured production probe after the rollback window closes, with no active transition fences except the post-retirement PITR write deny."
   }
 }
 

@@ -267,6 +267,11 @@ emits these outcomes. Run it where its structured stdout reaches the
 rehearsal project's Cloud Logging. Set `dual_publish_harness_resource_type`
 to the monitored resource type on those entries (default `cloud_run_job`;
 use `gce_instance` for a VM exporting structured logs with the Ops Agent).
+Restrict rehearsal-project log write access to the approved workloads and
+operators. For gate evidence, trust only the approved harness: filter by
+its exact `logName` and resource labels (such as Cloud Run job name and
+location, or VM instance ID and zone), and verify writer identity where
+available. Logger name and severity alone do not establish provenance.
 
 Before starting the dual-publish rehearsal, deploy the counters and alert
 in that project and run a positive control with the same harness and log
@@ -380,6 +385,12 @@ DNS/TLS, app, database and Slack destination are ready:
    and starting Quartz. For Ticket 8, stay in maintenance. After deploying
    the probe functions with `ALLOW_INTERNAL_AND_GCLB` ingress, verify the
    main monitor invokes its function through the default `run.app` URL.
+   Before attaching the probe channel or starting the drill, create a
+   time-boxed staging snooze for exactly the policies in
+   `terraform output -json ticket_8_staging_snooze_policy_names`: Cloud Run
+   API backend 5xx and all SLO burn policies. Do not use the regular
+   maintenance snooze, which mutes the main probe. Keep the main signed-in
+   probe and public uptime unsnoozed.
    In a controlled staging window, before the maintenance failure can open
    an incident, set `iap_synthetic_probe_paging_enabled = true` and apply
    with the approved staging Slack channel. Verify that the live main
@@ -408,6 +419,9 @@ DNS/TLS, app, database and Slack destination are ready:
    primary-host read, staged IAP rejection, or DC monitor pass is required
    to close Ticket 8.
    Set `iap_synthetic_probe_paging_enabled = false` after the drill.
+   End the drill-specific snooze when backend metrics and burn lookback
+   windows no longer reflect the maintenance 503s; do not carry it into
+   the Ticket 9 paging rehearsal.
    In the Ticket 9 rehearsal, first record a fresh successful primary-host
    `GET /app/info` probe (HTTP 200 and application info) after DNS handoff
    and after the verified normal-mode revision takes traffic. Enable normal
@@ -986,8 +1000,15 @@ DNS/TLS, app, database and Slack destination are ready:
    can still leave its estimated percentile below the threshold. Sustain
    enough slow traffic to meet both alerts' criteria, then verify both
    incidents and Slack delivery after metric ingestion.
-5. Invoke an adapter to establish the JMS connection, stop the broker, and
-   verify the interruption counter. Restore the broker before retries are
+5. Run the messaging harness to invoke an adapter and establish the JMS
+   connection, then stop the broker. Verify the interruption in the
+   harness JVM's structured logs, not the revision-scoped JMS counters:
+   no deployed path calls these adapters. If the harness exports to Cloud
+   Logging, filter on its approved log and resource as above and use
+   `jsonPayload.loggerName="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"`
+   with `jsonPayload.formattedMessage="activemq_transport_interrupted"`
+   or `jsonPayload.formattedMessage="activemq_transport_resumed"`.
+   Restore the broker before retries are
    exhausted. Verify from the client transport logs that the interrupted
    connection reconnected before invoking the adapter again to verify a
    successful send. A successful new connection or a resumed count alone
@@ -2013,7 +2034,7 @@ cutover or failback fences or after reverse-replication sign-off.
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
-`predns_iap_access_members` to only individually approved **writer**
+`predns_iap_access_members` to only individually approved **programmatic writer**
 canary principals or a vetted group containing only those principals. Do not
 grant access to read-only testers, copy `iap_access_members`, or reuse
 general access groups. This IAP grant is not method-scoped. On this global
@@ -2853,16 +2874,13 @@ using the operator's job-scoped permissions.
    Immediately before any writer canary, repeat the
    ordinary signed-in user's IAP-generated HTTP 403 check on the
    pre-DNS API; stop if it does not pass. Keep DC in maintenance and
-   allow only approved writer canaries on the writable pre-DNS Cloud Run
+   allow only approved programmatic writer canaries on the writable pre-DNS Cloud Run
    API. Each writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
    an authorized call for each supported method and route it uses.
-   For browser writers, use the actual browser from the writer's real
-   origin with the browser-generated `Sec-Fetch-Site` unchanged. Verify
-   before freezing that the writer can use this isolated endpoint from
-   that origin; if it cannot pass the origin check, stop rather than
-   lift the primary fence, change the origin, or substitute a CLI.
+   Browser writers use only the final hostname in step 7; do not change
+   their application origin or substitute pre-DNS CLI calls for browser checks.
    Use approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
@@ -2897,13 +2915,13 @@ using the operator's job-scoped permissions.
    The live writer canaries have not been exercised.
 
 6. Keep legacy writers paused after the freeze. Before moving DNS, require
-   every writer in the inventory to have verified an authorized call under
+   every programmatic writer in the inventory to have verified an authorized call under
    its production identity on the Cloud Run IAP API for every supported
    method and route it uses, not just `/user`. The pre-DNS
    writer canaries count for the operations they cover. Mark an operation
    not applicable only when the record above proves both builds lack
    support and documents the limitation and notification.
-   For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
+   For an owner-only programmatic writer whose legacy route was `DELETE /user/{id}/delete`,
    the pre-DNS owner-only checks satisfy the production gate; the writer
    must never delete its live row. Exercise the delete route with cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
@@ -2940,7 +2958,7 @@ using the operator's job-scoped permissions.
    canary-only pre-DNS backend.
 
    Submit the prepared production DNS change as soon as all required
-   post-promotion gates and production writer canaries pass. Do not schedule
+   post-promotion gates and programmatic writer canaries pass. Do not schedule
    unrelated work between sign-off and DNS submission. In that DNS change,
    replace the primary A record with the load balancer's `load_balancer_ip`
    IPv4 address and remove all legacy AAAA records for the primary hostname.
@@ -3020,7 +3038,7 @@ using the operator's job-scoped permissions.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   Only after all production writer canaries on the writable pre-DNS
+   Only after all programmatic writer canaries on the writable pre-DNS
    endpoint and the post-DNS checks above pass, set
    `cutover_api_read_only = false` in a separate interactive apply with
    routine writers and CI still paused. Verify the deny is gone and the normal WAF
@@ -4376,6 +4394,10 @@ and verify through the primary hostname.
    With this post-retirement write deny selected, Terraform can plan
    recovery without a prior passing-probe attestation. Do not clear an
    existing attestation or disable already-attested probe paging.
+   If the first probe is already deployed with bootstrap still set, keep
+   bootstrap set through recovery until a fresh pass. Do not use the
+   recovery plan to create the first probe: if the bootstrap plan has not
+   been applied, defer it until normal service returns.
 2. Restore Cloud SQL into a fresh instance. Use only the instance import
    and IAM database user steps of
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
@@ -4439,7 +4461,7 @@ and verify through the primary hostname.
    leaves Cloud Run unchanged.
    For a configured probe without a prior attestation, require a fresh
    pass against the pinned normal revision while the deny is still live.
-   Set the attestation and enable paging with the approved channels before
+   Clear bootstrap if set, attest, and enable paging with the approved channels before
    lifting the deny. An unattested first-probe configuration must not
    be used to bypass the normal-mode paging checks.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):

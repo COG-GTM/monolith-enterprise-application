@@ -171,11 +171,11 @@ Verify the same digest resolves in production. Stage that production
 reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
 DNS still points to DC. Verify the primary write deny before promotion
-and keep it through the production writer canaries. Run both programmatic
-and browser canaries only on the isolated, writable pre-DNS hostname
-after promotion and once the API serves normal traffic. For browsers,
-require the real origin and unmodified `Sec-Fetch-Site`; a failing origin
-check blocks cutover.
+and keep it through the pre-DNS programmatic writer canaries. After
+promotion and once the API serves normal traffic, run only programmatic
+writer canaries on the isolated, writable pre-DNS hostname. Browser writers
+canary only on the final hostname, from their real origin with unmodified
+`Sec-Fetch-Site`.
 Before changing DNS, require each production employee reader to use
 their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
@@ -197,11 +197,12 @@ and the row still intact.
 Before the first cutover freeze, require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
 digest. Missing or failed evidence or a changed digest blocks the freeze.
-After promotion, an approved principal outside CI uses the dedicated
-Liquibase executor to run the fixed production status and update jobs
-without overrides. CI can publish the reviewed update-job digest but
-cannot execute either job. Status log access uses the status-only view
-with conditional `roles/logging.viewAccessor`, not project-wide log access.
+After promotion, the cutover operator named in
+`liquibase_status_operator_member` runs the fixed status job without
+overrides and reads its logs through the status-only view with conditional
+`roles/logging.viewAccessor`, not project-wide log access. An approved
+principal outside CI uses the dedicated Liquibase executor for the guarded
+update. CI publishes the reviewed digest but cannot execute either job.
 Both jobs pin the entrypoint and arguments in
 Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
 to verify the live job against the reviewed baseline before execution.
@@ -700,6 +701,9 @@ The deployed app does not call these messaging ports. Run
 `MessagingHarnessITest` where its JVM's structured stdout reaches the
 rehearsal project's Cloud Logging, and set
 `dual_publish_harness_resource_type` to match those entries.
+Restrict rehearsal-project log write access and use the approved harness's
+exact `logName`, resource labels and, where available, writer identity
+when selecting gate evidence. A logger name is not a trust boundary.
 First, run a positive control through that same harness and log export:
 set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a nonexistent
 topic, and send one invoice harness message with disposable IDs reserved for
