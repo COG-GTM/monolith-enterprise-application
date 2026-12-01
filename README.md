@@ -616,13 +616,25 @@ Configure the channel at the verified Cloud SQL GTID or binlog position
 without skipping or replaying writes. Use the commands for the DC MySQL
 version:
 
-| DC MySQL version | Configure | Start | Check | Stop | Remove |
-| --- | --- | --- | --- | --- | --- |
-| 8.0.17–8.0.21 | `CHANGE MASTER TO` with `MASTER_*` options | `START SLAVE` | `SHOW SLAVE STATUS` | `STOP SLAVE` | `RESET SLAVE ALL` |
-| 8.0.22 | `CHANGE MASTER TO` with `MASTER_*` options | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
-| 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
+| DC MySQL version | Configure | Filter before start | Start | Check | Stop | Remove |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8.0.17–8.0.21 | `CHANGE MASTER TO` with `MASTER_*` options | `CHANGE REPLICATION FILTER` | `START SLAVE` | `SHOW SLAVE STATUS` | `STOP SLAVE` | `RESET SLAVE ALL` |
+| 8.0.22 | `CHANGE MASTER TO` with `MASTER_*` options | `CHANGE REPLICATION FILTER` | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
+| 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `CHANGE REPLICATION FILTER` | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
 
 Use `FOR CHANNEL 'channel_name'` on each statement for a named channel.
+On the stopped channel, install the system-schema filter before startup,
+including when recreating a reset channel or after a MySQL restart.
+Use the configured channel name; `''` selects the default channel.
+
+```sql
+CHANGE REPLICATION FILTER
+  REPLICATE_IGNORE_DB = (mysql, cloudsqladmin, information_schema, performance_schema, sys)
+  FOR CHANNEL '';
+```
+
+Confirm any additional Cloud SQL-managed schemas with the DBA. Verify
+that `Replicate_Ignore_DB` lists all intended exclusions before starting.
 Verify both replication threads are running without errors and DC has
 reached the recorded position.
 

@@ -1016,8 +1016,12 @@ Cloud SQL replication account and secret, reconcile the databases, and
 capture the Cloud SQL GTID set of the consistent application-data seed.
 Use DC data verified against that seed and boundary, not the old cutover
 GTIDs. Use the [version-specific channel setup](../../README.md#mysql-replication-commands-by-version),
-GTID auto-positioning, and verified TLS; verify that the channel applies
-through the return boundary. Apply `maintenance_mode = false`, `quartz_enabled = true` and
+GTID auto-positioning, and verified TLS. After recreating the reset channel
+and while it is still stopped, reinstall its system-schema
+`REPLICATE_IGNORE_DB` filter with `CHANGE REPLICATION FILTER ... FOR CHANNEL`.
+Verify the intended exclusions in `Replicate_Ignore_DB` before starting
+the channel, then verify it applies through the return boundary.
+Apply `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Keep the candidate behind the temporary
