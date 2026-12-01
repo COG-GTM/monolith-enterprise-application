@@ -881,8 +881,10 @@ production freeze; do not restart it as a fallback. Keep the separate
 hardened DC maintenance endpoint listening through the old DNS TTL so
 cached-DNS clients cannot write to DC. For requests without a password
 query parameter, Cloud Run maintenance checks IAP first: protected paths
-return HTTP 401 without a valid assertion, or HTTP 503 with
-`{"status":"DRAINED"}` and `Retry-After: 60` with a valid assertion.
+return HTTP 401 without a valid assertion. With a valid assertion, non-GET/HEAD
+requests with `Sec-Fetch-Site: cross-site` or `same-site` return HTTP 403
+before the drain handler. Other authenticated requests, including the pre-DNS
+GET canary, return HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`.
 `/app/info` is exempt from IAP and returns the drain response without an
 assertion. DC maintenance returns the drain response on all non-health
 paths without requiring IAP.
