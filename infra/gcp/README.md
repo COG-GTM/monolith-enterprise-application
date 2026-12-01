@@ -45,6 +45,7 @@ or test real service behavior.
 
 For the operational runbooks below, use curl 7.82.0 or later
 (`--json` requires 7.82.0; `--fail-with-body` requires 7.76.0).
+Commands labeled `bash` require Bash, not POSIX `sh`.
 
 ## IAP inheritance preflight
 
@@ -1020,7 +1021,7 @@ to succeed. Compare all 14 resolved changesets' IDs, authors, and exact
 filenames with DC's recorded rows, including the already-applied 008.
 Use an approved read-only MySQL login profile for the DC query:
 
-```sh
+```bash
 (
   set -euo pipefail
   export LC_ALL=C
@@ -1174,7 +1175,7 @@ rejects account or secret-version changes unless connector enforcement is
 REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
 
-```sh
+```bash
 set -o pipefail
 terraform show -json reverse-replication.tfplan | jq -e -f reverse-replication-plan.jq
 ```
@@ -1909,7 +1910,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    operation polling if the live Cloud Run v2 service response no longer
    has the expected ingress. Use the existing `run.services.get` permission:
 
-   ```sh
+   ```bash
    jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null
    ```
 
@@ -1990,7 +1991,7 @@ Set `LOG_PROJECT_ID` to the staging or production project,
 `STATUS_EXECUTION` to the short execution name reported by the job
 command (the last path component if shown as a full resource name):
 
-```sh
+```bash
 (
   set +x
   set -e
@@ -2138,7 +2139,7 @@ backend and stop if anyone other than the canary principal has access.
    backend read access; #92's deploy preflight for Cloud Run does not
    verify the DC app's audience list.
 
-   ```sh
+   ```bash
    (
      set -euo pipefail
      project_number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
@@ -3378,7 +3379,7 @@ before freezing writes, even if no staging update was needed. In the
 production workspace with the current environment inputs and fences
 still in place, run:
 
-```sh
+```bash
 set -o pipefail
 terraform plan -out=return-image-check.tfplan &&
   terraform show -json return-image-check.tfplan | jq -e --arg image "$APPROVED_RETURN_IMAGE" '
@@ -3778,7 +3779,7 @@ overrides via the Cloud Run v2 API. Use the execution named in the response,
 not a project-scoped CLI list or a wait on the regional long-running
 operation. Start one execution only:
 
-```sh
+```bash
 run_api() (
   { set +x; } 2>/dev/null
   local token
