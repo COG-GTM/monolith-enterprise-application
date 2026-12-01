@@ -1442,8 +1442,9 @@ image digests before resuming CI.
    unauthenticated public `/health` on retained hostnames.
 
    Through the IAP-protected DC verification hostname, repeat the
-   [signed-in DC user-read canary](#signed-in-dc-user-read-canary) as a
-   permitted browser user. Separately, require HTTP 200 and the expected
+   [signed-in DC user-read canary](#signed-in-dc-user-read-canary) as an
+   authorized migration operator using `dc_verification_iap_members`, not
+   a temporary reader grant. Separately, require HTTP 200 and the expected
    user data for `GET /user/USER_ID` as an authorized service caller.
    For the service call, use a Google-signed OIDC ID token including the
    caller's email with `iap_programmatic_client_id` as its audience.
