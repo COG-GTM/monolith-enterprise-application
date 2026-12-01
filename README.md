@@ -49,33 +49,34 @@ backend web service.
  
  
 1. On a private development machine, start local MySQL and use an
-   administrative account to create the application database and locked
-   development accounts:
-   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
-   script and its loopback-only accounts are for local development only;
-   never run it on a shared host or in a deployment. The grants are limited
-   to the app and Liquibase's required privileges on `snowman`.
-   The numeric loopback grants support local TCP JDBC connections with
-   `skip_name_resolve` enabled. A connection forwarded into a MySQL
-   container may not appear as loopback to the server. Use
-   deployment-specific accounts outside local development.
-2. In an administrative MySQL session, replace the placeholder with your
-   own strong local password before running the statement. Unlock only
-   the account for the host you use. Rotate any old quickstart passwords
-   as well; rerunning the init script does not change existing accounts.
+   administrative account to create the application database:
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
+   Never run this quickstart on a shared host or in a deployment.
+2. In an administrative MySQL session, replace the placeholder below
+   with a password that satisfies your server's password policy.
+   Create only the loopback account you need and grant only the app and
+   Liquibase privileges on `snowman`. If the account already exists,
+   use `ALTER USER` instead of `CREATE USER` with the same
+   `IDENTIFIED BY` clause and add `ACCOUNT UNLOCK` if it is locked.
+   Rotate old quickstart passwords.
 
    ```sql
-   ALTER USER 'username'@'localhost' IDENTIFIED BY '<your-local-password>' ACCOUNT UNLOCK;
+   CREATE USER 'username'@'localhost' IDENTIFIED BY '<your-policy-compliant-local-password>';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES
+       ON snowman.* TO 'username'@'localhost';
    ```
 
-   Use `127.0.0.1` or `::1` instead of `localhost` in the statement if
-   that is how MySQL identifies your connection. Export the corresponding
-   settings in the shell used for Maven and the app:
+   Use `127.0.0.1` or `::1` instead of `localhost` in both statements
+   and in the JDBC URL (bracket IPv6 as `[::1]`) if MySQL identifies
+   your TCP connection by address, e.g. with `skip_name_resolve`.
+   A connection forwarded into a MySQL container may not appear as
+   loopback to the server. Export the corresponding settings for Maven
+   and the app:
 
    ```bash
    export JDBC_URL='jdbc:mysql://localhost:3306/snowman'
    export JDBC_USERNAME=username
-   read -rs -p 'Local MySQL password: ' JDBC_PASSWORD
+   IFS= read -rs -p 'Local MySQL password: ' JDBC_PASSWORD
    export JDBC_PASSWORD
    ```
 
@@ -455,8 +456,10 @@ Do not embed credentials in the JDBC URL. Use a single `JDBC_PASSWORD` or
 the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
 is unsupported; `password1`, `password2`, and `password3` are not accepted
 in the URL.
-Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
-`-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
+Explicit `-Dliquibase.url` and `-Dliquibase.username` take precedence.
+Supply the password only via `JDBC_PASSWORD`: the JDBC driver reads it
+directly. Do not set `liquibase.password`, which Maven can log with `-X`.
+The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
@@ -656,9 +659,9 @@ transition and verify DMS is healthy before scheduling cutover. For the
 reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
 and binary logging enabled, with retention long enough for DC to catch up.
 Verify DC can reach Cloud SQL over TLS using the replication account and the
-instance's private `*.sql-psa.goog` name. The replica must trust the shared
-Google-managed Cloud SQL CA and use `MASTER_SSL_VERIFY_SERVER_CERT=1`
-through MySQL 8.0.22 or `SOURCE_SSL_VERIFY_SERVER_CERT=1` from 8.0.23.
+instance's private `*.sql-psa.goog` certificate name. Rehearse the
+[authenticated reverse channel](#authenticated-reverse-channel) before the
+production freeze; require `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`.
 Follow [#86's manual server-certificate rotation](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate):
 check expiry monthly and schedule rotation at least 60 days before expiry.
 Verify the servers have distinct replication identities. Before using GTID
@@ -975,6 +978,17 @@ after startup:
 | 8.0.26 and later | `skip_replica_start=ON` | Require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
 
 <a id="mysql-replication-commands-by-version"></a>
+<a id="authenticated-reverse-channel"></a>
+
+Use the exact Cloud SQL certificate hostname as `SOURCE_HOST` (not an IP
+or alias). Require `SOURCE_SSL=1`, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and
+`SOURCE_SSL_CA` set to the absolute path of #86's pinned Cloud SQL server
+CA bundle on DC. For `CHANGE MASTER TO`, use the matching `MASTER_HOST`,
+`MASTER_SSL=1`, `MASTER_SSL_VERIFY_SERVER_CERT=1`, and `MASTER_SSL_CA`.
+Use #86's dedicated replication client certificate and key as configured
+for that account. Require the certificate hostname, private DNS mapping,
+CA bundle, and channel setup for both cutover and in-window return.
+Encryption without server identity verification is not sufficient.
 
 Before starting the channel, require
 `GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
@@ -989,6 +1003,22 @@ minors. Use the commands for the DC MySQL version:
 | 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `CHANGE REPLICATION FILTER` | `START REPLICA` | `SHOW REPLICA STATUS` | `STOP REPLICA` | `RESET REPLICA ALL` |
 
 Use `FOR CHANNEL 'channel_name'` on each statement for a named channel.
+On DC, verify the channel in the staging rehearsal, on the promoted source,
+and again when rebuilding the return channel. Use the configured channel
+name instead of `''` for a named channel:
+
+```sql
+SELECT CHANNEL_NAME, HOST, SSL_ALLOWED, SSL_CA_FILE, SSL_VERIFY_SERVER_CERTIFICATE
+FROM performance_schema.replication_connection_configuration
+WHERE CHANNEL_NAME = '';
+```
+
+Require exactly one row for the intended channel, the expected Cloud SQL
+certificate hostname, `SSL_ALLOWED = 'Yes'`, the pinned CA file path,
+and `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`. In staging, prove both a
+mismatched hostname and an unrelated CA fail to connect. Stop if
+verification fails; never bypass server verification.
+
 On the stopped channel, install the system-schema filter before startup,
 including when recreating a reset channel or after a MySQL restart.
 Use the configured channel name; `''` selects the default channel.

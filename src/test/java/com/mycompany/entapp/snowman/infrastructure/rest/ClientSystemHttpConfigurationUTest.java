@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.mycompany.entapp.snowman.ForkedProbe;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
@@ -54,14 +55,16 @@ public class ClientSystemHttpConfigurationUTest {
     private static void runInFork(String check) throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var command = new ProcessBuilder(java, "-cp", classpath, RetryProbe.class.getName(), check);
+        Path output = Files.createTempFile("snowman-http-retry-", ".log");
+        Path ready = output.resolveSibling(output.getFileName() + ".ready");
+        var command = new ProcessBuilder(java, "-cp", classpath, RetryProbe.class.getName(), check, ready.toString());
         command.environment().remove("JDK_JAVA_OPTIONS");
         command.environment().remove("JAVA_TOOL_OPTIONS");
         command.environment().remove("_JAVA_OPTIONS");
-        Path output = Files.createTempFile("snowman-http-retry-", ".log");
         try {
             var process = command.redirectErrorStream(true).redirectOutput(output.toFile()).start();
             try {
+                ForkedProbe.awaitReady(process, ready, output, "HTTP check (" + check + ")");
                 if (!process.waitFor(20, TimeUnit.SECONDS)) {
                     throw new AssertionError("HTTP check timed out: " + check + "\n" + Files.readString(output));
                 }
@@ -75,27 +78,30 @@ public class ClientSystemHttpConfigurationUTest {
                 }
             }
         } finally {
+            Files.deleteIfExists(ready);
             Files.deleteIfExists(output);
         }
     }
 
     public static class RetryProbe {
         public static void main(String[] args) throws Exception {
+            Path ready = Path.of(args[1]);
             switch (args[0]) {
-                case "redirects" -> checkRedirectHandling();
-                case "headers" -> checkNoHeaderReplay();
-                case "retry" -> checkRetryLogging();
+                case "redirects" -> checkRedirectHandling(ready);
+                case "headers" -> checkNoHeaderReplay(ready);
+                case "retry" -> checkRetryLogging(ready);
                 default -> throw new IllegalArgumentException(args[0]);
             }
         }
     }
 
-    private static void checkRedirectHandling() {
-        assertEquals(HttpClient.Redirect.NEVER,
-            new ClientSystemHttpConfiguration().clientSystemHttpClient(2000).followRedirects());
+    private static void checkRedirectHandling(Path ready) throws IOException {
+        var client = new ClientSystemHttpConfiguration().clientSystemHttpClient(2000);
+        ForkedProbe.ready(ready);
+        assertEquals(HttpClient.Redirect.NEVER, client.followRedirects());
     }
 
-    private static void checkNoHeaderReplay() throws Exception {
+    private static void checkNoHeaderReplay(Path ready) throws Exception {
         var requests = new AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
@@ -110,6 +116,7 @@ public class ClientSystemHttpConfigurationUTest {
             var client = new ClientSystemHttpConfiguration().clientSystemHttpClient(2000);
             var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort()))
                 .timeout(Duration.ofSeconds(3)).build();
+            ForkedProbe.ready(ready);
             assertThrows(IOException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
             assertEquals(1, requests.get());
         } finally {
@@ -117,7 +124,7 @@ public class ClientSystemHttpConfigurationUTest {
         }
     }
 
-    private static void checkRetryLogging() throws Exception {
+    private static void checkRetryLogging(Path ready) throws Exception {
         var clientService = new ClientServiceImpl();
         ReflectionTestUtils.setField(clientService, "clientRepository", new RetryClientRepository());
         ReflectionTestUtils.setField(clientService, "clientSystemHttpClient",
@@ -137,6 +144,7 @@ public class ClientSystemHttpConfigurationUTest {
             logger.setLevel(Level.WARN);
             try {
                 var attempts = new AtomicInteger();
+                ForkedProbe.ready(ready);
                 var upstream = CompletableFuture.runAsync(() -> {
                     try {
                         serveProjectResponse(socket, attempts);

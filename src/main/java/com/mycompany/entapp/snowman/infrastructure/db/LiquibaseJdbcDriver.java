@@ -11,10 +11,18 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Properties;
 import java.util.ServiceLoader;
+import java.util.function.Supplier;
 
 public class LiquibaseJdbcDriver extends MysqlTlsDriver {
 
+    private final Supplier<String> jdbcPassword;
+
     public LiquibaseJdbcDriver() throws SQLException {
+        this(() -> System.getenv("JDBC_PASSWORD"));
+    }
+
+    LiquibaseJdbcDriver(Supplier<String> jdbcPassword) throws SQLException {
+        this.jdbcPassword = jdbcPassword;
     }
 
     @Override
@@ -26,8 +34,7 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
     public Connection connect(String url, Properties info) throws SQLException {
         if (super.acceptsURL(url)) {
             MysqlTlsPolicy.parseCredentialFreeUrl(url);
-            requireCredentials(url, info);
-            return super.connect(url, info);
+            return super.connect(url, connectionProperties(url, info));
         }
         Driver driver = findDriver(url);
         if (driver == null) {
@@ -36,13 +43,20 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
         if (hasOtherUrlCredentials(url)) {
             throw new IllegalArgumentException(MysqlTlsPolicy.URL_CREDENTIALS_ERROR);
         }
-        requireCredentials(url, info);
-        return driver.connect(url, info);
+        return driver.connect(url, connectionProperties(url, info));
     }
 
-    private static void requireCredentials(String url, Properties info) {
-        MysqlTlsPolicy.requireCredentials(url, info == null ? null : info.getProperty("user"),
-            info == null ? null : info.getProperty("password"));
+    private Properties connectionProperties(String url, Properties info) {
+        var properties = info == null ? new Properties() : (Properties) info.clone();
+        String suppliedPassword = properties.getProperty("password");
+        if (suppliedPassword == null || suppliedPassword.isEmpty()) {
+            String password = jdbcPassword.get();
+            if (password != null) {
+                properties.setProperty("password", password);
+            }
+        }
+        MysqlTlsPolicy.requireCredentials(url, properties.getProperty("user"), properties.getProperty("password"));
+        return properties;
     }
 
     private static boolean hasOtherUrlCredentials(String url) {
