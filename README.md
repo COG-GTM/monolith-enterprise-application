@@ -203,6 +203,13 @@ against a live Terraform-created staging revision. Record the revision,
 settings, Cloud SQL connector and database-user check results, and HTTP
 200/UP naming the pin. CI covers the revision check only with mocked
 `gcloud` output. Do not freeze if the rehearsal fails or evidence is missing.
+Record staging's normal Quartz setting before the rehearsal. Whether it
+passes or is aborted, keep staging releases paused while restoring normal
+mode through Terraform. Verify
+`MAINTENANCE_MODE=false` and the recorded Quartz setting in both the
+template and the Ready normal revision. Pin it at 100% by name, verify
+exact-revision health, then restore `LATEST` and confirm the normal
+revision still serves 100% before the next staging release.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service

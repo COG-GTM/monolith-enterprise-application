@@ -413,8 +413,10 @@ probes, never evidence of health.
    staging health digest.
    Before freezing production writes, rehearse the workflow's
    first-cutover maintenance pin preflight against a live Cloud Run
-   revision created by Terraform in staging. Use the staging deploy
-   identity and the workflow's `gcloud run services describe` and
+   revision created by Terraform in staging. Before the rehearsal, record
+   the normal staging revision, its digest, and its Quartz setting.
+   Use the staging deploy identity and the workflow's
+   `gcloud run services describe` and
    `gcloud run revisions describe` queries and predicates with staging
    values. Pin the revision at 100% by name, not LATEST. Require Ready at
    the approved staging digest, maintenance on, Quartz off, and the
@@ -427,6 +429,16 @@ probes, never evidence of health.
    or dump the revision environment. CI covers the revision check only
    with mocked `gcloud` output. Do not freeze if any check fails or
    its evidence is missing.
+   Whether the rehearsal passes or is aborted, keep staging releases
+   paused while restoring normal mode through Terraform
+   (`maintenance_mode = false` and the recorded `quartz_enabled` value).
+   Keep traffic pinned to maintenance while verifying that both the
+   template and the Ready normal revision set `MAINTENANCE_MODE=false`
+   and use the recorded Quartz setting. Verify the normal revision uses
+   the recorded digest, pin it by name at 100%, and require HTTPS
+   `/health` to return HTTP 200/UP naming it. Then restore `LATEST`
+   routing and confirm all traffic still resolves to that normal revision
+   before the next staging release.
    Before dispatching, put a merge hold on `master` (for example, a branch
    protection rule or ruleset that also prevents direct updates). Keep the hold
    through production completion. The production job checks that its commit
