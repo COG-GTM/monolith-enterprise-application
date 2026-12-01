@@ -27,9 +27,11 @@ function mints a Google-signed OIDC ID token from the metadata server using its
 dedicated same-project runtime identity supplied through the foundation's
 `iap_synthetic_probe_service_account_email` input, and the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
-identity access only to exact `/app/info` on the main IAP backend and on the
-optional DC verification backend, where Cloud Armor allows only GET on that
-path. The main monitor targets the main API hostname. Terraform requires
+identity access only to exact `/app/info` on the main IAP backend and, when DC
+verification is configured, on both the DC verification and DC API backends.
+Cloud Armor allows only GET on that path on the DC verification backend.
+The DC API grant is in place before routing moves so the main monitor can
+keep checking the main API hostname after failback. Terraform requires
 both probe inputs to configure DC verification, which adds a second monitor
 using the same source and identity to check the DC hostname without paging.
 Native uptime-check OIDC cannot specify this audience.
@@ -95,8 +97,9 @@ Existing log classification, region, encryption, audit settings and access to
 Cloud Monitoring and Logging are inherited from the migration. Terraform stores
 channel IDs, not credentials. Notifications carry service identifiers and triage
 steps, not request bodies or client data. The dedicated probe identity has
-backend-scoped IAP grants on the main API and, when configured, DC verification
-backends; no new public path, log export or retention policy
+backend-scoped IAP grants limited to exact `/app/info` on the main API and,
+when configured, the DC verification and DC API backends. The DC API grant
+is provisioned before routing moves. No new public path, log export or retention policy
 is introduced. With the probe enabled, the Terraform applying identity needs project Role Administrator
 (`roles/iam.roleAdmin`) or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the probe's custom build
