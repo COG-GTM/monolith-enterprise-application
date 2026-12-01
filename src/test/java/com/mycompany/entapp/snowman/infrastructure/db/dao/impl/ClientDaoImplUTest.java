@@ -11,6 +11,7 @@ import java.sql.Connection;
 
 import static org.junit.Assert.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -21,10 +22,22 @@ import static org.mockito.Mockito.when;
 public class ClientDaoImplUTest {
 
     @Test
-    public void removalLoadsOnlyTheClientRow() {
+    @SuppressWarnings("unchecked")
+    public void removalBoundsTheClientRowLookupWithoutJoiningProjects() throws Exception {
         var entityManager = mock(EntityManager.class);
+        var session = mock(Session.class);
+        var connection = mock(Connection.class);
+        NativeQuery<Client> query = mock(NativeQuery.class);
         var client = new Client();
-        when(entityManager.find(Client.class, 42)).thenReturn(client);
+        when(entityManager.unwrap(Session.class)).thenReturn(session);
+        when(session.doReturningWork(any())).thenAnswer(call ->
+            call.<ReturningWork<Client>>getArgument(0).execute(connection));
+        when(connection.getNetworkTimeout()).thenReturn(30_000);
+        when(session.createNativeQuery(argThat(sql -> sql.contains("MAX_EXECUTION_TIME(1500)")
+            && sql.contains("FROM client c WHERE") && !sql.contains("project")), eq(Client.class), eq("c")))
+            .thenReturn(query);
+        when(query.setParameter("clientId", 42)).thenReturn(query);
+        when(query.uniqueResult()).thenReturn(client);
         var dao = new ClientDaoImpl() {
             @Override
             protected EntityManager getEntityManager() {
@@ -34,10 +47,14 @@ public class ClientDaoImplUTest {
 
         dao.removeClient(42);
 
-        var calls = inOrder(entityManager);
-        calls.verify(entityManager).find(Client.class, 42);
+        var calls = inOrder(entityManager, connection, query);
+        calls.verify(entityManager).unwrap(Session.class);
+        calls.verify(connection).setNetworkTimeout(any(), eq(1500));
+        calls.verify(query).setParameter("clientId", 42);
+        calls.verify(query).uniqueResult();
+        calls.verify(connection).setNetworkTimeout(any(), eq(30_000));
         calls.verify(entityManager).remove(client);
-        verifyNoMoreInteractions(entityManager);
+        verifyNoMoreInteractions(entityManager, query);
     }
 
     @Test

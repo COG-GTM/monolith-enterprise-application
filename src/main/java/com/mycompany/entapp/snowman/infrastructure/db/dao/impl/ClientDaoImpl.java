@@ -17,7 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
 
     private static final int LOOKUP_TIMEOUT_MS = 1500;
-    private static final String LOOKUP_SQL = """
+    private static final String CLIENT_ROW_SQL = """
+        SELECT /*+ MAX_EXECUTION_TIME(%d) */ {c.*}
+        FROM client c WHERE c.id = :clientId
+        """.formatted(LOOKUP_TIMEOUT_MS);
+    private static final String CLIENT_WITH_PROJECTS_SQL = """
         SELECT /*+ MAX_EXECUTION_TIME(%d) */ {c.*}, {p.*}
         FROM client c LEFT JOIN project p ON p.client_id = c.id
         WHERE c.id = :clientId
@@ -26,6 +30,16 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
     @Override
     @Transactional(readOnly = true)
     public Client getClient(int clientId) {
+        return lookupClient(clientId, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Client findClientRow(int clientId) {
+        return lookupClient(clientId, false);
+    }
+
+    private Client lookupClient(int clientId, boolean includeProjects) {
         Session session = getEntityManager().unwrap(Session.class);
         return session.doReturningWork(connection -> {
             int originalTimeout = connection.getNetworkTimeout();
@@ -33,8 +47,11 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
                 connection.setNetworkTimeout(Runnable::run, LOOKUP_TIMEOUT_MS);
             }
             try {
-                var query = session.createNativeQuery(LOOKUP_SQL, Client.class, "c");
-                query.addFetch("p", "c", "projects");
+                var query = session.createNativeQuery(
+                    includeProjects ? CLIENT_WITH_PROJECTS_SQL : CLIENT_ROW_SQL, Client.class, "c");
+                if (includeProjects) {
+                    query.addFetch("p", "c", "projects");
+                }
                 return query.setParameter("clientId", clientId).uniqueResult();
             } finally {
                 if ((originalTimeout == 0 || originalTimeout > LOOKUP_TIMEOUT_MS) && !connection.isClosed()) {
@@ -42,12 +59,6 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
                 }
             }
         });
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Client findClientRow(int clientId) {
-        return getEntityManager().find(Client.class, clientId);
     }
 
     @Override
