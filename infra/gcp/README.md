@@ -696,8 +696,8 @@ column set from changeset 008, require 13 matching rows on each database,
 and stop if any column is missing, signed with the wrong type, or has a
 different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
-Backfill `user.iap_subject` on DC MySQL using each
-caller's verified IAP subject. Never run these changes during the full dump.
+Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
+using their verified IAP subjects. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
@@ -1710,11 +1710,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    primary hostname after DNS moves, not through the pre-DNS hostname.
    For DNS64 clients, a matching AAAA answer is not enough: make that
    signed-in probe from each affected client network over NAT64. Use
-   `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'` with the
-   signed request on the primary hostname, without `--resolve` or
-   redirects. Require trusted TLS, an HTTP 200 with the expected authorized
-   record, and a connected peer address matching one of the validated
-   synthesized AAAA answers. An IPv4 or proxied success does not count.
+   `curl --ipv6 --noproxy '*'` with the signed request on the primary
+   hostname, without `--resolve` or redirects. Use a single
+   `--write-out '\nHTTP status: %{http_code}\nRemote IP: %{remote_ip}\n'`.
+   Require trusted TLS, `HTTP status: 200` with the expected authorized
+   record, and a `Remote IP` matching one of the validated synthesized
+   AAAA answers. An IPv4 or proxied success does not count.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
    primary hostname. Keep routine writes paused through step 7's browser
