@@ -96,6 +96,9 @@ jobs:
             fi
           done
           [[ "$TARGET" == staging || "$TARGET" == production ]] || exit 1
+          if [[ "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            exit 0
+          fi
           environment_endpoint="repos/$GITHUB_REPOSITORY/environments/$TARGET/variables"
           if ! names=$(variable_names "$environment_endpoint"); then
             echo "::error::Cannot list variables in the protected $TARGET environment. Check the audit token's repository Environments read permission."

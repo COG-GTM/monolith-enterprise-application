@@ -163,6 +163,25 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertNotIn("do-not-log", result.stdout + result.stderr)
                     self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], expected_calls)
 
+        for bootstrap, expected_calls, error in (
+            ("true", [repo_call, org_call], ""),
+            ("false", [repo_call, org_call, "repos/test/snowman/environments/staging/variables?per_page=30"],
+             "Cannot list variables in the protected staging environment"),
+        ):
+            with self.subTest(bootstrap=bootstrap), tempfile.TemporaryDirectory() as temp:
+                call_log = Path(temp) / "calls"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "staging", "GH_TOKEN": "mock-token",
+                         "GITHUB_REPOSITORY": "test/snowman", "STAGING_BOOTSTRAP": bootstrap,
+                         "REPO_VARIABLES": json.dumps(empty), "ORG_VARIABLES": json.dumps(empty),
+                         "ENV_VARIABLES": "403", "CALLS": str(call_log)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                self.assertIn(error, result.stdout)
+                self.assertEqual(call_log.read_text().splitlines(), expected_calls)
+
     def test_approval_values_come_from_the_environment_api(self):
         script = self.workflow_script("Audit release approval variable scopes")
         mock = """
