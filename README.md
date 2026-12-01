@@ -165,7 +165,7 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
 
-For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#L520-L623),
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#L520-L645),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL MySQL socket-factory URL, even with a MySQL password,
 bind-mount only `LIQUIBASE_ADC_FILE` read-only and point
