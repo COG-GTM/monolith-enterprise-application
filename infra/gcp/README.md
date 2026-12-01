@@ -2036,6 +2036,20 @@ even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+
+While both API write denies are live and before starting Cloud Run Quartz,
+rebuild DC reverse replication. Freeze DC local and operator writes,
+disable DC Quartz and verify that it has drained. Recreate or verify the
+dedicated Cloud SQL replication account, Secret Manager version and grants,
+using the [reverse replication procedure](#reverse-replication-during-the-rollback-window).
+After reconciliation and account grant changes, capture the executed GTID
+set of a consistent Cloud SQL application-data seed as the return boundary.
+Restore or reconcile DC to that seed and verify the baseline; do not reuse
+the previous cutover GTIDs or mark unreconciled GTIDs as executed. Use the
+same version-specific channel configuration, system-schema filter, GTID
+auto-position and verified TLS. Require both threads running without
+errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
+and zero lag. If any evidence is missing, stop and keep writes frozen.
 When a CI deploy account is configured, this apply also grants it
 `compute.securityPolicies.get` while the return write block is enabled.
 Cloud Armor policies do not expose resource-level IAM or a supported
@@ -2264,7 +2278,9 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    and the write deny before ending both snoozes. Then drain and stop
    the DC app and confirm its JVM has exited.
 
-Then set
+Recheck that both reverse-replication threads are running without errors,
+DC still contains the return GTID boundary, and lag is zero. Keep writes
+frozen and the write denies on if any check fails. Only then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
