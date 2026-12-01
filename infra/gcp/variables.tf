@@ -789,6 +789,11 @@ variable "primary_reader_iap_members" {
     ])
     error_message = "For each primary reader, configure at least one exact numeric /user/{id} or /employee/{id} read path."
   }
+
+  validation {
+    condition     = alltrue([for paths in values(var.primary_reader_iap_members) : try(length(paths) <= 12, false)])
+    error_message = "Configure at most 12 paths per primary reader to stay within the IAM condition logic operator limit."
+  }
 }
 
 variable "iap_synthetic_probe_service_account_email" {

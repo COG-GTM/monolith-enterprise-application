@@ -1936,7 +1936,8 @@ writes fenced; do not grant execution back to CI.
    for callers approved for unscoped API access. Move migrated read-only
    callers to `primary_reader_iap_members` instead. Map each principal
    to its own exact approved numeric `/user/{id}` and `/employee/{id}`
-   read paths, for example:
+   read paths (up to 12 per principal to stay within the IAM condition
+   operator limit), for example:
 
    ```hcl
    primary_reader_iap_members = {

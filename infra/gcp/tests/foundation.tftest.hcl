@@ -4397,6 +4397,34 @@ run "reject_primary_reader_on_shared_client_write_path" {
   expect_failures = [var.primary_reader_iap_members]
 }
 
+run "allow_twelve_paths_per_primary_reader" {
+  command = plan
+
+  variables {
+    primary_reader_iap_members = {
+      "user:reader@example.org" = [for id in range(12) : "/employee/${id}"]
+      "user:other@example.org"  = ["/employee/34"]
+    }
+  }
+
+  assert {
+    condition = length(regexall(
+      "&&|[|][|]", one(google_iap_web_backend_service_iam_member.primary_reader["user:reader@example.org"].condition).expression
+    )) == 12
+    error_message = "Twelve paths for one reader use exactly twelve logic operators regardless of the other readers' paths."
+  }
+}
+
+run "reject_thirteen_paths_for_one_primary_reader" {
+  command = plan
+
+  variables {
+    primary_reader_iap_members = { "user:reader@example.org" = [for id in range(13) : "/employee/${id}"] }
+  }
+
+  expect_failures = [var.primary_reader_iap_members]
+}
+
 run "route_primary_api_and_health_to_dc" {
   command = plan
 
