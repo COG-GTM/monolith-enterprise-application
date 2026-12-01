@@ -93,9 +93,12 @@ DNS/TLS, app, database and Slack destination are ready:
    `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
    The fast latency burn alert separately requires more than 72% of Cloud Run
    requests to exceed that threshold in both the 5-minute and 1-hour windows.
-   Keep latency above the threshold for enough requests to meet the criteria
-   for both alerts, then verify both incidents and Slack delivery after metric
-   ingestion.
+   Make the slow requests take at least twice the threshold and long enough
+   to exceed the next latency histogram bucket boundary above it. The fast
+   burn query interpolates within buckets, so requests just above the threshold
+   can still leave its estimated percentile below the threshold. Sustain
+   enough slow traffic to meet both alerts' criteria, then verify both
+   incidents and Slack delivery after metric ingestion.
 5. Exercise an ActiveMQ transport interruption with an adapter invocation and
    verify the interruption counter. Confirm broker recovery with a successful
    adapter invocation, not the resumed counter alone. Induce a retryable
