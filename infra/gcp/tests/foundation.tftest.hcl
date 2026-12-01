@@ -3473,7 +3473,7 @@ run "fence_predns_and_primary_for_return" {
       for key in ["app", "predns"] :
       length([for rule in google_compute_security_policy.app[key].rule : rule
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview &&
-      one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"]) == 1
+      try(one(one(rule.match).expr).expression, "") == "request.method != 'GET' && request.method != 'HEAD'"]) == 1
     ])
     error_message = "Both Cloud Run API policies must deny writes during return, including after the primary route moves off DC."
   }
