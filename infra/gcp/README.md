@@ -577,7 +577,9 @@ Use an approved read-only MySQL login profile for the DC query:
 Stop before freezing writes if status fails, any other changeset is pending,
 or the comparison fails. Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
-on DC MySQL. Stop if either is not `ON`. At the write freeze, have the DBA
+on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
+accounts, hosts and original write privileges at their exact scopes
+using `SHOW GRANTS`. At the write freeze, have the DBA
 revoke the app and Liquibase write grants while retaining the read
 privileges needed for health, and terminate sessions with open write
 transactions. Then set `super_read_only = ON` to fence operator writes.
@@ -1558,8 +1560,14 @@ traffic switch to provision the verification hostname.
    Keep the applicable API fence active throughout: the named maintenance
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
-   Only then, in either path, make DC MySQL writable and start or restart
-   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`.
+   Only then, in either path, make DC MySQL writable. Keep DC API traffic
+   and the verification write canary disabled. Have the DBA re-grant the
+   exact DC app and Liquibase write privileges recorded at cutover, to
+   the same accounts and scopes. Compare `SHOW GRANTS` for both accounts
+   with that record. If any privilege is missing or broader than recorded,
+   stop before starting Quartz or enabling the write canary. After the
+   grants match, start or restart the DC app with `MAINTENANCE_MODE=false`
+   and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
    In both paths, keep the Quartz-disabled DC instance serving
    health while starting the Quartz-enabled instance on a separate
    upstream port. Switch the existing TLS listener to the new instance
