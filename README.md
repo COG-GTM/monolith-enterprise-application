@@ -984,10 +984,11 @@ leave public uptime and DC alerts active.
    Use the configured paging service account and IAP programmatic client;
    require HTTP 200 and app-info JSON without redirects. Correlate the
    request with a DC listener or load-balancer log that shows the
-   replacement JVM's upstream port. If the log lacks an upstream port,
-   record the replacement's startup timestamp and listener switch, then
-   verify the successful probe occurred after both. Do not move API
-   traffic if verification fails. Also verify a signed-in `GET /user/{userId}` through the
+   replacement JVM's upstream port. A 200 or a probe timestamp alone does
+   not identify the JVM while the old one can still serve requests. If
+   upstream-port evidence is unavailable, remove the old JVM from the
+   listener or stop it, then rerun the probe. Do not move API traffic if
+   verification fails. Also verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC verification backend. A read is not the write gate.
    With `dc_failback.enable_canary_write = false`, remove and verify former
    readers' access, including inherited access, in a separate apply.
