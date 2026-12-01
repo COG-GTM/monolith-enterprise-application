@@ -448,16 +448,25 @@ running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
 channel removal below.
 
-Only after reverse replication is verified, query the promoted primary
-before enabling Quartz:
+Before enabling Cloud Run Quartz, confirm the DC JVM that ran Quartz has
+exited and cannot restart with Quartz enabled. Record its Quartz
+`INSTANCE_NAME` from the DC startup logs or scheduler table. After reverse
+replication is verified, query the promoted primary for fresh scheduler rows:
 
 ```sql
 SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
-FROM QRTZ_SCHEDULER_STATE;
+FROM QRTZ_SCHEDULER_STATE
+WHERE LAST_CHECKIN_TIME >
+      CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
+        - (2 * CHECKIN_INTERVAL + 7500);
 ```
 
-Require zero rows, including stale rows; investigate any remaining scheduler
-state before proceeding.
+Require zero rows from this query: a row is fresh if its last check-in is
+newer than two check-in intervals plus a 7.5-second margin. Stale DC rows
+can have replicated even after a clean stop and do not block startup.
+Do not clear them manually; Cloud Run Quartz's cluster recovery removes
+stale DC scheduler state after it starts. A stale row is not a substitute
+for confirming the DC JVM exited.
 
 Pin 100% of Cloud Run traffic to the named maintenance revision, not
 `LATEST`, before creating the API revision with `MAINTENANCE_MODE=false`
@@ -471,29 +480,31 @@ revision. #86 already sets `template.scaling.min_instance_count = 1` and
 `cpu_idle = false` in `infra/gcp/run.tf`.
 
 Following #86's private tag verification procedure in `infra/gcp/README.md`,
-temporarily tag the exact ready API revision (`API_REVISION`) without giving
+temporarily tag the exact ready API revision (`API_REVISION`) with
+`return-check` (the tag expected by #86's verifier) without giving
 it any production traffic. Keep internal/load-balancer ingress and restrict
 direct tag invocation to an approved authenticated in-VPC verifier. Do not
 route any public load-balancer hostname to the tag.
 
 ```sh
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
-  --update-tags="quartz-check=${API_REVISION}"
+  --update-tags="return-check=${API_REVISION}"
 gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
   --format='yaml(status.traffic)'
 ```
 
 Confirm the tag resolves to the intended revision at 0% and the named
 maintenance revision still has 100%. With the tag in place, confirm at least
-one instance is running and verify that the table contains exactly
-one fresh `snowman` row per running Quartz-enabled Cloud Run instance and
-no other rows. Match `INSTANCE_NAME` to the Quartz instance IDs in the Cloud
-Run startup logs and use the freshness query under [Clustering](#clustering).
+one instance is running and verify that only the running Quartz-enabled
+Cloud Run instances have fresh `snowman` rows, one per instance. Match
+`INSTANCE_NAME` to the Quartz instance IDs in the Cloud Run startup logs
+and use the freshness query above. Run the same query without its
+`WHERE` clause to confirm the recorded DC scheduler row is gone.
 Remove the tag after the check, whether it passes or fails:
 
 ```sh
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
-  --remove-tags=quartz-check
+  --remove-tags=return-check
 ```
 
 Confirm the tag is gone and undo temporary verifier access using #86's
