@@ -292,9 +292,9 @@ proceeding. Backfill
 deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
-Before deploying, also identify and notify callers that read `/user` directly
-from DC Jetty. Keep their existing listener running until the parallel
-rollout and reader migration below are verified.
+Before deploying, also identify and notify callers that read or write
+`/user` directly on DC Jetty. Keep their existing listener running until
+the parallel rollout and both handoffs below are verified.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
@@ -322,9 +322,20 @@ backend audiences in that order. Use the DC verification hostname to make a
 signed-in `GET /user/{id}` as the owner (or an allowed admin) with an IAP
 grant on that backend. Require HTTP 200 and the expected user row without a
 `password` field. After it passes, move the notified readers to the IAP
-path and confirm they can read their authorized rows. Only then retire
-the old direct-Jetty listener and stop the old app on every host. Disable
-its service or supervisor from restarting it and verify its JVM has exited;
+path and confirm they can read their authorized rows.
+
+Before retiring the old listener, move direct writers to the hardened
+Jetty instance's private hostname and port configured above (not the DC
+verification hostname). While `USER_OWNERSHIP_ENFORCED=false`, these
+legacy writes do not require IAP. From that private network, issue an
+unauthenticated `DELETE /user/{id}/delete` for a designated disposable
+user on the hardened listener. Require HTTP 200 and verify the test row
+was deleted from DC MySQL; a 200 alone also covers an already missing row.
+Confirm the notified writers have switched to the hardened private endpoint.
+
+Only then retire the old direct-Jetty listener and stop the old app on
+every host. Disable its service or supervisor from restarting it and
+verify its JVM has exited;
 the Quartz table cannot confirm that a RAMJobStore scheduler has stopped.
 Once the old instances are gone, restart the hardened instance with
 `QUARTZ_ENABLED=true` if DC is to keep running reporting before the cutover
@@ -426,6 +437,13 @@ API backend before the switch. The Cloud Run API audience is already in
 the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
 API hostname; the DC verification hostname is not a fallback for reads
 while DC is in maintenance.
+
+At the same DNS move, switch the legacy writers from the hardened DC
+private endpoint to the primary Cloud Run IAP API hostname. Make sure
+they have Cloud Run IAP access and sign in (or use their approved
+programmatic IAP credentials) before sending writes. Cloud Run enforces
+the endpoint's owner-or-admin or admin requirements; direct unauthenticated
+writes cannot continue there.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
