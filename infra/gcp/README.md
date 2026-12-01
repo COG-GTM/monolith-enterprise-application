@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `9823224`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9823224)
+[#96 at `543aeb4`](https://github.com/COG-GTM/monolith-enterprise-application/commit/543aeb4)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -327,8 +327,9 @@ a bridged message and match its full body to what the publisher sent over
 JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
 and every publisher-set JMS property as a same-name Pub/Sub attribute.
 Missing publisher or parity evidence blocks the switch for that queue.
-Before draining a queue, verify every publisher has stopped sending to
-JMS or the verified bridge is active for its remaining JMS publishers.
+Before draining a queue, verify every JMS send to it is stopped or
+bridged to the matching Pub/Sub topic, including Snowman's own `both`
+dual-publish sends.
 Then confirm the queue is empty on every broker serving it or its remaining
 messages have been bridged to the matching Pub/Sub topic. Recheck every
 broker for new unhandled messages immediately before switching the last

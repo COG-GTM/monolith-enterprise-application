@@ -758,7 +758,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `9823224`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9823224)
+[#96 at `543aeb4`](https://github.com/COG-GTM/monolith-enterprise-application/commit/543aeb4)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
@@ -811,8 +811,9 @@ must decode a bridged message and match its full body to what the publisher
 sent over JMS. Verify that `JMSCorrelationID` becomes `correlationId` and
 every publisher-set JMS property is carried as a same-name Pub/Sub
 attribute. Missing publisher or parity evidence blocks that queue's switch.
-First verify every publisher has stopped sending to JMS or the verified
-bridge is active for remaining JMS publishers. Then verify the queue is
+First verify every JMS send to the queue is stopped or bridged to the
+matching Pub/Sub topic, including Snowman's own `both` dual-publish sends.
+Then verify the queue is
 empty on every serving broker or its remaining messages have been bridged
 to Pub/Sub. Before switching its last JMS consumer, recheck every broker
 for new unhandled messages; repeat the drain and recheck if any appear.
