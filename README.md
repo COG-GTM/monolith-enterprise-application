@@ -192,6 +192,7 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
+| `HTTP_BIND_ADDRESS` | Unset (all interfaces); bind hardened DC behind its same-host TLS listener to `127.0.0.1` |
 | `JDBC_URL` | Required |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
@@ -205,6 +206,7 @@ environment variables with these local development defaults:
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
+| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins, without paths, for approved browser callers such as the primary and pre-DNS hostnames |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before Spring MVC route and method matching (including 405); DC matches first. On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
@@ -302,6 +304,14 @@ return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or
 scheme, host, and port or the origin of an absolute HTTP(S) `IAP_AUDIENCE`
 entry. Google backend resource paths contain no host and do not add an
 allowed origin. Programmatic clients can omit all three headers.
+Cloud Run uses the GFE's `X-Forwarded-Proto: https` and the request host
+for the public origin, not `X-Forwarded-Host`. On DC, Jetty accepts the
+forwarded HTTPS scheme and host only if bound to loopback and the immediate
+peer is loopback. The TLS listener must overwrite both headers with the
+validated public authority and HTTPS scheme; it must not relay client values.
+If the public authority is rewritten or an approved browser uses a separate
+origin, set `ALLOWED_WRITE_ORIGINS` explicitly (for example,
+`https://api.example.com,https://predns.example.com`).
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
@@ -370,10 +380,12 @@ Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively.
-Start the hardened build as a parallel DC instance on a separate private
-port or host, using the same DC MySQL database. Point the DC TLS listener
-at that instance for the verification hostname, without changing the
-existing direct-Jetty listener. #86's DC backends share one NEG endpoint,
+On the **same host as the DC TLS listener**, start the hardened build on
+a different port using the same DC MySQL database. Set
+`HTTP_BIND_ADDRESS=127.0.0.1` and point the TLS listener at
+`http://127.0.0.1:<upstream-port>` for the verification hostname. Do not
+use an unencrypted cross-host hop or expose the upstream port on the network.
+Leave the existing direct-Jetty listener unchanged. #86's DC backends share one NEG endpoint,
 so make the change at the DC TLS listener, not by adding a second NEG
 endpoint. Keep `dc_failback.route_health`, `dc_failback.route_api`, and
 `dc_failback.enable_canary_write` off. Set `QUARTZ_ENABLED=false` in the
@@ -466,14 +478,19 @@ WHERE TABLE_SCHEMA = DATABASE()
 **Before the write freeze**, run `status --verbose` from the digest-pinned
 Liquibase release image against a staging database or a restored DC snapshot,
 not production. Require no pending changesets other than the already-recorded
-repeatable 008. To verify the filenames resolved by the image, run the same
+repeatable 008, then run `update` and verify a fresh execution of 008 there.
+To verify the filenames resolved by the image, run the status
 command against an empty disposable schema so that it lists all changesets,
 then compare each `(ID, AUTHOR, FILENAME)` tuple with the actual DC records.
 For example, in Bash, set `LIQUIBASE_IMAGE` to the release image's immutable
 `image@sha256:...` reference. Set `STAGING_JDBC_URL` and `EMPTY_JDBC_URL` to
 the two test schemas and export credentials that can reach both from the
 container. Set `DC_SCHEMA` to the DC schema name and configure the
-`snowman-dc` read-only MySQL login path. Both test schemas must be reachable
+`snowman-dc` read-only MySQL login path. Set `STAGING_SCHEMA` and configure
+the read-only `snowman-staging` login path for the **same** staging database
+as `STAGING_JDBC_URL`. Use a dedicated rehearsal database, with no concurrent
+Liquibase runs and synchronized MySQL and Liquibase clocks in UTC.
+Both test schemas must be reachable
 from Docker's default network. For IAM authentication, leave the password unset as described
 in the [Liquibase job setup](#liquibase-job).
 
@@ -484,15 +501,21 @@ set -euo pipefail
 : "${EMPTY_JDBC_URL:?Set the empty disposable schema JDBC URL}"
 : "${LIQUIBASE_COMMAND_USERNAME:?Export the username for both test schemas}"
 : "${DC_SCHEMA:?Set the DC schema name for the snowman-dc login path}"
+: "${STAGING_SCHEMA:?Set the staging schema name for the snowman-staging login path}"
 [[ "$LIQUIBASE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
 work=$(mktemp -d)
-trap 'rm -f "$work"/{staging.log,empty.log,staging.tsv,image.tsv,dc.tsv,repeatable.tsv}; rmdir "$work"' EXIT
-release_status() {
-  docker run --rm -e "LIQUIBASE_COMMAND_URL=$1" \
+trap 'rm -f "$work"/{staging.log,empty.log,staging.tsv,image.tsv,dc.tsv,repeatable.tsv,checksum.log}; rmdir "$work"' EXIT
+release_liquibase() {
+  local url=$1
+  shift
+  docker run --rm -e "LIQUIBASE_COMMAND_URL=$url" \
     -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
     -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
     -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
-    "$LIQUIBASE_IMAGE" status --verbose
+    "$LIQUIBASE_IMAGE" "$@"
+}
+staging_sql() {
+  mysql --login-path=snowman-staging --database="$STAGING_SCHEMA" --batch --raw --skip-column-names -e "$1"
 }
 changesets() {
   awk -F '::' '/^[[:space:]]+[^:]+::[^:]+::[^:]+$/ {
@@ -501,8 +524,8 @@ changesets() {
     print $2 "\t" $3 "\t" $1
   }' "$1" | LC_ALL=C sort
 }
-release_status "$STAGING_JDBC_URL" > "$work/staging.log" 2>&1 || { cat "$work/staging.log" >&2; exit 1; }
-release_status "$EMPTY_JDBC_URL" > "$work/empty.log" 2>&1 || { cat "$work/empty.log" >&2; exit 1; }
+release_liquibase "$STAGING_JDBC_URL" status --verbose > "$work/staging.log" 2>&1 || { cat "$work/staging.log" >&2; exit 1; }
+release_liquibase "$EMPTY_JDBC_URL" status --verbose > "$work/empty.log" 2>&1 || { cat "$work/empty.log" >&2; exit 1; }
 changesets "$work/staging.log" > "$work/staging.tsv"
 changesets "$work/empty.log" > "$work/image.tsv"
 test "$(wc -l < "$work/image.tsv")" -eq 14
@@ -514,10 +537,35 @@ mysql --login-path=snowman-dc --database="$DC_SCHEMA" --batch --raw --skip-colum
   -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' \
   | LC_ALL=C sort > "$work/dc.tsv"
 diff -u "$work/dc.tsv" "$work/image.tsv"
+
+id=008-validate-quartz-jobstore
+author=snowman
+filename=src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml
+printf '%s\t%s\t%s\n' "$id" "$author" "$filename" | diff -u "$work/repeatable.tsv" -
+release_liquibase "$STAGING_JDBC_URL" calculate-checksum \
+  --changeset-identifier="$filename::$id::$author" > "$work/checksum.log" 2>&1 \
+  || { cat "$work/checksum.log" >&2; exit 1; }
+expected_md5=$(grep -Ei '^[[:space:]]*[0-9]+:[0-9a-f]{32}[[:space:]]*$' "$work/checksum.log" | tr -d '[:space:]')
+[[ "$expected_md5" =~ ^[0-9]+:[0-9a-fA-F]{32}$ ]]
+identity="ID='$id' AND AUTHOR='$author' AND FILENAME='$filename'"
+previous=$(staging_sql "SELECT COALESCE(DEPLOYMENT_ID, 'none') FROM DATABASECHANGELOG WHERE $identity")
+[[ "$previous" =~ ^([0-9]+|none)$ ]]
+started=$(staging_sql 'SELECT CURRENT_TIMESTAMP()')
+[[ "$started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]
+release_liquibase "$STAGING_JDBC_URL" update
+execution=$(staging_sql "SELECT DEPLOYMENT_ID FROM DATABASECHANGELOG WHERE $identity
+  AND DATEEXECUTED >= '$started' AND EXECTYPE IN ('EXECUTED', 'RERAN')
+  AND (MD5SUM IS NULL OR MD5SUM = '$expected_md5')")
+if [[ ! "$execution" =~ ^[0-9]+$ || "$execution" == "$previous" ]]; then
+  echo 'Staging changeset 008 did not record a fresh successful execution' >&2
+  exit 1
+fi
+printf 'Staging changeset 008 executed in deployment %s\n' "$execution"
 ```
 
 Use the DC login path for a read-only query. Stop and resolve any pending
-changeset other than 008, any missing record, or any filename mismatch before
+changeset other than 008, any missing record, any filename mismatch, or a
+missing fresh execution (including a checksum mismatch if populated) before
 freezing writes. This check does not replace the Cloud SQL check after DMS
 catches up.
 
@@ -1122,7 +1170,8 @@ these controls and the binlog audit in staging before production.
 
 1. Prepare the DC TLS listener with a verified read-serving DC instance
    (`MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`,
-   `USER_OWNERSHIP_ENFORCED=true`) against read-only, still-replicating DC
+   `USER_OWNERSHIP_ENFORCED=true`, `HTTP_BIND_ADDRESS=127.0.0.1`)
+   on the TLS listener's host against read-only, still-replicating DC
    MySQL. Keep both public routes on Cloud Run and the DC verification
    write canary off. Before maintenance, use the dedicated paging probe
    account on both the live Cloud Run primary hostname and the read-only
@@ -1256,13 +1305,15 @@ these controls and the binlog audit in staging before production.
    both global values are 0 before starting Quartz or enabling the write
    canary. Keep Liquibase execution paused. Keep the
    Quartz-disabled DC instance serving public health while starting the
-   replacement on a separate upstream port. Start the replacement
+   replacement on a separate loopback port on the same TLS listener host.
+   Start the replacement
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
-   `USER_OWNERSHIP_ENFORCED=true`,
+   `USER_OWNERSHIP_ENFORCED=true`, `HTTP_BIND_ADDRESS=127.0.0.1`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
    value (Cloud Run API, DC verification, and DC API, comma-separated),
    and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
-   TLS listener to the replacement only after its health passes; keep the
+   TLS listener to `http://127.0.0.1:<replacement-port>` only after the
+   replacement's health passes; keep the
    NEG unchanged and verify public health on DC again. Record the deployed
    audience list in `dc_failback.configured_iap_audience`; refresh both if any
    backend is replaced.

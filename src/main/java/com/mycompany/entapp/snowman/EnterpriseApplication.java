@@ -50,9 +50,8 @@ public class EnterpriseApplication {
 
         final Server server = new Server();
 
-        final ServerConnector serverConnector = new ServerConnector(server);
-
-        serverConnector.setPort(resolvePort(System.getenv("PORT"), System.getProperty("port")));
+        final ServerConnector serverConnector = httpConnector(server,
+            resolvePort(System.getenv("PORT"), System.getProperty("port")), System.getenv("HTTP_BIND_ADDRESS"));
 
         server.setConnectors(new Connector[]{serverConnector});
 
@@ -168,5 +167,14 @@ public class EnterpriseApplication {
         } catch (NumberFormatException e) {
             return DEFAULT_PORT;
         }
+    }
+
+    static ServerConnector httpConnector(Server server, int port, String address) {
+        var connector = new ServerConnector(server);
+        connector.setPort(port);
+        if (address != null && !address.isBlank()) {
+            connector.setHost(address.trim());
+        }
+        return connector;
     }
 }

@@ -28,9 +28,13 @@ public class CloudRunIapFilter implements Filter {
 
     public static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
     private static final String VERIFIED_CALLER = CloudRunIapFilter.class.getName() + ".verifiedCaller";
+    private static final Set<String> LOOPBACK_ADDRESSES = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1");
 
     private IapIdentity identity;
     private Set<Origin> audienceOrigins;
+    private Set<Origin> allowedWriteOrigins = Set.of();
+    private boolean cloudRun;
+    private boolean loopbackProxy;
 
     public CloudRunIapFilter() {
     }
@@ -40,8 +44,15 @@ public class CloudRunIapFilter implements Filter {
     }
 
     CloudRunIapFilter(IapIdentity identity, String audiences) {
+        this(identity, audiences, "", false);
+    }
+
+    CloudRunIapFilter(IapIdentity identity, String audiences, String allowedWriteOrigins, boolean loopbackProxy) {
         this.identity = identity;
         this.audienceOrigins = audienceOrigins(audiences);
+        this.allowedWriteOrigins = parseAllowedOrigins(allowedWriteOrigins);
+        this.cloudRun = identity != null;
+        this.loopbackProxy = loopbackProxy;
     }
 
     @Override
@@ -49,8 +60,11 @@ public class CloudRunIapFilter implements Filter {
         String audiences = System.getenv().getOrDefault("IAP_AUDIENCE", "");
         if (audienceOrigins == null) {
             audienceOrigins = audienceOrigins(audiences);
+            allowedWriteOrigins = parseAllowedOrigins(System.getenv().getOrDefault("ALLOWED_WRITE_ORIGINS", ""));
+            cloudRun = System.getenv("K_SERVICE") != null;
+            loopbackProxy = LOOPBACK_ADDRESSES.contains(System.getenv().getOrDefault("HTTP_BIND_ADDRESS", "").trim());
         }
-        if (identity == null && System.getenv("K_SERVICE") != null) {
+        if (identity == null && cloudRun) {
             try {
                 identity = new IapIdentity(audiences,
                     System.getenv().getOrDefault("IAP_ADMIN_SUBJECTS", ""));
@@ -122,9 +136,45 @@ public class CloudRunIapFilter implements Filter {
             return false;
         }
         Origin source = headers.size() == 1 ? Origin.parse(headers.get(0), !hasOrigin) : null;
-        return source == null
-            || (!source.equals(Origin.of(request.getScheme(), request.getServerName(), request.getServerPort()))
-                && !audienceOrigins.contains(source));
+        return source == null || (!source.equals(publicOrigin(request))
+            && !audienceOrigins.contains(source) && !allowedWriteOrigins.contains(source));
+    }
+
+    private Origin publicOrigin(HttpServletRequest request) {
+        if ("https".equalsIgnoreCase(singleHeader(request, "X-Forwarded-Proto"))) {
+            if (cloudRun) {
+                return Origin.of("https", request.getServerName(), 443);
+            }
+            if (loopbackProxy && LOOPBACK_ADDRESSES.contains(request.getRemoteAddr())) {
+                String host = singleHeader(request, "X-Forwarded-Host");
+                if (host != null) {
+                    return Origin.parse("https://" + host, false);
+                }
+            }
+        }
+        return Origin.of(request.getScheme(), request.getServerName(), request.getServerPort());
+    }
+
+    private static String singleHeader(HttpServletRequest request, String name) {
+        var values = request.getHeaders(name);
+        if (!values.hasMoreElements()) {
+            return null;
+        }
+        String value = values.nextElement().trim();
+        return values.hasMoreElements() || value.contains(",") || value.isEmpty() ? null : value;
+    }
+
+    private static Set<Origin> parseAllowedOrigins(String configured) {
+        if (configured.isBlank()) {
+            return Set.of();
+        }
+        return Arrays.stream(configured.split(",", -1)).map(String::trim).map(value -> {
+            Origin origin = Origin.parse(value, false);
+            if (origin == null || !"https".equals(origin.scheme())) {
+                throw new IllegalArgumentException("ALLOWED_WRITE_ORIGINS must contain only HTTPS origins");
+            }
+            return origin;
+        }).collect(Collectors.toUnmodifiableSet());
     }
 
     private static Set<Origin> audienceOrigins(String audiences) {
