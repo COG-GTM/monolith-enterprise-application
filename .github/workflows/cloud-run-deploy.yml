@@ -79,7 +79,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.VARIABLE_SCOPE_AUDIT_TOKEN }}
-          CLOUD_RUN_BOOTSTRAP_IMAGE: ${{ vars.CLOUD_RUN_BOOTSTRAP_IMAGE }}
         run: |
           printf 'DEPLOY_STARTED_AT=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
           if [[ -z "$GH_TOKEN" ]]; then
@@ -119,22 +118,15 @@ jobs:
             fi
           done
           [[ "$TARGET" == staging || "$TARGET" == production ]] || exit 1
-          bootstrap_image=${CLOUD_RUN_BOOTSTRAP_IMAGE:-us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63}
-          if [[ ! "$bootstrap_image" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::CLOUD_RUN_BOOTSTRAP_IMAGE must be a digest-pinned image matching Terraform cloud_run_bootstrap_image."
-            exit 1
-          fi
-          printf 'BOOTSTRAP_IMAGE=%s\n' "$bootstrap_image" >> "$GITHUB_ENV"
-          if [[ "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
-            exit 0
-          fi
           environment_endpoint="repos/$GITHUB_REPOSITORY/environments/$TARGET/variables"
           if ! names=$(variable_names "$environment_endpoint"); then
             echo "::error::Cannot list variables in the protected $TARGET environment. Check the audit token's repository Environments read permission."
             exit 1
           fi
           for name in "${protected[@]}"; do
-            [[ "$name" != CLOUD_RUN_BOOTSTRAP_IMAGE ]] || continue
+            if [[ "$name" != CLOUD_RUN_BOOTSTRAP_IMAGE && "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
+              continue
+            fi
             required=false
             case "$name" in
               APPROVED_LIQUIBASE_DIGEST)
@@ -160,6 +152,14 @@ jobs:
                 echo "::error::Cannot read $name from the protected $TARGET environment or its value is empty or malformed."
                 exit 1
               fi
+            fi
+            if [[ "$name" == CLOUD_RUN_BOOTSTRAP_IMAGE ]]; then
+              value=${value:-us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63}
+              if [[ ! "$value" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
+                echo "::error::CLOUD_RUN_BOOTSTRAP_IMAGE must be a digest-pinned image matching Terraform cloud_run_bootstrap_image."
+                exit 1
+              fi
+              name=BOOTSTRAP_IMAGE
             fi
             printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done

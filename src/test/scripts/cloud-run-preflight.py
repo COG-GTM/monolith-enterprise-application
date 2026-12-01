@@ -324,6 +324,10 @@ class CloudRunPreflightTest(unittest.TestCase):
         gh() {
           if [[ "$1" == api && "$2" == "repos/test/snowman/environments/$TARGET/variables/"* ]]; then
             printf '%s\\n' "$2" >> "$CALLS"
+            if [[ "$2" == */CLOUD_RUN_BOOTSTRAP_IMAGE && -n "${BOOTSTRAP_VARIABLE:-}" ]]; then
+              printf '%s\\n' "$BOOTSTRAP_VARIABLE"
+              return 0
+            fi
             echo 'gh: HTTP 404' >&2
             return 1
           fi
@@ -393,11 +397,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertNotIn("do-not-log", result.stdout + result.stderr)
                     self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], expected_calls)
 
-        for bootstrap, expected_calls, error in (
-            ("true", [repo_call, org_call], ""),
-            ("false", [repo_call, org_call, "repos/test/snowman/environments/staging/variables?per_page=30"],
-             "Cannot list variables in the protected staging environment"),
-        ):
+        for bootstrap in ("true", "false"):
+            expected_calls = [repo_call, org_call, "repos/test/snowman/environments/staging/variables?per_page=30"]
+            error = "Cannot list variables in the protected staging environment"
             with self.subTest(bootstrap=bootstrap), tempfile.TemporaryDirectory() as temp:
                 call_log = Path(temp) / "calls"
                 result = subprocess.run(
@@ -422,7 +424,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "GITHUB_REPOSITORY": "test/snowman", "STAGING_BOOTSTRAP": "true",
                          "REPO_VARIABLES": json.dumps(empty), "ORG_VARIABLES": json.dumps(empty),
                          "CALLS": str(Path(temp) / "calls"), "GITHUB_ENV": str(output),
-                         "CLOUD_RUN_BOOTSTRAP_IMAGE": configured},
+                         "ENV_VARIABLES": json.dumps([{"total_count": 1, "variables": [
+                             {"name": "CLOUD_RUN_BOOTSTRAP_IMAGE"},
+                         ]}]) if configured else json.dumps(empty),
+                         "BOOTSTRAP_VARIABLE": json.dumps({"name": "CLOUD_RUN_BOOTSTRAP_IMAGE", "value": configured})},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(expected is None), result.stdout + result.stderr)
@@ -484,6 +489,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 else:
                     environment = dict(line.split("=", 1) for line in output.read_text().splitlines())
                     self.assertTrue(environment.pop("DEPLOY_STARTED_AT").isdigit())
+                    self.assertEqual(environment.pop("BOOTSTRAP_IMAGE"), BOOTSTRAP_IMAGE)
                     self.assertEqual(environment,
                                      {name: values.get(name, "") for name in (digest, complete, drain, iam, verifier, app)})
                     self.assertEqual(set(calls.read_text().splitlines()), set(values))
