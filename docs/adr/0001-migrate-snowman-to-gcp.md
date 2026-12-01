@@ -81,7 +81,7 @@ C4Container
 - **Encryption at rest:** Google-managed keys by default; CMEK if required by policy.
 - **Encryption in transit:** TLS at the LB; Cloud SQL connector (TLS); HA VPN (IPsec) to the DC.
 - **AuthN / AuthZ:** The API has none today. Cloud Run uses `internal-and-cloud-load-balancing` ingress to block direct public traffic and disables the default `run.app` URL to prevent an internal bypass. Grant `roles/run.invoker` to `allUsers` for the unauthenticated uptime probe and retain the IAP service agent grant. The LB path matcher sends only exact `/health` to the IAP-disabled backend and every other path to the IAP-protected backend. Apply a Cloud Armor rate-limit rule to `/health` on the IAP-disabled backend. IAP group membership is the only gate for `/client` and `/project` for now; `/user` gets per-account authorization by matching the verified IAP assertion's `sub` to `user.iap_subject` and stops returning stored passwords before prod. Least-privilege service accounts.
-- **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `liquibase.properties`.
+- **Secrets:** Secret Manager; plaintext credentials removed from `application.properties` and `db/liquibase.properties`. Local Maven Liquibase commands use the same `JDBC_USERNAME` and `JDBC_PASSWORD` environment variables as the app, as documented in the README's Database Migration section.
 - **Audit logging:** Cloud Audit Logs (admin + data access on Cloud SQL and Secret Manager).
 - **Data residency / regions:** `us-central1` proposed; confirm.
 - **Policy sections satisfied:** none directly; policy is AWS-only (see exceptions).
