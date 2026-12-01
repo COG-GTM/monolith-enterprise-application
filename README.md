@@ -306,6 +306,10 @@ broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`
 When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
+Snowman uses ActiveMQ Classic client 6.1.8. For
+[CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt),
+use a patched broker: 5.18.7 or later in 5.18.x, 5.19.0 or later in 5.19.x,
+or 6.1.6 or later in 6.1.x. The client upgrade does not patch a separate broker.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.

@@ -34,7 +34,7 @@
         <joda.time.version>2.12.7</joda.time.version>
         <jcache.version>1.1.1</jcache.version>
         <ehcache.version>3.10.8</ehcache.version>
-        <activemq.version>6.1.4</activemq.version>
+        <activemq.version>6.1.8</activemq.version>
         <quartz.version>2.5.0</quartz.version>
         <hikari.version>6.3.3</hikari.version>
         <logback.version>1.5.32</logback.version>
