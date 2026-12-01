@@ -417,8 +417,10 @@ state; leave Cloud Run's audience unchanged. Set
 legacy behavior only for direct `/user` writes without an IAP assertion.
 Reads still require IAP and owner-or-admin authorization. A `/user` write
 through IAP, including a pre-cutover canary, must present a valid IAP
-assertion and pass the route's authorization: use the row's owner or an
-approved admin where allowed, and an approved admin for admin-only routes.
+assertion and pass the route's authorization. For operations on an existing
+row, use its owner or an approved admin. Only a cross-user delete requires
+admin access among the supported writer operations; user creation and update
+do not persist because `UserDaoImpl.saveUser` is unimplemented.
 Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
 including through restarts, until the old direct-Jetty listener is retired
 and the old JVM has exited.
@@ -891,14 +893,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    Each cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
-   Require HTTP 200 and confirm deletion. An owner-only legacy delete
-   writer satisfies the production delete-route gate with a signed-in
-   `GET /user/{id}` returning HTTP 200 and its real row; never delete
-   that row. Rehearse each owner's delete in isolated Cloud Run staging
-   with the writer's own IAP identity and an approved disposable row
-   bound to it. Require HTTP 200 and confirm deletion without granting
-   admin access. Non-delete `/user` writers also verify ownership through
-   a signed-in GET of their real row.
+   Require HTTP 200 and confirm deletion. For each owner-only `/user`
+   writer, require both a signed-in `GET /user/{id}` returning HTTP 200
+   and its real row, and a valid signed-in `POST /user/update` targeting
+   another user's approved disposable row returning HTTP 403. The
+   denied update checks authorization before persistence; a self-update
+   is not a pass criterion because `UserDaoImpl.saveUser` is unimplemented
+   in both builds. Never delete the writer's live row. Rehearse self-delete
+   only in isolated Cloud Run staging, using the writer's own IAP identity
+   and an approved disposable row bound to it. Require HTTP 200 and confirm
+   deletion without granting admin access.
 
    If any writer check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
@@ -923,8 +927,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    not applicable only when the record above proves both builds lack
    support and documents the limitation and notification.
    For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
-   the pre-DNS signed-in GET of its real row satisfies that route's gate; it
-   must never delete that row. Exercise the delete route with the cross-user
+   the pre-DNS owner-only checks satisfy the production gate; the writer
+   must never delete its live row. Exercise the delete route with cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
    Any failed or missing required check blocks port closure and cutover sign-off. Keep DC
    in maintenance with writes blocked while resolving failures; do not
