@@ -812,6 +812,23 @@ run "prepare_private_return_tag_access" {
   }
 }
 
+run "reject_verifier_target_when_tag_access_returns_to_prepared" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "prepared"
+    return_verification_target = {
+      tag_url           = "https://return-check---snowman-example-uc.a.run.app"
+      service_url       = "https://snowman-example-uc.a.run.app"
+      expected_revision = "snowman-00001-example"
+      invoker_member    = "user:migration-operator@example.org"
+    }
+  }
+
+  expect_failures = [var.return_verification_target]
+}
+
 run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 

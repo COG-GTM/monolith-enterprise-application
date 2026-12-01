@@ -428,8 +428,15 @@ authentication. On that private endpoint, test
 that result on the hardened build; the live caller handoff was not tested.
 Confirm writers have moved to the private endpoint.
 
-Keep the old listener up until the read canary, reader access checks, and
-writer handoff all pass. Then retire the old listener, stop the old app on
+Before retirement, inventory every direct caller and route on the old
+listener, including `/client`, `/project`, `/employee`, `/user`,
+`/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
+caller and route, verify a replacement that actually serves it, using
+the private writer source controls where applicable. The IAP verification
+hostname does not serve all API paths. Require representative reads and
+writes through the replacements and confirm no caller still depends on
+the old listener. Keep it up if any replacement, read canary, reader
+access check, or writer handoff is unverified. Then retire it, stop the old app on
 every host, disable its service or supervisor from restarting it, and verify each old JVM has
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
@@ -746,6 +753,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Include the migrated DC readers in this check; their usual reads on the
    DC verification hostname do not count. Stop if the endpoint is not ready
    or any caller has not passed.
+   Through that production Cloud Run endpoint, read a known client that
+   has no local projects and require the expected upstream project ID in
+   the response. HTTP 200 alone is not a pass: the app can return the client
+   without enrichment if the client-system call over the VPN fails. Stop
+   before DNS if the expected project is absent.
 6. At the production DNS move, switch migrated readers from the DC IAP
    verification hostname to the **primary IAP-protected API hostname backed
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
@@ -756,16 +768,17 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    sign in or use approved programmatic IAP credentials before sending
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
-   Before deploying the cutover revision, add each migrated delete writer's
-   verified IAP `sub` to Terraform's `iap_admin_subjects` list, which
-   renders `IAP_ADMIN_SUBJECTS`. Do not set the env var out of band.
-   Before resuming routine writes, each migrated delete writer must use its
+   Before deploying the cutover revision, add the verified IAP `sub` of
+   each migrated delete writer that deleted other users' rows to Terraform's
+   `iap_admin_subjects` list, which renders `IAP_ADMIN_SUBJECTS`.
+   Do not grant admin to owner-only writers or set the env var out of band.
+   Before resuming routine writes, each of those admin delete writers must use its
    own production IAP identity on the primary Cloud Run API hostname to
    send `DELETE /user/{id}/delete` for a separate approved disposable user
    not bound to that writer. Require HTTP 200 and confirm the row was
    deleted. This verifies each writer's admin authorization as well as IAP
    access; another writer's success does not count.
-   Each non-delete writer signs in as itself and verifies that
+   Each owner-only or non-delete writer signs in as itself and verifies that
    `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
    row as a canary; doing so would remove the writer's IAP subject binding.
    Stop the handoff if any required check fails. The live writer canary
@@ -1638,7 +1651,8 @@ On success or failure, first clear `return_verification_target` and use
 the same targets above (include
 `-target=google_cloud_run_v2_job.return_verification` explicitly when
 removing the job) to remove the job and its temporary IAM grants.
-Verify the live grants are gone. Remove the `return-check` tag, set
+Verify the verifier job and its live grants are gone before changing tag
+access. Remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
 restoring any public invoker. Verify the live service has no tags and
 the default URL is disabled, then set
