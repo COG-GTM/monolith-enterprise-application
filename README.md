@@ -476,7 +476,7 @@ broker certificate:
 
 ```
 HARNESS_JMS_BROKER_URL=ssl://<dc-broker>:61617 HARNESS_EMPLOYEE_ID=<id> HARNESS_CLIENT_ID=<id> \
-  JMS_USERNAME=... JMS_PASSWORD=... mvn test -Dtest=MessagingHarnessITest -Dliquibase.should.run=false
+  JMS_USERNAME=... JMS_PASSWORD=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
 ```
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings

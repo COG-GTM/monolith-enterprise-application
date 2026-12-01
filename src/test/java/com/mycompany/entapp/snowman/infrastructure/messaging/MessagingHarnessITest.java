@@ -19,7 +19,8 @@ import static org.junit.Assume.assumeTrue;
  * correlation IDs and expected fixtures. It never consumes, so the real payroll and invoice consumers
  * receive them; the check passes only when each consumer confirms it consumed its message with that
  * correlation ID and its deserialized body matches every field of the fixture.
- * Runs only when HARNESS_JMS_BROKER_URL is set.
+ * Runs only when HARNESS_JMS_BROKER_URL is set and -Dharness.send=true is passed, so an ordinary build
+ * never resends to live queues.
  */
 public class MessagingHarnessITest {
 
@@ -34,6 +35,7 @@ public class MessagingHarnessITest {
 
     @Test
     public void sendsOneTestMessagePerAdapterForConsumersToConfirm() throws Exception {
+        assumeTrue("pass -Dharness.send=true to send the harness messages", Boolean.getBoolean("harness.send"));
         String brokerUrl = System.getenv("HARNESS_JMS_BROKER_URL");
         assumeTrue("HARNESS_JMS_BROKER_URL not set", brokerUrl != null && !brokerUrl.isBlank());
         int employeeId = requiredId("HARNESS_EMPLOYEE_ID");
