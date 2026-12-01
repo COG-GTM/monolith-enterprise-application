@@ -3088,6 +3088,14 @@ run "reject_post_retirement_pitr_deny_lift_without_probe_attestation" {
   command   = plan
   state_key = "retired_pitr_probe"
 
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
   variables {
     deployment_environment                    = "production"
     rollback_window_open                      = false
