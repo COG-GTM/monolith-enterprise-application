@@ -245,8 +245,9 @@ or test real service behavior.
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
-  backend. When `dc_failback.route_api` is on, the separate DC API backend
-  also grants the probe access so paging can continue on the primary hostname.
+  backend and the separate DC API backend before either DC route moves.
+  The pre-provisioned API grant lets paging continue on the primary hostname
+  once `dc_failback.route_api` is on.
   All probe grants are restricted to exact `/app/info`, the read-only endpoint
   used by #95. IAP matches the path, not the method; both DC Cloud Armor
   policies enforce GET on that path. Do not add the probe
@@ -426,29 +427,46 @@ Cloud SQL connector.
    replica before opening direct connections. Store its private key in
    Secret Manager outside Terraform: the pinned `google_sql_ssl_cert`
    resource would persist the generated key in state. Grant access only
-   to the authorized replication operator. Set
-   `require_cloud_sql_connector = false` and apply; Cloud SQL stays private
-   and requires trusted client certificates for direct connections. Cloud
-   SQL connectors continue to authenticate and encrypt their own connections.
+   to the authorized replication operator. In a separate, database-only
+   maintenance apply, set `require_cloud_sql_connector = false`. Reject the
+   plan if it also changes health or API routing. Entering
+   `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
+   cause downtime. Wait for the instance to be ready and verify an
+   IAM-authenticated connector connection before starting replication. Cloud SQL
+   stays private and requires trusted client certificates for direct connections.
    Use the exact replica address for the MySQL account and limit access at
    the network boundary: Cloud SQL authorized networks do not restrict
    private RFC 1918 clients. For a private non-RFC 1918 source, Terraform
    allow-lists only the replica's /32 while connector enforcement is relaxed.
-   Retrieve the password and client key through the
-   approved secret-handling procedure. On DC MySQL use `CHANGE REPLICATION
-   SOURCE TO` with the Cloud SQL private endpoint, `SOURCE_USER =
+   Fetch the Cloud SQL server CA and install the PEM on the DC replica:
+
+   ```sh
+   gcloud sql instances describe snowman-mysql --project=PROJECT_ID \
+     --format='value(serverCaCert.cert)' > server-ca.pem
+   ```
+
+   Retrieve the password and client key through the approved secret-handling
+   procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with a private
+   source endpoint whose identity matches the server certificate, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
-   GTID auto-position, and TLS with server certificate verification and the
-   dedicated client certificate and key (`SOURCE_SSL_CERT` and
-   `SOURCE_SSL_KEY`). Do not paste
+   GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
+   of the installed server CA PEM, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
+   dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
+   If the private endpoint cannot be verified, stop; do not disable verification.
+   Do not paste
    the password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs. Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
    Quartz tables exist there.
 4. After removing the reverse channel, whether on failback or when the
    rollback window closes, set `reverse_replication_host = null` and
-   `require_cloud_sql_connector = true` and apply to remove the user and its
-   secret and restore connector enforcement. Do not disable IAM user
+   `require_cloud_sql_connector = true` in a separate, database-only apply
+   that removes the user and secret and restores connector enforcement.
+   Reject any health or API route changes in that plan. Leaving
+   `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
+   cause downtime. Wait for the instance to recover and verify an
+   IAM-authenticated connector connection before any routing apply.
+   Do not disable IAM user
    registration for cleanup. Revoke the replica's client certificate and
    remove its private key from the replica and Secret Manager.
 
@@ -614,14 +632,13 @@ traffic switch to provision the verification hostname.
    verification hostname: public health traffic keeps the primary Host header,
    while the HTTPS health probe sends the verification hostname. Use a #89
    build that returns HTTP 503 when health is DOWN. Install a publicly trusted
-   backend certificate with both hostnames in its SANs, and make it the
-   default certificate on the DC listener so it is served without SNI.
-   The DC verification backend uses the verification hostname for SNI and
-   verifies its SAN and certificate chain against Google's public roots.
-   The separate public health and DC API backends validate the certificate
-   against the same roots using the primary hostname for SNI and SAN
-   validation. Configure the DC listener to serve the primary and retained
-   API Host headers on that TLS connection.
+   backend certificate with the stable verification hostname in its SANs,
+   and make it the default certificate on the DC listener so it is served
+   without SNI. All three backends use that hostname for SNI and certificate
+   validation, independently of the public API hostname. Keep the
+   verification hostname stable while DC serves traffic, and configure the
+   DC listener to accept the primary and retained HTTP Host headers over
+   that TLS connection.
    HTTPS load-balancer health probes themselves do not authenticate certificates.
    Leave `route_health` and `route_api` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
@@ -647,7 +664,7 @@ traffic switch to provision the verification hostname.
    (the shared OAuth client) when the verification hostname is enabled.
    The probe receives its own grants and does not replace the migration-operator
    list. The DC operator grants apply only to verification; the probe gets
-   a separate DC API grant only when that backend serves API traffic.
+   a separate DC API grant before that backend serves API traffic.
    Set `manage_dc_iap_settings = true` after reviewing the DC backends' existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,
@@ -702,8 +719,8 @@ traffic switch to provision the verification hostname.
    The last check is for TLS only; it does not replace the signed-in check.
    Before freezing writes, confirm that the probe account and shared client ID
    are configured in the applied failback environment, that the dedicated
-   probe grant is present on Cloud Run and DC verification only, and that the
-   shared client is registered on all three IAP backends. Do not freeze writes
+   exact-path probe grant is present and the shared client is registered on
+   Cloud Run, DC verification, and DC API. Do not freeze writes
    if any prerequisite is missing.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
@@ -759,7 +776,10 @@ traffic switch to provision the verification hostname.
    and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
    set. After reverse replication catches up, run `STOP REPLICA;` then
    `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
-   channel. Do not allow DC writes until the channel is removed. Then make
+   channel. Do not allow DC writes until the channel is removed. Restore
+   connector enforcement and clear the replication host using the separate
+   database-only apply above, with both route flags still false. Wait for
+   the Cloud SQL restart and verify Cloud Run health before proceeding. Then make
    DC MySQL writable and start or restart the DC app with
    `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
@@ -779,12 +799,12 @@ traffic switch to provision the verification hostname.
 
    ```sh
    curl --silent --show-error --include \
-     --resolve 'PRIMARY_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
-     --header 'Host: PRIMARY_DOMAIN' 'https://PRIMARY_DOMAIN:DC_TLS_PORT/health'
+     --resolve 'VERIFICATION_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
+     --header 'Host: PRIMARY_DOMAIN' 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
    ```
 
    Require HTTP 200 and `{"status":"UP"}` with normal certificate validation
-   for the primary hostname. If either health check fails, leave public
+   for the verification hostname. If either health check fails, leave public
    `/health` on Cloud Run and stop.
 
    Then set `dc_failback.enable_canary_write = true` and apply. Through the
@@ -806,9 +826,7 @@ traffic switch to provision the verification hostname.
    `version`. If this check fails, stop and leave public `/health` on Cloud Run.
 
 6. **Only after all the above gates pass**, set
-   `dc_failback.route_health = true`, restore
-   connector enforcement and clear the replication host as described above
-   now that the reverse channel is gone, and run an interactive Terraform apply
+   `dc_failback.route_health = true` and run an interactive Terraform apply
    with `dc_failback.route_api = false`. At the approval
    prompt, require both the URL map's top-level default service and the
    primary and retained API matchers' default services to remain unchanged. Reject
@@ -834,8 +852,9 @@ traffic switch to provision the verification hostname.
    with a GET-only `/app/info` rule, and the verification backend retains its
    method and canary limits.
    The Cloud Run API backend's 5xx alert is always enabled, including during
-   failback. While `route_api` is on, a second condition independently covers
-   the DC API backend. Each divides 5xx responses by all requests to its backend
+   failback, and its policy does not change when routing switches. While
+   `route_api` is on, a separate policy covers the DC API backend. Each
+   divides 5xx responses by all requests to its backend
    in one-minute windows and fires when the ratio stays above 5% for five minutes
    by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
    `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert

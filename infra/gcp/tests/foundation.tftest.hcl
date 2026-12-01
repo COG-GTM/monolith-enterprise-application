@@ -226,6 +226,7 @@ run "protected_foundation" {
   assert {
     condition = (
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      length(google_monitoring_alert_policy.dc_api_backend_5xx) == 0 &&
       one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0.05 &&
       one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "300s"
     )
@@ -1468,10 +1469,10 @@ run "configure_signed_in_dc_verification" {
   assert {
     condition = (
       one(google_compute_backend_service.dc_health[0].tls_settings).authentication_config == one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config &&
-      one(google_compute_backend_service.dc_health[0].tls_settings).sni == lower(var.domain) &&
-      one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == lower(var.domain)
+      one(google_compute_backend_service.dc_health[0].tls_settings).sni == var.dc_failback.verification_domain &&
+      one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain
     )
-    error_message = "The DC health backend must authenticate the server certificate chain and primary hostname."
+    error_message = "The DC health backend must authenticate the server certificate chain and stable DC hostname."
   }
 
   assert {
@@ -1543,9 +1544,11 @@ run "configure_signed_in_dc_verification" {
       one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
       one(one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
       !contains(keys(google_iap_web_backend_service_iam_member.dc_verification), one(google_iap_web_backend_service_iam_member.dc_synthetic_probe).member) &&
-      length(google_iap_web_backend_service_iam_member.dc_api_synthetic_probe) == 0
+      one(google_iap_web_backend_service_iam_member.dc_api_synthetic_probe).web_backend_service == google_compute_backend_service.dc_api[0].name &&
+      one(google_iap_web_backend_service_iam_member.dc_api_synthetic_probe).member == one(google_iap_web_backend_service_iam_member.synthetic_probe).member &&
+      one(one(google_iap_web_backend_service_iam_member.dc_api_synthetic_probe).condition).expression == "request.path == \"/app/info\""
     )
-    error_message = "Grant the same synthetic probe access to the DC IAP backend separately from the migration callers."
+    error_message = "Pre-provision exact-path probe grants on both DC IAP backends, separately from migration callers and before API routing moves."
   }
 }
 
@@ -1715,6 +1718,7 @@ run "route_primary_api_and_health_to_dc" {
   command = plan
 
   variables {
+    domain                                    = "new.snowman.example.org"
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
@@ -1782,10 +1786,12 @@ run "route_primary_api_and_health_to_dc" {
     condition = (
       google_compute_backend_service.dc_api[0].iap[0].enabled &&
       google_compute_backend_service.dc_api[0].security_policy == google_compute_security_policy.app["dc-api"].id &&
-      one(one(google_compute_backend_service.dc_api[0].tls_settings).subject_alt_names).dns_name == lower(var.domain) &&
-      one(google_compute_backend_service.dc_api[0].tls_settings).sni == lower(var.domain)
+      one(one(google_compute_backend_service.dc_api[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&
+      one(google_compute_backend_service.dc_api[0].tls_settings).sni == var.dc_failback.verification_domain &&
+      one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&
+      one(google_compute_backend_service.dc_health[0].tls_settings).sni == var.dc_failback.verification_domain
     )
-    error_message = "Use a distinct IAP API backend with the production WAF and authenticated backend TLS."
+    error_message = "Keep both active DC backend TLS identities pinned to the verification hostname rather than the public API hostname."
   }
 
   assert {
@@ -1806,16 +1812,18 @@ run "route_primary_api_and_health_to_dc" {
   assert {
     condition = (
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
-      google_monitoring_alert_policy.app_backend_5xx.combiner == "OR" &&
-      length(google_monitoring_alert_policy.app_backend_5xx.conditions) == 2 &&
-      alltrue([for backend in [google_compute_backend_service.app, google_compute_backend_service.dc_api[0]] :
-        length([for condition in google_monitoring_alert_policy.app_backend_5xx.conditions : condition
-          if contains(split(" AND ", one(condition.condition_threshold).denominator_filter), "resource.label.backend_target_name = \"${backend.name}\"") &&
+      one(google_monitoring_alert_policy.dc_api_backend_5xx).enabled &&
+      alltrue([for name, policy in {
+        (google_compute_backend_service.app.name)       = google_monitoring_alert_policy.app_backend_5xx
+        (google_compute_backend_service.dc_api[0].name) = one(google_monitoring_alert_policy.dc_api_backend_5xx)
+        } : length(policy.conditions) == 1 && alltrue([
+          for condition in policy.conditions :
+          contains(split(" AND ", one(condition.condition_threshold).denominator_filter), "resource.label.backend_target_name = \"${name}\"") &&
           one(condition.condition_threshold).filter == "${one(condition.condition_threshold).denominator_filter} AND metric.label.response_code_class = \"500\""
-        ]) == 1
+        ])
       ])
     )
-    error_message = "Keep independent LB metric 5xx ratios for Cloud Run and DC API traffic during failback."
+    error_message = "Keep the Cloud Run alert unchanged and create a separate DC API alert when routing moves."
   }
 }
 

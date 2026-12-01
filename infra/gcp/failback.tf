@@ -69,7 +69,7 @@ resource "google_compute_backend_service" "dc_health" {
   health_checks         = [google_compute_health_check.dc[0].id]
 
   dynamic "tls_settings" {
-    for_each = local.dc_verification_domain == null ? [] : [lower(var.domain)]
+    for_each = local.dc_verification_domain[*]
 
     content {
       sni                   = tls_settings.value
@@ -154,11 +154,11 @@ resource "google_compute_backend_service" "dc_api" {
   health_checks         = [google_compute_health_check.dc[0].id]
 
   tls_settings {
-    sni                   = lower(var.domain)
+    sni                   = local.dc_verification_domain
     authentication_config = "//networksecurity.googleapis.com/${google_network_security_backend_authentication_config.dc_verification[0].id}"
 
     subject_alt_names {
-      dns_name = lower(var.domain)
+      dns_name = local.dc_verification_domain
     }
   }
 
@@ -209,7 +209,7 @@ resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_api_synthetic_probe" {
-  count               = try(var.dc_failback.route_api, false) && local.dc_verification_domain != null && var.iap_synthetic_probe_service_account_email != null ? 1 : 0
+  count               = local.dc_verification_domain == null || var.iap_synthetic_probe_service_account_email == null ? 0 : 1
   web_backend_service = google_compute_backend_service.dc_api[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = "serviceAccount:${var.iap_synthetic_probe_service_account_email}"
