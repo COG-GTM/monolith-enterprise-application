@@ -177,6 +177,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one(regexall("[?&]cloudSqlInstance=([^&]+)", one([
+      for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+      env.value if env.name == "LIQUIBASE_COMMAND_URL"
+    ])))[0] == google_sql_database_instance.snowman.connection_name
+    error_message = "The Liquibase job must connect to the Terraform-managed Cloud SQL instance used as the DMS destination."
+  }
+
+  assert {
     condition = {
       for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
       env.name => env.value if contains(["LIQUIBASE_COMMAND_CHANGELOG_FILE", "LIQUIBASE_SEARCH_PATH"], env.name)

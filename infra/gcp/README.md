@@ -269,8 +269,13 @@ before starting DMS. Do not run a full apply during migration.
 
 ### Before the first Liquibase update after DMS promotion
 
-1. After promotion and workload IAM login verification, provision the Liquibase
-   job and verify it references the intended Liquibase image digest. If it
+1. After promotion and workload IAM login verification, enable and provision
+   the Liquibase job in the same project and Terraform state that created
+   the DMS destination. Check that the `cloudSqlInstance` parameter in the
+   job's `LIQUIBASE_COMMAND_URL` equals `terraform output -raw
+   cloud_sql_connection_name` in that state and matches the promoted instance
+   in DMS. Do not use the separate staging database or run the job if the
+   target differs. Verify the job references the intended Liquibase image digest. If it
    already exists with the placeholder or another image, update its image
    without executing it (Terraform ignores image changes). Do not trigger
    a release that runs `update` automatically before this gate.
@@ -281,8 +286,8 @@ before starting DMS. Do not run a full apply during migration.
    SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
    ```
 
-2. Run `liquibase status --verbose` with the same job, image and database
-   settings that will be used for `update`. Override the args for this
+2. Run `liquibase status --verbose` with the same job, image and promoted
+   database connection that will be used for `update`. Override the args for this
    execution only, then read the execution logs:
 
    ```sh
