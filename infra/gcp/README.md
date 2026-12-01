@@ -199,12 +199,27 @@ before starting DMS. Do not run a full apply during migration.
 
 1. In the staging project and state, plan and apply only the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
-   `google_sql_database_instance.snowman`, `google_service_account.run`, and
-   `google_project_iam_audit_config.data_access`. Terraform brings in their
-   dependencies. Finish this apply to configure audit logging before publishing
+   `google_sql_database_instance.snowman`, `google_service_account.run`,
+   `google_project_iam_audit_config.data_access`, `google_compute_subnetwork.run`,
+   `google_compute_network_peering_routes_config.private_services`, and
+   `module.ha_vpn`. Terraform includes the VPC, private services range and
+   peering as dependencies. Include the DC database administration client's
+   source prefix in `dc_vpn.route_cidrs`. Finish this apply before publishing
    broker secrets or running Liquibase. Do not target the Cloud Run service yet.
 2. Publish the two workload images and pin their digests, populate the two broker
-   secret containers, and prepare the staging database and IAM grants as above.
+   secret containers, and verify that the DC learns the private services range
+   and that the administration client's prefix is learned and exported to
+   Cloud SQL. Before connecting from the DC:
+   - Check that the principal running the Cloud SQL Auth Proxy has
+     `roles/cloudsql.client` on the staging project. If using IAM database
+     authentication, check that the login principal also has
+     `roles/cloudsql.instanceUser` and is registered as an IAM database user.
+   - From the same DC client, verify HTTPS access to `sqladmin.googleapis.com:443`
+     (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
+     response confirms connectivity). Verify TCP access to the instance's
+     private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
+   Start the Auth Proxy with `--private-ip`, then prepare the staging database
+   and IAM database grants as above.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
@@ -225,6 +240,9 @@ before starting DMS. Do not run a full apply during migration.
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
+   The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
+   traffic, so it does not detect outages with no requests. Review incidents in
+   Cloud Monitoring and attach an on-call notification channel before cutover.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.

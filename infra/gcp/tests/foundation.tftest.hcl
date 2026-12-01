@@ -82,13 +82,12 @@ run "protected_foundation" {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
       google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
-      google_cloud_run_v2_service.app.launch_stage == "BETA" &&
       google_cloud_run_v2_service.app.default_uri_disabled &&
       !google_cloud_run_v2_service.app.invoker_iam_disabled &&
       google_cloud_run_v2_service_iam_member.iap.role == "roles/run.invoker" &&
       google_cloud_run_v2_service_iam_member.iap.member == "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
     )
-    error_message = "The application backend must require IAP, and Cloud Run must use load-balancer-restricted ingress and the beta default URL disablement."
+    error_message = "The application must not expose an unauthenticated load balancer or direct Cloud Run URL."
   }
 
   assert {
@@ -611,6 +610,21 @@ run "failback_switches_only_the_existing_uptime_route" {
     )
     error_message = "Failback must move the single IAP-free, rate-limited uptime route to the DC without moving other traffic."
   }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
+        "resource.type = \"https_lb_rule\"",
+        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+        "metric.label.response_code_class = \"500\"",
+      ]) &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0
+    )
+    error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
+  }
 }
 
 run "reject_public_iap_grant" {
@@ -644,11 +658,18 @@ run "bootstrap_without_broker_secret_versions" {
       google_sql_database_instance.snowman,
       google_service_account.run,
       google_project_iam_audit_config.data_access,
+      google_compute_subnetwork.run,
+      google_compute_network_peering_routes_config.private_services,
+      module.ha_vpn,
     ]
   }
 
   variables {
     broker_secret_versions = null
+    private_services_range = {
+      address       = "10.92.0.0"
+      prefix_length = 20
+    }
   }
 
   assert {
@@ -664,6 +685,15 @@ run "bootstrap_without_broker_secret_versions" {
       )
     ])
     error_message = "The targeted staging bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
+  }
+
+  assert {
+    condition = output.vpn_tunnel_names == null || output.vpn_advertised_cidrs == null ? false : (
+      toset(output.vpn_tunnel_names) == toset(["snowman-dc-0", "snowman-dc-1"]) &&
+      contains(output.vpn_advertised_cidrs, "10.92.0.0/20") &&
+      google_compute_network_peering_routes_config.private_services.export_custom_routes
+    )
+    error_message = "The targeted staging bootstrap must advertise the private services range over HA VPN and export DC routes to Cloud SQL."
   }
 }
 

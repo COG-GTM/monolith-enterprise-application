@@ -251,3 +251,33 @@ resource "google_logging_metric" "retries" {
 
   depends_on = [google_project_service.foundation["logging.googleapis.com"]]
 }
+
+resource "google_monitoring_alert_policy" "app_backend_5xx" {
+  display_name = "Snowman Cloud Run API backend 5xx"
+  combiner     = "OR"
+  enabled      = true
+
+  conditions {
+    display_name = "5xx responses on the Cloud Run API backend"
+
+    condition_threshold {
+      filter = join(" AND ", [
+        "resource.type = \"https_lb_rule\"",
+        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+        "metric.label.response_code_class = \"500\"",
+      ])
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+}
