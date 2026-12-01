@@ -721,7 +721,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
 
    <a id="pre-dns-iap-isolation"></a>
 
-   Before the freeze and before DNS changes, pass [#86's primary writer
+   Before writer sign-off, enable `cutover_api_read_only = true` in a
+   separate interactive Terraform apply. Before the freeze and before DNS
+   changes, pass [#86's primary writer
    sign-off](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    Each writer uses its own production identity and existing primary IAP
    grant for a signed GET on the primary hostname pinned to the production
@@ -1536,7 +1538,8 @@ set `dc_failback.route_api = true` in a separate interactive Terraform apply
 with `dc_failback.route_health = true`. Verify the plan leaves Cloud Run
 and the read-only verification host unchanged while moving the primary
 and retained API hostnames to DC. Follow #86's signed read, exact paging
-probe and signed write-deny checks on DC.
+probe and signed write-deny checks on DC. While the API route is on DC,
+verify and record that the DC API 5xx alert policy is active.
 
 Whether the read-only rehearsal passes or is aborted, leave CI and
 writers paused. With Cloud Run still pinned to maintenance and the
@@ -1547,8 +1550,10 @@ interactive apply. Verify exact-revision public health, signed primary
 and retained API reads, and the paging probe on Cloud Run. Confirm reverse
 replication still runs, both DC MySQL read-only settings remain on and DC
 Quartz remains off. If staging originally followed `LATEST`, restore that
-policy only after confirming the verified revision is still latest-ready;
-verify it still serves 100%. End both rehearsal snoozes and verify monitoring
+policy only when both `status.latestCreatedRevisionName` and
+`status.latestReadyRevisionName` equal the verified revision. Otherwise
+keep the named pin and leave CI and writers paused. After restoring
+`LATEST`, verify the revision still serves 100%. End both rehearsal snoozes and verify monitoring
 is active before resuming CI and writers. Keep them paused if cleanup cannot
 be verified.
 A failed rehearsal still blocks production failback.

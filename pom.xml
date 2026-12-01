@@ -370,6 +370,12 @@
                     <excludedEnvironmentVariables>
                         <excludedEnvironmentVariable>K_SERVICE</excludedEnvironmentVariable>
                         <excludedEnvironmentVariable>K_REVISION</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_URL</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_USERNAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_PASSWORD</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_BROKER_URL</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_USERNAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_PASSWORD</excludedEnvironmentVariable>
                     </excludedEnvironmentVariables>
                 </configuration>
             </plugin>
@@ -448,7 +454,7 @@
                 </property>
             </activation>
             <properties>
-                <liquibase.url>${env.JDBC_URL}</liquibase.url>
+                <liquibase.url>jdbc:mysql://liquibase-env.invalid/snowman</liquibase.url>
             </properties>
         </profile>
         <profile>

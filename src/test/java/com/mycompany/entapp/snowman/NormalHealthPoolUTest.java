@@ -33,6 +33,14 @@ import static org.mockito.Mockito.when;
 
 public class NormalHealthPoolUTest {
 
+    @Test
+    public void testJvmDoesNotInheritDeploymentDatabaseOrBrokerSettings() {
+        for (String key : new String[]{"JDBC_URL", "JDBC_USERNAME", "JDBC_PASSWORD",
+                "JMS_BROKER_URL", "JMS_USERNAME", "JMS_PASSWORD"}) {
+            assertTrue(key + " must not reach the test JVM", !System.getenv().containsKey(key));
+        }
+    }
+
     @Rule
     public TemporaryFolder files = new TemporaryFolder();
 

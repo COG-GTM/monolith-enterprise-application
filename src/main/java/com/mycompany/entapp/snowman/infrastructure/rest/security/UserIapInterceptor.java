@@ -114,7 +114,10 @@ public class UserIapInterceptor implements HandlerInterceptor {
                 || EmployeeRestEndpoint.class.isAssignableFrom(controller)
                 || (write && ProjectRestEndpoint.class.isAssignableFrom(controller))) {
             CloudRunIapFilter.preventCaching(response);
-            if (verifiedCaller == null) {
+            if (ClientRestEndpoint.class.isAssignableFrom(controller)) {
+                request.setAttribute(CALLER_ATTRIBUTE,
+                    verifiedCaller == null ? identity.authenticate(assertion) : verifiedCaller);
+            } else if (verifiedCaller == null) {
                 identity.authenticate(assertion);
             }
         }

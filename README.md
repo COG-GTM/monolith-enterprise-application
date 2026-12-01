@@ -460,8 +460,9 @@ the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
 is unsupported; `password1`, `password2`, and `password3` are not accepted
 in the URL.
 Explicit `-Dliquibase.url` and `-Dliquibase.username` take precedence.
-Supply the password only via `JDBC_PASSWORD`: the JDBC driver reads it
-directly. Do not set `liquibase.password`, which Maven can log with `-X`.
+Supply the URL and password through `JDBC_URL` and `JDBC_PASSWORD`: the
+JDBC driver reads these directly at connect time. Do not set
+`liquibase.password`, which Maven can log with `-X`.
 The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
@@ -508,6 +509,8 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
+| `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` | `0` (global limits only); positive values cap concurrent project enrichments and shared-enrichment waiters separately per verified IAP subject per instance |
+| `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` | `0` (global limits only); a positive value caps the total running and queued client DB lookups per verified IAP subject per instance |
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared unsigned read limit for DC `/project` and `/app/info`, capped at one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
@@ -568,6 +571,10 @@ no callers remain. If no slot is available for a new enrichment, the request
 returns HTTP 503 without waiting, even after a successful database read.
 At most eight requests, including the first caller, can wait on the same
 client's shared enrichment. Further callers get HTTP 503 immediately.
+By default, only the instance-wide and per-flight limits apply. Operators
+can opt in to separate per-subject limits on starting and joining
+enrichments, and to a combined per-subject limit on running and queued DB
+lookups. An excess request receives HTTP 503 without changing authorization.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -766,7 +773,8 @@ rejects signed writes carrying `cross-site` or `same-site`.
 Signed `/employee` create and update still return the pre-existing HTTP
 500 seen on legacy main. Do not count either as a successful canary.
 
-**Primary IAP writer pre-freeze gate:** For every writer principal, use
+**Primary IAP writer pre-freeze gate:** In a separate interactive Terraform
+apply, set `cutover_api_read_only = true` before writer sign-off. For every writer principal, use
 its existing primary IAP grant and production identity to make a signed, read-only GET to a protected
 route on the primary hostname. Pin the connection to the production load
 balancer IP before DNS moves, retaining the primary hostname for TLS and
@@ -1156,8 +1164,8 @@ sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
-Before routing any Cloud Run traffic to the writable API revision, enable
-`cutover_api_read_only` on the primary backend and verify the live
+Before routing any Cloud Run traffic to the writable API revision, confirm
+`cutover_api_read_only` remains enabled on the primary backend and verify the live
 priority-10 Cloud Armor `deny(502)` for non-GET/HEAD requests and the
 project delete path on every method.
 Keep the dedicated pre-DNS backend's permanent priority-10 deny and IAP
@@ -1521,15 +1529,22 @@ primary and retained API hostnames to DC without changing Cloud Run or
 the read-only verification host. Require signed reads and the exact
 paging probe to succeed, and a signed harmless non-GET/HEAD request to
 receive Cloud Armor HTTP 502 on the primary and each retained API hostname.
-Do not run the write canary.
+Do not run the write canary. While `dc_failback.route_api` is on, record
+that the DC API 5xx alert policy is active before restoring Cloud Run.
 
-On success or abort, keep CI and writers paused. Pin a Ready normal Cloud
-Run revision with the recorded digest and Quartz setting before restoring
+On success or abort, keep CI and writers paused. With maintenance pinned,
+set `maintenance_mode = false` and restore the recorded normal
+`quartz_enabled` setting in staging Terraform without changing the routes.
+Verify and pin a Ready normal Cloud Run revision with the recorded digest
+and Quartz setting before restoring
 both routes to Cloud Run in a separate apply. Verify exact-revision health,
 signed reads and the primary paging probe; confirm DC replication is still
 running, both DC read-only settings are still on, and DC Quartz is off.
-Restore `LATEST` only if originally configured and the verified revision is
-still latest-ready; confirm it still serves 100%. End both snoozes and
+If staging originally followed `LATEST`, restore it only if both
+`status.latestCreatedRevisionName` and `status.latestReadyRevisionName`
+equal the verified revision. Otherwise keep the named pin and leave CI
+and writers paused. After restoring `LATEST`, confirm the verified
+revision still serves 100%. End both snoozes and
 verify monitoring before resuming staging CI or writers. A failed rehearsal
 blocks production failback; keep CI and writers paused if cleanup cannot be
 verified. Steps 4 onward apply only to write-capable failback.

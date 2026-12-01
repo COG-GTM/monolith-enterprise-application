@@ -3,10 +3,12 @@ set -euo pipefail
 
 # Run from the repository root with a packaged JAR and an empty app_info table
 # in a fully migrated, disposable local MySQL container with Performance Schema enabled.
+# Set FIXTURE_JDBC_USERNAME and FIXTURE_JDBC_PASSWORD for that container.
 fixture=${1:?Pass the local MySQL container name}
 schema=${2:?Pass the disposable schema name}
-: "${JDBC_USERNAME:?Set the fixture's JDBC username}"
-: "${JDBC_PASSWORD?Set the fixture's JDBC password}"
+export JDBC_USERNAME="${FIXTURE_JDBC_USERNAME:?Set the disposable MySQL username}"
+export JDBC_PASSWORD="${FIXTURE_JDBC_PASSWORD:?Set the disposable MySQL password}"
+unset JMS_BROKER_URL JMS_USERNAME JMS_PASSWORD
 [[ "$schema" =~ ^[a-zA-Z0-9_]+$ && "$JDBC_USERNAME" =~ ^[a-zA-Z0-9_]+$ ]]
 binding=$(docker port "$fixture" 3306)
 [[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]

@@ -324,8 +324,8 @@ public class UserHttpUTest {
         upstream.setId(42);
         upstream.setProjectTitle("Upstream");
         enriched.setProjects(Set.of(upstream));
-        when(clientService.getClient(1)).thenReturn(enriched);
-        when(clientService.getClient(2)).thenReturn(localWithProject);
+        when(clientService.getClient(1, OTHER_SUBJECT)).thenReturn(enriched);
+        when(clientService.getClient(2, OTHER_SUBJECT)).thenReturn(localWithProject);
         String path = "/client/1";
         var mapper = new ObjectMapper();
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
@@ -375,7 +375,7 @@ public class UserHttpUTest {
             return project;
         });
         when(projectService.getProject(2)).thenReturn(project);
-        when(clientService.getClient(1)).thenReturn(client);
+        when(clientService.getClient(1, OWNER_SUBJECT)).thenReturn(client);
         var calls = Executors.newSingleThreadExecutor();
         try {
             var first = calls.submit(() -> app.perform(get("/project/1")).andExpect(status().isOk()));
@@ -452,7 +452,7 @@ public class UserHttpUTest {
         app.perform(get("/client/1").header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
         var client = new Client();
         client.setProjects(Set.of());
-        when(clientService.getClient(1)).thenReturn(client);
+        when(clientService.getClient(1, OWNER_SUBJECT)).thenReturn(client);
         when(projectService.getProject(1)).thenReturn(new Project());
         String valid = assertion(OWNER);
         for (var request : List.of(get("/client/1"), get("/project/1"), head("/project/1"))) {

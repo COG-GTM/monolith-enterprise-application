@@ -83,6 +83,11 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
+    private int maxProjectSlotsPerCaller;
+    private int maxLookupSlotsPerCaller;
+    private final ConcurrentHashMap<String, Integer> callerEnrichments = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> callerWaiters = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> callerLookups = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
     private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
         Thread worker = new Thread(task, "snowman-project-enrichment");
@@ -124,6 +129,22 @@ public class ClientServiceImpl implements ClientService {
         projectEnrichments = new Semaphore(limit);
     }
 
+    @Value("${CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER:0}")
+    void setMaxProjectSlotsPerCaller(int limit) {
+        if (limit < 0) {
+            throw new IllegalArgumentException("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER must be nonnegative");
+        }
+        maxProjectSlotsPerCaller = limit;
+    }
+
+    @Value("${CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER:0}")
+    void setMaxLookupSlotsPerCaller(int limit) {
+        if (limit < 0) {
+            throw new IllegalArgumentException("CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER must be nonnegative");
+        }
+        maxLookupSlotsPerCaller = limit;
+    }
+
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
     void setProjectsUrl(String projectsUrl) {
         ClientProjectsUrl.validate(projectsUrl);
@@ -132,17 +153,26 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getClient(int clientId) {
-        return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
+        return getClient(clientId, (String) null);
+    }
+
+    @Override
+    public Client getClient(int clientId, String callerSubject) {
+        return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS, callerSubject);
     }
 
     Client getClient(int clientId, long deadline) {
-        Client client = lookupClient(clientId, deadline);
+        return getClient(clientId, deadline, null);
+    }
+
+    private Client getClient(int clientId, long deadline, String callerSubject) {
+        Client client = lookupClient(clientId, deadline, callerSubject);
 
         LOG.info("Looked up client ID {}", clientId);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
             if (deadline - System.nanoTime() > 0) {
-                String body = sharedProjects(clientId, deadline);
+                String body = sharedProjects(clientId, deadline, callerSubject);
                 if (body != null) {
                     return processResponse(body, client);
                 }
@@ -153,7 +183,8 @@ public class ClientServiceImpl implements ClientService {
         return client;
     }
 
-    private String sharedProjects(int clientId, long deadline) {
+    private String sharedProjects(int clientId, long deadline, String callerSubject) {
+        String limitedSubject = maxProjectSlotsPerCaller == 0 ? null : callerSubject;
         var candidate = new ProjectFlight(new FutureTask<>(
             () -> fetchProjects(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS)));
         var flight = inFlightProjects.compute(clientId, (id, existing) -> {
@@ -161,17 +192,20 @@ public class ClientServiceImpl implements ClientService {
                 if (existing.waiters >= MAX_WAITERS_PER_PROJECT_FLIGHT) {
                     throw new TransientDataAccessResourceException("Client project enrichment waiter capacity exhausted");
                 }
+                acquireCallerSlot(callerWaiters, limitedSubject, maxProjectSlotsPerCaller);
                 existing.waiters++;
                 return existing;
             }
+            acquireCallerSlot(callerEnrichments, limitedSubject, maxProjectSlotsPerCaller);
             if (!projectEnrichments.tryAcquire()) {
+                releaseCallerSlot(callerEnrichments, limitedSubject);
                 throw new TransientDataAccessResourceException("Client project enrichment capacity exhausted");
             }
             return candidate;
         });
         try {
             if (flight == candidate) {
-                startProjectFlight(clientId, flight);
+                startProjectFlight(clientId, flight, limitedSubject);
             }
             return flight.result.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException | CancellationException e) {
@@ -188,6 +222,9 @@ public class ClientServiceImpl implements ClientService {
             }
             throw new IllegalStateException("Client project enrichment failed", e.getCause());
         } finally {
+            if (flight != candidate) {
+                releaseCallerSlot(callerWaiters, limitedSubject);
+            }
             inFlightProjects.computeIfPresent(clientId, (id, current) -> {
                 if (current == flight && --current.waiters == 0) {
                     current.work.cancel(true);
@@ -198,13 +235,31 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private void startProjectFlight(int clientId, ProjectFlight flight) {
+    private static void acquireCallerSlot(ConcurrentHashMap<String, Integer> slots, String subject, int limit) {
+        if (subject != null) {
+            slots.compute(subject, (caller, count) -> {
+                if (count != null && count >= limit) {
+                    throw new TransientDataAccessResourceException("Per-caller client lookup capacity exhausted");
+                }
+                return count == null ? 1 : count + 1;
+            });
+        }
+    }
+
+    private static void releaseCallerSlot(ConcurrentHashMap<String, Integer> slots, String subject) {
+        if (subject != null) {
+            slots.computeIfPresent(subject, (caller, count) -> count == 1 ? null : count - 1);
+        }
+    }
+
+    private void startProjectFlight(int clientId, ProjectFlight flight, String callerSubject) {
         try {
             projectWorkers.execute(() -> {
                 try {
                     flight.work.run();
                 } finally {
                     projectEnrichments.release();
+                    releaseCallerSlot(callerEnrichments, callerSubject);
                     inFlightProjects.remove(clientId, flight);
                 }
                 try {
@@ -221,6 +276,7 @@ public class ClientServiceImpl implements ClientService {
         } catch (RejectedExecutionException e) {
             inFlightProjects.remove(clientId, flight);
             projectEnrichments.release();
+            releaseCallerSlot(callerEnrichments, callerSubject);
             flight.result.cancel(false);
             throw new TransientDataAccessResourceException("Client project enrichment is unavailable", e);
         }
@@ -241,20 +297,36 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private Client lookupClient(int clientId, long deadline) {
-        var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
+    private Client lookupClient(int clientId, long deadline, String callerSubject) {
+        String limitedSubject = maxLookupSlotsPerCaller == 0 ? null : callerSubject;
+        var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId))) {
+            @Override
+            public void run() {
+                try {
+                    super.run();
+                } finally {
+                    releaseCallerSlot(callerLookups, limitedSubject);
+                }
+            }
+        };
+        acquireCallerSlot(callerLookups, limitedSubject, maxLookupSlotsPerCaller);
         try {
             clientLookups.execute(lookup);
             return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
         } catch (RejectedExecutionException e) {
+            releaseCallerSlot(callerLookups, limitedSubject);
             throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
         } catch (TimeoutException e) {
             lookup.cancel(true);
-            clientLookups.remove(lookup);
+            if (clientLookups.remove(lookup)) {
+                releaseCallerSlot(callerLookups, limitedSubject);
+            }
             throw new QueryTimeoutException("Client database lookup exceeded its deadline", e);
         } catch (InterruptedException e) {
             lookup.cancel(true);
-            clientLookups.remove(lookup);
+            if (clientLookups.remove(lookup)) {
+                releaseCallerSlot(callerLookups, limitedSubject);
+            }
             Thread.currentThread().interrupt();
             throw new TransientDataAccessResourceException("Client database lookup interrupted", e);
         } catch (ExecutionException e) {

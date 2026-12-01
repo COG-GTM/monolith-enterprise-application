@@ -16,6 +16,8 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -407,13 +409,16 @@ public class ClientServiceImplUTest {
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
             .build();
         var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
+        var caller = new IapIdentity.Caller("subject-a", false);
         var callers = Executors.newFixedThreadPool(5);
         try {
-            var first = callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus());
+            var first = callers.submit(() -> mvc.perform(get("/client/1")
+                .requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, caller)).andReturn().getResponse().getStatus());
             assertTrue("First lookup never entered its worker", workerEntered.await(3, TimeUnit.SECONDS));
             var queued = new ArrayList<Future<Integer>>();
             for (int i = 0; i < 4; i++) {
-                queued.add(callers.submit(() -> mvc.perform(get("/client/2")).andReturn().getResponse().getStatus()));
+                queued.add(callers.submit(() -> mvc.perform(get("/client/2")
+                    .requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, caller)).andReturn().getResponse().getStatus()));
             }
             long waitForQueue = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (lookupExecutor.getQueue().size() < 4 && System.nanoTime() < waitForQueue) {
@@ -422,7 +427,8 @@ public class ClientServiceImplUTest {
             assertEquals(4, lookupExecutor.getQueue().size());
 
             long started = System.nanoTime();
-            mvc.perform(get("/client/3")).andExpect(status().isServiceUnavailable());
+            mvc.perform(get("/client/3").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, caller))
+                .andExpect(status().isServiceUnavailable());
             assertTrue("Overload should not wait for the lookup deadline",
                 System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
             Mockito.verify(clientRepository, Mockito.never()).getClient(3);
@@ -433,6 +439,50 @@ public class ClientServiceImplUTest {
                 assertEquals(200, request.get(2, TimeUnit.SECONDS).intValue());
             }
             Mockito.verify(clientRepository, times(4)).getClient(2);
+        } finally {
+            releaseWorker.countDown();
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
+    public void capsRunningAndQueuedLookupsPerSubjectBeforeCallingTheRepository() throws Exception {
+        classUnderTest.setLookupWorkers(1);
+        classUnderTest.setMaxLookupSlotsPerCaller(2);
+        var workerEntered = new CountDownLatch(1);
+        var releaseWorker = new CountDownLatch(1);
+        var client = getClient();
+        client.setProjects(Set.of(new Project()));
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(call -> {
+            workerEntered.countDown();
+            releaseWorker.await();
+            return client;
+        });
+        Mockito.when(clientRepository.getClient(2)).thenReturn(client);
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
+        var callers = Executors.newFixedThreadPool(3);
+        try {
+            var first = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            assertTrue(workerEntered.await(2, TimeUnit.SECONDS));
+            var queued = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
+            var other = callers.submit(() -> classUnderTest.getClient(2, "subject-b"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (lookupExecutor.getQueue().size() < 2 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(2, lookupExecutor.getQueue().size());
+            mvc.perform(get("/client/3").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE,
+                new IapIdentity.Caller("subject-a", false))).andExpect(status().isServiceUnavailable());
+            Mockito.verify(clientRepository, Mockito.never()).getClient(3);
+            releaseWorker.countDown();
+            for (var result : List.of(first, queued, other)) {
+                assertSame(client, result.get(2, TimeUnit.SECONDS));
+            }
+            assertSame(client, classUnderTest.getClient(2, "subject-a"));
         } finally {
             releaseWorker.countDown();
             callers.shutdownNow();
@@ -472,17 +522,20 @@ public class ClientServiceImplUTest {
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
             .build();
+        var caller = new IapIdentity.Caller("subject-a", false);
         var callers = Executors.newFixedThreadPool(limit);
         try {
             var admitted = new ArrayList<Future<Integer>>();
             for (int i = 0; i < limit; i++) {
                 int id = i + 1;
-                admitted.add(callers.submit(() -> mvc.perform(get("/client/" + id)).andReturn().getResponse().getStatus()));
+                admitted.add(callers.submit(() -> mvc.perform(get("/client/" + id)
+                    .requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, caller)).andReturn().getResponse().getStatus()));
             }
             assertTrue("Enrichments never reached the upstream", upstreamEntered.await(2, TimeUnit.SECONDS));
 
             long started = System.nanoTime();
-            mvc.perform(get("/client/" + (limit + 1))).andExpect(status().isServiceUnavailable());
+            mvc.perform(get("/client/" + (limit + 1)).requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, caller))
+                .andExpect(status().isServiceUnavailable());
             assertTrue("Overload should not wait for upstream",
                 System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
             Mockito.verify(clientSystemHttpClient, times(limit)).sendAsync(any(HttpRequest.class), any());
@@ -572,6 +625,49 @@ public class ClientServiceImplUTest {
             Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
         } finally {
             blockedUpstream.complete(expected.join());
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
+    public void limitsEachSubjectWithoutBlockingOtherSubjectsOrCancellingSharedResults() throws Exception {
+        classUnderTest.setMaxProjectSlotsPerCaller(2);
+        var entered = new CountDownLatch(2);
+        var pending = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42}]}").join();
+        Mockito.when(clientRepository.getClient(org.mockito.ArgumentMatchers.anyInt())).thenAnswer(call -> getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(call -> {
+                entered.countDown();
+                return pending;
+            });
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        String attribute = UserIapInterceptor.CALLER_ATTRIBUTE;
+        var caller = new IapIdentity.Caller("subject-a", false);
+        var callers = Executors.newFixedThreadPool(5);
+        try {
+            var first = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            var second = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            mvc.perform(get("/client/3").requestAttr(attribute, caller)).andExpect(status().isServiceUnavailable());
+            var waiterOne = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            var waiterTwo = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
+            awaitProjectWaiters(1, 2);
+            awaitProjectWaiters(2, 2);
+            mvc.perform(get("/client/1").requestAttr(attribute, caller)).andExpect(status().isServiceUnavailable());
+            var other = callers.submit(() -> classUnderTest.getClient(1, "subject-b"));
+            awaitProjectWaiters(1, 3);
+            pending.complete(expected);
+            for (var result : List.of(first, second, waiterOne, waiterTwo, other)) {
+                assertEquals(1, result.get(2, TimeUnit.SECONDS).getProjects().size());
+            }
+            mvc.perform(get("/client/3").requestAttr(attribute, caller)).andExpect(status().isOk());
+            Mockito.verify(clientSystemHttpClient, times(3)).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            pending.complete(expected);
             callers.shutdownNow();
             classUnderTest.stopClientLookups();
         }
