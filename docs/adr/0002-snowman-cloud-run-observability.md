@@ -445,8 +445,10 @@ notification channels. This requirement is independent of probe
 configuration. Prefer creating the policies before the first maintenance
 pin while the primary serves normal traffic. If it already serves
 startup maintenance and policies are missing, stop the freeze preflight
-and defer creation until the primary serves normal traffic. Production
-always requires on-call `notification_channels`, even with all fences off.
+and defer creation until the primary serves normal traffic. Set non-empty
+on-call `notification_channels` before the first production plan,
+including targeted DMS and probe bootstrap, and keep them configured
+even with all fences off.
 Verify the output against the full set of live snooze-listed policies,
 snooze that set before exposing maintenance, and verify live on-call
 delivery before freezing writes. For first cutover, leave only the main signed-in probe

@@ -1050,12 +1050,17 @@ pausing writers.
 ## Production paging preflight
 
 Use `deployment_environment = "production"` (the default) in production.
-Terraform requires a non-empty `notification_channels` list with the on-call
-Cloud Monitoring channel resource names in production, even after retiring
-reverse replication with all fences off. Before the production write freeze,
-verify the live Snowman HTTPS health uptime policy is enabled, lists those
-channels, and can page the on-call team. Do not freeze writes if this check
-fails. Whenever the primary hostname serves the maintenance
+Before the first production Terraform plan, including the targeted DMS
+destination bootstrap, set `notification_channels` to a non-empty list of
+on-call Cloud Monitoring channel resource names. Keep the list populated even
+after retiring reverse replication with all fences off. Before the production
+write freeze, verify the live Snowman HTTPS health uptime policy is enabled,
+lists those channels, and can page the on-call team. Do not freeze writes if
+this check fails. Staging and local plans may leave the list empty if their
+tfvars set `deployment_environment` to `"staging"` or `"local"`, respectively;
+never use those values to bypass the production gate.
+
+Whenever the primary hostname serves the maintenance
 revision, an active [cutover snooze](#create-a-maintenance-snooze) is
 required **before applying** notification channels. The probe setting
 does not change this requirement. Verify coverage for every policy in
@@ -1091,7 +1096,8 @@ An expected maintenance 503 is not a pass.
 
 If the production rollback window has already closed and the signed-in
 probe has never been deployed, first verify the primary serves normal
-traffic and DNS points only to the load balancer IPv4. Set
+traffic and DNS points only to the load balancer IPv4. Keep the approved
+`notification_channels` configured before the bootstrap plan. Set
 `iap_synthetic_probe_bootstrap = true` with both
 `iap_synthetic_probe_dns_handoff_verified = false` and
 `iap_synthetic_probe_paging_enabled = false`. Save a full plan with
@@ -1128,9 +1134,6 @@ plan with non-empty inputs does not update or verify these live policies.
 Record a test notification or recent confirmed delivery on each approved
 channel and verify on-call receipt. Do not freeze writes with missing or
 disabled policies, missing required channel attachments, or unproven delivery.
-Staging and local plans may leave the list empty if
-their tfvars set `deployment_environment` to `"staging"` or `"local"`,
-respectively; never use those values to bypass the production gate.
 
 ## Before a future staging deployment
 
@@ -1311,8 +1314,8 @@ respectively; never use those values to bypass the production gate.
   the targeted apply below to reconcile the backup settings, register both
   IAM database users on the promoted instance, and ensure the Cloud SQL IAM
   grants are in place without deploying Cloud Run or supplying app images
-  or broker secrets. Use the same required `domain` and `iap_access_members`
-  inputs as in the DMS bootstrap below:
+  or broker secrets. Keep the same `domain`, `iap_access_members`, and
+  production `notification_channels` inputs as in the DMS bootstrap below:
 
   ```sh
   terraform apply \
@@ -1552,11 +1555,14 @@ Cloud Run images and broker secret versions are available. Set
 and supply the VPN inputs as above.
 Terraform still requires `domain` and `iap_access_members` for both this plan
 and the post-promotion backup-reconciliation apply, even though neither targets
-Cloud Run or IAP. For example, include these in `terraform.tfvars`:
+Cloud Run or IAP. For production, configure `notification_channels` before the
+bootstrap plan and keep it set for reconciliation. For example, include these
+inputs in production `terraform.tfvars`:
 
 ```hcl
-domain             = "snowman.example.org"
-iap_access_members = ["group:snowman-operators@example.org"]
+domain                = "snowman.example.org"
+iap_access_members    = ["group:snowman-operators@example.org"]
+notification_channels = ["projects/PROJECT_ID/notificationChannels/CHANNEL_ID"]
 ```
 
 ```sh
@@ -2413,8 +2419,9 @@ Only the update job's image is ignored by Terraform. The CI deployer's
 `run.jobs.update` permission is used only to set the reviewed image by digest;
 Cloud Run IAM does not restrict the fields that permission can update.
 
-Configure `notification_channels` before enabling the jobs in staging or
-production. The Liquibase job change alert counts Cloud Run UpdateJob and
+In staging, configure `notification_channels` before enabling the jobs. In
+production, use the channels configured before the first plan. The Liquibase
+job change alert counts Cloud Run UpdateJob and
 ReplaceJob Admin Activity audit logs for either job in the configured
 region. Set `liquibase_terraform_deployer_email` to the dedicated Terraform
 apply principal to exclude it; leave it unset to audit every writer.
@@ -3049,7 +3056,8 @@ using the operator's job-scoped permissions.
    `/health` and the uptime monitor has a fresh passing result, populate
    `notification_channels` and apply to enable paging. If the signed-in probe
    is configured, also wait until the serving API leaves maintenance and the
-   probe records its first passing result.
+   probe records its first passing result before setting
+   `iap_synthetic_probe_paging_enabled = true` for normal staging paging.
 
 ### Rehearse the Liquibase status job in staging
 
@@ -3635,11 +3643,10 @@ backend and stop if anyone other than the canary principal has access.
    requests. Load-balancer request metrics can take up to 210 seconds to
    appear after sampling. Time to page is roughly the configured duration
    plus metric lag, with additional time possible for evaluation and
-   notification delivery. Review incidents in Cloud Monitoring. Before cutover, set
-   `notification_channels` to the on-call
-   channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
-   and apply the configuration; an empty list is allowed only outside production
-   and sends no notifications.
+   notification delivery. Review incidents in Cloud Monitoring. Before cutover,
+   verify that the policy uses the on-call `notification_channels` configured
+   before the first production plan. An empty list is allowed only outside
+   production and sends no notifications.
    In staging, generate a sustained 5xx rate above the threshold and measure
    time to notification before relying on this alert during failback.
    Once the switch has propagated, require passing public uptime and DC
