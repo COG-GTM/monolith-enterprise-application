@@ -188,7 +188,8 @@ configured, and the main API routed to DC during the staging failback
 rehearsal. Do not follow redirects.
 
 - On each backend in normal mode, require `GET /app/info` to return HTTP
-  200 with app-info JSON. On the same path send a bodyless POST; require
+  200 with app-info JSON and `HEAD /app/info` to return HTTP 200 without
+  a body. On the same path send a bodyless POST; require
   Cloud Armor to deny it, not the app. Run this method check with the
   temporary write fences off in staging to exercise the permanent rule.
 - With the same credential, require IAP to deny a GET to a business
