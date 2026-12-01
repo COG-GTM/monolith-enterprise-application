@@ -51,7 +51,8 @@ public class NormalHealthPoolUTest {
                 var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
                     .timeout(Duration.ofSeconds(8)).build();
                 var client = HttpClient.newHttpClient();
-                try (var held = mainPool.getConnection()) {
+                var held = mainPool.getConnection();
+                try {
                     assertEquals(1, mainPool.getHikariPoolMXBean().getActiveConnections());
                     assertEquals(0, mainPool.getHikariPoolMXBean().getIdleConnections());
                     assertHealth(client, request, 200, "{\"status\":\"UP\"}");
@@ -60,6 +61,8 @@ public class NormalHealthPoolUTest {
                     Thread.sleep(1100);
                     assertEquals(1, mainPool.getHikariPoolMXBean().getActiveConnections());
                     assertHealth(client, request, 503, "{\"status\":\"DOWN\"}");
+                } finally {
+                    mainPool.evictConnection(held);
                 }
             } finally {
                 server.stop();
