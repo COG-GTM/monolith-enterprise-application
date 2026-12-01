@@ -84,19 +84,33 @@ public class ClientServiceImpl implements ClientService {
             if (remaining <= 0) {
                 break;
             }
-            CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response ->
-                response.statusCode() == HttpStatus.OK.value()
+            CompletableFuture<ResponseHeaders> headers = new CompletableFuture<>();
+            CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
+                headers.complete(new ResponseHeaders(response.statusCode(), System.nanoTime()));
+                return response.statusCode() == HttpStatus.OK.value()
                     ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
-                    : HttpResponse.BodySubscribers.replacing(""));
+                    : HttpResponse.BodySubscribers.replacing("");
+            });
             try {
-                long wait = deadline - System.nanoTime();
-                if (readTimeoutMs > 0) {
-                    wait = Math.min(wait, TimeUnit.MILLISECONDS.toNanos(readTimeoutMs));
-                }
-                HttpResponse<String> response = responseFuture.get(Math.max(0, wait), TimeUnit.NANOSECONDS);
-                int status = response.statusCode();
-                if (status == HttpStatus.OK.value()) {
-                    return response.body();
+                CompletableFuture.anyOf(headers, responseFuture)
+                    .get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                ResponseHeaders received = headers.getNow(null);
+                int status;
+                if (received != null && received.status() != HttpStatus.OK.value()) {
+                    status = received.status();
+                    responseFuture.cancel(true);
+                } else {
+                    long bodyDeadline = deadline;
+                    if (received != null && readTimeoutMs > 0) {
+                        bodyDeadline = received.receivedAt() + Math.min(deadline - received.receivedAt(),
+                            TimeUnit.MILLISECONDS.toNanos(readTimeoutMs));
+                    }
+                    HttpResponse<String> response = responseFuture.get(
+                        Math.max(0, bodyDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                    status = response.statusCode();
+                    if (status == HttpStatus.OK.value()) {
+                        return response.body();
+                    }
                 }
                 if (status < 500 || status >= 600) {
                     break;
@@ -124,6 +138,9 @@ public class ClientServiceImpl implements ClientService {
             }
         }
         return null;
+    }
+
+    private record ResponseHeaders(int status, long receivedAt) {
     }
 
     private Client processResponse(String body, Client client) {

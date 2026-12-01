@@ -15,6 +15,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
 import java.net.SocketTimeoutException;
@@ -22,6 +23,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -92,6 +95,28 @@ public class ClientServiceImplUTest {
 
         assertSame(client, classUnderTest.getClient(client.getId()));
         Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void cancelsEachStalledBodyAfterHeadersArrive() {
+        Client client = getClient();
+        ReflectionTestUtils.setField(classUnderTest, "readTimeoutMs", 20L);
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        HttpResponse.ResponseInfo headers = mock(HttpResponse.ResponseInfo.class);
+        Mockito.when(headers.statusCode()).thenReturn(200);
+        List<CompletableFuture<HttpResponse<String>>> attempts = new ArrayList<>();
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                HttpResponse.BodyHandler<String> handler = invocation.getArgument(1);
+                handler.apply(headers);
+                CompletableFuture<HttpResponse<String>> stalled = new CompletableFuture<>();
+                attempts.add(stalled);
+                return stalled;
+            });
+
+        assertSame(client, classUnderTest.getClient(client.getId()));
+        assertEquals(4, attempts.size());
+        assertTrue(attempts.stream().allMatch(CompletableFuture::isCancelled));
     }
 
     @SuppressWarnings("unchecked")
