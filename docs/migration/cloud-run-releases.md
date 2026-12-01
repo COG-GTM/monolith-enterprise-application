@@ -174,8 +174,10 @@ public `/health` to the DC backend. If any post-switch check fails, immediately
 restore public `/health` to Cloud Run and stop the cutover.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
-restore public `/health` and any moved API routes to Cloud Run and verify them
-before stopping the DC app. After the DC app and scheduler stop, verify the
+freeze DC writes, reconcile the two databases, and verify Cloud Run is
+configured for the intended database before routing traffic. Restore public
+`/health` and any moved API routes to Cloud Run and verify them before stopping
+the DC app. After the DC app and scheduler stop, verify the
 Quartz-enabled Cloud Run revision is the latest ready revision and restore
 100% latest-revision routing. Normal CI releases neither set nor clear
 `QUARTZ_ENABLED`; resume them only after #86's return checks pass.
