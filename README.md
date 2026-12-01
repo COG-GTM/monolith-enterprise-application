@@ -247,8 +247,12 @@ the exact smoke-tested image archive attested by the successful same-commit
 staging resume and checks both the app and Liquibase digests against that
 attestation. For first cutover, CI verifies the live priority-10 denies on
 both the primary backend and the dedicated pre-DNS backend, whose deny is
-permanent. After status and both manifest checks pass, set the protected
-production `APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
+permanent. Before approving publication, set `CLOUD_SQL_INSTANCE_NAME` in the
+protected `production` environment from the production workspace’s
+`terraform output -raw cloud_sql_instance_name`. It must name the promoted
+instance used by the live app connector and reviewed Liquibase job baseline.
+After status and both manifest checks pass, set the protected production
+`APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
 resume summary (`sha256:` plus 64 lowercase hex digits), then approve.
 Once publication succeeds, the named operator
 runs the guarded `snowman-liquibase` update and verifies that only the
