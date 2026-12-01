@@ -2008,7 +2008,8 @@ writes fenced; do not grant execution back to CI.
    If any check fails, close the isolated listener, verify the public
    write deny remains active, and keep routine writers and CI paused.
    Only after all applicable production writer canaries and post-DNS
-   checks pass, set `cutover_api_read_only = false` in a separate
+   checks pass, [close the isolated listener](#close-the-isolated-browser-listener)
+   if used. Then set `cutover_api_read_only = false` in a separate
    interactive apply. Verify the temporary deny is gone and the normal
    WAF and pre-DNS IAP isolation are unchanged.
    Resume writes only through the
@@ -2073,6 +2074,18 @@ handoff where applicable, route back to Cloud Run, and repeat the probes
 while `return_api_read_only = true`. A configured pre-DNS route must still
 return its priority-10 denial during the return rehearsal. Missing proof,
 an unexpected allow, or any public fence change blocks production.
+
+##### Close the isolated browser listener
+
+After the canaries pass, set `browser_writer_canary_enabled = false`
+in a separate saved plan, leaving the public write fence unchanged.
+Verify the forwarding rule is gone, the isolated policy denies all
+requests, and a browser still pinned to the isolated address cannot
+connect. Remove the hostname overrides and verify normal DNS again.
+Only then clear the public fence in its own apply. Keep routine writes
+paused if either check fails. With the listener closed, remove its
+audience and members via Terraform when retiring the temporary resources;
+review any resulting Cloud Run revision change before shifting traffic.
 
 ### First staging rollout after ARB approval
 
@@ -4290,8 +4303,10 @@ frozen and the write denies on if any marker or replication check fails.
 
 For a return from DC, keep `return_api_read_only = true` through this
 check. If browser writers are in scope, run their production canaries
-using the isolated final-hostname listener after this check passes and
-before clearing the public fence. Only after all applicable canaries pass, set
+using the isolated final-hostname listener after this check passes.
+After all applicable canaries pass,
+[close the isolated listener](#close-the-isolated-browser-listener) if used.
+Only then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
