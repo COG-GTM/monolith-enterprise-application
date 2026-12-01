@@ -772,6 +772,11 @@ instance can still reach the database, including instances serving probes
 or direct requests, and prevent their restart. Pausing writes is not
 enough: health checks and `findUser` read the column.
 
+Confirm 008 and 007 are the two most recently applied changesets, in that
+rollback order. Use `rollbackCount=2` to reach 007: a count of one runs
+only 008's no-op rollback. If the applied order differs, stop and verify
+the rollback plan rather than increasing the count.
+
 With bindings present, 007 retains the column, its unique index, and its
 bindings. Verify the retained schema and rerun the binding count; it must
 be unchanged before reopening traffic. If the initial count was zero and
@@ -854,8 +859,8 @@ every host, disable its service or supervisor from restarting it, and verify eac
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
 hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
-is actively checking in to `QRTZ_SCHEDULER_STATE` for `SCHED_NAME = 'snowman'`
-on DC MySQL.
+is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
+`SCHED_NAME = 'snowman'`.
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
@@ -1109,6 +1114,10 @@ an operator from bypassing the saved-plan workflow.
    GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
    of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
+   On MySQL 8.0.17–8.0.22, use `CHANGE MASTER TO` and the corresponding
+   `MASTER_*` options; use `CHANGE REPLICATION SOURCE TO` and `SOURCE_*`
+   from 8.0.23 onwards. End either statement with `FOR CHANNEL ''`, using
+   the configured channel name if it is not the default.
    MySQL must verify both the CA chain and the certificate hostname. In
    staging, confirm the channel connects with the PSA name and shared CA
    bundle and rejects a mismatching hostname (resolving to the same private
@@ -1117,28 +1126,40 @@ an operator from bypassing the saved-plan workflow.
    password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs.
 
-   Before `START REPLICA`, configure and verify a filter on the stopped
+   Before starting replication, configure and verify a filter on the stopped
    reverse-replication channel to exclude MySQL and Cloud SQL system
    schemas. Confirm the source's system schemas with the DBA and extend
    the list for any additional Cloud SQL-managed schemas. Use the
-   configured channel name in both commands; `''` is the default channel.
+   configured channel name; `''` is the default channel.
 
    ```sql
    CHANGE REPLICATION FILTER
      REPLICATE_IGNORE_DB = (mysql, cloudsqladmin, information_schema, performance_schema, sys)
      FOR CHANNEL '';
-   SHOW REPLICA STATUS FOR CHANNEL '';
    ```
 
+   Check the filter with `SHOW SLAVE STATUS FOR CHANNEL '';` on
+   8.0.17–8.0.21 or `SHOW REPLICA STATUS FOR CHANNEL '';` on 8.0.22+.
    Require `Replicate_Ignore_DB` to list all intended exclusions before
    starting the channel. Do not use the filter as a substitute for the
    post-grant GTID baseline; statement filters depend on the default
    database, so do not make account changes while reverse replication is
    active. The runtime filter does not persist across a MySQL server restart.
-   Configure `skip_replica_start=ON` on the DC replica to disable automatic
-   startup, and reapply and verify the filter before starting the channel
-   again after any restart. Once verified, run `START REPLICA FOR CHANNEL '';`
-   (substitute the channel name if configured).
+   Disable automatic replica startup on DC using the setting for the
+   running MySQL version from
+   `SELECT VERSION();`:
+
+   | DC MySQL version | Startup setting and verification |
+   | --- | --- |
+   | 8.0.17–8.0.23 | Verify `skip-slave-start` in the effective MySQL server configuration or `--skip-slave-start` in the running server's launch arguments. These versions do not expose it as a system variable. |
+   | 8.0.24–8.0.25 | Set `skip_slave_start=ON` at startup and require `SHOW GLOBAL VARIABLES LIKE 'skip_slave_start';` to return `ON`. |
+   | 8.0.26+ | Set `skip_replica_start=ON` at startup and require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
+
+   Rehearse a DC MySQL restart in staging and verify the channel stays
+   stopped. Reapply and verify the filter before starting the channel
+   again after any restart. Once verified, run `START SLAVE FOR CHANNEL '';`
+   on 8.0.17–8.0.21 or `START REPLICA FOR CHANNEL '';` on 8.0.22+.
+   Substitute the configured channel name if it is not the default.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
@@ -1253,11 +1274,12 @@ If failback is aborted, end it before the route rollback. A later
    for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
    stopped. Keep CI and other revision changes paused through cutover.
    Record the verified `MAINTENANCE_REVISION` and pin 100% of traffic to
-   that named revision before deploying the API revision. Add the verified
-   IAP `sub` of each approved caller that needs to delete other users'
-   rows or perform the admin-only `POST /cache/{cacheName}/clear` to
+   that named revision before deploying the API revision. Add only the
+   verified IAP `sub` of approved cross-user delete writers to
    `iap_admin_subjects`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
    admin just to perform owner-only writes or set the env var out of band.
+   Cache-clear is limited to subjects that already need user admin; a
+   separate cache-admin list is out of scope.
    Only after all these gates pass, attest
    `cutover_reverse_replication_verified = true` and deploy the approved
    cutover revision with `maintenance_mode = false` and
@@ -1392,9 +1414,6 @@ If failback is aborted, end it before the route rollback. A later
    only in isolated Cloud Run staging, using the writer's own IAP identity
    and an approved disposable row bound to it. Require HTTP 200 and confirm
    deletion without granting admin access.
-   Each approved cache operator uses its own production IAP identity to
-   verify the cache-clear route if it is part of the handoff. Require
-   HTTP 200 and the expected result for the deployed cache configuration.
 
    If any writer check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
@@ -1603,9 +1622,8 @@ image digests before resuming CI.
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
-   the literal path of the agreed canary POST on the DC app. Terraform rejects
-   either DC route without the verification domain. The migration
-   plan does not prescribe a canary endpoint. The hostname is off by default;
+   the literal path of the agreed canary POST on the DC app, for example
+   `/project/create`. The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
@@ -1849,7 +1867,8 @@ image digests before resuming CI.
    health through the listener. In forced failback, keep
    `dc_failback.route_health = false` until step 6.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
-   `QRTZ_FIRED_TRIGGERS` must have no `SCHED_NAME = 'snowman'` rows for the recorded Cloud Run
+   `QRTZ_FIRED_TRIGGERS` must have no rows with `SCHED_NAME = 'snowman'`
+   for the recorded Cloud Run
    instances, and the DC scheduler must log a new reporting job fire.
    Do not require observing `WAITING`: the DC scheduler can reacquire a
    recovered trigger immediately. DC cluster recovery
@@ -1872,13 +1891,13 @@ image digests before resuming CI.
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
    Then set `dc_failback.enable_canary_write = true` and apply with
-   `dc_failback.route_api = false`. As an approved migration operator
-   signed in through IAP on the verification hostname, send the exact POST
-   configured in `dc_failback.canary_write_path` (for example,
-   `POST /project/create`) with approved disposable data. Require HTTP
-   200 and verify the expected row was written in DC MySQL. If either
-   check fails, disable the canary, keep the existing health route, and
-   do not move API traffic.
+   `dc_failback.route_api = false`. Through the verification hostname,
+   sign in as an approved IAP migration operator and send the exact
+   configured POST (for example, `POST /project/create`) with approved
+   disposable data. Require HTTP 200 and verify the expected row was
+   written in DC MySQL. The cutover DELETE canary does not satisfy this
+   failback gate. If either check fails, disable the write canary, keep
+   the existing health route, and do not move API traffic.
 
    Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require
@@ -1951,6 +1970,8 @@ image digests before resuming CI.
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
+   Once the DC API 5xx alert is active and these checks pass,
+   [end the freeze snooze](#end-the-freeze-snooze).
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_api = false`. For planned failback, keep public
    `/health` on DC; do not route it to the fenced Cloud SQL workload.
@@ -2051,16 +2072,15 @@ SQL control or audit evidence is unavailable.
    current binary-log file and position together with its
    `Executed_Gtid_Set` as the candidate boundary. Wait for
    `GTID_SUBSET('<BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1` on DC.
-   Stop only the Cloud SQL channel on DC:
-
-   ```sql
-   STOP REPLICA FOR CHANNEL '';
-   ```
-
-   Substitute the configured channel name if it is not the default.
-   Use `SHOW REPLICA STATUS FOR CHANNEL '';` (or the configured name) to
-   confirm both threads are stopped, and verify the DC server still has
-   `skip_replica_start=ON`. Recheck that DC contains the boundary,
+   Stop only the Cloud SQL channel on DC. On 8.0.17–8.0.21, use
+   `STOP SLAVE FOR CHANNEL '';` and `SHOW SLAVE STATUS FOR CHANNEL '';`.
+   On 8.0.22+, use `STOP REPLICA FOR CHANNEL '';` and
+   `SHOW REPLICA STATUS FOR CHANNEL '';`. Substitute the configured channel
+   name if it is not the default. Confirm both threads are stopped. Recheck
+   the version-specific startup setting
+   from reverse-replication setup; stop if you cannot verify that automatic
+   startup is disabled. Do not restart production MySQL for this check.
+   Recheck that DC contains the boundary,
    Cloud SQL's executed set still equals the boundary, and the workload
    processlist is still empty. If any check fails, do not proceed to
    revokes. **Do not reset the channel yet.** Retain its configuration for
@@ -2112,13 +2132,9 @@ SQL control or audit evidence is unavailable.
 6. Verify Cloud SQL's live executed set still equals the audited
    post-revoke set (use `GTID_SUBSET` in both directions) and the processlist
    still shows zero workload connections. Only then remove the stopped
-   channel on DC:
-
-   ```sql
-   RESET REPLICA ALL FOR CHANNEL '';
-   ```
-
-   Substitute the configured channel name if needed. Repeat the source
+   channel on DC using `RESET SLAVE ALL FOR CHANNEL '';` on 8.0.17–8.0.21
+   or `RESET REPLICA ALL FOR CHANNEL '';` on 8.0.22+. Substitute the
+   configured channel name if needed. Repeat the source
    executed-set and processlist checks immediately before making DC
    writable in step 5 of the failback section. If either has changed, do
    not promote; reconcile before proceeding. Keep the fence active while
@@ -2247,7 +2263,8 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
 
    Verify IAM Connector access for the app and Liquibase and, if a DC
    replica is active, reconnect and confirm replication using the PSA DNS
-   name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`. If clients cannot connect,
+   name with `MASTER_SSL_VERIFY_SERVER_CERT=1` on DC MySQL 8.0.17–8.0.22 or
+   `SOURCE_SSL_VERIFY_SERVER_CERT=1` on 8.0.23+. If clients cannot connect,
    follow Google's [shared-CA rollback procedure](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#rollback-certificate-rotation-cas).
    Update the next rotation deadline after verification.
 
