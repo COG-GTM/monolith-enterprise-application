@@ -205,7 +205,7 @@ See [Scalability](#scalability) for more info.
 1. Failover and Recovery
 2. Disaster and Recovery
 
-For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/67abc3a8f78f148b83c00ad046408b4d9603c629/infra/gcp/README.md)
+For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/ffaacc6881c1d1d62fe7e949c94e3973a99e1400/infra/gcp/README.md)
 covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
 failback to the legacy data center during the rollback window.
 
