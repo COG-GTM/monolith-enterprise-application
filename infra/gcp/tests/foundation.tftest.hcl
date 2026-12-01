@@ -267,6 +267,19 @@ run "reject_private_services_range_overlapping_dc" {
   expect_failures = [var.private_services_range]
 }
 
+run "reject_undersized_workload_subnet" {
+  command = plan
+
+  variables {
+    subnet_cidrs = {
+      app       = "10.72.0.0/26"
+      liquibase = "10.72.1.0/27"
+    }
+  }
+
+  expect_failures = [var.subnet_cidrs]
+}
+
 run "reject_private_services_range_overlapping_workload_subnets" {
   command = plan
 

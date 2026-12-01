@@ -27,6 +27,8 @@ or test real service behavior.
   the HTTPS `domain`, and at least one internal Workspace IAM
   user or group in `iap_access_members`. Verify the egress subnets and private-service
   address allocation do not overlap DC ranges before connecting the networks.
+  Both workload subnets in `subnet_cidrs` need an IPv4 range of `/26` or larger
+  for Cloud Run Direct VPC egress.
 - Ticket 0 supplies the GCS state bucket and deployment identity. Use a dedicated,
   nonpublic, versioned bucket per environment; pass its name with
   `terraform init -backend-config="bucket=BUCKET_NAME"`. This root enables the project APIs

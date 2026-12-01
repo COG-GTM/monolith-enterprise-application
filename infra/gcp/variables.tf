@@ -82,6 +82,16 @@ variable "subnet_cidrs" {
     app       = "10.72.0.0/24"
     liquibase = "10.72.1.0/24"
   }
+
+  validation {
+    condition = alltrue([
+      for cidr in values(var.subnet_cidrs) : try(
+        can(cidrnetmask(cidr)) && tonumber(split("/", cidr)[1]) <= 26,
+        false
+      )
+    ])
+    error_message = "Each workload subnet must be an IPv4 CIDR of /26 or larger for Cloud Run Direct VPC egress."
+  }
 }
 
 variable "private_services_range" {
