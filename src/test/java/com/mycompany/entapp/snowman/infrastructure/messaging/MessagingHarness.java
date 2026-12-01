@@ -22,9 +22,17 @@ final class MessagingHarness {
     }
 
     static List<String> sendOnce(ApplicationContext context, int employeeId, int clientId) {
+        return List.of(sendPayroll(context, employeeId), sendInvoice(context, clientId));
+    }
+
+    static String sendPayroll(ApplicationContext context, int employeeId) {
         context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee(employeeId));
+        return "EmployeeId-" + employeeId;
+    }
+
+    static String sendInvoice(ApplicationContext context, int clientId) {
         context.getBean(InvoiceSystemPort.class).sendProjectInfo(client(clientId));
-        return List.of("EmployeeId-" + employeeId, "ClientID-" + clientId);
+        return "ClientID-" + clientId;
     }
 
     static EmployeeDTO employee(int id) {

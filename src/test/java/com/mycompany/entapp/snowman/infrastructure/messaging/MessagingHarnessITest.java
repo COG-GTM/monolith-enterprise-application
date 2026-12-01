@@ -55,13 +55,15 @@ public class MessagingHarnessITest {
             properties.put("PUBSUB_PROJECT_ID", gcpProject);
         }
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
-            List<String> sent = MessagingHarness.sendOnce(context, employeeId, clientId);
-            System.out.println("Sent once; not yet a pass. Each consumer must consume its message, match the"
-                + " JMSCorrelationID, deserialize the ObjectMessage body and match every field of its fixture,"
-                + " nested projects included.");
-            System.out.println("Payroll: JMSCorrelationID=" + sent.get(0) + ", pristine=true, EmployeeDTO="
+            System.out.println("Each message below is sent once; not yet a pass. Each consumer must consume its"
+                + " message, match the JMSCorrelationID, deserialize the ObjectMessage body and match every field"
+                + " of its fixture, nested projects included. A line is printed only after its send succeeds;"
+                + " do not resend a message that was printed.");
+            String payroll = MessagingHarness.sendPayroll(context, employeeId);
+            System.out.println("Payroll sent: JMSCorrelationID=" + payroll + ", pristine=true, EmployeeDTO="
                 + FIXTURE_JSON.writeValueAsString(MessagingHarness.employee(employeeId)));
-            System.out.println("Invoice: JMSCorrelationID=" + sent.get(1) + ", ClientDTO="
+            String invoice = MessagingHarness.sendInvoice(context, clientId);
+            System.out.println("Invoice sent: JMSCorrelationID=" + invoice + ", ClientDTO="
                 + FIXTURE_JSON.writeValueAsString(MessagingHarness.client(clientId)));
         }
     }
