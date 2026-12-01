@@ -18,7 +18,7 @@ EXIT_CODES = {"MATCH": 0, "DRIFT": 1, "LAG_FAILED": 2, "ERROR": 3}
 class ArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
-        self.exit(EXIT_CODES["ERROR"], f"error: {message}\n")
+        self.exit(EXIT_CODES["ERROR"], f"error: {message!a}\n")
 
 
 def is_loopback(host):
@@ -192,10 +192,10 @@ def print_report(report, as_json):
         print(json.dumps(report))
         return
     if report["status"] == "ERROR":
-        print(f"ERROR: {report['error']}", file=sys.stderr)
+        print(f"ERROR: {report['error']!a}", file=sys.stderr)
         return
     for entry in report["tables"]:
-        print(f"{entry['status']} {entry['table']}")
+        print(f"{entry['status']} {entry['table']!a}")
         for side in ("source", "target"):
             summary = entry[side]
             values = "missing" if summary is None else (
@@ -206,7 +206,7 @@ def print_report(report, as_json):
             if entry["source"]["columns"] != entry["target"]["columns"]:
                 print("  column names differ")
     if report["excluded_tables"]:
-        print("Excluded tables: " + ", ".join(report["excluded_tables"]))
+        print("Excluded tables: " + ", ".join(map(ascii, report["excluded_tables"])))
     lag = report["replication_lag"]
     for phase in ("before", "after"):
         sample = lag[phase]
