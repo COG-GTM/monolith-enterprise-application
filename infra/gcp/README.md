@@ -1429,8 +1429,7 @@ window outside migration or failback.
 Rehearse the `return-check` sequence below in staging before production
 return. Keep 100% of Cloud Run traffic on the named maintenance revision
 and keep the DC load-balancer routes on a live, read-only DC app until
-the tagged revision passes the in-VPC HTTP and Quartz checks. Use a Cloud Run image that
-includes its `K_REVISION` as `revision` in `/health`. Provision the
+the tagged revision passes the in-VPC HTTP and Quartz checks. Provision the
 `snowman-return-verification` job with `return_verification_image` set to
 an approved, digest-pinned Python 3 image with CA certificates. It uses
 the app's Direct VPC egress subnet with Private Google Access and a
@@ -1500,9 +1499,17 @@ Terraform and use an interactive apply. This temporarily enables
 restoring the public invoker. Reject a plan that changes traffic allocation.
 Recheck that traffic
 still goes only to the maintenance revision, and that the latest created
-and latest ready revisions are the same new revision. Describe that new
-revision and check its intended app digest, `MAINTENANCE_MODE=false` and
-`QUARTZ_ENABLED=true`. With `RETURN_REVISION` set to that exact revision,
+and latest ready revisions are the same new revision. With
+`RETURN_REVISION` set to that exact revision, inspect its resolved
+image digest and runtime settings:
+
+```sh
+gcloud run revisions describe "$RETURN_REVISION" --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.imageDigest,spec.containers[0].env)'
+```
+
+Require the approved app image digest, `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=true`. Then
 add a temporary tag so its revision-level minimum instance starts without
 receiving production traffic:
 
@@ -1516,7 +1523,20 @@ still has 100%. Do not route any load-balancer hostname to the tag. Read
 `TAG_URL` from the exact `return-check` traffic target and `SERVICE_URL`
 from the live untagged service URL corresponding to that tag URL
 (the same hostname without the `return-check---` prefix).
-Confirm the tag is bound to `RETURN_REVISION`, then run:
+Check the live tag-to-revision mapping using the Cloud Run API, not the
+health response. Run the following immediately before and after executing
+the job; require it to print `true` both times:
+
+```sh
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format=json | jq -e --arg revision "$RETURN_REVISION" --arg url "$TAG_URL" '
+  [.status.traffic[] | select(.tag == "return-check")] |
+  length == 1 and (.[0] | .revisionName == $revision and .url == $url and (.percent // 0) == 0)'
+```
+
+Cloud Run routes that tag URL only to the mapped revision. Keep CI paused
+and have no other operators or automation modify the tag until the
+verification completes. To execute the HTTP job:
 
 ```sh
 gcloud run jobs execute snowman-return-verification --wait \
@@ -1524,8 +1544,8 @@ gcloud run jobs execute snowman-return-verification --wait \
   --project=PROJECT_ID --region=REGION
 ```
 
-Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
-`UP`, and the exact revision; `GET /app/info` returns HTTP 200 and the
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200
+and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs and a fresh check-in in
 Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
@@ -1564,8 +1584,8 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
-Verify Cloud Run health reports `UP` and the exact verified revision;
-check IAP and a signed-in read again on that revision.
+Verify the live traffic target's revision name matches `RETURN_REVISION`
+and public health reports `UP`; check IAP and a signed-in read again.
 Repeat the deny verification with an authenticated request using a method
 other than GET or HEAD against a harmless path. If any post-switch check
 fails, keep the rule enabled, re-pin to the maintenance revision, and
