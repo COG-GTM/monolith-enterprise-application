@@ -3,10 +3,21 @@ set -eu
 valid_tls() {
     [ -s "$1/ca.crt" ] && [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] &&
         openssl x509 -in "$1/ca.crt" -noout -checkend 86400 &&
-        openssl x509 -in "$1/server.crt" -noout -checkend 86400
+        openssl x509 -in "$1/server.crt" -noout -checkend 86400 &&
+        openssl verify -no-CApath -no-CAstore -CAfile "$1/ca.crt" "$1/server.crt"
 }
 
-if [ -s /app-trust/cacerts ] && valid_tls /client-system-tls && valid_tls /mysql-tls; then
+valid_truststore() {
+    ca_fingerprint=$(openssl x509 -in "$1" -noout -sha256 -fingerprint) &&
+        trusted_ca=$(keytool -exportcert -rfc -alias snowman-local-dc-ca \
+            -keystore /app-trust/cacerts -storepass changeit) &&
+        trusted_fingerprint=$(printf '%s\n' "$trusted_ca" | openssl x509 -noout -sha256 -fingerprint) &&
+        [ "$ca_fingerprint" = "$trusted_fingerprint" ]
+}
+
+if [ -s /app-trust/cacerts ] && valid_tls /client-system-tls && valid_tls /mysql-tls &&
+   cmp -s /client-system-tls/ca.crt /mysql-tls/ca.crt &&
+   valid_truststore /client-system-tls/ca.crt; then
     exit 0
 fi
 
