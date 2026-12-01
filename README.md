@@ -439,12 +439,14 @@ unchanged. The hostname's API paths must route to a dedicated IAP-enabled
 backend serving the same Cloud Run service, not to the primary `snowman`
 backend or DC. Do not proceed until #86 provides that separate backend
 and IAP policy; a distinct hostname or URL-map matcher alone is not
-isolation.
+isolation. #86 provides this backend as `snowman-predns`.
 
-Grant IAP access on the dedicated backend to only the approved canary
-principals, including the production writer identities approved for their
-canaries. Do not copy the primary backend's `iap_access_members` or allow
+Set `predns_iap_access_members` to only approved write-canary principals
+or vetted groups containing only those principals. Do not add read-only
+testers, copy the primary backend's `iap_access_members`, or allow
 equivalent access through project-level or inherited grants or groups.
+IAP access is not method-scoped, and Cloud Armor evaluates the request
+before IAP, so an email header is not a trusted way to restrict writes.
 Wait for the certificate to become `ACTIVE` and verify HTTPS hostname
 validation, the live URL map, the effective IAP policy, and both exact app
 audiences. Verify approved browser sign-in and service-token access, using
@@ -575,14 +577,16 @@ traffic is on that exact API revision.
 After Quartz verification succeeds and before changing DNS, verify the
 named `API_REVISION` is still the exact ready revision from the preflight
 and has `MAINTENANCE_MODE=false`. Before moving any Cloud Run traffic to
-that writable revision, use #86's `return_api_read_only = true` in a
+that writable revision, use #86's `cutover_api_read_only = true` in a
 separate interactive Terraform apply. Verify the live primary Cloud Run
 API backend (`snowman`) has the non-preview priority-10 Cloud Armor
 `deny(502)` for every method except GET and HEAD. This must also protect
 the retained API hostnames and URL-map default when they route to
 `snowman`. The dedicated canary backend must not inherit this temporary
 write block; it must retain its canary-only IAP policy and normal WAF
-controls. Stop while Cloud Run is still pinned to maintenance if the two
+controls. Leave `return_api_read_only = false` during cutover; enabling
+it would block writes on both Cloud Run API backends. Stop while Cloud
+Run is still pinned to maintenance if the two
 backends cannot be fenced independently. Do not rely on unchanged DNS or
 on the canary's IAP restrictions to protect the primary backend.
 
@@ -615,7 +619,8 @@ database's current time in epoch milliseconds:
 SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms;
 ```
 
-Verify health and signed-in API access through the pre-DNS hostname.
+Verify health and a signed-in API read through the pre-DNS hostname
+using approved write-canary principals only.
 Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
 Require exactly one fresh `snowman` row per serving Quartz-enabled
 instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
@@ -632,9 +637,10 @@ DC IAP verification hostname. At the DNS move, switch those readers to
 the primary IAP-protected API hostname that now routes to Cloud Run. Use
 the same IAP sign-in and ensure those readers have access on the Cloud Run
 API backend before the switch. The Cloud Run API audience is already in
-the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
-API hostname; the DC verification hostname is not a fallback for reads
-while DC is in maintenance.
+the hardened DC app's allowlist. Readers not approved for write canaries
+verify signed-in reads on the primary hostname after DNS moves, not on
+the pre-DNS hostname. The DC verification hostname is not a fallback
+for reads while DC is in maintenance.
 
 After DNS and the signed-in checks pass, release the named revision pin.
 Terraform retains the live traffic assignment, so leaving it pinned
@@ -661,7 +667,7 @@ maintenance revision tags, wait for in-flight requests to drain, delete
 the maintenance revision, and confirm it is absent and no longer running.
 Keep routine writes and CI paused until all these checks pass.
 Keep the primary write block in place until the writer canary gate and
-all the post-DNS checks pass. Then set `return_api_read_only = false` in
+all the post-DNS checks pass. Then set `cutover_api_read_only = false` in
 a separate interactive apply. Verify the temporary primary write block
 is gone and the normal WAF rules and isolated canary IAP policy remain.
 Resume routine writes and CI only after verifying the lift.
@@ -671,7 +677,7 @@ production writer and the methods and routes it uses, including non-`/user`
 routes. Keep DC in maintenance and keep routine writers paused on both
 sides; only approved canary calls may reach the writable API during the
 check. Use the separate pre-cutover HTTPS hostname verified before the
-write freeze for both writer canaries and pre-DNS IAP reads; neither the
+write freeze for writer canaries and their pre-DNS IAP reads; neither the
 DC verification hostname nor the private `return-check` tag counts.
 Recheck the canary-only IAP policy and the ordinary production user's IAP
 403 before sending any writer canary. Keep the isolated policy in place
@@ -690,7 +696,7 @@ valid `POST /client/new` with `clientId: 0` and an empty projects list.
 Require HTTP 502 from the primary
 Cloud Armor rule, not an IAP denial, DC maintenance response, or
 application error. Correlate the request with the load balancer's
-Cloud Armor deny log (enable request logging for this check), and
+Cloud Armor deny log, and
 verify that the disposable name has zero matching rows in Cloud SQL
 both before and after the probe. A failed or inconclusive check blocks
 writer canaries.
@@ -781,6 +787,15 @@ with HTTP 400 before routing, including case and percent-encoded variants.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.
+
+#86 enables primary load-balancer request logging on its first apply.
+Before that apply, install and verify the `_Default` sink exclusion and
+equivalent exclusions on any other sinks that retain these entries.
+Apply `google_logging_project_exclusion.password_query_requests` separately
+first if needed. Exclude Snowman HTTP 4xx/5xx request logs with a non-empty
+`password` query value, including case and encoded variants; bare keys
+and empty values do not suppress logs. Do not exclude successful requests
+or entries without a status.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
