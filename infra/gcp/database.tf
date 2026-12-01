@@ -20,7 +20,7 @@ resource "google_sql_database_instance" "snowman" {
     ip_configuration {
       ipv4_enabled    = false
       private_network = google_compute_network.snowman.id
-      server_ca_mode  = "GOOGLE_MANAGED_INTERNAL_CA"
+      server_ca_mode  = "GOOGLE_MANAGED_CAS_CA"
       ssl_mode        = var.require_cloud_sql_connector ? "ENCRYPTED_ONLY" : "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"
 
       dynamic "authorized_networks" {

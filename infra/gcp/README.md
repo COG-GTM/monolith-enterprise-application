@@ -357,8 +357,9 @@ audit logging before migration. The plan grants both workload service accounts
 but does not register IAM database users on the instance. Only after promotion,
 register them with the post-promotion Terraform apply above, then apply the
 MySQL grants before testing workload logins or running Liquibase.
-Verify the VPN and routes in both directions
-before starting DMS. Do not run a full apply during migration.
+Verify the VPN and routes in both directions before starting DMS. Confirm
+the destination runs MySQL 8.0.30 or later and uses Terraform's
+`GOOGLE_MANAGED_CAS_CA` server CA mode. Do not run a full apply during migration.
 
 ### Before cutover to the promoted Cloud SQL instance
 
@@ -461,38 +462,52 @@ the saved-plan workflow.
    the network boundary: Cloud SQL authorized networks do not restrict
    private RFC 1918 clients. For a private non-RFC 1918 source, Terraform
    allow-lists only the replica's /32 while connector enforcement is relaxed.
-   Confirm the instance uses `GOOGLE_MANAGED_INTERNAL_CA`, as set in Terraform.
-   Fetch that instance's server CA and install only its PEM on the DC replica:
+   The DMS destination must be provisioned with
+   `server_ca_mode = "GOOGLE_MANAGED_CAS_CA"` (Terraform sets this; Cloud SQL
+   requires MySQL 8.0.30 or later). Check the mode before DMS starts. Do not
+   assume that an existing per-instance CA can be changed in place at
+   failback. Both workload images must use Cloud SQL Java Connector 1.21.0
+   or later. Verify IAM connector access from both app and Liquibase in
+   staging with the shared CA before using it in production.
+
+   Get the instance's private services access (PSA) DNS name and private IP:
 
    ```sh
    gcloud sql instances describe snowman-mysql --project=PROJECT_ID \
-     --format='value(serverCaCert.cert)' > server-ca.pem
+     --format='yaml(settings.ipConfiguration.serverCaMode,dnsNames,ipAddresses)'
    ```
 
+   From `dnsNames`, use the instance's `*.sql-psa.goog.` name (omit the
+   trailing root dot in MySQL). Create a private DNS record for that exact
+   name pointing to the instance's private IP, with resolution available
+   from the DC replica. Confirm the name resolves to that IP from DC before
+   starting the channel. Install the root and matching region's shared
+   [Cloud SQL CA bundles](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#download-root-regional-ca-bundles)
+   together as one PEM file on the replica.
+
    Retrieve the password and client key through the approved secret-handling
-   procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with the Cloud SQL
-   private IP as `SOURCE_HOST`, `SOURCE_USER =
+   procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with that exact
+   certificate DNS name (not an IP or alias) as `SOURCE_HOST`, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
    GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
-   of the installed server CA PEM, `SOURCE_SSL_VERIFY_SERVER_CERT=0`, and the
+   of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
-   With MySQL, `SOURCE_SSL_CA` enables CA-chain verification even without
-   hostname verification. The CA is unique to this instance; it authenticates
-   the server without a DNS SAN, which the per-instance CA does not provide
-   over private services access. Do not use this configuration with a shared CA.
-   In staging, confirm the channel connects with the instance CA and fails
-   with an unrelated CA before using it in production. Do not paste the
+   MySQL must verify both the CA chain and the certificate hostname. In
+   staging, confirm the channel connects with the PSA name and shared CA
+   bundle and rejects a mismatching hostname (resolving to the same private
+   IP) and an unrelated CA. Stop on a verification error; do not bypass it.
+   Do not paste the
    password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs. Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
    Quartz tables exist there.
-4. After removing the reverse channel, whether on failback or when the
-   rollback window closes, set `require_cloud_sql_connector = true` in a
+4. On failback, after removing the reverse channel **and** confirming public
+   API and health traffic on DC, set `require_cloud_sql_connector = true` in a
    separate database-only apply that leaves the user and secret untouched.
    Reject any health or API route changes in that plan. Leaving
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to recover and verify an
-   IAM-authenticated connector connection before any routing apply. Then set
+   IAM-authenticated connector connection while traffic remains on DC. Then set
    `reverse_replication_host = null` and `reverse_replication_grants_verified = null`
    in a separate gated plan to remove the user and secret. Do not disable IAM user
    registration for cleanup. Revoke the replica's client certificate and
@@ -659,9 +674,11 @@ traffic switch to provision the verification hostname.
    default). Serve exact `/health` for both the primary hostname and the
    verification hostname: public health traffic keeps the primary Host header,
    while the HTTPS health probe sends the verification hostname. Use a #89
-   build that returns HTTP 503 when health is DOWN. Install a publicly trusted
-   backend certificate with the stable verification hostname in its SANs,
-   and make it the default certificate on the DC listener so it is served
+   build that returns HTTP 503 when health is DOWN. Before enabling either
+   route, configure the private HTTPS listener and its certificate on the DC
+   side, outside Terraform. Install a publicly trusted certificate and its
+   chain with the stable `dc_failback.verification_domain` in its DNS SANs.
+   Make it the default certificate on the DC listener so it is served
    without SNI. All three backends use that hostname for SNI and certificate
    validation, independently of the public API hostname. Keep the
    verification hostname stable while DC serves traffic, and configure the
@@ -804,12 +821,9 @@ traffic switch to provision the verification hostname.
    and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
    set. After reverse replication catches up, run `STOP REPLICA;` then
    `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
-   channel. Do not allow DC writes until the channel is removed. Restore
-   connector enforcement in the database-only apply above, with both route
-   flags still false. Wait for the Cloud SQL restart and verify Cloud Run health,
-   then clear the replication host and attestation in the separate cleanup apply.
-   Then make
-   DC MySQL writable and start or restart the DC app with
+   channel. Do not allow DC writes until the channel is removed. Leave
+   connector enforcement and SSL mode unchanged during the route cutover.
+   Then make DC MySQL writable and start or restart the DC app with
    `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
@@ -838,6 +852,9 @@ traffic switch to provision the verification hostname.
    for the verification hostname on every request. If any check fails, leave
    public `/health` on Cloud Run and stop. This direct listener check does not
    expose unauthenticated `/health` on retained public hostnames.
+   Require this listener and certificate check to pass before enabling
+   either DC route. Repeat it before the API routing apply if the listener,
+   certificate, or hostnames have changed since the health routing apply.
 
    Then set `dc_failback.enable_canary_write = true` and apply. Through the
    verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,
@@ -921,6 +938,15 @@ traffic switch to provision the verification hostname.
    returns the Cloud Run maintenance response. Do not reopen Cloud Run
    writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+
+7. **Only after health and API traffic are on DC and the post-switch checks
+   pass**, restore Cloud SQL connector enforcement in the separate
+   database-only apply described under reverse replication. The SSL mode
+   change restarts Cloud SQL; keep both DC routes in place. Wait for Cloud SQL
+   to recover and verify IAM connector access, then use the separate cleanup
+   plan to remove the reverse-replication user and secret and clear the
+   attestation. Keep Cloud Run in maintenance and Cloud SQL Liquibase runs
+   paused while DC is authoritative.
 
 ### Return traffic to Cloud Run
 
