@@ -1232,9 +1232,10 @@ either path. If it fails before maintenance or either fence, restore health
 to Cloud Run using an untargeted health-only plan and verify the live URL
 map. Before declaring rollback complete, send an unauthenticated HTTPS
 `GET /health` without redirects on the primary hostname and on
-`predns_hostname` whenever configured. Use `curl --connect-timeout 10 --max-time 10`
-for both probes. Require trusted TLS, HTTP 200,
-`status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
+`predns_hostname` whenever configured. Use `curl --noproxy '*'` and
+`--resolve` to pin both hostnames to the same Terraform `load_balancer_ip`.
+Use `--connect-timeout 10 --max-time 10` for both probes. Require trusted
+TLS, HTTP 200, `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
 header. A revision-aware build must also name a revision serving live
 traffic. Any failure, including a timeout on either required hostname,
 leaves rollback incomplete.

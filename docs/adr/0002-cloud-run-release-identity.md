@@ -297,7 +297,11 @@ Use a separate interactive apply limited to exact `/health` routing
 and URL-map tests, with no Cloud Run service or revision change, before
 changing maintenance inputs.
 Require a healthy public `GET /health` and a matching DC listener log on
-the primary and any pre-DNS hostname before fencing. Start the time-bounded
+the primary and any pre-DNS hostname before fencing. If this check fails
+before maintenance or either fence, follow the runbook's health-only rollback.
+Its completion probes bypass proxies with `--noproxy '*'` and use
+`--resolve` to pin the primary and any configured pre-DNS hostname to the
+same Terraform load balancer IP. If DC health passes, start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying
 `maintenance_mode = true` and `quartz_enabled = false`. Pin that revision,
 drain older instances and in-flight work with public health still on DC,

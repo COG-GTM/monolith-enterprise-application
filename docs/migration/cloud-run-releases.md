@@ -1328,12 +1328,19 @@ map; require public health rules to point to `snowman-health` and the
 API to remain on Cloud Run. Before declaring rollback complete, make an
 unauthenticated HTTPS `GET /health` through the primary hostname and
 through `predns_hostname` whenever configured, without following
-redirects. Use the primary hostname and, for pre-DNS, pin the request to
-Terraform's `load_balancer_ip`:
+redirects. Bypass proxies and pin both hostnames to the same Terraform
+`load_balancer_ip`:
 
 ```sh
+LB_IP=$(terraform output -raw load_balancer_ip)
 curl --connect-timeout 10 --max-time 10 --silent --show-error --include \
-  "https://${PRIMARY_HOST}/health"
+  --noproxy '*' --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
+```
+
+If `predns_hostname` is configured, set `PREDNS_HOST` to that hostname and
+repeat the probe with the same `LB_IP`:
+
+```sh
 curl --connect-timeout 10 --max-time 10 --silent --show-error --include \
   --noproxy '*' --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"
 ```
