@@ -84,6 +84,21 @@ public class LiquibaseJdbcDriverUTest {
     }
 
     @Test
+    public void rejectsCredentialsInLiquibaseUrlsBeforeConnecting() throws SQLException {
+        var driver = new LiquibaseJdbcDriver();
+        for (String url : new String[]{
+            "jdbc:mysql://localhost/snowman?password=fixture-value",
+            "jdbc:mysql://localhost/snowman?%70assword=fixture-value",
+            "jdbc:mysql://fixture-user:fixture-value@localhost/snowman",
+            "jdbc:mysql://localhost/snowman?user=fixture-user",
+            "jdbc:mysql://address=(host=localhost)(password=fixture-value)/snowman",
+            "jdbc:h2:mem:snowman;PASSWORD=fixture-value"}) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> driver.connect(url, new Properties()));
+            assertEquals("Do not put credentials in JDBC_URL; use JDBC_USERNAME and JDBC_PASSWORD", failure.getMessage());
+        }
+    }
+
+    @Test
     public void rejectsPaddedUrlsBeforeChoosingAProvider() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         SQLException failure = assertThrows(SQLException.class,

@@ -418,6 +418,7 @@
                 <configuration>
                     <propertyFile>src/main/resources/db/liquibase.properties</propertyFile>
                     <driver>com.mycompany.entapp.snowman.infrastructure.db.LiquibaseJdbcDriver</driver>
+                    <verbose>false</verbose>
                 </configuration>
             </plugin>
 
