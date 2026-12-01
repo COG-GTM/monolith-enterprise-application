@@ -727,7 +727,7 @@ run "reject_missing_signed_in_probe_channels_after_dns_handoff" {
     notification_channels                     = []
   }
 
-  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+  expect_failures = [var.deployment_environment]
 }
 
 run "attach_signed_in_probe_channels_after_dns_handoff" {
@@ -2042,7 +2042,7 @@ run "reject_production_attestation_without_paging_channels" {
     cutover_reverse_replication_instance_name = "snowman-mysql"
   }
 
-  expect_failures = [var.api_rate_limit]
+  expect_failures = [var.deployment_environment]
 }
 
 run "reject_targeted_production_fence_without_paging_channels" {
@@ -2059,7 +2059,7 @@ run "reject_targeted_production_fence_without_paging_channels" {
     target = [google_project_iam_member.cloud_sql]
   }
 
-  expect_failures = [var.api_rate_limit]
+  expect_failures = [var.deployment_environment]
 }
 
 run "allow_targeted_production_pitr_deny_without_probe_handoff" {
@@ -2274,10 +2274,9 @@ run "allow_production_cutover_fence_with_paging_channels" {
     condition = alltrue([
       for policy in concat(values(google_monitoring_alert_policy.slo_burn), [
         google_monitoring_alert_policy.latency,
-        google_monitoring_alert_policy.iap_probe["read"],
       ]) : toset(policy.notification_channels) == toset(var.notification_channels)
-    ])
-    error_message = "Production SLO burn, latency, and signed-in probe alerts must share the on-call channels."
+    ]) && length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+    error_message = "Production SLO burn and latency alerts must use on-call channels while the pre-handoff probe remains unpaged."
   }
 }
 
@@ -2293,6 +2292,44 @@ run "allow_nonproduction_fence_without_paging_channels" {
   assert {
     condition     = length(google_monitoring_alert_policy.health_uptime.notification_channels) == 0
     error_message = "Nonproduction can leave paging channels empty."
+  }
+}
+
+run "reject_retired_production_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment  = "production"
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    notification_channels   = []
+  }
+
+  expect_failures = [var.deployment_environment]
+}
+
+run "allow_retired_production_with_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment  = "production"
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    notification_channels   = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  assert {
+    condition = (
+      toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
+      toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "Both production alerts must keep paging after reverse replica retirement."
   }
 }
 
@@ -2376,6 +2413,7 @@ run "reject_production_retirement_without_api_throttle" {
     reverse_replica_retired = true
     maintenance_mode        = false
     quartz_enabled          = true
+    notification_channels   = ["projects/snowman-test/notificationChannels/123"]
   }
 
   expect_failures = [var.api_rate_limit]
@@ -5866,6 +5904,54 @@ run "accept_client_system_query_words_containing_credential_substrings" {
   variables {
     client_system_projects_url = "https://client-system.example.org/projects?design=compact&keyword=active&clientId={clientId}"
   }
+}
+
+run "accept_client_system_url_valid_percent_escapes" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects%2Farchived?filter=one%20two%2fthree"
+  }
+}
+
+run "reject_client_system_url_unescaped_space" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/project list"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_bare_percent" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects%"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_short_percent_escape" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=%4"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_non_hex_percent_escape" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=%zz"
+  }
+
+  expect_failures = [var.client_system_projects_url]
 }
 
 run "reject_client_system_url_userinfo_with_password" {

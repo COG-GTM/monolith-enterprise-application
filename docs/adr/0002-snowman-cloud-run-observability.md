@@ -444,12 +444,12 @@ policy in `maintenance_snooze_policy_names` before applying the
 notification channels. This requirement is independent of probe
 configuration. Prefer creating the policies before the first maintenance
 pin while the primary serves normal traffic. If it already serves
-startup maintenance and policies are missing, provision them with empty
-`notification_channels` without detaching other live paging. If the
-bootstrap is targeted, apply an untargeted refresh-only plan and verify
-the output against the full set of live snooze-listed policies. Snooze
-that set, then attach on-call channels and verify live delivery before
-freezing writes. For first cutover, leave only the main signed-in probe
+startup maintenance and policies are missing, stop the freeze preflight
+and defer creation until the primary serves normal traffic. Production
+always requires on-call `notification_channels`, even with all fences off.
+Verify the output against the full set of live snooze-listed policies,
+snooze that set before exposing maintenance, and verify live on-call
+delivery before freezing writes. For first cutover, leave only the main signed-in probe
 policy unattached by leaving `iap_synthetic_probe_paging_enabled` at its
 default of `false`:
 the check rejects legacy DNS. Once DNS checks and a fresh signed-in

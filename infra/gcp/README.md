@@ -284,8 +284,7 @@ For a new staging bootstrap, provision the probe without paging. Enable
 its paging only for the staging maintenance drill below, then detach its
 channels until the cutover gate passes.
 For first production cutover, follow the
-[production paging preflight](#production-paging-preflight), including
-its bootstrap procedure if the primary already serves maintenance.
+[production paging preflight](#production-paging-preflight).
 
 ```sh
 POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
@@ -1051,9 +1050,12 @@ pausing writers.
 ## Production paging preflight
 
 Use `deployment_environment = "production"` (the default) in production.
-Before the production write freeze, configure a non-empty
-`notification_channels` list with the on-call Cloud Monitoring channel
-resource names. Whenever the primary hostname serves the maintenance
+Terraform requires a non-empty `notification_channels` list with the on-call
+Cloud Monitoring channel resource names in production, even after retiring
+reverse replication with all fences off. Before the production write freeze,
+verify the live Snowman HTTPS health uptime policy is enabled, lists those
+channels, and can page the on-call team. Do not freeze writes if this check
+fails. Whenever the primary hostname serves the maintenance
 revision, an active [cutover snooze](#create-a-maintenance-snooze) is
 required **before applying** notification channels. The probe setting
 does not change this requirement. Verify coverage for every policy in
@@ -1070,24 +1072,14 @@ below pass. Read the updated output and activate the cutover snooze
 before exposing maintenance on the primary.
 
 If the primary already serves startup maintenance and any required policy
-is missing, bootstrap it before the freeze with `notification_channels = []`
-and with production attestation and migration fences still off. Prefer
-a full saved plan that only adds the missing policies without channels.
-If a full plan would detach existing channels, use a saved plan targeted
-to the missing policies and their prerequisites instead. Reject any
-bootstrap plan that removes existing paging or changes routes, revisions,
-or fences. After a targeted apply, review and apply an **untargeted
-refresh-only saved plan** to update state and root outputs without
-changing live resources; investigate unexpected drift before proceeding.
-Read `terraform output -json maintenance_snooze_policy_names` and compare
-it with the full resource names of the live policies in Cloud Monitoring:
-Cloud Run API backend 5xx, all four SLO burn policies, and the main
-signed-in IAP policy if configured. If the output is absent or does not
-match that set exactly, stop and reconcile it before snoozing. Activate
-the snooze for the verified set, then apply a non-empty
-`notification_channels` list and verify live attachments and delivery
-as described below. Do not freeze writes or start promotion until those
-checks pass.
+is missing, stop the freeze preflight. Defer creating missing policies
+until the primary serves normal traffic so they can be created with the
+required channels without paging on expected maintenance. Do not empty
+`notification_channels`, detach existing paging, or change the environment
+to bootstrap production. Before entering maintenance again, compare
+`terraform output -json maintenance_snooze_policy_names` with the full
+names of the live snooze-listed policies and activate the snooze for the
+verified set.
 
 For later upgrades outside first cutover, defer creating any missing
 snooze-listed policy until the primary serves normal traffic. If the main
@@ -1136,9 +1128,7 @@ plan with non-empty inputs does not update or verify these live policies.
 Record a test notification or recent confirmed delivery on each approved
 channel and verify on-call receipt. Do not freeze writes with missing or
 disabled policies, missing required channel attachments, or unproven delivery.
-Terraform rejects cutover attestation,
-cutover, failback or return fences, and API routing to DC in production
-without channels. Staging and local plans may leave the list empty if
+Staging and local plans may leave the list empty if
 their tfvars set `deployment_environment` to `"staging"` or `"local"`,
 respectively; never use those values to bypass the production gate.
 
@@ -1241,8 +1231,9 @@ respectively; never use those values to bypass the production gate.
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
   Use exactly one literal `{clientId}` placeholder in the path or query,
-  with no other braces. HTTP is permitted only on loopback and is not
-  supported for the DC rollout.
+  with no other braces. Percent-encode whitespace (for example, `%20`
+  for a space); every percent escape must have two hexadecimal digits.
+  HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification and,
@@ -3647,7 +3638,8 @@ backend and stop if anyone other than the canary principal has access.
    notification delivery. Review incidents in Cloud Monitoring. Before cutover, set
    `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
-   and apply the configuration; the default empty list sends no notifications.
+   and apply the configuration; an empty list is allowed only outside production
+   and sends no notifications.
    In staging, generate a sustained 5xx rate above the threshold and measure
    time to notification before relying on this alert during failback.
    Once the switch has propagated, require passing public uptime and DC
