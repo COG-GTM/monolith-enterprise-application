@@ -321,10 +321,12 @@ comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
 at startup. Each assertion must match a configured audience exactly. Use a single
-path for Cloud Run until Terraform also accepts lists. During failback, configure
-the DC app with the Cloud Run and DC API backend audiences and verify a signed-in
-`GET /user/{userId}` through the IAP-protected DC API backend before shifting
-traffic. The same verified subject owns the same user row through either backend.
+path for Cloud Run until Terraform also accepts lists. For failback, set the
+DC app's `IAP_AUDIENCE` from Terraform's `dc_app_iap_audience` output. Follow the
+[release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)
+before starting the DC app. Verify a signed-in `GET /user/{userId}` through the
+IAP-protected DC API backend before shifting API traffic. The same verified
+subject owns the same user row through either backend.
 Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute

@@ -47,12 +47,6 @@ before pushing images or running migrations. If the backend ID is not yet
 available, follow the Terraform bootstrap instructions and replace the
 placeholder with the real Cloud Run audience before releasing.
 
-For failback, set the DC app's `IAP_AUDIENCE` to the exact value of #86's
-`dc_app_iap_audience` output (`terraform output -raw dc_app_iap_audience`).
-This comma-separated list contains the Cloud Run API backend audience followed
-by the DC API backend audience. Record the deployed value in
-`dc_failback.configured_iap_audience`; keep Cloud Run's `iap_audience` unchanged.
-
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
 either URL. Use `JDBC_USERNAME` and `JDBC_PASSWORD` for the app, and
@@ -130,7 +124,9 @@ required ingress through GCP policy.
    HTTP 200 with JSON `"status": "UP"` and a `revision` matching the release.
    The app reports Cloud Run's `K_REVISION`; a healthy response from the DC
    failback backend or a different revision cannot pass. The check
-   is not a test of IAP, broker delivery or client-system connectivity. After
+   is not a test of IAP, broker delivery or client-system connectivity, and
+   runs after the database and routing changes. Pause releases during
+   [DC failback](#dc-failback); do not rely on the probe to prevent those changes. After
    the probe passes, the workflow restores latest-revision routing so future
    Terraform changes such as secret rotations can roll out. If the tested
    revision is no longer the latest ready revision, the release fails and
@@ -145,3 +141,24 @@ required ingress through GCP policy.
    succeeds but production fails, update only staging's digests.
    An unsuccessful health check fails the workflow and blocks promotion; it
    does not roll back a revision or a completed schema change.
+
+## DC failback
+
+Use [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+once it reflects the Quartz-based failback procedure in the migration plan.
+Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
+changes before starting failback. The ordinary release workflow does not
+detect active failback: it can run migrations, update the service and change
+revision routing before its health probe.
+
+Deploy and verify the Cloud Run failback revision with `QUARTZ_ENABLED=false`,
+then move public `/health` to the DC backend before starting the DC app. The
+failback procedure owns the setting; normal CI releases neither set nor clear
+it. Resume normal releases only after the failback runbook's return-to-Cloud-Run
+checks pass.
+
+Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
+output (`terraform output -raw dc_app_iap_audience`): the Cloud Run API backend
+audience followed by the DC API backend audience, separated by a comma. Record
+that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
+`iap_audience` unchanged.
