@@ -2339,6 +2339,12 @@ If using the Cloud Run-only branch, continue at
 [Recover when DC cannot serve health, step 2](#recover-when-dc-cannot-serve-health)
 instead of rebuilding DC reverse replication now.
 
+Before capturing the final GTID sets or staging a Quartz-on revision,
+follow step 3 of [post-retirement PITR](#recover-with-pitr-after-dc-retirement)
+to remove former-primary revision tags and verify the revision and
+scheduler drain. This shares only the drain check, not the retirement
+settings. Keep the maintenance pin and denies in place until it passes.
+
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
 queued relay work may remain, and the channel status must show no active
