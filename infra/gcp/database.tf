@@ -48,5 +48,7 @@ resource "google_sql_database_instance" "snowman" {
 }
 
 locals {
-  jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy&socketTimeout=30000"
+  connector_jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
+  jdbc_url           = "${local.connector_jdbc_url}&socketTimeout=30000"
+  liquibase_jdbc_url = "${local.connector_jdbc_url}&socketTimeout=${var.liquibase_socket_timeout_ms}"
 }

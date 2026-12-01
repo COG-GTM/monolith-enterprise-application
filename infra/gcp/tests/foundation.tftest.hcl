@@ -12,14 +12,15 @@ mock_provider "google" {
 mock_provider "google-beta" {}
 
 variables {
-  project_id                 = "snowman-test"
-  app_image                  = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
-  liquibase_image            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
-  domain                     = "snowman.example.org"
-  iap_access_members         = ["group:snowman@example.org"]
-  iap_audience               = "/projects/123456789012/global/backendServices/987654321"
-  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
-  client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
+  project_id                  = "snowman-test"
+  app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
+  domain                      = "snowman.example.org"
+  iap_access_members          = ["group:snowman@example.org"]
+  dc_verification_iap_members = ["group:snowman-migration@example.org"]
+  iap_audience                = "/projects/123456789012/global/backendServices/987654321"
+  jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
+  client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -31,6 +32,45 @@ variables {
     route_cidrs = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
   }
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
+}
+
+run "exclude_request_logs_with_password_query" {
+  command = plan
+
+  assert {
+    condition = (
+      google_logging_project_exclusion.password_query_requests.project == var.project_id &&
+      !google_logging_project_exclusion.password_query_requests.disabled &&
+      trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
+        (resource.type="http_load_balancer" OR
+         (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
+      EOT
+      )
+    )
+    error_message = "Exclude matching load-balancer and Cloud Run request logs from the project's default sink."
+  }
+
+  assert {
+    condition = alltrue([
+      for url in [
+        "https://snowman.example.org/user/1?password=example",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
+        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+      ] : can(regex(local.password_query_url_pattern, url))
+      ]) && alltrue([
+      for url in [
+        "https://snowman.example.org/password=example",
+        "https://snowman.example.org/user/1?old_password=example",
+        "https://snowman.example.org/user/1?password_hint=example",
+        "https://snowman.example.org/user/1?id=1#?password=example",
+        "https://snowman.example.org/user/1?search=password%3Dexample",
+      ] : !can(regex(local.password_query_url_pattern, url))
+    ])
+    error_message = "Match the password key including encoded and bare forms, but not a path, fragment, value, or a different key."
+  }
 }
 
 run "protected_foundation" {
@@ -128,18 +168,37 @@ run "protected_foundation" {
 
   assert {
     condition = alltrue([
-      for url in [
-        one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
-        one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"]),
-        ] : (
+      for timeout, url in {
+        "30000" = one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"])
+        "0"     = one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"])
+        } : (
         startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
         length(regexall("[?&]password=", lower(url))) == 0 &&
-        join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=30000"
+        join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=${timeout}"
       )
     ])
-    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set socketTimeout=30000 once in the query, with no per-host settings."
+    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set a single query-level socketTimeout of 30000 and 0, respectively."
+  }
+
+  assert {
+    condition = one(regexall("[?&]cloudSqlInstance=([^&]+)", one([
+      for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+      env.value if env.name == "LIQUIBASE_COMMAND_URL"
+    ])))[0] == google_sql_database_instance.snowman.connection_name
+    error_message = "The Liquibase job must connect to the Terraform-managed Cloud SQL instance used as the DMS destination."
+  }
+
+  assert {
+    condition = {
+      for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+      env.name => env.value if contains(["LIQUIBASE_COMMAND_CHANGELOG_FILE", "LIQUIBASE_SEARCH_PATH"], env.name)
+      } == {
+      LIQUIBASE_COMMAND_CHANGELOG_FILE = "src/main/resources/db/liquibase-changelog-schema.xml"
+      LIQUIBASE_SEARCH_PATH            = "/liquibase/changelog"
+    }
+    error_message = "The Liquibase job must resolve changelogs from the image search root using the Maven changelog path."
   }
 
   assert {
@@ -171,6 +230,19 @@ run "protected_foundation" {
   }
 
   assert {
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
+    error_message = "The Liquibase task must default to a one-hour timeout."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].image == var.app_image &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == var.liquibase_image
+    )
+    error_message = "Explicit initial images must override the workload placeholders."
+  }
+
+  assert {
     condition = (
       length(module.ha_vpn.tunnels) == 2 &&
       module.ha_vpn.tunnels["0"].gateway_interface == 0 &&
@@ -181,6 +253,143 @@ run "protected_foundation" {
       module.ha_vpn.tunnels["1"].bgp_peer_ip == "169.254.10.6"
     )
     error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
+  }
+}
+
+run "configure_liquibase_socket_timeout" {
+  command = plan
+
+  variables {
+    enable_liquibase_job        = true
+    liquibase_socket_timeout_ms = 600000
+  }
+
+  override_resource {
+    target          = google_sql_database_instance.snowman
+    override_during = plan
+    values          = { connection_name = "snowman-test:us-central1:snowman-mysql" }
+  }
+
+  assert {
+    condition = (
+      join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", one([
+        for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+        env.value if env.name == "LIQUIBASE_COMMAND_URL"
+      ]))) == "&socketTimeout=600000" &&
+      join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "JDBC_URL"
+      ]))) == "&socketTimeout=30000"
+    )
+    error_message = "Changing the Liquibase socket timeout must not change the app timeout."
+  }
+}
+
+run "reject_negative_liquibase_socket_timeout" {
+  command = plan
+
+  variables {
+    liquibase_socket_timeout_ms = -1
+  }
+
+  expect_failures = [var.liquibase_socket_timeout_ms]
+}
+
+run "accept_maximum_liquibase_task_timeout" {
+  command = plan
+
+  variables {
+    enable_liquibase_job           = true
+    liquibase_task_timeout_seconds = 604800
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "604800s"
+    error_message = "The job must use the configured timeout up to the 168-hour Cloud Run limit."
+  }
+}
+
+run "reject_liquibase_task_timeout_above_limit" {
+  command = plan
+
+  variables {
+    liquibase_task_timeout_seconds = 604801
+  }
+
+  expect_failures = [var.liquibase_task_timeout_seconds]
+}
+
+run "bootstrap_cloud_run_without_published_workload_images" {
+  command = plan
+
+  variables {
+    app_image            = null
+    liquibase_image      = null
+    enable_liquibase_job = true
+  }
+
+  assert {
+    condition = (
+      can(regex("^us-docker[.]pkg[.]dev/cloudrun/container/hello@sha256:[0-9a-f]{64}$", var.cloud_run_bootstrap_image)) &&
+      google_cloud_run_v2_service.app.template[0].containers[0].image == var.cloud_run_bootstrap_image &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == var.cloud_run_bootstrap_image
+    )
+    error_message = "Fresh staging must create the service and enabled job without a published workload image."
+  }
+}
+
+run "seed_ci_owned_workload_images" {
+  command   = apply
+  state_key = "ci_image_handoff"
+
+  variables {
+    enable_liquibase_job = true
+  }
+
+  plan_options {
+    target = [google_cloud_run_v2_service.app, google_cloud_run_v2_job.liquibase]
+  }
+
+  override_resource {
+    target = google_compute_network.snowman
+    values = { id = "projects/snowman-test/global/networks/snowman" }
+  }
+
+  override_resource {
+    target = google_service_account.run["app"]
+    values = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.run["liquibase"]
+    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+}
+
+run "preserve_ci_owned_images_when_workload_settings_change" {
+  command   = plan
+  state_key = "ci_image_handoff"
+
+  variables {
+    app_image                      = null
+    liquibase_image                = null
+    enable_liquibase_job           = true
+    app_max_instances              = 3
+    liquibase_task_timeout_seconds = 1800
+  }
+
+  plan_options {
+    target = [google_cloud_run_v2_service.app, google_cloud_run_v2_job.liquibase]
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}" &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}" &&
+      google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3 &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1800s"
+    )
+    error_message = "Terraform must update workload settings without reverting CI-owned images to the bootstrap image."
   }
 }
 
@@ -745,10 +954,16 @@ run "failback_prepares_dc_without_switching_health" {
   assert {
     condition = (
       length(google_compute_backend_service.dc_health) == 1 &&
+      length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
+      output.dc_app_iap_audience == null &&
+      output.dc_verification_endpoint == null &&
+      length(google_compute_url_map.app.host_rule) == 1 &&
       google_compute_network.snowman.routing_mode == "GLOBAL" &&
       google_compute_network_endpoint_group.dc_health[0].network_endpoint_type == "NON_GCP_PRIVATE_IP_PORT" &&
       google_compute_network_endpoint.dc_health[0].ip_address == "10.80.2.25" &&
       google_compute_network_endpoint.dc_health[0].port == 8090 &&
+      google_compute_backend_service.dc_health[0].protocol == "HTTP" &&
       one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id
     )
     error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
@@ -849,6 +1064,190 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 }
 
+run "configure_signed_in_dc_verification" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      enable_canary_write     = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values = {
+      id           = "projects/snowman-test/global/backendServices/snowman-dc-verification"
+      generated_id = 987654322
+    }
+  }
+
+  override_resource {
+    target          = google_compute_network_endpoint_group.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/zones/us-central1-a/networkEndpointGroups/snowman-dc-health" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["dc-verification"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-verification" }
+  }
+
+  override_resource {
+    target          = google_compute_global_address.app
+    override_during = plan
+    values          = { address = "192.0.2.50" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/main" }
+  }
+
+  override_resource {
+    target          = google_compute_managed_ssl_certificate.app["verify.snowman.example.org"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/sslCertificates/verify" }
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.dc_verification[0].iap[0].enabled &&
+      !google_compute_backend_service.dc_health[0].iap[0].enabled &&
+      google_compute_backend_service.dc_verification[0].protocol == "HTTPS" &&
+      google_compute_backend_service.dc_health[0].protocol == "HTTPS" &&
+      google_compute_network_endpoint.dc_health[0].port == 443 &&
+      one(google_compute_health_check.dc[0].https_health_check).request_path == "/health" &&
+      one(google_compute_backend_service.dc_verification[0].backend).group == one(google_compute_backend_service.dc_health[0].backend).group &&
+      google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
+      toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&
+      alltrue([
+        for grant in google_iap_web_backend_service_iam_member.dc_verification :
+        grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.dc_verification[0].name
+      ])
+    )
+    error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
+  }
+
+  assert {
+    condition = (
+      one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-verification"]) == "verify.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "dc-verification"]) == google_compute_backend_service.dc_verification[0].id &&
+      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create"]) &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(one(matcher.path_rule).paths) if matcher.name == "snowman"]) == "/health" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.default_url_redirect).host_redirect if matcher.name == "dc-verification"]) == var.domain &&
+      contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
+      one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
+      one([
+        for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
+        if rule.action == "allow"
+      ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')"
+    )
+    error_message = "Only signed-in user lookups and the exact POST canary path may reach the DC verification service; the public health route must remain exact."
+  }
+
+  assert {
+    condition = (
+      output.dc_verification_endpoint.dns_record == {
+        name  = "verify.snowman.example.org"
+        type  = "A"
+        value = "192.0.2.50"
+      } &&
+      output.dc_verification_endpoint.certificate_name == google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].name &&
+      one(one(google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].managed).domains) == "verify.snowman.example.org" &&
+      one(one(google_compute_managed_ssl_certificate.app["snowman.example.org"].managed).domains) == "snowman.example.org" &&
+      tolist(google_compute_target_https_proxy.app.ssl_certificates) == tolist([
+        google_compute_managed_ssl_certificate.app["snowman.example.org"].id,
+        google_compute_managed_ssl_certificate.app["verify.snowman.example.org"].id,
+      ])
+    )
+    error_message = "Expose the verification DNS record and attach separate certificates for the main and verification hostnames."
+  }
+
+  assert {
+    condition = (
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "IAP_AUDIENCE"
+      ]) == "/projects/123456789012/global/backendServices/987654321" &&
+      output.dc_app_iap_audience == "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    )
+    error_message = "Cloud Run must keep its single audience, while the DC app output contains both exact backend audiences in order."
+  }
+}
+
+run "warn_when_dc_verification_audience_is_stale" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654323"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  expect_failures = [check.dc_iap_audience]
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
+      if rule.action == "allow"
+    ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))"
+    error_message = "The default verification policy must not permit any POST before the write freeze."
+  }
+}
+
+run "reject_dc_verification_without_migration_operators" {
+  command = plan
+
+  variables {
+    dc_verification_iap_members = []
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/create"
+    }
+  }
+
+  expect_failures = [var.dc_verification_iap_members, check.dc_iap_audience]
+}
+
+run "reject_dc_verification_on_application_domain" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "SNOWMAN.example.org"
+      canary_write_path   = "/project/create"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
 run "accept_maximum_backend_5xx_duration" {
   command = plan
 
@@ -903,6 +1302,39 @@ run "reject_iap_audience_with_backend_name" {
   }
 
   expect_failures = [var.iap_audience]
+}
+
+run "reject_malformed_dc_iap_audience_entry" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/snowman"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
+run "reject_wildcard_dc_canary_path" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/*"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "warn_when_iap_backend_replacement_makes_audience_stale" {

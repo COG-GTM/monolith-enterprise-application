@@ -53,6 +53,11 @@ The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
 the client-system retry and JMS transport event counts.
 
+The separate DC IAP verification backend is also outside the SLOs and burn
+alerts. The main API stays on Cloud Run during health-only failback. If a
+later cutback sends API traffic to a DC backend, those requests do not count;
+the absence of a Cloud Run API burn alert is not evidence of DC health.
+
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
 Connect the staging Slack channel to the on-call bot out of band. With no channel
@@ -148,8 +153,17 @@ DNS/TLS, app, database and Slack destination are ready:
   it uses and manages the service-level audit logging configuration for Cloud SQL and
   Secret Manager. Review existing settings before using a non-dedicated project.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
-  secret containers before provisioning Cloud Run. Publish both images and supply
-  their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
+  secret containers before provisioning Cloud Run. Terraform creates the service
+  and enabled Liquibase job with the digest-pinned
+  `us-docker.pkg.dev/cloudrun/container/hello` in `cloud_run_bootstrap_image`
+  unless their optional initial image inputs are pinned by digest (`image@sha256:…`).
+  CI publishes and rolls out the real images; Terraform ignores image updates
+  on both workloads. Do not execute the placeholder job or admit application
+  traffic to the placeholder service. The service still needs its rollout
+  configuration, even when bootstrapped before the app image is published.
+  The image input only controls creation, not whether CI has since deployed
+  the app. Keep its runtime configuration present so the CI image update can
+  start the real app without a separate Terraform rollout.
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
@@ -175,11 +189,16 @@ DNS/TLS, app, database and Slack destination are ready:
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification. Use
   the numeric project number and backend ID, not an OAuth client ID or a
-  backend name. DMS and staging bootstrap plans that omit the app do not
-  need this input.
+  backend name. Cloud Run keeps this single audience; only the DC app needs
+  both values. DMS and staging bootstrap plans that omit the app do not need
+  this input.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
-  The Liquibase image's entrypoint must support the `update` command with bundled
-  changelogs.
+  The Liquibase image's entrypoint must support `update` and `status --verbose`.
+  Bundle the changelogs under `/liquibase/changelog/src/main/resources/db/`,
+  preserving the relative includes. The job sets `LIQUIBASE_SEARCH_PATH` to
+  `/liquibase/changelog` and `LIQUIBASE_COMMAND_CHANGELOG_FILE` to
+  `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
+  layout and Maven's normalized changelog path.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only the Cloud SQL connector JDBC URL, which has no
   password parameter. The connector supplies short-lived credentials and TLS,
@@ -188,10 +207,13 @@ DNS/TLS, app, database and Slack destination are ready:
   non-loopback MySQL JDBC URL, such as for DC staging, set
   `sslMode=VERIFY_IDENTITY` and configure Connector/J to trust the database CA.
   This verifies both the CA and the hostname; `VERIFY_CA` is not accepted.
-  The generated app and Liquibase URLs both set `socketTimeout=30000`
-  (30 seconds, matching the app's default read timeout). For an operator-supplied
-  direct MySQL URL, set `socketTimeout` exactly once in the URL query
-  (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
+  The generated app URL sets `socketTimeout=30000` (30 seconds). The Liquibase
+  job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
+  timeout), so long changesets aren't subject to the app's 30-second limit.
+  Separately, `liquibase_task_timeout_seconds` limits the whole job task to
+  3,600 seconds by default (maximum 168 hours).
+  For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
+  in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
   the app rejects per-host timeouts at startup.
   Terraform sets the app's `JDBC_PASSWORD` to an empty
@@ -269,12 +291,13 @@ DNS/TLS, app, database and Slack destination are ready:
 
   Replace the temporary audience, review and apply a full plan, then verify
   IAP access before admitting traffic. Terraform's `iap_audience` check warns
-  (it does not block apply) if the configured value differs from the API backend.
+  (it does not block apply) if the configured value differs from the Cloud
+  Run API backend. The DC verification runbook below covers the DC audience.
   A replacement's numeric ID is available only after creation. If the API
   backend is replaced, keep traffic off it while you look up the new ID, update
-  `iap_audience` and apply the Cloud Run change in the same rollout, then verify
-  IAP access before restoring traffic. The load balancer uses Google's managed
-  OAuth client for internal users. Per the migration plan, Cloud Run grants
+  the corresponding audience and apply the app configuration change in the same
+  rollout, then verify IAP access before restoring traffic. The load balancer
+  uses Google's managed OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
   policies for both domain-restricted sharing constraints:
@@ -297,8 +320,13 @@ DNS/TLS, app, database and Slack destination are ready:
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Leave load-balancer request logging disabled until the application rejects
-  passwords in URL query strings and request log handling has been reviewed.
+  Load-balancer API request logging stays disabled. The project also excludes
+  load-balancer and Cloud Run request entries from the `_Default` sink when
+  their URL contains a `password` query key, including mixed case and
+  percent-encoded names. These request logs are not routed by the immutable
+  `_Required` audit sink. Apply the same exclusion to any custom or aggregated
+  sinks that could retain these requests before enabling request logging or
+  admitting traffic. The exclusion does not remove logs already stored.
 - To change hostnames, point the new hostname at the existing load balancer and
   add it to `additional_certificate_domains` without changing `domain`. Apply
   and wait for the new certificate to be active before switching `domain`. Keep
@@ -361,6 +389,41 @@ SQL permissions out of band only after promotion, before testing workload logins
 Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
+### Before the first Liquibase update after DMS promotion
+
+1. After promotion and workload IAM login verification, enable and provision
+   the Liquibase job in the same project and Terraform state that created
+   the DMS destination. Check that the `cloudSqlInstance` parameter in the
+   job's `LIQUIBASE_COMMAND_URL` equals `terraform output -raw
+   cloud_sql_connection_name` in that state and matches the promoted instance
+   in DMS. Do not use the separate staging database or run the job if the
+   target differs. Verify the job references the intended Liquibase image digest. If it
+   already exists with the placeholder or another image, update its image
+   without executing it (Terraform ignores image changes). Do not trigger
+   a release that runs `update` automatically before this gate.
+   From a MySQL session on the promoted
+   application database, record the changeset identities imported from the source:
+
+   ```sql
+   SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
+   ```
+
+2. Run `liquibase status --verbose` with the same job, image and promoted
+   database connection that will be used for `update`. Override the args for this
+   execution only, then read the execution logs:
+
+   ```sh
+   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
+     --args=status,--verbose --wait
+   ```
+
+3. Compare each pending changeset's ID, author, and filename in the status
+   output with the recorded rows. For any previously applied ID and author,
+   a differing filename can indicate path drift, not a new changeset. Abort
+   if status fails, any already-applied changeset (including those in 001
+   through 005) appears pending, or you cannot reconcile the entries. Fix
+   the image or changelog path and rerun the check before executing `update`.
+
 ### First staging rollout after ARB approval
 
 1. In the staging project and state, plan and apply only the bootstrap targets:
@@ -375,8 +438,8 @@ before starting DMS. Do not run a full apply during migration.
    broker secrets or running Liquibase. This grants both workload service
    accounts `roles/cloudsql.client` and `roles/cloudsql.instanceUser`.
    Do not target the Cloud Run service yet.
-2. Publish the two workload images and pin their digests, populate the two broker
-   secret containers, and register `snowman-app` and `snowman-liquibase` as
+2. Populate the two broker secret containers, set the runtime URLs and secret
+   versions, and register `snowman-app` and `snowman-liquibase` as
    IAM service-account database users on the staging instance out of band,
    before attempting either workload's IAM login. Verify that the DC learns
    the private services range and that the administration client's prefix is
@@ -400,27 +463,81 @@ before starting DMS. Do not run a full apply during migration.
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
-3. Set `enable_liquibase_job=true` and plan and apply only
-   `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
-4. Follow the IAP audience setup above, review and apply a full plan without
-   targets, then verify VPN, DNS, HTTPS and IAP.
-   Do not run these staging bootstrap steps against the reserved DMS destination.
+3. Set `enable_liquibase_job=true` and leave the optional initial image inputs
+   unset. Follow the IAP audience setup above and review and apply a full
+   plan without targets. Leave traffic off the service until CI deploys the real
+   image. The IAP audience, client-system URL, broker URL and secret versions
+   must be ready before CI releases the app.
+4. Run the CI release to publish both images, update and execute the Liquibase
+   job, then deploy the app. Confirm the job succeeds before admitting traffic;
+   verify VPN, DNS, HTTPS and IAP. Do not run these staging bootstrap steps
+   against the reserved DMS destination.
 
-### Fail back the uptime check
+### Verify DC failback before shifting API traffic
+
+Prepare DNS and TLS **before the failback window**; do not wait for the API
+traffic switch to provision the verification hostname.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
-   zone in `region`. Leave `route_health` false while preparing. Include the app
-   endpoint in the exact DC BGP routes and permit TCP to that port from
+   zone in `region`. When verification is enabled, both DC backend services
+   use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
+   default). Serve exact `/health` on that listener too. Install a trusted
+   backend certificate valid for the verification hostname, and make it the
+   default certificate on the DC listener so it is served without SNI.
+   Leave `route_health` false while preparing. Include the app
+   endpoint in the exact DC BGP routes and permit TCP to the serving port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
    dynamic routing and advertises those return ranges over both VPN tunnels.
-2. Follow the migration runbook to stop cloud writes and validate the DC app's own
-   `/health` and a canary write directly on the DC backend. Verify private endpoint
-   reachability over the VPN. Do not wait for load-balancer backend health yet:
-   Google does not health-check the DC backend while it is unattached.
-3. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
+   Restrict direct access to those load-balancer ranges except for a temporary
+   designated ops host. On the DC HTTP layer (outside Terraform), allow that
+   host to access only exact `/health`; deny API requests and writes.
+2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
+   `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
+   the literal path of the agreed canary POST on the DC app. The migration
+   plan does not prescribe a canary endpoint. The hostname is off by default;
+   when enabled it can reach only `GET /user/{numeric userId}` and that exact
+   POST on the separate IAP-protected DC backend when explicitly enabled.
+   Set `dc_verification_iap_members` to the migration operators' user or group
+   principals; the application IAP allowlist does not grant access here.
+   Leave `dc_failback.enable_canary_write = false` during preparation.
+   Do not publish verification
+   DNS yet. Apply to provision the backend and read `terraform output -raw
+   dc_app_iap_audience`. The output contains the Cloud Run audience followed
+   by the DC audience. Use the #89 build with comma-separated audience
+   support (at least `72e3419`) on the DC app. Cloud Run's single value remains
+   compatible with #92's deploy preflight.
+3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
+   deployed value as `dc_failback.configured_iap_audience`. The Terraform
+   check warns on an unset or stale recorded value; it does not read the
+   running DC app. If either backend is replaced, update the DC app and
+   the recorded value before use. Apply the configuration and read
+   `terraform output -json dc_verification_endpoint`. In the authoritative
+   DNS zone, create its A record pointing to the load-balancer IP. Terraform
+   attaches a separate managed certificate to the same HTTPS proxy without
+   replacing the main hostname's certificate. Before starting failback,
+   confirm the name resolves to the output IP, the certificate is `ACTIVE`,
+   and HTTPS presents a valid certificate for the verification hostname:
+
+   ```sh
+   dig +short A VERIFICATION_DOMAIN
+   gcloud compute ssl-certificates describe CERTIFICATE_NAME --global \
+     --project=PROJECT_ID --format='value(managed.status)'
+   curl -sS -o /dev/null https://VERIFICATION_DOMAIN/user/USER_ID
+   ```
+
+   The last check is for TLS only; it does not replace the signed-in check.
+4. Follow the migration runbook to stop cloud writes. Only after confirming
+   the freeze, set `dc_failback.enable_canary_write = true` and apply. From
+   the ops host, verify that exact `/health` succeeds and a
+   non-health API request is denied. Through the verification hostname,
+   sign in with IAP, confirm the canary write succeeds and is recorded,
+   and confirm `GET /user/USER_ID` succeeds for a permitted account. Stop
+   if any check fails. Keep the main API on Cloud Run throughout.
+5. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
-   application backend; the subsequent API traffic switch is a ticket 9 runbook step.
+   Cloud Run application backend on the main hostname. The API traffic switch
+   remains a separate ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -439,3 +556,9 @@ before starting DMS. Do not run a full apply during migration.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
+6. **Do not shift API traffic** until the signed-in DC checks and the public
+   uptime probe have passed.
+   To reuse the verified backend ID for the separate API switch, replace
+   its verification-only Cloud Armor policy with the API policy during
+   that rollout. If the switch uses a different DC backend ID, update
+   the audience allowlist and repeat the signed-in check against that backend.

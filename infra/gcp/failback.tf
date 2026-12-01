@@ -1,5 +1,25 @@
 locals {
   hybrid_lb_source_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
+  dc_verification_domain  = try(lower(var.dc_failback.verification_domain), null)
+  dc_canary_write_path    = try(coalesce(var.dc_failback.canary_write_path, "/"), "/")
+  dc_iap_audiences = local.dc_verification_domain == null ? null : [
+    for id in [google_compute_backend_service.app.generated_id, google_compute_backend_service.dc_verification[0].generated_id] :
+    "/projects/${data.google_project.dc_verification[0].number}/global/backendServices/${id}"
+  ]
+}
+
+data "google_project" "dc_verification" {
+  count      = local.dc_verification_domain == null ? 0 : 1
+  project_id = var.project_id
+}
+
+check "dc_iap_audience" {
+  assert {
+    condition = local.dc_iap_audiences == null ? true : (
+      var.dc_failback.configured_iap_audience == join(",", local.dc_iap_audiences)
+    )
+    error_message = "Set the DC app IAP_AUDIENCE from dc_app_iap_audience and record it in dc_failback.configured_iap_audience before cutback."
+  }
 }
 
 resource "google_compute_network_endpoint_group" "dc_health" {
@@ -15,23 +35,34 @@ resource "google_compute_network_endpoint" "dc_health" {
   network_endpoint_group = google_compute_network_endpoint_group.dc_health[0].name
   zone                   = google_compute_network_endpoint_group.dc_health[0].zone
   ip_address             = var.dc_failback.ip_address
-  port                   = var.dc_failback.port
+  port                   = local.dc_verification_domain == null ? var.dc_failback.port : var.dc_failback.tls_port
 }
 
 resource "google_compute_health_check" "dc" {
   count = var.dc_failback == null ? 0 : 1
   name  = "snowman-dc-health"
 
-  http_health_check {
-    request_path       = local.health_path
-    port_specification = "USE_SERVING_PORT"
+  dynamic "http_health_check" {
+    for_each = local.dc_verification_domain == null ? [1] : []
+    content {
+      request_path       = local.health_path
+      port_specification = "USE_SERVING_PORT"
+    }
+  }
+
+  dynamic "https_health_check" {
+    for_each = local.dc_verification_domain == null ? [] : [1]
+    content {
+      request_path       = local.health_path
+      port_specification = "USE_SERVING_PORT"
+    }
   }
 }
 
 resource "google_compute_backend_service" "dc_health" {
   count                 = var.dc_failback == null ? 0 : 1
   name                  = "snowman-dc-health"
-  protocol              = "HTTP"
+  protocol              = local.dc_verification_domain == null ? "HTTP" : "HTTPS"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["health"].id
   health_checks         = [google_compute_health_check.dc[0].id]
@@ -47,4 +78,39 @@ resource "google_compute_backend_service" "dc_health" {
   }
 
   depends_on = [google_compute_network_endpoint.dc_health]
+}
+
+resource "google_compute_backend_service" "dc_verification" {
+  count                 = local.dc_verification_domain == null ? 0 : 1
+  name                  = "snowman-dc-verification"
+  protocol              = "HTTPS"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app["dc-verification"].id
+  health_checks         = [google_compute_health_check.dc[0].id]
+
+  backend {
+    group                 = google_compute_network_endpoint_group.dc_health[0].id
+    balancing_mode        = "RATE"
+    max_rate_per_endpoint = 100
+  }
+
+  iap {
+    enabled = true
+  }
+
+  log_config {
+    enable = false
+  }
+
+  depends_on = [
+    google_compute_network_endpoint.dc_health,
+    google_project_service_identity.iap,
+  ]
+}
+
+resource "google_iap_web_backend_service_iam_member" "dc_verification" {
+  for_each            = local.dc_verification_domain == null ? toset([]) : var.dc_verification_iap_members
+  web_backend_service = google_compute_backend_service.dc_verification[0].name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
 }

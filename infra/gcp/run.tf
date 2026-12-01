@@ -7,10 +7,7 @@ resource "google_cloud_run_v2_service" "app" {
   provider             = google-beta
 
   lifecycle {
-    precondition {
-      condition     = var.app_image != null
-      error_message = "Publish the Snowman image and set app_image to its digest before deploying the service."
-    }
+    ignore_changes = [template[0].containers[0].image]
 
     precondition {
       condition     = var.broker_secret_versions != null
@@ -51,7 +48,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
 
     containers {
-      image = var.app_image
+      image = coalesce(var.app_image, var.cloud_run_bootstrap_image)
 
       ports {
         container_port = 8090
@@ -108,6 +105,7 @@ resource "google_cloud_run_v2_service" "app" {
 
   depends_on = [
     google_project_service.foundation["run.googleapis.com"],
+    google_logging_project_exclusion.password_query_requests,
     google_compute_router_nat.snowman,
     google_project_iam_member.cloud_sql,
     google_secret_manager_secret_iam_member.app,
@@ -121,10 +119,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
   deletion_protection = false
 
   lifecycle {
-    precondition {
-      condition     = var.liquibase_image != null
-      error_message = "Publish the Liquibase image and set liquibase_image to its digest before enabling the job."
-    }
+    ignore_changes = [template[0].template[0].containers[0].image]
   }
 
   template {
@@ -133,6 +128,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
 
     template {
       max_retries     = 0
+      timeout         = "${var.liquibase_task_timeout_seconds}s"
       service_account = google_service_account.run["liquibase"].email
 
       vpc_access {
@@ -144,17 +140,27 @@ resource "google_cloud_run_v2_job" "liquibase" {
       }
 
       containers {
-        image = var.liquibase_image
+        image = coalesce(var.liquibase_image, var.cloud_run_bootstrap_image)
         args  = ["update"]
 
         env {
           name  = "LIQUIBASE_COMMAND_URL"
-          value = local.jdbc_url
+          value = local.liquibase_jdbc_url
         }
 
         env {
           name  = "LIQUIBASE_COMMAND_USERNAME"
           value = google_service_account.run["liquibase"].account_id
+        }
+
+        env {
+          name  = "LIQUIBASE_COMMAND_CHANGELOG_FILE"
+          value = "src/main/resources/db/liquibase-changelog-schema.xml"
+        }
+
+        env {
+          name  = "LIQUIBASE_SEARCH_PATH"
+          value = "/liquibase/changelog"
         }
       }
     }

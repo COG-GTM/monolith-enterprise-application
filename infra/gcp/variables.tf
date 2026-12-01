@@ -10,7 +10,7 @@ variable "region" {
 }
 
 variable "app_image" {
-  description = "Fully qualified, SHA-256-pinned Snowman image with the Cloud SQL Java connector."
+  description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string
   default     = null
 
@@ -20,8 +20,20 @@ variable "app_image" {
   }
 }
 
+variable "cloud_run_bootstrap_image" {
+  description = "Digest-pinned placeholder used when a Cloud Run workload is created before CI publishes its image."
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[^[:space:]@]+@sha256:[0-9a-f]{64}$", var.cloud_run_bootstrap_image))
+    error_message = "The Cloud Run bootstrap image must be pinned by its sha256 digest."
+  }
+}
+
 variable "liquibase_image" {
-  description = "Fully qualified, SHA-256-pinned Liquibase image with changelogs and the Cloud SQL Java connector."
+  description = "Optional digest-pinned Liquibase image to use on job creation instead of the placeholder. CI owns image updates."
   type        = string
   default     = null
 
@@ -169,7 +181,7 @@ variable "client_system_projects_url" {
 }
 
 variable "iap_audience" {
-  description = "IAP assertion audience for the global API backend service. Required to deploy the Cloud Run service."
+  description = "IAP assertion audience for the Cloud Run API backend. Required to deploy the Cloud Run service."
   type        = string
   default     = null
 
@@ -323,12 +335,17 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write."
+  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
-    ip_address   = string
-    port         = number
-    zone         = string
-    route_health = optional(bool, false)
+    ip_address              = string
+    port                    = number
+    tls_port                = optional(number, 443)
+    zone                    = string
+    route_health            = optional(bool, false)
+    verification_domain     = optional(string)
+    canary_write_path       = optional(string)
+    enable_canary_write     = optional(bool, false)
+    configured_iap_audience = optional(string)
   })
   default = null
 
@@ -337,9 +354,56 @@ variable "dc_failback" {
       can(cidrnetmask("${var.dc_failback.ip_address}/32")) &&
       var.dc_failback.port >= 1 && var.dc_failback.port <= 65535 &&
       floor(var.dc_failback.port) == var.dc_failback.port &&
+      var.dc_failback.tls_port >= 1 && var.dc_failback.tls_port <= 65535 &&
+      floor(var.dc_failback.tls_port) == var.dc_failback.tls_port &&
       startswith(var.dc_failback.zone, "${var.region}-")
     )
-    error_message = "The DC endpoint needs an IPv4 address, a valid TCP port, and a NEG zone in the selected region."
+    error_message = "The DC endpoint needs an IPv4 address, valid HTTP and TLS TCP ports, and a NEG zone in the selected region."
+  }
+
+  validation {
+    condition = try(var.dc_failback.verification_domain, null) == null ? true : (
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.dc_failback.verification_domain))) &&
+      length(var.dc_failback.verification_domain) <= 253 &&
+      lower(var.dc_failback.verification_domain) != lower(var.domain)
+    )
+    error_message = "The DC verification domain must be a DNS hostname distinct from the main application domain."
+  }
+
+  validation {
+    condition = try(var.dc_failback.verification_domain, null) == null ? (
+      try(var.dc_failback.canary_write_path, null) == null && try(var.dc_failback.configured_iap_audience, null) == null &&
+      !try(var.dc_failback.enable_canary_write, false)
+      ) : (
+      can(regex("^(/[a-zA-Z0-9_-]+)+$", var.dc_failback.canary_write_path)) &&
+      var.dc_failback.canary_write_path != "/health" &&
+      var.dc_failback.canary_write_path != "/user" &&
+      !startswith(coalesce(var.dc_failback.canary_write_path, "/"), "/user/")
+    )
+    error_message = "Set a literal canary POST path outside /health and /user when enabling the DC verification domain."
+  }
+
+  validation {
+    condition = try(var.dc_failback.configured_iap_audience, null) == null ? true : alltrue([
+      for audience in split(",", var.dc_failback.configured_iap_audience) :
+      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", audience))
+    ])
+    error_message = "Each configured DC IAP audience must be a numeric global backend audience path."
+  }
+}
+
+variable "dc_verification_iap_members" {
+  description = "Migration operators authorized for the DC verification backend."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = (
+      (try(var.dc_failback.verification_domain, null) == null || length(var.dc_verification_iap_members) > 0) &&
+      alltrue([for member in var.dc_verification_iap_members : can(regex("^(user|group):[^@ ]+@[^@ ]+$", member))])
+    )
+    error_message = "Set at least one migration operator with a user: or group: email when enabling the DC verification hostname."
   }
 }
 
@@ -371,4 +435,28 @@ variable "enable_liquibase_job" {
   description = "Provision the on-demand Liquibase job. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
   default     = false
+}
+
+variable "liquibase_task_timeout_seconds" {
+  description = "Cloud Run task timeout in seconds for the Liquibase job."
+  type        = number
+  default     = 3600
+  nullable    = false
+
+  validation {
+    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 168 * 60 * 60 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
+    error_message = "The Liquibase task timeout must be a whole number from 1 second to 168 hours (604800 seconds)."
+  }
+}
+
+variable "liquibase_socket_timeout_ms" {
+  description = "Connector/J socket read timeout in milliseconds for the Liquibase job. Zero disables the read timeout."
+  type        = number
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.liquibase_socket_timeout_ms >= 0 && var.liquibase_socket_timeout_ms <= 2147483647 && floor(var.liquibase_socket_timeout_ms) == var.liquibase_socket_timeout_ms
+    error_message = "The Liquibase socket timeout must be a whole number between 0 and 2147483647 milliseconds."
+  }
 }
