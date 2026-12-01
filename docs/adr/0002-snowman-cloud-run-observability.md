@@ -608,6 +608,12 @@ Verify the same row on DC before
 revoking grants, removing the reverse channel or starting DC Quartz; rerun
 the drill if the row is missing or differs. For the second kill,
 stop only a DC Quartz instance that is not the TLS listener's upstream.
+For cutover, failback, and return, run hardened Jetty and its replacements
+on the TLS listener's host with `HTTP_BIND_ADDRESS=127.0.0.1`. Verify
+Jetty listens only on loopback and that the TLS listener overwrites
+`X-Forwarded-Proto` and `X-Forwarded-Host` with the validated public HTTPS
+origin instead of relaying client-supplied values. Repeat these checks
+when switching the listener's upstream.
 Require public `/health` to stay HTTP 200 with `status: UP`. Verify from the
 Quartz tables and DC row-based binlog that the surviving peer clears the
 exact stranded row without replaying the interrupted scheduled run.
