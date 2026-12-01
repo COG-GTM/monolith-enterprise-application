@@ -118,11 +118,17 @@ Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
 to the recorded values in production before freezing writes. In a separate
 reviewed apply, enable the rule and check the live policies on the primary,
 pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
-Verify the priority-2000 rule throttles by source IP with the recorded
-threshold, returns HTTP 429 above it, and is not in preview. Existing WAF
-and write-fence denies take precedence. The health and read-only DC
-verification policies are unchanged. Budgets are per backend, not a shared
-quota across all routes.
+Inspect each live policy to verify that the priority-2000 rule throttles
+by source IP with the recorded threshold and is not in preview. On
+reachable API backends, verify HTTP 429 above the threshold. The DC
+failback API policy can be inspected before cutover, but it serves no
+API traffic until `dc_failback.route_api = true`; the read-only DC
+verification hostname uses a different policy. Verify a 429 from the
+DC API policy during a routed staging failback rehearsal or immediately
+after the switch with routine writers still paused. Existing WAF and
+write-fence denies take precedence. The health and read-only DC
+verification policies are unchanged. Budgets are per backend, not a
+shared quota across all routes.
 
 Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
@@ -2081,7 +2087,12 @@ traffic switch to provision the verification hostname.
    expected app-info JSON for `/app/info`. Confirm retained hostnames also
    serve authenticated API requests from DC. After the switch, confirm the
    dedicated paging probe also gets HTTP 200 and app-info JSON from the
-   primary hostname now routed to DC. Once the DC API 5xx alert is active,
+   primary hostname now routed to DC. If not verified during the routed
+   staging rehearsal, check that approved read requests over the limit
+   get HTTP 429 from the DC API Cloud Armor policy. Use a designated test
+   source IP that does not share a NAT quota with routine callers and
+   confirm the throttle in load-balancer logs before resuming writers.
+   Once the DC API 5xx alert is active,
    end the Cloud Run API 5xx snooze. End the synthetic paging snooze after
    a fresh passing primary-host probe through DC. Keep the pre-switch synthetic checks
    on the live Cloud Run host and on the read-only DC verification hostname
