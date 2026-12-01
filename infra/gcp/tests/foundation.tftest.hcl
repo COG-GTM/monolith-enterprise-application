@@ -1257,16 +1257,21 @@ run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
   command = plan
 
   variables {
-    pitr_cloud_run_only   = false
-    api_rate_limit        = { count = 1200, interval_sec = 60 }
-    forced_failback_fence = true
+    pitr_cloud_run_only                       = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                     = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
     dc_failback = {
-      ip_address          = "10.80.2.25"
-      port                = 8090
-      zone                = "us-central1-a"
-      verification_domain = "verify.snowman.example.org"
-      route_health        = false
-      route_api           = false
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = false
+      route_api               = false
     }
   }
 
@@ -1279,7 +1284,13 @@ run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
   override_resource {
     target          = google_compute_backend_service.app
     override_during = plan
-    values          = { id = "projects/snowman-test/global/backendServices/snowman" }
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
   }
 
   assert {
