@@ -157,7 +157,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn(error, result.stderr)
 
     def test_production_health_routes_to_current_cloud_run_revision(self):
-        script = self.workflow_script("Check production health routes to Cloud Run before migration")
+        script = self.workflow_script("Check the release health route reaches Cloud Run")
         mock = """gcloud() {
           [[ "$*" == 'run services describe snowman --project snowman-test --region us-central1 --format=json(status.traffic)' ]] || return 1
           printf '%s\\n' '{"status":{"traffic":[{"revisionName":"snowman-active","percent":100},{"revisionName":"snowman-tagged","percent":0}]}}'
@@ -194,14 +194,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("Use Terraform domain, not an IAP-protected additional_certificate_domains alias",
                                   result.stderr)
 
-    def test_return_requires_manual_production_dispatch_and_exact_maintenance_pin(self):
+    def test_return_requires_manual_dispatch_and_exact_maintenance_pin(self):
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
         for traffic, mode, event, target, expected in (
             ([pin], "true", "workflow_dispatch", "production", 0),
             ([pin], "false", "workflow_dispatch", "production", 1),
             ([dict(pin, latestRevision=True)], "true", "workflow_dispatch", "production", 1),
             ([pin], "true", "push", "production", 1),
-            ([pin], "true", "workflow_dispatch", "staging", 1),
+            ([pin], "true", "workflow_dispatch", "staging", 0),
+            ([pin], "true", "workflow_dispatch", "unknown", 1),
         ):
             with self.subTest(traffic=traffic, mode=mode, event=event, target=target):
                 result = self.run_preflight("ssl://host:61617", maintenance="false", traffic=traffic,
@@ -212,7 +213,7 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_bootstrap_exception_requires_the_exact_image_on_the_sole_serving_revision(self):
         bootstrap = ("us-docker.pkg.dev/cloudrun/container/hello@"
                      "sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63")
-        script = self.workflow_script("Check production health routes to Cloud Run before migration")
+        script = self.workflow_script("Check the release health route reaches Cloud Run")
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;

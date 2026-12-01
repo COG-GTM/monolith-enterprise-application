@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       prepare_dc_return:
-        description: Prepare a tagged production revision without moving traffic (requires promotion approval)
+        description: Prepare tagged DC return in staging, or production if promotion is also selected
         type: boolean
         default: false
 
@@ -89,6 +89,7 @@ jobs:
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: staging
+      prepare_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_dc_return && !inputs.promote_to_production }}
 
   production:
     if: github.event_name == 'workflow_dispatch' && inputs.promote_to_production

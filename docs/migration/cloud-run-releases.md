@@ -426,6 +426,12 @@ to restore both routes to Cloud Run. Verify public health and,
 if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored route before stopping the DC app.
 
+Rehearse the full return in staging before returning production. For the
+CI deploy path, manually dispatch **Cloud Run CI/CD** on master with
+`prepare_dc_return` selected and `promote_to_production` off to target
+staging only. Rehearse both successful verification and restoring the
+maintenance pin after a failed health check.
+
 Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run)
 to stop the DC app and scheduler, pin 100% to the exact Cloud Run
 maintenance revision (not `LATEST`), and clear tags. Keep client writes
@@ -435,7 +441,7 @@ If the resulting revision already has the intended image digest, use
 #86's operator procedure to tag it for verification. If a different,
 schema-compatible app digest is needed, manually dispatch **Cloud Run CI/CD**
 on master with both `promote_to_production` and `prepare_dc_return` selected.
-After staging passes and production reviewers approve, CI checks the
+After a normal staging release passes and production reviewers approve, CI checks the
 maintenance pin and Terraform template, deploys the staged app digest with
 `--no-traffic --tag return-check`, and checks that the exact new revision
 is Ready and the maintenance pin remains at 100%. The production prepare

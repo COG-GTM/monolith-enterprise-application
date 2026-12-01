@@ -128,8 +128,8 @@ jobs:
           ' <<< "$service" > /dev/null ||
             { echo "::error::End Cloud Run maintenance mode through Terraform before releasing." >&2; exit 1; }
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == production ]] ||
-              { echo "::error::Preparing a DC return requires a manual production promotion." >&2; exit 1; }
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ( "$TARGET" == staging || "$TARGET" == production ) ]] ||
+              { echo "::error::Preparing a DC return requires a manual staging or production dispatch." >&2; exit 1; }
             jq --exit-status '
               ([.status.traffic[] | select((.percent // 0) > 0)] |
                 length == 1 and .[0].percent == 100 and .[0].latestRevision != true) and
@@ -238,8 +238,8 @@ jobs:
               length > 0 and all(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)
             ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to only the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
-      - name: Check production health routes to Cloud Run before migration
-        if: inputs.target == 'production'
+      - name: Check the release health route reaches Cloud Run
+        if: inputs.target == 'production' || inputs.prepare_dc_return
         shell: bash
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -248,10 +248,10 @@ jobs:
           trap 'rm -f "$health"' EXIT
           http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
             --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
-            { echo "::error::Cannot reach production HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
+            { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
           case "$http_status" in
             401|403|3[0-9][0-9])
-              echo "::error::Production HEALTH_HOST /health must be public before Liquibase runs. Use Terraform domain, not an IAP-protected additional_certificate_domains alias (HTTP $http_status)." >&2
+              echo "::error::HEALTH_HOST /health must be public before Liquibase runs. Use Terraform domain, not an IAP-protected additional_certificate_domains alias (HTTP $http_status)." >&2
               exit 1
               ;;
           esac
@@ -275,13 +275,13 @@ jobs:
               if [[ "$http_status" == 200 ]] &&
                 grep -Fq '<title>Congratulations | Cloud Run</title>' "$health" &&
                 grep -Fq 'Congratulations, you successfully deployed a container image to Cloud Run' "$health"; then
-                echo "::notice::Production HEALTH_HOST returned the Cloud Run bootstrap page for the sole serving bootstrap revision. The post-rollout exact-revision health probe is still required."
+                echo "::notice::HEALTH_HOST returned the Cloud Run bootstrap page for the sole serving bootstrap revision. The post-rollout exact-revision health probe is still required."
                 exit 0
               fi
-              echo "::error::Production HEALTH_HOST must return the Cloud Run bootstrap page before Liquibase runs." >&2
+              echo "::error::HEALTH_HOST must return the Cloud Run bootstrap page before Liquibase runs." >&2
               exit 1
             fi
-            echo "::error::Production HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
+            echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
           fi
       - name: Push the release images to Artifact Registry
