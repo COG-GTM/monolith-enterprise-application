@@ -22,6 +22,13 @@ variable "deployment_environment" {
     condition     = contains(["production", "staging", "local"], var.deployment_environment)
     error_message = "Set deployment_environment to production, staging, or local."
   }
+
+  validation {
+    condition = var.deployment_environment == "local" || (
+      var.client_system_max_project_slots_per_caller != null && var.client_max_lookup_slots_per_caller != null
+    )
+    error_message = "Set client_system_max_project_slots_per_caller and client_max_lookup_slots_per_caller in staging and production."
+  }
 }
 
 variable "region" {
@@ -540,6 +547,36 @@ variable "client_system_projects_url" {
       ]), false)
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Percent-encode characters not allowed in their URI component, using two hexadecimal digits per escape."
+  }
+}
+
+variable "client_system_max_project_slots_per_caller" {
+  description = "Per-IAP-subject limits on starting and waiting for project enrichments per Cloud Run instance. Required in staging and production."
+  type        = number
+  default     = null
+
+  validation {
+    condition = var.client_system_max_project_slots_per_caller == null ? true : (
+      var.client_system_max_project_slots_per_caller >= 1 &&
+      var.client_system_max_project_slots_per_caller <= 2147483647 &&
+      floor(var.client_system_max_project_slots_per_caller) == var.client_system_max_project_slots_per_caller
+    )
+    error_message = "client_system_max_project_slots_per_caller must be a positive 32-bit integer when set."
+  }
+}
+
+variable "client_max_lookup_slots_per_caller" {
+  description = "Maximum running and queued client DB lookups per IAP subject per Cloud Run instance. Required in staging and production."
+  type        = number
+  default     = null
+
+  validation {
+    condition = var.client_max_lookup_slots_per_caller == null ? true : (
+      var.client_max_lookup_slots_per_caller >= 1 &&
+      var.client_max_lookup_slots_per_caller <= 2147483647 &&
+      floor(var.client_max_lookup_slots_per_caller) == var.client_max_lookup_slots_per_caller
+    )
+    error_message = "client_max_lookup_slots_per_caller must be a positive 32-bit integer when set."
   }
 }
 

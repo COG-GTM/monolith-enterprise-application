@@ -1115,14 +1115,16 @@ Before publishing pre-DNS, have the release operator replace any
 placeholder Cloud Run revision with the staging-verified app image.
 Before the production write freeze, require both staging and production
 to enable #89's opt-in, per-instance fairness caps for verified IAP
-subjects. Verify positive values for
-`CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` (separate limits on starting
-and waiting for project enrichments) and
-`CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` (one limit on running and queued
-client DB lookups). Zero or unset leaves the per-subject cap disabled.
-Record the values and check the effective settings on the approved
-revisions in both environments; the image digest alone does not prove
-the caps are enabled. In staging, use approved test identities and
+subjects. Set the required positive integers
+`client_system_max_project_slots_per_caller` (separate limits on starting
+and waiting for project enrichments) and `client_max_lookup_slots_per_caller`
+(one limit on running and queued client DB lookups) in both environments'
+Terraform inputs. Terraform sets `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER`
+and `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` on the Cloud Run API template for
+normal, maintenance, recovery and canary revisions. Do not set them out
+of band. Verify the effective values on the approved revisions in both
+environments against the Terraform inputs; the image digest alone does
+not prove the caps are enabled. In staging, use approved test identities and
 disposable fixtures to verify that an over-limit request returns HTTP 503
 and another verified subject can still complete an authorized lookup
 while below the shared instance limits. Do not load-test production; verify

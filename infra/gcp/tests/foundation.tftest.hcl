@@ -54,17 +54,19 @@ override_resource {
 }
 
 variables {
-  deployment_environment      = "staging"
-  project_id                  = "snowman-test"
-  app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
-  liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
-  domain                      = "snowman.example.org"
-  iap_access_members          = ["group:snowman@example.org"]
-  dc_verification_iap_members = ["group:snowman-migration@example.org"]
-  iap_audience                = "/projects/123456789012/global/backendServices/987654321"
-  predns_read_probe_paths     = ["/client/12", "/user/34"]
-  jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
-  client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
+  deployment_environment                     = "staging"
+  client_system_max_project_slots_per_caller = 2
+  client_max_lookup_slots_per_caller         = 3
+  project_id                                 = "snowman-test"
+  app_image                                  = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image                            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
+  domain                                     = "snowman.example.org"
+  iap_access_members                         = ["group:snowman@example.org"]
+  dc_verification_iap_members                = ["group:snowman-migration@example.org"]
+  iap_audience                               = "/projects/123456789012/global/backendServices/987654321"
+  predns_read_probe_paths                    = ["/client/12", "/user/34"]
+  jms_broker_url                             = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
+  client_system_projects_url                 = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -692,6 +694,17 @@ run "protected_foundation" {
       REQUEST_BODY_READ_TIMEOUT_MS             = "10000"
     })
     error_message = "Pin the upstream enrichment limit and request body read timeout on the Cloud Run revision."
+  }
+
+  assert {
+    condition = {
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"], env.name)
+      } == {
+      CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER = "2"
+      CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = "3"
+    }
+    error_message = "Maintenance revisions must retain both configured per-subject limits."
   }
 
   assert {
@@ -2025,6 +2038,72 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
     }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" }) && length(google_sql_user.reverse_replication) == 0
     error_message = "A retired replica permits normal API and Quartz operation without a reverse-replication account or verified live channel."
   }
+
+  assert {
+    condition = {
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"], env.name)
+      } == {
+      CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER = "2"
+      CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = "3"
+    }
+    error_message = "Normal API revisions must retain both configured per-subject limits."
+  }
+}
+
+run "allow_local_api_without_fairness_caps" {
+  command = plan
+
+  variables {
+    deployment_environment                     = "local"
+    client_system_max_project_slots_per_caller = null
+    client_max_lookup_slots_per_caller         = null
+  }
+
+  assert {
+    condition = alltrue([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      !contains(["CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"], env.name)
+    ])
+    error_message = "An unconfigured local environment should omit both env vars."
+  }
+}
+
+run "reject_staging_without_project_fairness_cap" {
+  command = plan
+
+  variables {
+    client_system_max_project_slots_per_caller = null
+  }
+
+  expect_failures = [var.deployment_environment]
+}
+
+run "reject_production_without_lookup_fairness_cap" {
+  command = plan
+
+  variables {
+    deployment_environment             = "production"
+    notification_channels              = ["projects/snowman-test/notificationChannels/123"]
+    client_max_lookup_slots_per_caller = null
+  }
+
+  plan_options {
+    target = [google_sql_database_instance.snowman]
+  }
+
+  expect_failures = [var.deployment_environment]
+}
+
+run "reject_invalid_fairness_caps" {
+  command = plan
+
+  variables {
+    client_system_max_project_slots_per_caller = 0
+    client_max_lookup_slots_per_caller         = 1.5
+  }
+
+  expect_failures = [var.client_system_max_project_slots_per_caller, var.client_max_lookup_slots_per_caller]
 }
 
 run "reject_reverse_replica_retirement_with_cloud_run_only_pitr" {

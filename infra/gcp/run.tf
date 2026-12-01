@@ -140,6 +140,19 @@ resource "google_cloud_run_v2_service" "app" {
         value = "4"
       }
 
+      dynamic "env" {
+        for_each = {
+          for name, limit in {
+            CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER = var.client_system_max_project_slots_per_caller
+            CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = var.client_max_lookup_slots_per_caller
+          } : name => limit if limit != null
+        }
+        content {
+          name  = env.key
+          value = tostring(env.value)
+        }
+      }
+
       env {
         name  = "IAP_AUDIENCE"
         value = var.iap_audience == null ? null : join(",", concat([var.iap_audience], var.predns_iap_audience[*], var.browser_writer_canary_iap_audience[*]))

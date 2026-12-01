@@ -59,16 +59,18 @@ override_resource {
 }
 
 variables {
-  deployment_environment      = "staging"
-  project_id                  = "snowman-test"
-  app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
-  liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
-  domain                      = "snowman.example.org"
-  iap_access_members          = ["group:snowman@example.org"]
-  dc_verification_iap_members = ["group:snowman-migration@example.org"]
-  iap_audience                = "/projects/123456789012/global/backendServices/987654321"
-  jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
-  client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
+  deployment_environment                     = "staging"
+  client_system_max_project_slots_per_caller = 2
+  client_max_lookup_slots_per_caller         = 3
+  project_id                                 = "snowman-test"
+  app_image                                  = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image                            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
+  domain                                     = "snowman.example.org"
+  iap_access_members                         = ["group:snowman@example.org"]
+  dc_verification_iap_members                = ["group:snowman-migration@example.org"]
+  iap_audience                               = "/projects/123456789012/global/backendServices/987654321"
+  jms_broker_url                             = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
+  client_system_projects_url                 = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
