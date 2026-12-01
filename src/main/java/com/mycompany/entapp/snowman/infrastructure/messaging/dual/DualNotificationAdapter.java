@@ -36,7 +36,7 @@ public class DualNotificationAdapter implements NotificationPort {
         try {
             pubSub.broadcastUpdates(object);
         } catch (RuntimeException e) {
-            LOGGER.error("{} update notification was delivered to ActiveMQ but not to Pub/Sub", object.getClass().getSimpleName(), e);
+            LOGGER.error("{} update notification was delivered to ActiveMQ but not confirmed by Pub/Sub (a timed-out publish may still arrive)", object.getClass().getSimpleName(), e);
         }
     }
 }

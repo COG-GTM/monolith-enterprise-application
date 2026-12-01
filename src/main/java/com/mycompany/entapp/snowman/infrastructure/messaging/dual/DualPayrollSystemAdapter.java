@@ -37,7 +37,7 @@ public class DualPayrollSystemAdapter implements PayrollSystemPort {
         try {
             pubSub.sendEmployeeInfo(employeeDTO);
         } catch (RuntimeException e) {
-            LOGGER.error("Employee {} was delivered to ActiveMQ but not to Pub/Sub", employeeDTO.getId(), e);
+            LOGGER.error("Employee {} was delivered to ActiveMQ but not confirmed by Pub/Sub (a timed-out publish may still arrive)", employeeDTO.getId(), e);
         }
     }
 }

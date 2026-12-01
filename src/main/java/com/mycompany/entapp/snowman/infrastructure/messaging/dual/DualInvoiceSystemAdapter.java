@@ -37,7 +37,7 @@ public class DualInvoiceSystemAdapter implements InvoiceSystemPort {
         try {
             pubSub.sendProjectInfo(clientDTO);
         } catch (RuntimeException e) {
-            LOGGER.error("Client {} project info was delivered to ActiveMQ but not to Pub/Sub", clientDTO.getClientId(), e);
+            LOGGER.error("Client {} project info was delivered to ActiveMQ but not confirmed by Pub/Sub (a timed-out publish may still arrive)", clientDTO.getClientId(), e);
         }
     }
 }

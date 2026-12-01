@@ -380,8 +380,10 @@ With `MESSAGING_PROVIDER=both`, each port publishes to ActiveMQ first, exactly a
 in `activemq` mode, then sends the same message to Pub/Sub. Use this mode during the
 rollback window, while payroll, invoice and notification consumers stay subscribed
 on JMS. If ActiveMQ fails, the error propagates and nothing is sent to Pub/Sub. If
-Pub/Sub fails after ActiveMQ accepted the message, the app logs an error and the
-call still succeeds, so a retry cannot send the JMS message twice.
+Pub/Sub fails or does not confirm in time after ActiveMQ accepted the message, the
+app logs an error and the call still succeeds, so a retry cannot send the JMS message
+twice. A timed-out publish may still reach Pub/Sub, so check the subscription before
+replaying it.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
