@@ -388,6 +388,11 @@ Run it includes the revision from `K_REVISION`, for example
 `{"status":"UP","revision":"snowman-00001-abc"}` or
 `{"status":"DOWN","revision":"snowman-00001-abc"}`.
 
+For Cloud SQL capacity planning, budget the application pool plus one
+`/health` connection per normal instance, including overlapping revisions,
+and one health connection per maintenance instance. Reserve capacity for
+Liquibase, replication, and operators separately.
+
 The server drains in-flight HTTP requests on SIGTERM, then closes the
 application context, scheduler and connection pool.
 Quartz does not wait for running jobs. If cleanup stalls, for example on an
@@ -457,10 +462,14 @@ follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-
 for both pending-changeset checks and the required post-promotion
 Liquibase `update` that validates Quartz. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
+Use gated saved plans only for targeted reverse-replication database work
+and its DB IAM dependencies. Use interactive applies for Cloud Run or
+routing changes. Keep CI paused from before planning until both live image
+digests have been [checked after apply](docs/migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.

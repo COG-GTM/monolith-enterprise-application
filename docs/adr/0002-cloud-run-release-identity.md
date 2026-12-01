@@ -131,6 +131,12 @@ Cloud SQL and edge costs are covered in ADR 0001.
 
 ## Operations
 
+Use refreshed saved plans only for targeted reverse-replication database
+work and its DB IAM dependencies. Applies that can change Cloud Run or
+routing are interactive. Keep CI deploys paused from before planning until
+the live Cloud Run service and Liquibase job image digests are checked
+against their pre-plan values, as described in the [release runbook](../migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
+
 See the [release runbook](../migration/cloud-run-releases.md). Application
 ownership and on-call remain TBD pending migration approval. Use the GitHub
 run and Cloud Monitoring uptime check to diagnose failures. A failed release

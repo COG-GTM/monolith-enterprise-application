@@ -84,11 +84,22 @@ and configure Connector/J to trust the database CA.
 
 Pause CI releases and manual Liquibase executions before changing Cloud SQL
 client-certificate mode. Entering or leaving that mode restarts Cloud SQL.
-Use [#86's database-only maintenance apply](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance);
+Use [#86's database-only maintenance apply](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance);
 do not bundle it with bootstrap, a release, digest reconciliation, or a
 routing apply. Wait for Cloud SQL to recover and verify an IAM-authenticated
 connector connection before proceeding. Keep releases paused if a cutover or
 failback is still in progress.
+
+Use refreshed saved plans only for targeted reverse-replication database
+work, including recovery and its Cloud SQL IAM dependencies. Cloud Run or
+routing changes require interactive Terraform applies. Before planning,
+pause CI deploys, wait for in-flight deploys to finish, and record the live
+Cloud Run service and Liquibase job image digests, or that either workload
+does not yet exist. Review the saved plan and run #86's
+`reverse-replication-plan.jq` gate, which rejects changes to any resource
+address or type outside its explicit allowlist. Apply only the checked file.
+Keep CI paused until the [digest checks below](#verify-digests-after-a-database-only-apply)
+pass.
 
 Ticket 0 creates each CI deploy service account and binds
 `roles/iam.workloadIdentityUser` to its corresponding GitHub identity. Restrict the provider and
@@ -256,11 +267,20 @@ failed release or rollback. Restore latest-revision routing only after verifying
 the latest ready revision is the one intended to serve. After the Terraform
 apply, confirm the new revision receives 100% of traffic.
 
+### Verify digests after a database-only apply
+
+Read the live service and Liquibase job image digests again after the
+saved-plan apply. Compare them to the pre-plan live digests, not Terraform's
+`app_image` and `liquibase_image` input records. A workload that was absent
+must still be absent. If either live digest changed or a workload was
+unexpectedly created or removed, keep CI paused and investigate. A successful
+comparison does not lift a separate cutover or failback pause.
+
 ## DC failback
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
-cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 for the backend layout, routing, Terraform inputs, and resource names.
 Terraform rejects either DC route without `dc_failback.verification_domain`.
 The private HTTPS listener must serve a trusted certificate for that name;
@@ -316,7 +336,7 @@ The first Terraform apply must not change API routing. Before the API switch, re
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then follow
-[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 Set `dc_failback.enable_canary_write = false` for the API switch; Terraform
 keeps the verification canary POST off whenever `route_api` is on.
