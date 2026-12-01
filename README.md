@@ -899,11 +899,24 @@ these controls and the binlog audit in staging before production.
      replication and approved fence or audit sessions remain, with no
      unresolved transactions.
    - Capture the candidate application-data boundary (Cloud SQL executed
-     GTID set and binlog position). Wait for DC to contain it, then stop
-     only the inbound Cloud SQL replication channel on DC. Do not reset
-     it yet. Verify both channel threads are stopped, `skip_replica_start`
-     is on, the source boundary is unchanged, and no workload sessions
-     have reappeared.
+     GTID set and binlog position). Wait for DC to contain it. Identify the
+     DC MySQL version with `SELECT VERSION();` and confirm replication
+     cannot auto-start after a restart:
+
+     | DC MySQL version | Startup setting and verification |
+     | --- | --- |
+     | 8.0.17–8.0.23 | Verify `skip-slave-start` in the running server's effective startup configuration or `--skip-slave-start` in its launch arguments. These versions do not expose it as a system variable. |
+     | 8.0.24–8.0.25 | Set `skip_slave_start=ON` at startup; require `SHOW GLOBAL VARIABLES LIKE 'skip_slave_start';` to return `ON`. |
+     | 8.0.26 or later | Set `skip_replica_start=ON` at startup; require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
+
+     Rehearse restarting DC MySQL with the setting in staging; do not
+     restart the production server at this step. Stop only the inbound
+     Cloud SQL replication channel with `STOP SLAVE` on 8.0.17–8.0.21
+     or `STOP REPLICA` on 8.0.22 or later. Do not reset it yet. Use
+     `SHOW SLAVE STATUS` or `SHOW REPLICA STATUS` on the same version
+     ranges to verify both channel threads are stopped. Recheck that
+     the source boundary is unchanged and no workload sessions have
+     reappeared.
    - With DC still read-only and the channel stopped, revoke the app's
      database write privileges and Liquibase's write and schema-change
      privileges. Do not change the reverse-replication account, sessions,
