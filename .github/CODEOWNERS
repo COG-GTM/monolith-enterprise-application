@@ -1,0 +1,4 @@
+# Architecture owns the infrastructure policy and its gate.
+/policy/ @COG-GTM/architecture
+/scripts/iac-guard/ @COG-GTM/architecture
+/.github/workflows/iac-policy-gate.yml @COG-GTM/architecture

@@ -39,3 +39,15 @@ Thumbs.db
 # Environment files #
 #####################
 .env
+
+# Terraform #
+#############
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+plan.out
+plan.json
+iac-report.*
+iac-review.md
+backend_override.tf

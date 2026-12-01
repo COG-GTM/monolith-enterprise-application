@@ -1,0 +1,162 @@
+# Enterprise approved-infrastructure policy.
+# Consumed by:
+#   - cdk-constraints  : skills/cdk-policy-check/scripts/check_synth.py (CloudFormation templates from cdk.out)
+#   - iac-pipeline-guard: skills/iac-ai-review/scripts/review_plan.py (Terraform plan JSON / CFN templates)
+# Copy this file to <repo>/policy/approved-infra.yaml and tune it. Changes to this file go through ARB.
+
+version: 1
+owner: enterprise-architecture@example.com
+arb_ticket_pattern: "ARB-[0-9]{3,6}"
+
+allowed_regions:
+  - us-east-1
+  - us-west-2
+  - eu-west-1
+
+# CloudFormation resource-type prefixes (AWS::<Service>::) that are approved for general use.
+allowed_services:
+  - AWS::ApiGateway
+  - AWS::ApiGatewayV2
+  - AWS::ApplicationAutoScaling
+  - AWS::AutoScaling
+  - AWS::CDK
+  - AWS::CloudFormation
+  - AWS::CloudFront
+  - AWS::CloudWatch
+  - AWS::CodeBuild
+  - AWS::CodePipeline
+  - AWS::DynamoDB
+  - AWS::EC2
+  - AWS::ECR
+  - AWS::ECS
+  - AWS::EFS
+  - AWS::ElasticLoadBalancingV2
+  - AWS::Events
+  - AWS::IAM
+  - AWS::KMS
+  - AWS::Lambda
+  - AWS::Logs
+  - AWS::RDS
+  - AWS::Route53
+  - AWS::S3
+  - AWS::SecretsManager
+  - AWS::SNS
+  - AWS::SQS
+  - AWS::SSM
+  - AWS::StepFunctions
+  - AWS::WAFv2
+  - Custom::AWS
+  - Custom::S3AutoDeleteObjects
+  - Custom::S3BucketNotifications
+
+# Explicitly denied resource types (always BLOCK, even if the service prefix is allowed).
+denied_resource_types:
+  - AWS::IAM::User
+  - AWS::IAM::AccessKey
+  - AWS::IAM::LoginProfile
+  - AWS::EC2::Instance            # use ECS/Lambda; ARB exception required for raw EC2
+  - AWS::ElasticLoadBalancing::LoadBalancer   # classic ELB
+  - AWS::Redshift::Cluster
+  - AWS::EMR::Cluster
+  - AWS::Lightsail::Instance
+  - AWS::Amplify::App
+  - AWS::AppRunner::Service
+  - AWS::Elasticsearch::Domain    # use AWS::OpenSearchService::Domain via ARB exception
+
+# Tags every stack must carry (validated on taggable resources).
+required_tags:
+  - CostCenter
+  - Owner
+  - DataClassification
+  - Environment
+
+# Encryption expectations.
+encryption:
+  cmk_required:          # these types must reference a KMS key, not SSE-S3 / AWS-managed defaults
+    - AWS::RDS::DBInstance
+    - AWS::RDS::DBCluster
+    - AWS::SecretsManager::Secret
+    - AWS::SNS::Topic
+    - AWS::SQS::Queue
+  at_rest_required:
+    - AWS::S3::Bucket
+    - AWS::DynamoDB::Table
+    - AWS::EFS::FileSystem
+    - AWS::Logs::LogGroup
+    - AWS::Kinesis::Stream
+    - AWS::EC2::Volume
+
+network:
+  allow_public_ingress_ports: [80, 443]
+  allow_public_ingress_resource_types:
+    - AWS::ElasticLoadBalancingV2::LoadBalancer
+    - AWS::EC2::SecurityGroup   # only when the SG is attached to an LB; checked by port
+  deny_public_db: true
+  deny_public_s3: true
+
+iam:
+  deny_wildcard_action: true
+  deny_wildcard_resource: true
+  wildcard_resource_exempt_action_prefixes:
+    - ec2:Describe
+    - logs:CreateLogGroup
+    - logs:CreateLogStream
+    - logs:PutLogEvents
+    - xray:Put
+    - cloudwatch:PutMetricData
+    - sts:GetCallerIdentity
+
+logging:
+  log_group_retention_required: true
+  max_retention_days: 3653
+
+stateful_resource_types:   # RemovalPolicy must be Retain or Snapshot in prod
+  - AWS::RDS::DBInstance
+  - AWS::RDS::DBCluster
+  - AWS::DynamoDB::Table
+  - AWS::S3::Bucket
+  - AWS::EFS::FileSystem
+  - AWS::KMS::Key
+
+# Terraform equivalents (used by iac-pipeline-guard). Map of provider resource type -> CFN type
+# for the checks above; unmapped types fall back to the allowed_terraform_resource_prefixes list.
+terraform:
+  allowed_resource_prefixes:
+    - aws_api_gateway
+    - aws_apigatewayv2
+    - aws_cloudfront
+    - aws_cloudwatch
+    - aws_dynamodb
+    - aws_ecr
+    - aws_ecs
+    - aws_efs
+    - aws_iam_role
+    - aws_iam_policy
+    - aws_iam_role_policy
+    - aws_kms
+    - aws_lambda
+    - aws_lb
+    - aws_rds
+    - aws_db_
+    - aws_route53
+    - aws_s3_bucket
+    - aws_secretsmanager
+    - aws_security_group
+    - aws_sns
+    - aws_sqs
+    - aws_ssm
+    - aws_subnet
+    - aws_vpc
+    - aws_wafv2
+  denied_resource_types:
+    - aws_iam_user
+    - aws_iam_access_key
+    - aws_iam_user_login_profile
+    - aws_instance
+    - aws_elb
+    - aws_redshift_cluster
+    - aws_emr_cluster
+    - aws_lightsail_instance
+    - aws_amplify_app
+    - aws_apprunner_service
+    - aws_elasticsearch_domain

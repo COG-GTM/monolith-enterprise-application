@@ -1,0 +1,122 @@
+name: iac-policy-gate
+
+# Adapted from the iac-pipeline-guard template for Terraform on GCP. Policy and checker are vendored
+# unmodified in policy/ and scripts/iac-guard/. There is no apply job in this repository.
+
+on:
+  pull_request:
+    paths: ["**/*.tf", "**/*.tfvars", "infra/**", "policy/**", "scripts/iac-guard/**", ".github/workflows/iac-policy-gate.yml"]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write   # GitHub OIDC for the read-only plan identity (workload identity federation)
+
+concurrency:
+  group: iac-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iac-policy-gate:
+    name: IaC policy gate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [staging, pilot]
+    env:
+      IAC_STAGE: ${{ github.ref == 'refs/heads/master' && 'prod' || 'nonprod' }}
+      WORKDIR: infra/terraform/envs/${{ matrix.env }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_PLAN_SERVICE_ACCOUNT: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+    outputs:
+      verdict: ${{ steps.gate.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyyaml
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.9.8", terraform_wrapper: false }
+
+      # ---- produce the plan ----------------------------------------------
+      - name: Authenticate to GCP (read-only plan identity, no keys)
+        if: env.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_PLAN_SERVICE_ACCOUNT }}
+      - name: Terraform plan (GCP)
+        if: env.GCP_WIF_PROVIDER != ''
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          terraform init -input=false -backend-config="bucket=${TF_STATE_BUCKET}" -backend-config="prefix=snowman/${{ matrix.env }}"
+          terraform plan -input=false -lock=false -var-file="${{ matrix.env }}.tfvars" -out plan.out
+          terraform show -json plan.out > plan.json
+      - name: Terraform plan (offline, no GCP credentials configured)
+        if: env.GCP_WIF_PROVIDER == ''
+        run: scripts/iac-guard/offline-plan.sh "${{ matrix.env }}" "$WORKDIR"
+
+      # ---- deterministic policy check (authoritative) ---------------------
+      - name: Policy check
+        id: check
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          set +e
+          python3 "$GITHUB_WORKSPACE/scripts/iac-guard/check_tfplan.py" plan.json \
+            --policy "$GITHUB_WORKSPACE/policy/approved-infra.yaml" \
+            --stage "$IAC_STAGE" --format github --json-out iac-report.json --no-marker | tee iac-report.txt
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          { echo "## IaC policy gate (${{ matrix.env }})"; echo; echo '```'; \
+            python3 "$GITHUB_WORKSPACE/scripts/iac-guard/check_tfplan.py" plan.json \
+              --policy "$GITHUB_WORKSPACE/policy/approved-infra.yaml" --stage "$IAC_STAGE" --format text --no-marker; \
+            echo '```'; [ -z "$DEVIN_API_KEY" ] && echo "AI review: not run (no DEVIN_API_KEY)"; } > iac-review.md || true
+
+      # ---- AI review (Devin) ---------------------------------------------
+      - name: AI plan review
+        id: ai
+        if: env.DEVIN_API_KEY != ''
+        working-directory: ${{ env.WORKDIR }}
+        env:
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          set +e
+          python3 "$GITHUB_WORKSPACE/scripts/iac-guard/devin_review.py" \
+            --pr "$PR" --stage "$IAC_STAGE" --report iac-report.json --out iac-review.md --plan plan.json
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iac-policy-report-${{ matrix.env }}
+          path: |
+            ${{ env.WORKDIR }}/iac-report.json
+            ${{ env.WORKDIR }}/iac-report.txt
+            ${{ env.WORKDIR }}/iac-review.md
+            ${{ env.WORKDIR }}/plan.txt
+
+      # ---- decide ---------------------------------------------------------
+      - name: Gate
+        id: gate
+        env:
+          CHECK: ${{ steps.check.outputs.exit }}
+          AI: ${{ steps.ai.outputs.exit || '0' }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if [ "$CHECK" = "2" ] || [ "$AI" = "2" ]; then
+            echo "verdict=BLOCK" >> "$GITHUB_OUTPUT"; echo "::error::Unapproved infrastructure — see the iac-policy-report artifact"; exit 1
+          fi
+          if [ "$AI" = "3" ]; then
+            if echo ",$LABELS," | grep -q ",arb-approved,"; then
+              echo "verdict=APPROVE_WITH_ARB" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "verdict=ESCALATE" >> "$GITHUB_OUTPUT"; echo "::error::Architecture review required (add 'arb-approved' after ARB sign-off)"; exit 1
+          fi
+          if [ "$CHECK" != "0" ]; then echo "::error::checker error"; exit 1; fi
+          echo "verdict=APPROVE" >> "$GITHUB_OUTPUT"
