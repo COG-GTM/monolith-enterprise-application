@@ -2874,7 +2874,7 @@ any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
 Before enabling Liquibase releases, require
-[#92 at `ad41446`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ad41446)
+[#92 at `9d08a47`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9d08a47)
 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
@@ -2883,7 +2883,8 @@ from execution and replace its empty-command expectation with the
    Keep other deploys, executions and Terraform changes paused through
    the run.
 2. In the first dispatch, CI pushes the reviewed image to Artifact Registry
-   and records its full digest reference and environment. CI stops without
+   and records its full digest reference, environment, and publication run
+   ID and attempt. CI stops without
    updating or starting the job or rolling out the app.
 3. The approved operator impersonates
    `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`. Check
@@ -2892,7 +2893,7 @@ from execution and replace its empty-command expectation with the
    with no other configuration flags. Read fresh stored v2 job JSON
    immediately before executing and check it
    against the independently reviewed baseline and the full reviewed
-   image reference:
+image reference from that publication run and attempt:
 
 ```sh
 jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
@@ -2909,16 +2910,20 @@ nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
 reverify rather than retry unconditionally. Wait for the exact execution
 to succeed. The operator records the environment (project and region),
 the full reviewed image digest reference and the exact successful execution
-resource name in a completion record outside the publishing identity's
+resource name, together with the publication run ID and attempt, in a
+completion record outside the publishing identity's
 write access.
 
 4. In a second dispatch, CI uses the Liquibase publisher identity to verify
-   that record against the approved
-   release environment and digest. Fetch the exact named execution from
+   that record against the approved release environment and digest. Set
+   `liquibase_publication_run` to the explicit `run-ID/attempt` for the
+   approved publication, not just the run ID or the latest attempt.
+   Fetch the exact named execution from
    Cloud Run v2 under that environment's `snowman-liquibase` job, require
    terminal success and confirm its container image matches the reviewed
-   digest. Resume rejects an execution whose container environment,
-   including the changelog file, differs from the reviewed baseline.
+   digest. Resume rejects any unreviewed non-image configuration drift
+   from the baseline, including environment and changelog file, volumes,
+   and mounts.
    Verify the record is from this release, not an earlier execution
    of the same digest. Missing, stale, unreadable or mismatched evidence
    blocks the app rollout. The second dispatch verifies execution; it
@@ -3015,7 +3020,15 @@ writes fenced; do not grant execution back to CI.
    named `MAINTENANCE_REVISION` recorded in production's
    `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and that the service template is in
    maintenance with Quartz disabled. Record the tested digest as production's
-   `APPROVED_LIQUIBASE_DIGEST`. Approve the separate production publication dispatch with `promote_to_production` and `first_cutover` selected. Set `staging_release_run` to the successful staging resume for the same commit; the staging run is evidence, not the dispatch to approve. Keep writes
+   `APPROVED_LIQUIBASE_DIGEST`. Before approving the separate production
+   publication dispatch with `promote_to_production` and `first_cutover`
+   selected, verify both the primary write deny and the permanent pre-DNS
+   write deny. Set `staging_release_run` to the successful staging resume
+   for the same commit; the staging run is evidence, not the dispatch to
+   approve. Production uses the exact smoke archive and both the app and
+   Liquibase image digests attested by staging. The smoke archive uses
+   #90's no-redirect client; a redirect is not a passing smoke response.
+   Keep writes
    frozen and pause other deploys, executions and Terraform changes. Only the executor runs
    `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
    passes. Require the guarded execution

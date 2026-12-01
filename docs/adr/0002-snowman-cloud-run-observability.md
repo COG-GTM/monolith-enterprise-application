@@ -260,9 +260,14 @@ Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibas
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays
 unsnoozed during maintenance. With
-[#92 at `ad41446`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ad41446),
-resume rejects an execution whose environment, including the changelog
-file, differs from the reviewed baseline. The operator's Liquibase timeout
+[#92 at `9d08a47`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9d08a47),
+resume binds the execution to the approved publication via
+`liquibase_publication_run` (`run-ID/attempt`) and rejects unreviewed
+non-image drift, including environment, changelog file, volumes, and
+mounts. Production uses the exact smoke archive and app and Liquibase
+digests attested by staging. Smoke uses #90's no-redirect client.
+First cutover requires both the primary and permanent pre-DNS write denies.
+The operator's Liquibase timeout
 is outside the CI rollout budget. The resumed dispatch's elapsed time and
 reserve must total strictly less than 1,500 seconds. Reserve 320 seconds for
 normal releases or staging bootstrap, and 90 seconds for `first_cutover`.
