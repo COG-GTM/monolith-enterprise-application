@@ -821,11 +821,17 @@ failback, and keep them paused through the traffic shift. Keep DC MySQL
 read-only until the database fence, catch-up, and audit below pass. Rehearse
 these controls and the binlog audit in staging before production.
 
-1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
-   `QUARTZ_ENABLED=false`. Moving traffic to it freezes application writes,
-   with a short API outage: health still responds, but ordinary API requests
-   return 503. Keep DC in maintenance until the freeze and replication
-   catch-up are confirmed.
+1. Prepare the DC TLS listener with a verified read-serving DC instance
+   (`MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`,
+   `USER_OWNERSHIP_ENFORCED=true`) against read-only, still-replicating DC
+   MySQL. Keep both public routes on Cloud Run for this preflight. Deploy a
+   Cloud Run revision with `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`.
+   Moving traffic to it freezes application writes; ordinary API requests
+   return 503. Cloud Run health still queries Cloud SQL at this point.
+   Before switching Cloud Run traffic to maintenance, start time-bounded
+   snoozes for the Cloud Run API backend 5xx alert and the main signed-in
+   IAP synthetic paging alert. Keep public health checks and DC alerts
+   active.
 2. Route 100% of Cloud Run traffic to that revision. Remove every traffic tag
    pointing to any older revision; a tagged URL can bypass the write freeze
    or start Quartz even when its revision receives 0% of ordinary traffic:
@@ -843,6 +849,15 @@ these controls and the binlog audit in staging before production.
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
+   With DC MySQL still read-only and DC Quartz off, move public health
+   **before revoking Cloud SQL access**. In a separate interactive Terraform
+   apply, set only `dc_failback.route_health = true` and leave
+   `dc_failback.route_api = false`. Approve only the exact `/health` routing
+   and corresponding URL-map tests. On the primary hostname, require an
+   unauthenticated `GET /health` to return HTTP 200 and `{"status":"UP"}`;
+   match the Host, path and a unique non-secret User-Agent in the DC
+   listener log. If this fails, stop before fencing Cloud SQL and restore
+   the previous health route if needed while Cloud Run still has DB access.
 4. Apply the Cloud SQL database fence and binlog audit even during planned
    failback; application maintenance is not a database fence. Follow the
    shared [#86 Cloud SQL database fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
@@ -857,6 +872,11 @@ these controls and the binlog audit in staging before production.
      to remove `roles/cloudsql.client` and `roles/cloudsql.instanceUser`
      from the app and Liquibase service accounts. Wait for IAM
      propagation and rule out equivalent direct or inherited access.
+     Cloud Run maintenance health uses the app's DB identity. After IAM
+     propagation and connection drain, expect `/health` and `/health/`
+     on Cloud Run itself to return 503 once the health cache expires.
+     That is not a rollback signal: keep public exact `/health` and its
+     uptime checks on DC, and require the DC listener to remain healthy.
      Record `SHOW GRANTS` for the exact database accounts for restoration.
      Fence direct operator and other database writers, terminate workload
      and operator sessions (including idle ones), and confirm only
@@ -899,12 +919,16 @@ these controls and the binlog audit in staging before production.
    resetting, to affect only the Cloud SQL channel. Confirm the channel
    is gone. Recheck the source GTID set and workload sessions immediately
    before lifting the DC write fence; stop if either has changed. Keep
-   the Cloud SQL fence in place while DC is authoritative. Restart the DC app
+   the Cloud SQL fence in place while DC is authoritative. Keep the
+   Quartz-disabled DC instance serving public health while starting the
+   replacement on a separate upstream port. Start the replacement
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
    value (Cloud Run API, DC verification, and DC API, comma-separated),
-   and `QUARTZ_ENABLED=true` to start the DC scheduler. Record the deployed
+   and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
+   TLS listener to the replacement only after its health passes; keep the
+   NEG unchanged and verify public health on DC again. Record the deployed
    audience list in `dc_failback.configured_iap_audience`; refresh both if any
    backend is replaced.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
@@ -918,12 +942,19 @@ these controls and the binlog audit in staging before production.
    bearer token uses the `iap_programmatic_client_id` Terraform output, not
    a backend audience from `IAP_AUDIENCE`. `/app/info` is not subject to
    user ownership enforcement but returns HTTP 503 in maintenance mode.
-6. Follow #86's routing steps: move health first with `dc_failback.route_api`
-   off, then enable it to move the primary and all retained API hostnames to
-   the DC API backend together. Verify signed-in API traffic through that
+6. Reconfirm public exact `/health` is healthy and served by DC using the
+   listener log. Keep that health route in place. Enable
+   `dc_failback.route_api` to move the primary and all retained API hostnames
+   to the DC API backend together. Verify signed-in API traffic through that
    backend and the paging probe's exact `GET /app/info` on the primary host.
-   Confirm the DC API 5xx alert is active while `route_api` is on. Leave Cloud
-   Run in maintenance during and after the shift so callers still reaching
+   Confirm the DC API 5xx alert is active while `route_api` is on, then end
+   the Cloud Run API 5xx snooze. End the synthetic paging snooze after a
+   fresh passing main-host probe through DC. If post-switch verification
+   fails, freeze DC writes and set `dc_failback.route_api = false` while
+   keeping public health on DC and the Cloud SQL fence active. Do not
+   restore health routing to a fenced Cloud Run workload or reopen Cloud
+   Run writes. Leave Cloud Run in maintenance during and after the shift
+   so callers still reaching
    it cannot write to Cloud SQL. Keep `cloud_sql_failback_fence = true` and
    `forced_failback_fence = false` in the Terraform inputs for the API route
    apply and subsequent applies while DC is authoritative. Reject plans
