@@ -334,6 +334,16 @@ grant on that backend. Require HTTP 200 and the expected user row without a
 `password` field. After it passes, move the notified readers to the IAP
 path and confirm they can read their authorized rows.
 
+Before moving any client or project writer or sending a client or project
+canary write to the hardened listener, move all client and project readers
+off the old listener. Verify their reads on an approved hardened endpoint
+that serves those routes; the DC verification hostname is not a general API.
+If they use the private writer listener, apply its exact-host source
+allowlist to those readers too. The old JVM's EhCache `clientFindCache`
+can still serve stale clients and their projects after writes on the
+hardened JVM, where the cache is a no-op. Block the writer handoff until
+these readers have moved.
+
 Before retiring the old listener, move direct writers to the hardened
 Jetty instance's private hostname and port configured above (not the DC
 verification hostname). While `USER_OWNERSHIP_ENFORCED=false`, these
