@@ -315,7 +315,10 @@ DNS/TLS, app, database and Slack destination are ready:
    and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
    for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
    with the [parallel hardened DC rollout](#before-cutover-to-the-promoted-cloud-sql-instance)
-   and the staging `dc_app_iap_audience` output. Keep legacy writers,
+   and the staging `dc_app_iap_audience` output. At the hardened DC app,
+   verify unsigned `GET /client/{id}` returns HTTP 401 for known and unknown
+   IDs; do not expand the DC verification allowlist to run this check.
+   Keep legacy writers,
    including direct `/user` callers, on the legacy DC app until the freeze.
    If rehearsing the optional DC IAP writer canary, run it only after
    legacy writes drain and all old JVMs exit. Drain any temporary
@@ -408,7 +411,11 @@ DNS/TLS, app, database and Slack destination are ready:
    Keep the block until writer canaries and post-DNS checks pass.
    Rehearse the [announced first-cutover read outage](#before-cutover-to-the-promoted-cloud-sql-instance).
    Notify affected DC verification readers and prepare the DNS change
-   before the freeze. Submit it as soon as all required post-promotion
+   before the freeze. Before submitting DNS, require each production
+   employee reader's signed `GET /employee/{id}` through the primary IAP
+   hostname pinned to the load balancer IP to return HTTP 200 and the
+   expected record. With curl, use `--noproxy '*'` with `--resolve`.
+   Submit DNS as soon as that check and all other required post-promotion
    gates and writer canaries pass. End the window only after the readers'
    signed-in reads pass on the primary Cloud Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
@@ -463,6 +470,8 @@ DNS/TLS, app, database and Slack destination are ready:
    In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
+   Verify the staging `api_rate_limit` threshold is configured before the
+   targeted Cloud SQL workload IAM revocation.
    For forced failback, if Cloud SQL is unreachable for the final
    GTID/binlog audit and source recheck, keep DC read-only, the API off
    DC, and any active fences in place. Recover in GCP with Cloud SQL HA
@@ -475,18 +484,19 @@ DNS/TLS, app, database and Slack destination are ready:
    evidence that DC was ahead, start and end times, and proof Cloud Run
    serves normal traffic again. More than one hour blocks cutover.
    Clear both reverse-replication attestation inputs before adopting the
-   PITR instance. Rebuild reverse replication from that instance and record
-   the new GTID boundary, zero lag and the pre-start Quartz checks before
-   reattesting for that instance. Do not fail back to DC before that
-   attestation is restored.
-   After reattestation and successful recovery checks, if
-   `forced_failback_fence` is still active, set it to `false` in a separate
-   reviewed apply. Require that the plan removes only the forced deny
-   from the primary and any pre-DNS Cloud Run API policies; keep the API
-   on Cloud Run and leave DC read-only. Before stopping the timer, verify
-   that an approved signed-in `GET /app/info` through each applicable API
-   hostname no longer receives the fence's HTTP 502 and returns HTTP 200
-   with app-info JSON from Cloud Run in normal mode.
+   PITR instance. Preserve and reconcile DC commits newer than the restore
+   point before reseeding; stop with DC untouched if any difference is
+   unaccounted for. Verify the rebuilt channel at zero lag, both executed
+   marker GTIDs on DC and the pre-start Quartz checks before reattesting
+   for the restored instance.
+   After reattestation, follow the
+   [PITR recovery checks](#outage-forced-failback-fence) to verify the live
+   method-specific write deny before clearing `forced_failback_fence` in a
+   separate reviewed apply if it was set. Keep the API on Cloud Run and DC
+   read-only. Do not stop the timer until the verified normal-mode revision
+   serves health and signed-in reads, including HTTP 200 app-info JSON
+   instead of the fence's HTTP 502, Quartz is verified, and the write deny
+   is lifted and writer canaries pass.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
@@ -552,6 +562,9 @@ DNS/TLS, app, database and Slack destination are ready:
    Keep Cloud Run traffic pinned to maintenance. Before opening private
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
+   When the signed-in probe is configured, its Google-managed Cloud
+   Functions service agent is expected only under the documented exact
+   same-project identity, role, and scope allowlist in that procedure.
    After the rebuilt reverse channel and pre-start Quartz checks pass,
    set `cutover_reverse_replication_verified = true` and set
    `cutover_reverse_replication_instance_name` to the promoted
@@ -561,6 +574,10 @@ DNS/TLS, app, database and Slack destination are ready:
    digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`.
+   The unsigned `/app/info` read shares the app's default four-request
+   concurrency limit. A 503 fails that execution; let competing reads
+   drain, then run the same fixed job again within the verification
+   deadline without changing routes or fences.
    Require `/health` to report the exact expected revision before promotion,
    and promote the verified revision before clearing the verifier target.
    Confirm a fresh Quartz check-in after verifier cleanup. Keep public
@@ -724,7 +741,9 @@ revision's resolved image digest (`status.imageDigest`) matches the
 approved digest. With staging health routed to that revision rather than
 DC, send an HTTPS `GET /health` without following redirects. Require HTTP
 200 and JSON with `status: UP` and a `revision` equal to the serving
-staging revision name (the app reports Cloud Run's `K_REVISION`). Record
+staging revision name (the app reports `K_REVISION` only when both
+`K_SERVICE` and `K_REVISION` are set and nonblank). Do not require a
+revision in DC health responses. Record
 the digest, revision, and result. A status-only response, missing or
 mismatched revision, or proof from a different digest does not pass.
 
@@ -1360,6 +1379,17 @@ Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
 read-only DC verification hostname.
+
+In the hardened DC app, every `GET /client/{id}` requires a verified IAP
+JWT. Missing, invalid, or wrong-audience assertions return HTTP 401
+before lookup, even for an unknown ID. A signed request returns HTTP 200
+for a known ID (with enrichment where applicable) or HTTP 404 for an
+unknown ID. There is no unsigned base-payload response. An unsigned
+`POST /user/update` returns the same empty HTTP 500 for known and unknown
+IDs without a lookup or write; do not count this as a successful update.
+App responses for protected reads and IAP denials carry
+`Cache-Control: no-store`. These are app behaviors, not permission to
+expand the DC verification route's allowlist or bypass edge IAP.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
 window to affected readers, prepare the production DNS change for
@@ -2134,6 +2164,15 @@ If failback is aborted, end it before the route rollback. A later
    Any failed or missing check blocks DNS cutover and retirement. Keep DC
    in maintenance with writes blocked while resolving failures.
 
+   Before submitting DNS, require **each production employee reader** to
+   use its own production credential for a signed `GET /employee/{id}`
+   on the primary IAP backend, pinned to the load balancer IP while DNS
+   still points at the legacy endpoint. Use trusted HTTPS with the
+   primary hostname and SNI (for curl, use `--noproxy '*'` and
+   `--resolve` as in the pinned health probe). Require HTTP 200 and the
+   expected authorized employee record. A failed or missing reader check
+   blocks DNS. Do not add these readers to the write-canary allowlist.
+
    Submit the prepared production DNS change as soon as all required
    post-promotion cutover gates and writer canaries pass. Do not schedule
    unrelated work between sign-off and DNS submission. At the production
@@ -2142,7 +2181,7 @@ If failback is aborted, end it before the route rollback. A later
    `GET /user/{id}` on the primary hostname returns the expected
    authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
-   Other production readers verify their authorized reads through the
+   Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
    End the announced read outage only after these signed-in checks pass.
    Configure writers to use their verified programmatic IAP clients on the
@@ -2923,18 +2962,61 @@ primary. Before serving traffic, verify and pin a new Cloud Run maintenance
 revision with Quartz off that targets the restored instance, and verify
 both workloads can connect and log in to it with writers still paused.
 
+Before any reseed or channel reset, capture the executed GTID sets on the
+fenced DC and on the restored Cloud SQL instance. On DC, record
+`GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and take a
+verified backup that preserves the DC data and available binlogs for that
+delta. Review the newer transactions with the DBA and data owner.
+Reconcile or reapply the missing changes to the restored Cloud SQL data
+while application writers remain fenced, then verify the reconciled data
+against the preserved DC copy. Do not mark unapplied GTIDs as executed or
+overwrite the only copy of later commits. If the delta cannot be accounted
+for, stop and preserve DC untouched. Any decision to discard later
+transactions requires explicit owner approval and is outside this runbook.
+
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
-replication from the restored instance. Reconcile DC to a consistent seed
-and fresh GTID boundary from that instance; do not reuse the former
-primary's channel or evidence. Require both replication threads healthy,
+replication from a consistent seed and fresh GTID boundary from the
+reconciled Cloud SQL instance. Do not reuse the former primary's channel
+or evidence. Require both replication threads healthy,
 the new boundary applied, and zero lag as in the
 [return replication checks](#rebuild-reverse-replication-for-the-return-target).
+With routine writes still fenced, run the
+[reverse-replication marker check](#verify-live-reverse-replication)
+from the restored instance. Require DC to execute both the insert and
+delete GTIDs and verify the corresponding row changes before re-attesting.
 Verify the DC scheduler is stopped and the restored instance has no Quartz
 check-ins newer than 22.5 seconds. Only then set
 `cutover_reverse_replication_verified = true` with
 `cutover_reverse_replication_instance_name` equal to the restored
 `cloud_sql_instance_name`. Do not start a DC failback or route API traffic
 to DC before this fresh attestation. Keep fences in place if any check fails.
+
+After re-attesting, keep routine writers and CI paused. Keep
+`dc_failback.route_api = false`. With the verified maintenance pin in
+place, verify the restored workload IAM and MySQL grants and establish
+the live `return_api_read_only` deny before replacing any unconditional
+Cloud Armor deny. If `forced_failback_fence` was set, verify the
+method-specific rule is live before clearing the forced deny; do not
+open writes in that apply. Keep public health on the verified read-only
+DC listener during private tag verification. Adapt the
+[return candidate checks](#return-traffic-to-cloud-run)
+to the restored Cloud SQL target: stage the approved digest with
+`MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
+Verify the exact revision, database target and Quartz startup through the
+restricted tag and pinned verifier. Pin 100% of Cloud Run traffic to that
+verified non-maintenance revision by name, clean up the tag and verifier
+access, and move public health to Cloud Run. Do not switch the API to DC.
+
+With the write deny still live, require public health to report the
+recovered revision as UP, signed-in reads to return expected data, and
+fresh Quartz check-ins from only the serving recovery revision. Then
+review and apply removal of any remaining Cloud Armor recovery write
+denies and verify that the live API policy permits writes again. Keep
+routine writers paused while running the signed disposable writer
+canaries and cleanup described in the cutover checks. Resume routine
+writes and CI only if those checks pass. If any recovery check fails,
+restore the write deny and verified maintenance pin; keep writes paused
+and DC fenced.
 
 Before production cutover, demonstrate the one-hour recovery time objective
 (RTO) with a timed staging rehearsal of this PITR path. Use a restore point
@@ -3502,7 +3584,7 @@ Check the live service policy and effective invocation access:
 gcloud run services get-iam-policy snowman --project="$PROJECT_ID" --region="$REGION"
 gcloud asset analyze-iam-policy --organization="$ORG_ID" \
   --full-resource-name="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/snowman" \
-  --permissions=run.routes.invoke --expand-roles --expand-groups
+  --permissions=run.routes.invoke --expand-roles --expand-groups --format=json
 ```
 
 Terraform checks direct service bindings in `private`: the IAP service
@@ -3513,8 +3595,36 @@ not show grants inherited from the project, folders, or organization.
 Have an operator with organization-wide IAM and group visibility check
 those grants using the analyzer, including custom roles, group membership,
 and any conditions that could grant invocation while the tag is open.
-Stop if the analysis is incomplete or any other principal has effective
-invocation access. Keep public health routed to DC and do not set
+The only expected inherited grants are these documented Google-managed
+service agents on the **same Snowman project**, if present:
+
+| Service agent (`PROJECT_NUMBER` is the live numeric project number) | Default project role |
+| --- | --- |
+| `service-PROJECT_NUMBER@gcf-admin-robot.iam.gserviceaccount.com` | `roles/cloudfunctions.serviceAgent` |
+| `service-PROJECT_NUMBER@serverless-robot-prod.iam.gserviceaccount.com` | `roles/run.serviceAgent` |
+| `service-PROJECT_NUMBER@gcp-sa-monitoring-notification.iam.gserviceaccount.com` | `roles/monitoring.notificationServiceAgent` |
+
+These roles include `run.routes.invoke`; see Google's
+[service agents reference](https://cloud.google.com/iam/docs/service-agents).
+This exception does not grant any permissions. Do not accept other roles,
+accounts from other projects, or grants on a parent even for the listed
+agents. Keep the direct-service policy check unchanged.
+
+Archive the analyzer result. After confirming the analysis is complete,
+record **every** effective inherited invocation grant (including through
+expanded groups) in `inherited-invokers.json`: an array of objects with
+`member` (full IAM identity, including the prefix), `role` (full role
+name), and `scope` (attachment as `projects/NUMBER`, `folders/NUMBER`, or
+`organizations/NUMBER`). Do not omit unexpected grants or include direct
+service bindings in this file. Use `[]` only if a complete analysis finds
+no inherited grants. From this Terraform root, require exit zero from:
+
+```sh
+jq -e --arg project_number "$PROJECT_NUMBER" -f return-tag-inherited-invokers.jq inherited-invokers.json
+```
+
+Stop if the analysis is incomplete, any grant cannot be verified, or the
+allowlist check fails. Keep public health routed to DC and do not set
 `return_tag_access = "private"` until both checks pass.
 
 The fixed verifier job sends only `GET /health` and `GET /app/info` to
@@ -3538,6 +3648,16 @@ on `return-check`, including `POST /client/new`. The exceptions do not
 depend on IAP at the app; keep the direct tag protected by Cloud Run ingress
 and IAM. Remove the temporary verifier invocation grant and disable private
 tag access after verification and promotion as described below.
+
+The verifier's `GET /app/info` carries a Cloud Run invoker token but no
+IAP assertion. The app's shared `API_UNSIGNED_MAX_CONCURRENT_READS`
+limit (default 4) covers unsigned `/project` and `/app/info` reads.
+Excess reads return HTTP 503 with `Retry-After: 1`; signed reads and
+`/health` are exempt. Run one verifier execution at a time. The pinned
+job does not retry internally: a 503 fails the execution. Leave public
+routing and write fences unchanged, let competing unsigned reads drain, and, within the
+verification deadline, run the same fixed job again without overrides.
+Require a new, successful execution against the same candidate.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
@@ -3774,7 +3894,9 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    restoring the maintenance pin. Only after all final checks pass, drain
    and stop the DC app and confirm its JVM has exited.
 
-With `return_api_read_only = true` and routine writes still frozen, use
+#### Verify live reverse replication
+
+For either return or PITR, keep routine writes frozen and use
 `snowman_replication_probe.markers`. Verify it is present on both Cloud
 SQL and DC MySQL and is not excluded by the live reverse channel's
 filters using the version-specific status command above.
@@ -3788,9 +3910,11 @@ its GTID, verify DC executed both GTIDs with `GTID_SUBSET` against
 Do not treat GTID execution alone as proof that the row change replicated.
 
 Recheck that both reverse-replication threads are running without errors,
-DC still contains the return GTID boundary, and lag is zero. Keep writes
+DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
-Only then set
+
+For a return from DC, keep `return_api_read_only = true` through this
+check. Only after it passes, set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant.

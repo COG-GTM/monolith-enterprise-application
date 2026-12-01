@@ -189,8 +189,12 @@ in-VPC exact-revision check on the production tag.
 
 Before the freeze, announce the first-cutover read outage to affected DC
 verification readers and prepare the production DNS change. Submit it as
-soon as all required post-promotion gates and writer canaries pass. End the
-outage only when their signed-in reads pass on the primary Cloud Run API
+soon as all required post-promotion gates and writer canaries pass,
+including HTTP 200 with the expected record for each production employee
+reader's signed `GET /employee/{id}` on the primary IAP hostname pinned to
+the load balancer IP. Require unsigned `GET /client/{id}` on the hardened
+DC app to return 401 without expanding the verification route's allowlist.
+End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the
 Cloud Run API SLOs. This does not change alerting for the primary API
@@ -223,6 +227,7 @@ does not prove the database fence. Planned failback uses the named Cloud
 Run maintenance revision (HTTP 503 with `Retry-After: 60` once the request
 passes IAP on protected paths), not the edge deny. In both paths,
 follow the [shared Cloud SQL database fence](../../infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
+The targeted workload IAM revocation requires a configured API throttle.
 Keep DC read-only: revoke workload IAM
 roles and drain sessions before catching up to the GTID boundary and stopping
 the channel without resetting it. Then revoke MySQL grants, recheck that the
@@ -239,9 +244,14 @@ restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
 Clear both attestation inputs before adopting the restored Cloud SQL
-instance. Rebuild its reverse channel and verify the new GTID boundary,
-zero lag, and Quartz before reattesting for that instance. DC failback
-stays blocked until then.
+instance. Preserve and reconcile later DC commits before any reseed; stop
+with DC untouched if any difference cannot be accounted for. Verify the
+rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
+DC, and Quartz before reattesting for that instance. DC failback stays
+blocked until then. Follow the foundation recovery checks to replace the
+forced deny with the verified write-only fence before normal-mode health,
+signed-in reads, and Quartz checks; lift the write deny and pass writer
+canaries before declaring recovery.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
@@ -295,13 +305,19 @@ Keep Cloud Run traffic pinned to maintenance and keep the DC listener
 serving public traffic on a read-only, Quartz-disabled instance until the
 verified Cloud Run revision is pinned for promotion. The
 return procedure verifies the live service invoker policy and inherited
-grants at organization scope before opening private tag access, and checks
+grants at organization scope before opening private tag access. The
+probe's Google-managed Cloud Functions service agent is expected only
+under the return procedure's same-project identity, role and scope
+allowlist. That procedure checks
 the tag mapping and image digest separately from the in-VPC job's HTTP
 checks. The distinct verifier identity is not in IAP,
 admin or writer grants. Its fixed job sends only GET to `/health` and
 `/app/info` without execution overrides and requires `/health` to report
-the exact expected revision. Neither check replaces the Quartz
-check. Drain DC Quartz before fencing DC and capturing the final boundary.
+the exact expected revision. The unsigned `/app/info` read shares the
+default limit of four concurrent unsigned reads. HTTP 503 fails that
+execution; rerun the same fixed job within the deadline after competing
+reads drain, leaving routes and fences unchanged. Neither check replaces
+the Quartz check. Drain DC Quartz before fencing DC and capturing the final boundary.
 The operator-managed DMS job to a fresh Cloud SQL target must show zero
 lag, no errors, full DC GTID containment and destination application
 through the fenced binlog position before promotion.

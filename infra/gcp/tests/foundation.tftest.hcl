@@ -1202,6 +1202,64 @@ run "planned_failback_fences_sql_without_forced_api_deny" {
   }
 }
 
+run "seed_targeted_cloud_sql_fence_grants" {
+  command   = apply
+  state_key = "targeted_cloud_sql_fence"
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  override_resource {
+    target = google_service_account.run["app"]
+    values = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.run["liquibase"]
+    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.cloud_sql) == 4
+    error_message = "The unfenced workload IAM target must create the four grants."
+  }
+}
+
+run "reject_targeted_cloud_sql_fence_without_api_throttle" {
+  command   = plan
+  state_key = "targeted_cloud_sql_fence"
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  variables {
+    cloud_sql_failback_fence = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "accept_targeted_cloud_sql_fence_with_api_throttle" {
+  command   = plan
+  state_key = "targeted_cloud_sql_fence"
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  variables {
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+    cloud_sql_failback_fence = true
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.cloud_sql) == 0
+    error_message = "The targeted database fence must remove all four workload IAM grants."
+  }
+}
+
 run "return_safeguards_are_off_by_default" {
   command = plan
 
