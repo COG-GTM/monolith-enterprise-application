@@ -740,12 +740,12 @@ variable "maintenance_mode" {
   nullable    = false
   validation {
     condition     = var.cutover_reverse_replication_verified || (var.maintenance_mode && !var.quartz_enabled)
-    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and the empty Quartz scheduler table have been verified at cutover."
+    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication is verified and no fresh Quartz scheduler rows remain at cutover."
   }
 }
 
 variable "cutover_reverse_replication_verified" {
-  description = "Attest that reverse replication to DC was verified for this cutover and QRTZ_SCHEDULER_STATE on the promoted primary had no rows before enabling Quartz. Reset before a new DMS promotion."
+  description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the promoted primary had no Quartz check-ins newer than 22.5 seconds. Reset before a new DMS promotion."
   type        = bool
   default     = false
   nullable    = false

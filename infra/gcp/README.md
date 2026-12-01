@@ -676,10 +676,21 @@ an operator from bypassing the saved-plan workflow.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
-   Quartz tables exist there. Before enabling Quartz, on the promoted
-   primary require `SELECT COUNT(*) FROM QRTZ_SCHEDULER_STATE;` to return
-   zero. Stop if any row remains; investigate active or stale scheduler
-   state before proceeding. Only after both gates pass, attest
+   Quartz tables exist there. Before enabling Quartz, confirm the DC JVM
+   that ran Quartz has exited and cannot restart with Quartz enabled.
+   Record its Quartz `INSTANCE_NAME` from its startup logs or the scheduler
+   table. On the promoted primary, require zero fresh scheduler rows:
+
+   ```sql
+   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
+   FROM QRTZ_SCHEDULER_STATE
+   WHERE LAST_CHECKIN_TIME >
+         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
+   ```
+
+   A check-in newer than 22.5 seconds blocks startup. Older DC rows do
+   not block it; leave them for Cloud Run Quartz's cluster recovery.
+   Stale rows do not prove a JVM stopped. Only after both gates pass, attest
    `cutover_reverse_replication_verified = true` and deploy the approved
    cutover revision with `maintenance_mode = false` and
    `quartz_enabled = true`; keep routine writes frozen through the cutover
@@ -893,8 +904,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 4. Run the CI release to publish both images, update and execute the Liquibase
    job, then deploy the app. Confirm the job succeeds before admitting traffic;
    verify VPN, DNS, HTTPS and IAP. The default revision serves only health.
-   For app and Quartz tests, first verify reverse replication and an empty
-   scheduler table in the staging cutover rehearsal, then set the cutover
+   For app and Quartz tests, first verify reverse replication and zero
+   fresh scheduler rows in the staging cutover rehearsal, then set the cutover
    attestation and explicitly enable normal mode and Quartz in staging.
    Do not run these staging bootstrap steps
    against the reserved DMS destination.
@@ -1537,8 +1548,12 @@ private upstream port with `MAINTENANCE_MODE=false` and
 TLS listener and NEG unchanged. Verify health and signed-in reads on the
 replacement, switch the TLS listener's upstream to it, and verify public
 health and signed-in reads again. Drain and stop only the former
-scheduler-enabled JVM. Confirm it exited and no DC Quartz run is in
-flight before starting Cloud Run with Quartz enabled. If DC cannot
+scheduler-enabled JVM. Confirm it exited, cannot restart with Quartz
+enabled, and no DC Quartz run is in flight. Before starting Cloud Run
+with Quartz enabled, record the stopped DC scheduler's `INSTANCE_NAME`
+and use the cutover freshness query on Cloud SQL above. Require zero
+check-ins newer than 22.5 seconds; leave stale DC rows for Quartz recovery.
+If DC cannot
 continue serving without its scheduler, stop the return before opening
 tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
 not configured by Terraform. Before the Terraform apply, pin 100% of
@@ -1668,8 +1683,11 @@ inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
-Quartz initialization in revision-scoped logs and a fresh check-in in
-Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
+Quartz initialization in revision-scoped logs. Use the freshness query
+to confirm one fresh `snowman` row per running Quartz-enabled instance of
+that revision, matching `INSTANCE_NAME` to the startup logs, and no other
+fresh rows. Confirm the recorded DC scheduler row is gone after recovery
+by inspecting `QRTZ_SCHEDULER_STATE` without the freshness filter. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
