@@ -539,6 +539,24 @@ variable "dc_vpn" {
   }
 }
 
+variable "dc_writer_source_cidrs" {
+  description = "Exact writer source IPs for the DC-managed legacy writer firewall, as IPv4 /32 or IPv6 /128 host CIDRs. Empty means deny all."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for cidr in var.dc_writer_source_cidrs : try(
+        can(regex("^([0-9.]+/32|[0-9a-f:]+/128)$", cidr)) &&
+        split("/", cidr)[0] == cidrhost(cidr, 0) &&
+        !contains(["0.0.0.0/32", "::/128"], cidr), false
+      )
+    ])
+    error_message = "Use explicit canonical IPv4 /32 or IPv6 /128 writer addresses, not ranges or unspecified addresses."
+  }
+}
+
 variable "dc_failback" {
   description = "Optional private DC app endpoint for failback. Set route_health after DC verification, then route_api after confirming public health reaches DC. Set verification_domain to provision the IAP-protected DC backend."
   type = object({

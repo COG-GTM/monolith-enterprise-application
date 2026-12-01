@@ -454,6 +454,38 @@ run "protected_foundation" {
   }
 }
 
+run "dc_writer_firewall_denies_all_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(output.dc_writer_source_cidrs) == 0
+    error_message = "An unconfigured DC writer firewall must have an empty allowlist."
+  }
+}
+
+run "export_known_dc_writer_ips" {
+  command = plan
+
+  variables {
+    dc_writer_source_cidrs = ["2001:db8::17/128", "192.0.2.17/32"]
+  }
+
+  assert {
+    condition     = toset(output.dc_writer_source_cidrs) == var.dc_writer_source_cidrs
+    error_message = "Export exactly the approved IPv4 and IPv6 writer hosts."
+  }
+}
+
+run "reject_broad_dc_writer_firewall_rule" {
+  command = plan
+
+  variables {
+    dc_writer_source_cidrs = ["0.0.0.0/0"]
+  }
+
+  expect_failures = [var.dc_writer_source_cidrs]
+}
+
 run "configure_iap_admin_subjects" {
   command = plan
 

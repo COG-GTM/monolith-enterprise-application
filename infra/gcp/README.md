@@ -406,10 +406,23 @@ and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
 rows there. They use that hostname until the production DNS move.
-Before retiring the old listener, move legacy `/user` writers to the
-hardened Jetty instance's private hostname and port, not the IAP
-verification hostname. While `USER_OWNERSHIP_ENFORCED=false`, these private
-legacy writes do not require IAP. On that private endpoint, test
+Before opening the hardened Jetty instance's private writer port to callers,
+set `dc_writer_source_cidrs` to the approved source IPs as seen by the DC
+firewall (including any NAT), using one host CIDR per address. Read
+`terraform output -json dc_writer_source_cidrs` from the environment's
+applied foundation state. On the DC side, enforce exactly this source list
+on the private writer listener, denying every other source on both IPv4
+and IPv6. An empty list denies all writers. Terraform exports the list but
+does not manage the DC firewall. Keep the IAP verification proxy on a
+separate ingress path that cannot reach unauthenticated writer routes.
+Verify the effective rules against the output, confirm connectivity from
+the approved sources and rejection from an unlisted source, and stop if
+the rules or checks do not match.
+
+Before retiring the old listener, move legacy `/user` writers to that
+private hostname and port, not the IAP verification hostname. This legacy
+writer listener is unauthenticated until cutover; the firewall is not user
+authentication. On that private endpoint, test
 `DELETE /user/{id}/delete` with an existing disposable user: require HTTP
 200 and confirm the row was actually deleted from DC MySQL. #89 observed
 that result on the hardened build; the live caller handoff was not tested.
@@ -756,6 +769,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    approved disposable user, receive HTTP 200, and verify that the row
    was deleted. Stop the handoff if either required check fails. The live
    writer canary has not been exercised.
+   Close the unauthenticated DC writer port at cutover; do not leave it
+   open as a fallback.
 
 ### First staging rollout after ARB approval
 
@@ -1076,10 +1091,10 @@ traffic switch to provision the verification hostname.
    configured Cloud SQL channel name if not using the default (`''`).
    Do not allow DC writes until that channel is removed. Leave
    connector enforcement and SSL mode unchanged during the route cutover.
-   For a forced failback, require the fence, GTID catch-up, channel removal,
-   and MySQL grant revocations below to be complete. Only then, in either
-   path, make DC MySQL writable and start or restart the DC app with
-   `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
+   For a forced failback, complete the entire fence below, including the
+   GTID audit before channel removal and the final Cloud SQL recheck.
+   Only then, in either path, make DC MySQL writable and start or restart
+   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
    `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
@@ -1195,8 +1210,11 @@ cannot roll a maintenance revision. The database fence, not Cloud Run
 readiness or instance counts, is the evidence that Cloud Run cannot write.
 Keep DC MySQL read-only throughout this procedure. Pause CI deployments
 and all Cloud SQL Liquibase executions
-before applying the fence. Stop if the Cloud Armor or Cloud SQL control
-needed to prove the fence is unavailable.
+before applying the fence. Before an outage, rehearse reading and decoding
+Cloud SQL binary logs with an approved audit connection and the MySQL 8.0
+`mysqlbinlog` client. Do not repurpose the reverse-replication user. Stop if
+Cloud Armor, Cloud SQL controls, or binary-log evidence needed to prove the
+fence is unavailable.
 
 1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
    With the routes unchanged, run this interactive apply first:
@@ -1238,35 +1256,40 @@ needed to prove the fence is unavailable.
    Run `KILL CONNECTION <ID>;` for each matching session after verifying
    its identity. Wait for rollback of in-flight transactions and repeat
    the query; require zero app and Liquibase connections and no
-   reconnections. Record any stranded Cloud Run
+   reconnections. Require no unresolved prepared transactions and no
+   transactions still rolling back. Record any stranded Cloud Run
    Quartz trigger owners and keys as in the planned path. A still-running
    Cloud Run instance does not count as drained, and the fence does not
    stop any in-flight non-database work; verify no conflicting external
    work remains before starting the DC scheduler.
 4. With the API and IAM fences active and the workload sessions gone,
-   confirm there are no other writers. Record Cloud SQL's final application
-   GTID boundary with `SELECT @@GLOBAL.gtid_executed;` before changing any
-   grants. Wait for `GTID_SUBSET('<FINAL_CLOUD_SQL_GTID_SET>',
-   @@GLOBAL.gtid_executed) = 1` on DC. Confirm the source set has not changed
-   and the workload processlist is still empty. If either check fails or
-   DC cannot catch up, do not promote. On DC, stop and remove only the
-   Cloud SQL channel:
+   confirm there are no other writers and keep them paused through
+   promotion. On Cloud SQL, use `SHOW MASTER STATUS;` to record the
+   current binary-log file and position together with its
+   `Executed_Gtid_Set` as the candidate boundary. Wait for
+   `GTID_SUBSET('<BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1` on DC.
+   Stop only the Cloud SQL channel on DC:
 
    ```sql
    STOP REPLICA FOR CHANNEL '';
-   RESET REPLICA ALL FOR CHANNEL '';
    ```
 
    Substitute the configured channel name if it is not the default.
-5. **After removing the channel, while DC is still read-only**, revoke the
+   Use `SHOW REPLICA STATUS FOR CHANNEL '';` (or the configured name) to
+   confirm both threads are stopped, and verify the DC server still has
+   `skip_replica_start=ON`. Recheck that DC contains the boundary,
+   Cloud SQL's executed set still equals the boundary, and the workload
+   processlist is still empty. If any check fails, do not proceed to
+   revokes. **Do not reset the channel yet.** Retain its configuration for
+   investigation or recovery if the next checks fail.
+5. **With the channel stopped and DC still read-only**, revoke the
    app IAM database user's write privileges and the Liquibase IAM database
-   user's write and schema-change privileges on Cloud SQL. Cloud SQL's
-   documented DBA role does not grant MySQL's general restricted-session
-   variable privileges; this procedure does not depend on disabling
+   user's write and schema-change privileges on Cloud SQL. This
+   procedure treats grant changes as logged; it does not depend on disabling
    `sql_log_bin`, skipping GTIDs, or replicating account statements.
    A logged `REVOKE` can fail on DC if the Cloud SQL IAM account is absent
-   there. The final replicated GTID boundary therefore excludes these
-   Cloud SQL-only grant changes. Do not restart or reattach this channel.
+   there. Do not restart the channel or let it auto-start after a DC
+   restart once revokes have begun.
 
    Revoke at the exact scopes recorded above. For example, for schema-level
    app DML use `REVOKE INSERT, UPDATE, DELETE ON snowman.* FROM 'APP_MYSQL_USER'@'ACCOUNT_HOST';`
@@ -1274,11 +1297,49 @@ needed to prove the fence is unavailable.
    changelog writes. Remove write-capable role memberships and verify that
    neither account retains a direct or inherited way to write. Do not
    change privileges or sessions for the reverse-replication user.
-   Confirm zero workload connections again. If another writer appears or
-   application transactions occur after the GTID boundary, stop and
-   reconcile before promotion. Continue at step 5 of the failback section
-   only after these checks pass, keeping the fence active while DC is
-   authoritative.
+6. Confirm zero workload connections again and no unresolved transactions.
+   On Cloud SQL, capture `SHOW MASTER STATUS;` again. On the source,
+   compare the two captured sets:
+
+   ```sql
+   SELECT GTID_SUBSET('<BOUNDARY_GTID_SET>', '<POST_REVOKE_GTID_SET>') AS baseline_preserved,
+          GTID_SUBTRACT('<POST_REVOKE_GTID_SET>', '<BOUNDARY_GTID_SET>') AS delta;
+   ```
+
+   Require `baseline_preserved = 1`. Audit the Cloud SQL binary logs
+   between the two captured positions, including every rotated file.
+   Use `mysqlbinlog --read-from-remote-server --base64-output=DECODE-ROWS -vv`
+   with the approved TLS audit connection. For each revoke, record the
+   individual GTID of the transaction that contains exactly the matching
+   account or role `REVOKE` and no other changes. Do not infer that a GTID
+   is a revoke from its position, a count, or the delta alone. From the
+   Terraform directory, pass the entire source delta and one argument per
+   audited revoke GTID:
+
+   ```sh
+   python3 verify-fence-gtids.py --delta "$DELTA" \
+     --revoke "$APP_REVOKE_GTID" --revoke "$LIQUIBASE_REVOKE_GTID"
+   ```
+
+   Add `--revoke` for each additional audited revoke. A late application
+   commit, missing evidence, or any other unexplained GTID blocks
+   promotion. Keep DC read-only and leave the channel stopped but intact
+   on failure. Reconcile the missing writes before attempting promotion;
+   do not blindly resume replication over the revoke transactions.
+7. Verify Cloud SQL's live executed set still equals the audited
+   post-revoke set (use `GTID_SUBSET` in both directions) and the processlist
+   still shows zero workload connections. Only then remove the stopped
+   channel on DC:
+
+   ```sql
+   RESET REPLICA ALL FOR CHANNEL '';
+   ```
+
+   Substitute the configured channel name if needed. Repeat the source
+   executed-set and processlist checks immediately before making DC
+   writable in step 5 of the failback section. If either has changed, do
+   not promote; reconcile before proceeding. Keep the fence active while
+   DC is authoritative.
 
 ### Upgrade to MySQL 8.4 LTS after the rollback window
 
