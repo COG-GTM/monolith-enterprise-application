@@ -70,6 +70,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_DB_LOOKUP_WORKERS = 16;
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
     private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
+    static final int MAX_WAITERS_PER_PROJECT_FLIGHT = 8;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -196,6 +197,9 @@ public class ClientServiceImpl implements ClientService {
             () -> fetchProjects(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS)));
         var flight = inFlightProjects.compute(clientId, (id, existing) -> {
             if (existing != null) {
+                if (existing.waiters >= MAX_WAITERS_PER_PROJECT_FLIGHT) {
+                    throw new TransientDataAccessResourceException("Client project enrichment waiter capacity exhausted");
+                }
                 existing.waiters++;
                 return existing;
             }

@@ -526,6 +526,40 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void rejectsExcessWaitersForTheSameClientWithoutCancellingTheirFlight() throws Exception {
+        int limit = ClientServiceImpl.MAX_WAITERS_PER_PROJECT_FLIGHT;
+        var stalled = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42}]}").join();
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenReturn(stalled);
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var callers = Executors.newFixedThreadPool(limit + 1);
+        try {
+            var admitted = new ArrayList<Future<Client>>();
+            for (int i = 0; i < limit; i++) {
+                admitted.add(callers.submit(() -> classUnderTest.getClient(1)));
+            }
+            awaitProjectWaiters(1, limit);
+            callers.submit(() -> mvc.perform(get("/client/1")).andExpect(status().isServiceUnavailable()))
+                .get(1, TimeUnit.SECONDS);
+            assertEquals(limit, classUnderTest.projectWaiterCount(1));
+            assertFalse(stalled.isDone());
+            stalled.complete(expected);
+            for (var call : admitted) {
+                assertEquals(42, call.get(2, TimeUnit.SECONDS).getProjects().iterator().next().getId());
+            }
+            Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            stalled.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
     public void skipsClientSystemWhenTheDatabaseReadConsumesTheLookupBudget() {
         Client client = getClient();
         var releaseDatabase = new CountDownLatch(1);

@@ -606,13 +606,23 @@ all Cloud Run services. Do not grant organization policy access to CI.
    user who is allowed on the primary backend, but not on the canary
    backend, verify a read through the primary hostname. Pin the connection
    to the new load balancer IP, preserving the primary TLS and HTTP
-   hostname, if primary DNS still points to DC. On that same endpoint,
-   send a valid `POST /client/new` with `clientId: 0`, a unique approved
-   disposable name, and no projects. Require HTTP 502 and correlate it to
-   the primary Cloud Armor deny log.
+   hostname, if primary DNS still points to DC. Generate and record an
+   approved, run-specific disposable client name of at most 30 characters
+   and verify zero exact matches in Cloud SQL. On that same endpoint,
+   send a valid `POST /client/new` with `clientId: 0`, the recorded name,
+   and no projects. Require HTTP 502 and the matching primary Cloud Armor
+   deny log.
    Verify zero matching client rows in Cloud SQL before and after the
    request. A missing deny log or an inconclusive check blocks all writer
    canaries; an application error or IAP denial does not count.
+   On a non-502 result, a matching row, or an unknown outcome (including
+   a lost response), do not retry the POST. Keep writes frozen, leave the
+   primary block on, and re-pin the named maintenance revision. Once the
+   probe drains, have the DBA look up the exact recorded name with
+   `SELECT id FROM client WHERE client_name = ?`. If exactly one row
+   matches, verify it is the disposable row and no projects reference it;
+   delete only by the verified ID and name. Reconcile multiple matches
+   instead of deleting by name. Verify zero matches before a new gate attempt.
    Only exact `/health` bypasses IAP, using the active health backend. Each
    writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only

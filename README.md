@@ -408,6 +408,8 @@ share one upstream enrichment slot. Each lookup has its own six-second
 deadline; the shared call has its own six-second budget and is canceled if
 no callers remain. If no slot is available for a new enrichment, the request
 returns HTTP 503 without waiting, even after a successful database read.
+At most eight requests, including the first caller, can wait on the same
+client's shared enrichment. Further callers get HTTP 503 immediately.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -627,7 +629,9 @@ its routes. Recheck that backend's canary-only IAP grants and the ordinary
 user's IAP 403 before sending any writer canary. Also require an ordinary
 user's write through the primary load balancer to return HTTP 502 with a
 matching Cloud Armor deny log and no matching Cloud SQL row before or
-after. Follow the [primary write block checks](docs/migration/cloud-run-releases.md#primary-cutover-write-block).
+after. Record the approved disposable name before the request and do not
+retry an inconclusive POST. Follow the [primary write block checks and
+exact-row cleanup](docs/migration/cloud-run-releases.md#primary-cutover-write-block).
 On failure, re-pin maintenance and keep the write block, DNS and writes
 frozen. Lift the block only after every writer canary and post-DNS check
 passes. Keep the private `return-check` tag until the API revision
