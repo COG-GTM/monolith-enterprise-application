@@ -349,7 +349,16 @@ pausing writers.
   instead of routing traffic to the old revision.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. If the API backend does not yet exist,
-  its numeric ID is unavailable until it is created. Keep DNS unpublished,
+  its numeric ID is unavailable until it is created. Before planning the
+  targeted IAP bootstrap, enable Cloud Monitoring if it is not already
+  enabled. The shared Cloud Armor resource reads the published uptime
+  checker IPs even when targeting only the API backend:
+
+  ```sh
+  terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'
+  ```
+
+  Wait for API enablement to take effect. Keep DNS unpublished,
   temporarily set `iap_audience = "/projects/0/global/backendServices/0"` and
   plan and apply with `-target=google_compute_backend_service.app`. This creates
   the app and API backend without publishing the load balancer frontend. The
@@ -442,7 +451,8 @@ pausing writers.
   HTTP 403. The checker IPs are shared, not per-project identities; other
   customers' checks from the same IP share its quota. Review changes to the
   published list and reapply the policy when it changes. Enable
-  `monitoring.googleapis.com` in the project before the first full plan if
+  `monitoring.googleapis.com` in the project before the targeted IAP
+  bootstrap or first full plan if
   it is not already enabled, using
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
