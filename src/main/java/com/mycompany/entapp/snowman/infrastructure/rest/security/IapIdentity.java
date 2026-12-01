@@ -33,7 +33,7 @@ public class IapIdentity {
     private static final int CLOCK_SKEW_SECONDS = 30;
     private static final int MAX_TOKEN_AGE_SECONDS = 600 + 2 * CLOCK_SKEW_SECONDS;
 
-    private final String audience;
+    private final Set<String> audiences;
     private final Set<String> adminSubjects;
     private final DefaultJWTProcessor<SecurityContext> processor;
 
@@ -44,7 +44,7 @@ public class IapIdentity {
     }
 
     IapIdentity(String audience, String adminSubjects, JWKSource<SecurityContext> signingKeys) {
-        this.audience = audience;
+        this.audiences = parseAudiences(audience);
         this.adminSubjects = Arrays.stream(adminSubjects.split(","))
             .map(String::trim)
             .filter(subject -> !subject.isEmpty())
@@ -52,14 +52,25 @@ public class IapIdentity {
 
         processor = new DefaultJWTProcessor<>();
         processor.setJWSKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.ES256, signingKeys));
-        DefaultJWTClaimsVerifier<SecurityContext> claimsVerifier = new DefaultJWTClaimsVerifier<>(audience,
-            new JWTClaimsSet.Builder().issuer(ISSUER).build(), Set.of("iat", "exp", "sub"));
+        DefaultJWTClaimsVerifier<SecurityContext> claimsVerifier = new DefaultJWTClaimsVerifier<>(audiences,
+            new JWTClaimsSet.Builder().issuer(ISSUER).build(), Set.of("iat", "exp", "sub"), Set.of());
         claimsVerifier.setMaxClockSkew(CLOCK_SKEW_SECONDS);
         processor.setJWTClaimsSetVerifier(claimsVerifier);
     }
 
+    private static Set<String> parseAudiences(String configured) {
+        if (configured.isEmpty()) {
+            return Set.of();
+        }
+        var entries = Arrays.stream(configured.split(",", -1)).map(String::trim).toList();
+        if (entries.contains("")) {
+            throw new IllegalArgumentException("IAP_AUDIENCE must not contain empty backend audience entries");
+        }
+        return Set.copyOf(entries);
+    }
+
     public Caller authenticate(String assertion) {
-        if (audience.isBlank() || assertion == null || assertion.isBlank()) {
+        if (audiences.isEmpty() || assertion == null || assertion.isBlank()) {
             throw unauthorized();
         }
         try {

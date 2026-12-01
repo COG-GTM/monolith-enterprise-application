@@ -233,9 +233,14 @@ All `/user` operations require a verified Google-signed IAP assertion before JSO
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
-Set `IAP_AUDIENCE`
-to the backend service resource path (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`),
-not an OAuth client ID. Configure and allowlist a client for programmatic IAP access at
+Set `IAP_AUDIENCE` to one or more comma-separated backend service resource paths
+(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
+client IDs. Whitespace around entries is trimmed; empty list entries are rejected
+at startup. Each assertion must match a configured audience exactly. During
+failback, configure the DC app with the Cloud Run and DC API backend audiences
+and verify a signed-in `GET /user/{userId}` through the IAP-protected DC API
+backend before shifting traffic. The same verified subject owns the same user
+row through either backend. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User write payloads use JSON request bodies, never a password in
