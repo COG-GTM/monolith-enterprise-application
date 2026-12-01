@@ -22,8 +22,7 @@ any(literal($password); length > 0) as $has_password |
 (literal($url) | startswith("jdbc:mysql:///snowman?") and
   (split("?") | select(length == 2) | .[1] | split("&") |
     map(select(startswith("cloudSqlInstance="))) == ["cloudSqlInstance=" + $connection] and
-    ($has_password or
-      ((options("socketFactory") | decoded_values) == ["com.google.cloud.sql.mysql.SocketFactory"] and
-       (options("enableIamAuth") |
-         map(.[0]) == ["enableIamAuth"] and (decoded_values | map(ascii_downcase)) == ["true"]))))) and
+    (options("socketFactory") | decoded_values) == ["com.google.cloud.sql.mysql.SocketFactory"] and
+    ($has_password or (options("enableIamAuth") |
+      map(.[0]) == ["enableIamAuth"] and (decoded_values | map(ascii_downcase)) == ["true"])))) and
 (literal($user) == $account)

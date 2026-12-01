@@ -16,9 +16,9 @@ SQL_SOCKET_FACTORY = "socketFactory=com.google.cloud.sql.mysql.SocketFactory"
 SQL_IAM_QUERY = f"&{SQL_SOCKET_FACTORY}&enableIamAuth=true"
 
 
-def database_env(instance=SQL_INSTANCE, *, liquibase=False, query=SQL_IAM_QUERY, password=None):
+def database_env(instance=SQL_INSTANCE, *, liquibase=False, query=SQL_IAM_QUERY, password=None, host=""):
     prefix = "LIQUIBASE_COMMAND" if liquibase else "JDBC"
-    env = [{"name": f"{prefix}_URL", "value": f"jdbc:mysql:///snowman?cloudSqlInstance=snowman-test:us-central1:{instance}{query}"},
+    env = [{"name": f"{prefix}_URL", "value": f"jdbc:mysql://{host}/snowman?cloudSqlInstance=snowman-test:us-central1:{instance}{query}"},
            {"name": f"{prefix}_USERNAME", "value": "snowman-liquibase" if liquibase else "snowman-app"}]
     if password is not None:
         env.append({"name": f"{prefix}_PASSWORD", "value": password})
@@ -41,7 +41,7 @@ VERIFIER_JOB = "projects/snowman-test/locations/us-central1/jobs/snowman-return-
 VERIFIER_EXECUTION = VERIFIER_JOB + "/executions/snowman-return-verification-example"
 
 class CloudRunPreflightTest(unittest.TestCase):
-    def test_passwordless_database_connector_requires_socket_factory_and_iam_auth(self):
+    def test_database_connector_requires_socket_factory_and_passwordless_iam_auth(self):
         root = Path(__file__).resolve().parents[3]
         for liquibase in (False, True):
             prefix = "LIQUIBASE_COMMAND" if liquibase else "JDBC"
@@ -58,7 +58,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 (f"&{SQL_SOCKET_FACTORY}", None, 1),
                 (f"&{SQL_SOCKET_FACTORY}&enableIamAuth=false", "", 1),
                 (SQL_IAM_QUERY + "&ENABLEIAMAUTH=false", "", 1),
-                ("", "fixture-password", 0),
+                ("", "fixture-password", 1),
+                ("&socketFactory=other", "fixture-password", 1),
+                (f"&{SQL_SOCKET_FACTORY}", "fixture-password", 0),
             ):
                 with self.subTest(liquibase=liquibase, query=query, expected=expected):
                     env = database_env(liquibase=liquibase, query=query, password=password)
@@ -70,6 +72,17 @@ class CloudRunPreflightTest(unittest.TestCase):
                         input=json.dumps({"env": env}), capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, expected, result.stderr)
+            for host in ("localhost", "127.0.0.1:3306"):
+                with self.subTest(liquibase=liquibase, host=host):
+                    env = database_env(liquibase=liquibase, query="", password="fixture-password", host=host)
+                    result = subprocess.run(
+                        ["jq", "-e", "--arg", "connection", f"snowman-test:us-central1:{SQL_INSTANCE}",
+                         "--arg", "url", f"{prefix}_URL", "--arg", "user", f"{prefix}_USERNAME",
+                         "--arg", "password", f"{prefix}_PASSWORD", "--arg", "account", env[1]["value"],
+                         "-f", str(root / "scripts/cloud-run-check-database.jq")],
+                        input=json.dumps({"env": env}), capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
 
     def test_verifier_script_hash_requires_exact_health_revision(self):
         root = Path(__file__).resolve().parents[3]
@@ -1201,9 +1214,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, True, True, True, granted, "Prepare private tag access"),
             (target, False, True, False, granted, "before deployment"),
             (target, False, True, False, granted, "app connector"),
-            (target, False, True, False, granted, "app connector and IAM database user must match the active Cloud SQL instance; without"),
+            (target, False, True, False, granted, "app connector and IAM database user must match the active Cloud SQL instance. Require"),
             (target, False, True, False, granted, "Liquibase connector"),
-            (target, False, True, False, granted, "Liquibase connector and IAM database user must match the active Cloud SQL instance; without"),
+            (target, False, True, False, granted, "Liquibase connector and IAM database user must match the active Cloud SQL instance. Require"),
             (target, False, True, False, granted, "Missing run.executions.list"),
             ("", False, True, False, [], "direct and inherited invocation access"),
             ("other/us-central1/snowman", False, True, False, [], "direct and inherited invocation access"),
@@ -1459,6 +1472,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db": "old-instance"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db_query": "&enableIamAuth=true"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_db_query": f"&{SQL_SOCKET_FACTORY}"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db_query": "", "db_password": "fixture-password"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"return_db_query": "", "db_password": "fixture-password"}),
             ("snowman-return", "snowman-return", "", "", 1, [],
              {"maintenance_db_query": SQL_IAM_QUERY.replace("enableIamAuth", "enableiamauth")}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag],
@@ -1515,10 +1530,12 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_MAINTENANCE_DB": json.dumps({"spec": {"containers": [{"env": [
                              {"name": "MAINTENANCE_MODE", "value": "true"}, {"name": "QUARTZ_ENABLED", "value": "false"},
                          ] + database_env(overrides.get("maintenance_db", SQL_INSTANCE),
-                                          query=overrides.get("maintenance_db_query", SQL_IAM_QUERY), password="")}]}}),
+                                          query=overrides.get("maintenance_db_query", SQL_IAM_QUERY),
+                                          password=overrides.get("db_password", ""))}]}}),
                          "MOCK_RETURN_DB": json.dumps({"spec": {"containers": [{"env": [
                              {"name": "MAINTENANCE_MODE", "value": "false"}, {"name": "QUARTZ_ENABLED", "value": "true"},
-                         ] + database_env(query=overrides.get("return_db_query", SQL_IAM_QUERY), password="")}]}}),
+                         ] + database_env(query=overrides.get("return_db_query", SQL_IAM_QUERY),
+                                          password=overrides.get("db_password", ""))}]}}),
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
                                                      "status": status, "spec": spec}),

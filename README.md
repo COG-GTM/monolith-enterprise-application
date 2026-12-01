@@ -902,7 +902,9 @@ before continuing through 004. Otherwise the original 004 inserts cannot run
 again: they expect the table to have no subject column.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
-private-IP/IAM JDBC URL. With `enableIamAuth=true` and the Cloud SQL socket factory,
+private-IP/IAM JDBC URL. Cloud Run requires the Cloud SQL socket factory
+even if a database password is configured; it does not accept localhost
+JDBC URLs. With `enableIamAuth=true` and the Cloud SQL socket factory,
 omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
