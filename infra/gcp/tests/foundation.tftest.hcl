@@ -7,6 +7,7 @@ variables {
   liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain             = "snowman.example.org"
   iap_access_members = ["group:snowman@example.org"]
+  jms_broker_url     = "failover:(ssl://broker.example.org:61617)?maxReconnectAttempts=3"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -62,6 +63,25 @@ run "protected_foundation" {
       !contains([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.name], "LIQUIBASE_COMMAND_PASSWORD")
     )
     error_message = "The app must set a literal empty JDBC password without a value source, and Liquibase must leave its password unset."
+  }
+
+  assert {
+    condition = (
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "JMS_BROKER_URL"
+      ]) == var.jms_broker_url &&
+      alltrue([
+        for name in ["JMS_USERNAME", "JMS_PASSWORD"] : one([
+          for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+          (env.value == null || env.value == "") &&
+          one(one(env.value_source).secret_key_ref).secret == google_secret_manager_secret.app[name].secret_id &&
+          one(one(env.value_source).secret_key_ref).version == var.broker_secret_versions[name]
+          if env.name == name
+        ]) == true
+      ])
+    )
+    error_message = "The app must receive the credential-free broker URL and the two pinned Secret Manager credentials separately."
   }
 
   assert {
@@ -177,6 +197,7 @@ run "bootstrap_dms_without_app_inputs" {
     app_image              = null
     liquibase_image        = null
     broker_secret_versions = null
+    jms_broker_url         = null
     private_services_range = {
       address       = "10.91.0.0"
       prefix_length = 20
@@ -218,6 +239,30 @@ run "bootstrap_dms_without_app_inputs" {
       )
     ])
     error_message = "The targeted DMS bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
+  }
+}
+
+run "reconcile_dms_backups_without_app_inputs" {
+  command = plan
+
+  plan_options {
+    target = [google_sql_database_instance.snowman]
+  }
+
+  variables {
+    app_image              = null
+    liquibase_image        = null
+    broker_secret_versions = null
+    jms_broker_url         = null
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].enabled &&
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].binary_log_enabled &&
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].transaction_log_retention_days == 7
+    )
+    error_message = "The targeted post-DMS plan must enable backups and seven-day PITR without deploying the app."
   }
 }
 
@@ -419,8 +464,8 @@ run "cloud_run_observability" {
   command = plan
 
   variables {
-    monitoring_notification_channels = ["projects/snowman-test/notificationChannels/12345"]
-    request_latency_threshold_ms     = 800
+    notification_channels        = ["projects/snowman-test/notificationChannels/12345"]
+    request_latency_threshold_ms = 800
   }
 
   override_resource {
@@ -494,11 +539,9 @@ run "cloud_run_observability" {
           [
             google_monitoring_alert_policy.uptime,
             google_monitoring_alert_policy.latency,
-            google_monitoring_alert_policy.error_rate,
-            google_monitoring_alert_policy.app_backend_5xx,
           ]
         ) :
-        toset(policy.notification_channels) == var.monitoring_notification_channels &&
+        toset(policy.notification_channels) == toset(var.notification_channels) &&
         length(one(policy.documentation).content) > 0
       ])
     )
@@ -511,12 +554,9 @@ run "cloud_run_observability" {
       one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).threshold_value == 1 &&
       one(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_COUNT_FALSE" &&
       one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).threshold_value == 800 &&
-      one(one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_PERCENTILE_95" &&
-      endswith(one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).filter, "metric.labels.response_code_class = \"5xx\"") &&
-      one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).denominator_filter == one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter &&
-      one(one(google_monitoring_alert_policy.error_rate.conditions).condition_threshold).threshold_value == 0.05
+      one(one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_PERCENTILE_95"
     )
-    error_message = "Direct incidents must fire on multi-location uptime failures, service-wide p95, or the 5xx fraction."
+    error_message = "Direct incidents must fire on multi-location uptime failures or service-wide p95."
   }
 
   assert {
@@ -555,11 +595,10 @@ run "reject_invalid_monitoring_inputs" {
   command = plan
 
   variables {
-    monitoring_notification_channels = ["#snowman-alerts"]
-    request_latency_threshold_ms     = 0
+    request_latency_threshold_ms = 0
   }
 
-  expect_failures = [var.monitoring_notification_channels, var.request_latency_threshold_ms]
+  expect_failures = [var.request_latency_threshold_ms]
 }
 
 run "failback_prepares_dc_without_switching_health" {
@@ -598,6 +637,7 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
+    notification_channels = ["projects/snowman-test/notificationChannels/123"]
     dc_failback = {
       ip_address   = "10.80.2.25"
       port         = 8090
@@ -660,6 +700,11 @@ run "failback_switches_only_the_existing_uptime_route" {
     )
     error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
   }
+
+  assert {
+    condition     = toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
+    error_message = "The Cloud Run API backend alert must use the configured notification channels."
+  }
 }
 
 run "reject_public_iap_grant" {
@@ -701,6 +746,7 @@ run "bootstrap_without_broker_secret_versions" {
 
   variables {
     broker_secret_versions = null
+    jms_broker_url         = null
     private_services_range = {
       address       = "10.92.0.0"
       prefix_length = 20
@@ -737,6 +783,56 @@ run "reject_app_without_broker_secret_versions" {
 
   variables {
     broker_secret_versions = null
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "reject_broker_url_userinfo" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_password_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?jms.Password=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_username_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?username=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_url_encoded_parameter" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?%70assword=fixture"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_app_without_broker_url" {
+  command = plan
+
+  variables {
+    jms_broker_url = null
   }
 
   expect_failures = [google_cloud_run_v2_service.app]

@@ -39,12 +39,12 @@ is 95% of requests within `request_latency_threshold_ms` (provisional default 1,
 confirm with the service owner). Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
 rates exceed 6x.
-Separate alerts cover p95 over the latency target and 5xx over 5% of requests, each
-sustained for five minutes. The **Snowman Cloud Run observability** dashboard shows
+A separate alert covers p95 over the latency target for five minutes; the
+foundation's API backend alert detects load-balancer 5xx. The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
 both retry counters.
 
-Set `monitoring_notification_channels` to full resource names for the target
+Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
 Connect the staging Slack channel to the on-call bot out of band. With no channel
 IDs, policies can open incidents but do not notify Slack. Never put Slack credentials
@@ -77,7 +77,7 @@ DNS/TLS, app, database and Slack destination are ready:
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
 3. Generate controlled 5xx and slow authenticated requests. Verify the API backend
-   5xx, container error-rate, p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
+   5xx, p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
    and lookback windows). Once the staging deployment has a failover broker URL,
    exercise ActiveMQ reconnect with an adapter invocation. After the REST marker is available, induce a retryable
    client-system failure and verify both log-based counters in the dashboard.
@@ -100,6 +100,11 @@ DNS/TLS, app, database and Slack destination are ready:
   their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
+  Set `jms_broker_url` for the app to the broker's TLS listener (for example,
+  `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  ActiveMQ may log the URL on failover, so never embed credentials in it.
+  Cloud Run supplies the credentials only through the Secret Manager-backed
+  `JMS_USERNAME` and `JMS_PASSWORD` variables.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
@@ -119,14 +124,17 @@ DNS/TLS, app, database and Slack destination are ready:
   private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
-  migration. After promotion, review and apply a fresh plan to reconcile the
-  settings, and verify automated backups and seven-day PITR before cutover.
+  migration. After promotion, run
+  `terraform plan -target=google_sql_database_instance.snowman -out=cloudsql-backups.tfplan`
+  to reconcile the backup settings without deploying Cloud Run or supplying
+  app inputs. Review and apply the saved plan, then verify automated backups
+  and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   For staging or after DMS promotion, create the two IAM database users out of band
   and grant only the required runtime DML or Liquibase DDL/changelog permissions.
   Create the database out of band for standalone staging and enable the job.
-  The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`,
-  and `JMS_PASSWORD` from its environment.
+  The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
+  `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
 - When rotating broker credentials, keep the old pair active while creating the
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has
@@ -227,8 +235,11 @@ before starting DMS. Do not run a full apply during migration.
      (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
      response confirms connectivity). Verify TCP access to the instance's
      private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
-   Start the Auth Proxy with `--private-ip`, then prepare the staging database
-   and IAM database grants as above.
+   For automatic IAM login, run
+   `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
+   as the IAM database user, then prepare the staging database and grants as
+   above. For manual IAM login, omit `--auto-iam-authn` and use a fresh token
+   from `gcloud sql generate-login-token` as the MySQL password.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
@@ -250,8 +261,10 @@ before starting DMS. Do not run a full apply during migration.
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
-   traffic, so it does not detect outages with no requests. Confirm the incidents
-   reach the channels in `monitoring_notification_channels` before cutover.
+   traffic, so it does not detect outages with no requests. Review incidents in
+   Cloud Monitoring. Before cutover, set `notification_channels` to the on-call
+   channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
+   and apply the configuration; the default empty list sends no notifications.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.

@@ -16,6 +16,11 @@ resource "google_cloud_run_v2_service" "app" {
       condition     = var.broker_secret_versions != null
       error_message = "Publish both broker secret versions and set broker_secret_versions before deploying the service."
     }
+
+    precondition {
+      condition     = var.jms_broker_url != null
+      error_message = "Set jms_broker_url to the broker endpoint before deploying the service."
+    }
   }
 
   template {
@@ -59,6 +64,11 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "JDBC_PASSWORD"
         value = ""
+      }
+
+      env {
+        name  = "JMS_BROKER_URL"
+        value = var.jms_broker_url
       }
 
       dynamic "env" {

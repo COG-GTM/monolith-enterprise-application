@@ -140,7 +140,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   display_name          = "Snowman ${each.value.objective} SLO burn (${each.value.tier})"
   combiner              = "AND"
-  notification_channels = var.monitoring_notification_channels
+  notification_channels = var.notification_channels
 
   dynamic "conditions" {
     for_each = [each.value.windows.long, each.value.windows.short]
@@ -164,7 +164,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 resource "google_monitoring_alert_policy" "uptime" {
   display_name          = "Snowman HTTPS health probe failed"
   combiner              = "OR"
-  notification_channels = var.monitoring_notification_channels
+  notification_channels = var.notification_channels
 
   conditions {
     display_name = "At least two locations fail the health probe"
@@ -190,7 +190,7 @@ resource "google_monitoring_alert_policy" "uptime" {
 resource "google_monitoring_alert_policy" "latency" {
   display_name          = "Snowman Cloud Run p95 latency"
   combiner              = "OR"
-  notification_channels = var.monitoring_notification_channels
+  notification_channels = var.notification_channels
 
   conditions {
     display_name = "p95 exceeds ${var.request_latency_threshold_ms} ms for five minutes"
@@ -210,40 +210,6 @@ resource "google_monitoring_alert_policy" "latency" {
   documentation {
     mime_type = "text/markdown"
     content   = "Cloud Run container request p95 exceeded ${var.request_latency_threshold_ms} ms. Open **Snowman Cloud Run observability** in project `${var.project_id}`, compare request latency by revision, then check Cloud SQL and client-system timings and retry activity. This signal excludes load balancer and container startup latency."
-  }
-
-  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
-}
-
-resource "google_monitoring_alert_policy" "error_rate" {
-  display_name          = "Snowman Cloud Run 5xx rate"
-  combiner              = "OR"
-  notification_channels = var.monitoring_notification_channels
-
-  conditions {
-    display_name = "5xx exceeds 5% of requests for five minutes"
-    condition_threshold {
-      filter             = local.server_errors
-      denominator_filter = local.requests
-      comparison         = "COMPARISON_GT"
-      threshold_value    = 0.05
-      duration           = "300s"
-      aggregations {
-        alignment_period     = local.request_aggregation.alignment_period
-        per_series_aligner   = local.request_aggregation.per_series_aligner
-        cross_series_reducer = local.request_aggregation.cross_series_reducer
-      }
-      denominator_aggregations {
-        alignment_period     = local.request_aggregation.alignment_period
-        per_series_aligner   = local.request_aggregation.per_series_aligner
-        cross_series_reducer = local.request_aggregation.cross_series_reducer
-      }
-    }
-  }
-
-  documentation {
-    mime_type = "text/markdown"
-    content   = "Over 5% of requests reaching the Snowman Cloud Run service returned 5xx. In project `${var.project_id}`, compare the 5xx chart and request volume, then inspect failing revisions in Cloud Logging and check Cloud SQL and the HTTPS health probe. Edge failures rejected before Cloud Run are not included."
   }
 
   depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
@@ -284,7 +250,7 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
   display_name          = "Snowman Cloud Run API backend 5xx"
   combiner              = "OR"
   enabled               = true
-  notification_channels = var.monitoring_notification_channels
+  notification_channels = var.notification_channels
 
   conditions {
     display_name = "5xx responses on the Cloud Run API backend"
@@ -306,11 +272,6 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
         cross_series_reducer = "REDUCE_SUM"
       }
     }
-  }
-
-  documentation {
-    mime_type = "text/markdown"
-    content   = "The load balancer observed a 5xx on the IAP-protected Snowman Cloud Run API backend in project `${var.project_id}`. Check backend health, recent revisions and Cloud Run 5xx; errors that never reach the container may not appear in Cloud Run metrics. During health-only failback the HTTPS probe tests the DC, so an UP response does not rule out a Cloud Run outage."
   }
 
   depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]

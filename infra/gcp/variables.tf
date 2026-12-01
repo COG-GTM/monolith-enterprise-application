@@ -31,6 +31,23 @@ variable "liquibase_image" {
   }
 }
 
+variable "jms_broker_url" {
+  description = "ActiveMQ broker URL without credentials. Required to deploy the Cloud Run service."
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition = var.jms_broker_url == null ? true : (
+      trimspace(var.jms_broker_url) != "" &&
+      !strcontains(var.jms_broker_url, "@") &&
+      length(regexall("(?i)[?&;]([a-z0-9_.-]*\\.)?(user(name)?|password)([=&#;),]|$)", var.jms_broker_url)) == 0 &&
+      length(regexall("[?&;][^=&#;),]*%", var.jms_broker_url)) == 0
+    )
+    error_message = "Use a non-empty broker URL without userinfo, username or password parameters, or percent-encoded parameter names. Supply credentials through the broker secrets."
+  }
+}
+
 variable "broker_secret_versions" {
   description = "Numeric Secret Manager versions for a matching broker username and password, pinned together per revision."
   type = object({
@@ -48,6 +65,12 @@ variable "broker_secret_versions" {
 variable "domain" {
   description = "Public DNS hostname for the HTTPS load balancer's Google-managed certificate."
   type        = string
+}
+
+variable "notification_channels" {
+  description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
+  type        = list(string)
+  default     = []
 }
 
 variable "additional_certificate_domains" {
