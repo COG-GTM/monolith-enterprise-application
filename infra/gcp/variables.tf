@@ -21,6 +21,11 @@ variable "require_cloud_sql_connector" {
   type        = bool
   default     = true
   nullable    = false
+
+  validation {
+    condition     = var.require_cloud_sql_connector || (var.register_iam_db_users && var.reverse_replication_host != null)
+    error_message = "Require Cloud SQL connectors unless a post-promotion DC reverse-replication account is configured."
+  }
 }
 
 variable "reverse_replication_host" {
@@ -467,9 +472,10 @@ variable "dc_failback" {
     condition = try(var.dc_failback.verification_domain, null) == null ? true : (
       can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.dc_failback.verification_domain))) &&
       length(var.dc_failback.verification_domain) <= 253 &&
-      lower(var.dc_failback.verification_domain) != lower(var.domain)
+      lower(var.dc_failback.verification_domain) != lower(var.domain) &&
+      !contains([for domain in var.additional_certificate_domains : lower(domain)], lower(var.dc_failback.verification_domain))
     )
-    error_message = "The DC verification domain must be a DNS hostname distinct from the main application domain."
+    error_message = "The DC verification domain must be a DNS hostname distinct from the primary and retained API hostnames."
   }
 
   validation {

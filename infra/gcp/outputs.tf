@@ -49,7 +49,7 @@ output "dc_verification_endpoint" {
 }
 
 output "dc_app_iap_audience" {
-  description = "IAP_AUDIENCE for the DC app: Cloud Run API audience followed by the DC verification audience, or null if verification is disabled."
+  description = "IAP_AUDIENCE for the DC app: Cloud Run API, DC verification, then DC API audiences, or null if DC verification is disabled."
   value       = local.dc_iap_audiences == null ? null : join(",", local.dc_iap_audiences)
 }
 

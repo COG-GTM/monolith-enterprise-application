@@ -25,7 +25,7 @@ resource "google_compute_region_network_endpoint_group" "health" {
 }
 
 resource "google_compute_security_policy" "app" {
-  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-verification"])
+  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"])
   name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
   rule {
@@ -51,7 +51,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = each.key == "app" ? "allow" : "deny(403)"
+    action   = contains(["app", "dc-api"], each.key) ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -112,16 +112,16 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "dc-verification" ? [lower(var.domain)] : []
+    for_each = each.key == "dc-api" ? [local.synthetic_probe_path] : []
 
     content {
-      action      = "allow"
-      priority    = 1040
-      description = "Allow primary API traffic after WAF checks when routed to DC"
+      action      = "deny(403)"
+      priority    = 1020
+      description = "Allow only GET on the synthetic probe path"
 
       match {
         expr {
-          expression = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(rule.value)}"
+          expression = "request.path == '${rule.value}' && request.method != 'GET'"
         }
       }
     }
@@ -251,8 +251,9 @@ resource "google_compute_backend_service" "health" {
 }
 
 locals {
-  active_api_backend           = try(var.dc_failback.route_api, false) ? google_compute_backend_service.dc_verification[0].id : google_compute_backend_service.app.id
+  active_api_backend           = try(var.dc_failback.route_api, false) ? google_compute_backend_service.dc_api[0].id : google_compute_backend_service.app.id
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
+  retained_api_domains         = setsubtract(toset([for domain in var.additional_certificate_domains : lower(domain)]), [lower(var.domain)])
   attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*]) : lower(domain)])
 }
 
@@ -272,6 +273,34 @@ resource "google_compute_url_map" "app" {
     path_rule {
       paths   = [local.health_path]
       service = local.active_health_backend
+    }
+  }
+
+  dynamic "host_rule" {
+    for_each = length(local.retained_api_domains) == 0 ? [] : [local.retained_api_domains]
+
+    content {
+      hosts        = sort(tolist(host_rule.value))
+      path_matcher = "snowman-retained-api"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = length(local.retained_api_domains) == 0 ? [] : [1]
+
+    content {
+      name            = "snowman-retained-api"
+      default_service = local.active_api_backend
+    }
+  }
+
+  dynamic "test" {
+    for_each = setproduct(local.retained_api_domains, toset(["/user/1", local.health_path]))
+
+    content {
+      host    = test.value[0]
+      path    = test.value[1]
+      service = local.active_api_backend
     }
   }
 
