@@ -230,6 +230,10 @@ DNS/TLS, app, database and Slack destination are ready:
    notification delivery from **Snowman signed-in IAP read**, then restore
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
+   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
+   traffic pinned to maintenance while verifying startup and Quartz on the
+   zero-traffic revision. Keep public uptime active and require a fresh
+   main-host probe pass only after the verified revision takes 100% of traffic.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -238,6 +242,9 @@ DNS/TLS, app, database and Slack destination are ready:
    Confirm the uptime signal, both SLOs and the dashboard populate under
    representative traffic in the intended project. Check that both SLOs
    measure the Cloud Run API backend and exclude requests to `/health`.
+   Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
+   outside the failback window and confirm the on-call reminder and next
+   rotation deadline.
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
@@ -1096,8 +1103,8 @@ image digests before resuming CI.
    the literal path of the agreed canary POST on the DC app. Terraform rejects
    either DC route without the verification domain. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
-   when enabled it can reach only `GET /user/{numeric userId}`,
-   `GET /app/info`, and that exact POST on the separate IAP-protected DC backend
+   when enabled it can reach only `GET` or `HEAD` on
+   `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
@@ -1384,7 +1391,7 @@ image digests before resuming CI.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Keep the separate Cloud
    Armor policies attached: the DC API backend uses the production WAF,
-   with a GET-only `/app/info` rule, and the verification backend retains its
+   with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
    method and canary limits.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback, and its policy does not change when routing switches. While
@@ -1453,11 +1460,56 @@ snooze expires and alerting resumes; the post-switch checks still must pass.
 Burn alerts can still see maintenance 503s in their lookback windows after
 the snooze ends.
 
+### Rotate the Cloud SQL shared-CA server certificate
+
+The shared-CA server certificate is valid for one year. The pinned Google
+and Google Beta providers (7.5.0) do not expose Cloud SQL's automatic
+server certificate rotation setting, so plan for manual rotation.
+
+At instance provisioning, assign the Cloud SQL on-call a monthly reminder
+to check the active server certificate's expiration in **Connections >
+Security > Manage certificates**. Record the expiration of the active
+server certificate, not that of its CA, and schedule rotation at least
+60 days before expiry. Rehearse in staging and schedule a maintenance
+window outside migration or failback.
+
+The monthly reminder is the control for the 60-day deadline. The
+[Cloud SQL Monitoring metrics](https://cloud.google.com/monitoring/api/metrics_gcp_c#gcp-cloudsql)
+do not expose the active server certificate's expiry. Cloud SQL's
+[built-in expiration notices](https://cloud.google.com/sql/docs/mysql/configure-ssl-instance#server-certificates)
+are supplemental; this stack does not deploy a custom collector or expiry alert.
+
+1. Create a replacement certificate if Cloud SQL does not already have
+   one available:
+
+   ```sh
+   gcloud sql ssl server-certs create --instance=snowman-mysql --project=PROJECT_ID
+   ```
+
+2. Before rotating, verify client trust for the new certificate. Refresh
+   the root and regional shared CA bundle on the DC replica if needed.
+   Keep hostname verification enabled and use the instance's PSA DNS name.
+3. Activate the replacement and check the new active expiration:
+
+   ```sh
+   gcloud sql ssl server-certs rotate --instance=snowman-mysql --project=PROJECT_ID
+   ```
+
+   Verify IAM Connector access for the app and Liquibase and, if a DC
+   replica is active, reconnect and confirm replication using the PSA DNS
+   name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`. If clients cannot connect,
+   follow Google's [shared-CA rollback procedure](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#rollback-certificate-rotation-cas).
+   Update the next rotation deadline after verification.
+
 ### Return traffic to Cloud Run
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with
-`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
+`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. For a planned return,
+verify a time-boxed snooze is active before returning the API to maintenance.
+If the outbound snooze ended, create a new one using the same policy list and
+active-snooze check under [DC failback](#verify-dc-failback-before-shifting-api-traffic).
+Leave public uptime and backend 5xx paging unsnoozed. Set
 `dc_failback.route_health = false` and `dc_failback.route_api = false` and
 apply to restore public `/health` and the primary and retained API routes
 to Cloud Run. Caller grants can remain on the DC API backend for future failback. Confirm
@@ -1467,13 +1519,51 @@ maintenance response before stopping the DC app.
 
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Set `maintenance_mode = false` and `quartz_enabled = true` in
-Terraform, and apply to deploy a revision with `MAINTENANCE_MODE=false`
-and `QUARTZ_ENABLED=true`. Verify it is the latest ready revision, then restore
-traffic following the latest revision:
+enabled. Keep CI and client writes paused. Cloud Run traffic allocation is
+not configured by Terraform. Before the Terraform apply, pin 100% of
+traffic to the exact, verified maintenance revision (not `LATEST`) and
+clear revision tags so the next revision is deployed with no serving traffic:
 
 ```sh
-gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION
+gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISION}=100" \
+  --clear-tags --project=PROJECT_ID --region=REGION
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
+```
+
+Confirm the only traffic target is the named maintenance revision at 100%,
+not a target following latest. Set `maintenance_mode = false` and
+`quartz_enabled = true` in Terraform and use an interactive apply; do
+not apply a plan that changes traffic allocation. Recheck that traffic
+still goes only to the maintenance revision, and that the latest created
+and latest ready revisions are the same new revision. Describe that new
+revision and check its intended app digest, `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=true`. With `RETURN_REVISION` set to that exact revision,
+add a temporary tag so its revision-level minimum instance starts without
+receiving production traffic:
+
+```sh
+gcloud run services update-traffic snowman --update-tags="return-check=${RETURN_REVISION}" \
+  --project=PROJECT_ID --region=REGION
+```
+
+Confirm the tag has no traffic allocation and the maintenance revision
+still has 100%. Keep the default `run.app` URL disabled and do not route
+any load-balancer hostname to the tag. Public `/health` still checks the
+serving maintenance revision. The signed-in monitor still targets the primary
+hostname and can report the expected 503; neither check verifies the tagged
+revision. Verify successful app startup and
+Quartz initialization in revision-scoped logs and confirm a fresh
+Cloud Run check-in in `QRTZ_SCHEDULER_STATE` on Cloud SQL. If any check
+fails, remove the tag, keep traffic pinned and investigate before moving it.
+
+Only after those checks pass, move 100% of traffic to the verified revision
+by restoring traffic following latest. Keep CI paused so the latest ready
+revision cannot change between the verification and the switch:
+
+```sh
+gcloud run services update-traffic snowman --to-latest --clear-tags \
+  --project=PROJECT_ID --region=REGION
 gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
   --format='yaml(status.latestReadyRevisionName,status.traffic)'
 ```
@@ -1488,7 +1578,8 @@ through production IAP on the primary hostname: browser sign-in for people
 and a Google-signed OIDC ID token for services. Require HTTP 200 without
 following redirects and valid app-info JSON. This check also applies to a
 health-only rollback without probe inputs. If the signed-in monitor is
-configured, require a fresh passing main monitor result as well. Do not
+configured, require a fresh passing main monitor result sampled after the new
+revision takes 100% of traffic. Do not
 resume writes if any required check fails. [End the freeze
 snooze](#end-the-freeze-snooze) if it is still active.
 Resume client writes and CI only after the checks pass. Restore any needed revision

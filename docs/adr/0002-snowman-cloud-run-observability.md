@@ -159,9 +159,15 @@ SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result from the paging monitor
-against the primary hostname now served by DC. After rollback, each
-production API caller must pass a direct signed-in read and, if the monitor
-is configured, the main-host monitor must also pass. End the snooze only
+against the primary hostname now served by DC. On the
+[return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
+keep traffic pinned to maintenance while verifying the zero-traffic
+revision's startup and Quartz. Public uptime continues checking the serving
+revision; the primary-host signed-in probe can report the expected maintenance
+503 under the time-boxed snooze. Neither checks the tagged revision. After
+the verified revision takes 100% of traffic, require fresh public uptime,
+a direct signed-in read from each production API caller, and a fresh main-host
+probe pass if configured. End the snooze only
 after the applicable checks pass on the serving API, unless it has expired. Public
 uptime and both independent API backend 5xx policies remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
@@ -194,6 +200,12 @@ with CI paused until the service and Liquibase job digests are verified. Restore
 connector enforcement in a separate database-only apply, and verify IAM
 connector access after the restart, only after health and API traffic are
 verified on DC.
+
+The Cloud SQL on-call's monthly reminder is the control for
+[rotating the active shared-CA server certificate](../../infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate)
+at least 60 days before expiry, outside migration or failback. Cloud SQL's
+built-in expiry notices supplement the reminder; there is no native
+Cloud Monitoring metric for the active certificate's expiry.
 
 The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the

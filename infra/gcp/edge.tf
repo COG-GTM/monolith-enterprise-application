@@ -71,7 +71,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "${local.dc_verification_armor_host} && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')"
+          expression = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/user/[0-9]+$')"
         }
       }
     }
@@ -104,7 +104,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "${local.dc_verification_armor_host} && request.method == 'GET' && request.path == '${rule.value}'"
+          expression = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD') && request.path == '${rule.value}'"
         }
       }
     }
@@ -117,11 +117,11 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(403)"
       priority    = 1020
-      description = "Allow only GET on the synthetic probe path"
+      description = "Allow only GET and HEAD on the synthetic probe path"
 
       match {
         expr {
-          expression = "request.path == '${rule.value}' && request.method != 'GET'"
+          expression = "request.path == '${rule.value}' && request.method != 'GET' && request.method != 'HEAD'"
         }
       }
     }
