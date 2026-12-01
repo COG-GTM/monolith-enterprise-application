@@ -154,12 +154,15 @@ routing apply. Wait for Cloud SQL to recover and verify an IAM-authenticated
 connector connection before proceeding. Keep releases paused if a cutover or
 failback is still in progress.
 
-Use refreshed saved plans only for targeted reverse-replication database
-work, including recovery and its Cloud SQL IAM dependencies. Cloud Run or
-routing changes require interactive Terraform applies. Before planning,
+Use refreshed saved plans for targeted reverse-replication database work,
+including recovery and its Cloud SQL IAM dependencies, the
+[outage-forced API fence](#dc-failback), and the
+[return API fence handoff](#hand-off-the-cloud-run-api-fence). Other Cloud
+Run or routing changes require interactive Terraform applies. For targeted
+reverse-replication database work, before planning,
 pause CI deploys, wait for in-flight deploys to finish, and record the live
 Cloud Run service and Liquibase job image digests, or that either workload
-does not yet exist. Review the saved plan and run #86's
+does not yet exist. Review the database saved plan and run #86's
 `reverse-replication-plan.jq` gate, which rejects changes to any resource
 address or type outside its explicit allowlist. Apply only the checked file.
 Keep CI paused until the [digest checks below](#verify-digests-after-a-database-only-apply)

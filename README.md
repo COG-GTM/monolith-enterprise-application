@@ -851,9 +851,11 @@ receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
 in isolated staging with an approved disposable row bound to that writer.
 Do not grant admin for this check. Self-update is not a pass criterion:
 `saveUser` is unimplemented.
-Use gated saved plans only for targeted reverse-replication database work
-and its DB IAM dependencies. Use interactive applies for Cloud Run or
-routing changes. Keep CI paused from before planning until both live image
+Use gated saved plans for targeted reverse-replication database work and
+its DB IAM dependencies, the [outage-forced API fence](docs/migration/cloud-run-releases.md#dc-failback),
+and the [return API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
+Use interactive applies for other Cloud Run or routing changes. For
+database-only applies, keep CI paused from before planning until both live image
 digests have been [checked after apply](docs/migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification).

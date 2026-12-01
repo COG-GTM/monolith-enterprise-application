@@ -200,9 +200,11 @@ Cloud SQL and edge costs are covered in ADR 0001.
 
 ## Operations
 
-Use refreshed saved plans only for targeted reverse-replication database
-work and its DB IAM dependencies. Applies that can change Cloud Run or
-routing are interactive. Keep CI deploys paused from before planning until
+Use refreshed saved plans for targeted reverse-replication database work
+and its DB IAM dependencies, the [outage-forced API fence](../migration/cloud-run-releases.md#dc-failback),
+and the [return API fence handoff](../migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
+Other applies that can change Cloud Run or routing are interactive.
+For database-only applies, keep CI deploys paused from before planning until
 the live Cloud Run service and Liquibase job image digests are checked
 against their pre-plan values, as described in the [release runbook](../migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
 
