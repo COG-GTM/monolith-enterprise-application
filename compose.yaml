@@ -57,7 +57,7 @@ services:
   activemq:
     image: apache/activemq-classic:6.2.0@sha256:992bc29a8459f6772ff14d168a8b011c9cde7a769ec01d72788c9cc4e9229564
     volumes:
-      - ./scripts/dc/activemq.xml:/opt/apache-activemq/conf/snowman.xml:ro
+      - ./scripts/dc/activemq.xml:/opt/apache-activemq/conf/snowman.xml:ro,z
     command: ["activemq", "console", "xbean:file:/opt/apache-activemq/conf/snowman.xml"]
     healthcheck:
       test: ["CMD", "bash", "-ec", "echo > /dev/tcp/127.0.0.1/61616"]
@@ -69,7 +69,7 @@ services:
     image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
     user: "10001:10001"
     volumes:
-      - ./scripts/dc/client_system.py:/stub/client_system.py:ro
+      - ./scripts/dc/client_system.py:/stub/client_system.py:ro,z
       - client-system-tls:/tls:ro
     command: ["python", "-u", "/stub/client_system.py"]
     depends_on:
@@ -97,7 +97,7 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      - ./scripts/dc/certs.sh:/certs.sh:ro
+      - ./scripts/dc/certs.sh:/certs.sh:ro,z
       - app-trust:/app-trust
       - client-system-tls:/client-system-tls
       - mysql-tls:/mysql-tls
