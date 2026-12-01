@@ -32,6 +32,13 @@ def database_env(instance=SQL_INSTANCE, *, liquibase=False, query=SQL_IAM_QUERY,
     return env
 
 
+def liquibase_job_env():
+    return database_env(liquibase=True) + [
+        {"name": "LIQUIBASE_COMMAND_CHANGELOG_FILE", "value": "src/main/resources/db/liquibase-changelog-schema.xml"},
+        {"name": "LIQUIBASE_SEARCH_PATH", "value": "/liquibase/changelog"},
+    ]
+
+
 VERIFIER_HASH_MOCK = """
 sha256sum() {
   case "$(cat)" in
@@ -1873,7 +1880,7 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def liquibase_slot_mock(self):
         return "export CLOUD_SQL_INSTANCE_NAME=" + SQL_INSTANCE + "\nMOCK_DEFAULT_ENV='" + json.dumps(
-            database_env(SQL_INSTANCE, liquibase=True)
+            liquibase_job_env()
         ) + "'\n" + """
         job_name=projects/snowman-test/locations/us-central1/jobs/snowman-liquibase
         export RUNNER_TEMP="$(mktemp -d)"
@@ -2016,6 +2023,18 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": "[]"}, "JDBC URL"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
                 database_env(SQL_INSTANCE, liquibase=True) * 2)}, "JDBC URL"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                [dict(entry, value="other.xml") if entry["name"] == "LIQUIBASE_COMMAND_CHANGELOG_FILE"
+                 else entry for entry in liquibase_job_env()])}, "environment does not match"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                liquibase_job_env()[:-1])}, "environment does not match"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                liquibase_job_env() + [{"name": "LIQUIBASE_COMMAND_CONTEXT_FILTER", "value": "other"}])},
+             "environment does not match"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                liquibase_job_env() + [liquibase_job_env()[-1]])}, "distinct nonempty names"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                list(reversed(liquibase_job_env())))}, ""),
             ("1234", "us-central1", "snowman-liquibase",
              {"MOCK_EXECUTION_JOB": "projects/1234/locations/us-central1/jobs/snowman-liquibase-status"}, "different execution"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_START": "2026-01-01T00:00:00Z"}, "not start after"),

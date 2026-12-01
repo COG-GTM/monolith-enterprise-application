@@ -244,13 +244,16 @@ guard checks before and after an approved image-only update, and delivery
 of the drift alert. Leave the gate unset if any evidence is missing.
   CI checks the reviewed single-task, no-retry update baseline before
   recording publication and again on resume; it never reads the live job.
-  Resume requires the exact execution's JDBC URL, including its Cloud SQL
-  instance, to match the reviewed baseline.
+  Resume requires the exact execution's environment to match the reviewed
+  baseline, including the JDBC URL and Cloud SQL instance, the changelog
+  file, and any secret reference metadata (not the secret contents).
   Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
-  waits). Publication and resume do not charge the Liquibase task timeout
-  to the 1,500-second CI job: Liquibase runs outside CI.
+  waits). The operator runs Liquibase outside CI, so neither publication nor
+  resume subtracts the configured Liquibase task timeout from the 1,500-second
+  CI job budget. The Terraform maximum of 1,180 seconds is not, by itself,
+  a reason for CI to reject a release.
   CI checks the reserve before updating the service, since a
   no-traffic update can pin the previously serving revision. It also
   rechecks before moving traffic: if the update used up the reserve, CI

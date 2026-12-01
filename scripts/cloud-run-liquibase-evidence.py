@@ -31,6 +31,16 @@ def jdbc_url(container):
     return None
 
 
+def environment_by_name(container):
+    entries = {}
+    for entry in container["env"]:
+        name = entry.get("name")
+        if not isinstance(name, str) or not name or name in entries:
+            raise ValueError("Liquibase environment entries require distinct nonempty names")
+        entries[name] = entry
+    return entries
+
+
 def verify_execution(requested, job, numeric_job, image, published, reviewed_job, response, executions):
     if not job.endswith("/jobs/snowman-liquibase") or not numeric_job.endswith("/jobs/snowman-liquibase"):
         raise ValueError("Resume requires the Liquibase update job")
@@ -67,9 +77,12 @@ def verify_execution(requested, job, numeric_job, image, published, reviewed_job
         raise ValueError("The execution image differs from the published Liquibase digest")
     if containers[0].get("command") != ["/liquibase/docker-entrypoint.sh"] or containers[0].get("args") != ["update"]:
         raise ValueError("The execution did not use the pinned Liquibase update command and arguments")
-    reviewed_url = jdbc_url(reviewed_job["template"]["template"]["containers"][0])
+    reviewed_container = reviewed_job["template"]["template"]["containers"][0]
+    reviewed_url = jdbc_url(reviewed_container)
     if reviewed_url is None or jdbc_url(containers[0]) != reviewed_url:
         raise ValueError("The execution JDBC URL does not match the reviewed Liquibase database")
+    if environment_by_name(containers[0]) != environment_by_name(reviewed_container):
+        raise ValueError("The execution environment does not match the reviewed Liquibase job")
     return response["name"]
 
 
