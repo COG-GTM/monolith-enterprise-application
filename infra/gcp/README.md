@@ -379,6 +379,34 @@ DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
 
+**Harden the DC listener before the write freeze.** After the schema changes
+and backfill, identify and notify direct Jetty readers. Start the hardened
+#89 instance on a separate private port or host against the same DC MySQL
+database, in parallel with the old instance. Using the DC verification
+preparation below, point the single shared hybrid NEG endpoint at the
+private DC TLS listener on `dc_failback.tls_port`. Configure that listener
+to forward the verification hostname to the hardened instance. Do not add
+another NEG endpoint or change the old direct-Jetty listener. Keep both DC
+route flags and the verification write canary off.
+
+Set the hardened instance's `IAP_AUDIENCE` to the exact value from
+`terraform output -raw dc_app_iap_audience` in the production foundation
+state; leave Cloud Run's audience unchanged. Set
+`USER_OWNERSHIP_ENFORCED=false` for this pre-cutover DC rollout to preserve
+legacy writes; reads still require IAP and owner-or-admin authorization.
+Keep `QUARTZ_ENABLED=false` on the hardened instance until the old
+direct-Jetty listener is retired.
+
+Through the verification hostname, sign in as the owner or an allowed admin
+and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
+`password` field. After the canary passes, move the notified readers to IAP
+and confirm they can read their authorized rows. Keep the old listener up
+until **both** the canary and the reader checks pass; only then replace the
+old instance. If DC needs Quartz before the write freeze, verify the old
+scheduler has stopped before restarting the hardened instance with
+`QUARTZ_ENABLED=true`. Confirm only the hardened scheduler is actively
+checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL.
+
 **Before the write freeze**, run `liquibase status --verbose` from the exact
 digest-pinned cutover job image against a staging or DC-snapshot copy that
 contains DC's applied changelog. Pin
@@ -638,23 +666,14 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    Require a successful execution before unfreezing writes.
 
-4. Before switching production DNS, provision the production DC failback backend
-   using the preparation steps below. Apply the production `iap_access_members`
+4. Before switching production DNS, confirm the production DC failback
+   backends are provisioned as described below. Apply the production `iap_access_members`
    allowlist and verify that every existing human and service caller has
    `roles/iap.httpsResourceAccessor` on both the production main API backend
    and the DC API backend (not the DC verification backend). Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
-5. After the DC schema changes and backfill and once the verification
-   endpoint is ready, deploy the hardened #89 build to DC. Set the DC app's
-   `IAP_AUDIENCE` to the exact value from
-   `terraform output -raw dc_app_iap_audience` in the production foundation
-   state; leave Cloud Run's audience unchanged. Before retiring direct
-   readers, sign in through the DC verification hostname and run
-   `GET /user/{id}` as the owner or an allowed admin. Require HTTP 200
-   and the expected user record without a `password` field. Stop if the
-   canary fails; do not retire direct readers until it passes.
-6. Before switching production DNS, require each caller to make one successful
+5. Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
