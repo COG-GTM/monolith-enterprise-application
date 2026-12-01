@@ -293,24 +293,36 @@ deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
 Before deploying, also identify and notify callers that read `/user` directly
-from DC Jetty. Move those reads to an IAP-protected endpoint and verify that
-the caller is the owner or an allowed admin; direct unauthenticated reads
-return HTTP 401 even in legacy mode.
+from DC Jetty. Keep their existing listener running until the parallel
+rollout and reader migration below are verified.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively.
-Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
-pre-cutover DC deploy so existing callers can still send `/user` writes
-directly to DC Jetty. Reads still require a verified IAP assertion and the
-usual owner-or-admin check; unauthenticated reads return HTTP 401.
-At this hardened DC deploy, set the DC app's `IAP_AUDIENCE` from
+Start the hardened build as a parallel DC instance on a separate private
+port or host, using the same DC MySQL database. Point the DC TLS listener
+at that instance for the verification hostname, without changing the
+existing direct-Jetty listener. #86's DC backends share one NEG endpoint,
+so make the change at the DC TLS listener, not by adding a second NEG
+endpoint. Keep `dc_failback.route_health`, `dc_failback.route_api`, and
+`dc_failback.enable_canary_write` off, and start the parallel instance
+with `QUARTZ_ENABLED=false` so it does not run reporting alongside the
+old instance.
+
+Set `USER_OWNERSHIP_ENFORCED=false` explicitly at this pre-cutover rollout
+so existing direct-Jetty `/user` writes can continue after replacement.
+Reads still require a verified IAP assertion and the owner-or-admin check;
+direct unauthenticated reads return HTTP 401. Set the hardened instance's
+`IAP_AUDIENCE` from
 `terraform output -raw dc_app_iap_audience` in
 #86's `infra/gcp`. It contains the Cloud Run API, DC verification, and DC API
-backend audiences in that order. Before retiring direct readers, use the DC
-verification hostname to make a signed-in `GET /user/{id}` as the owner (or an
-allowed admin). Require HTTP 200 and the expected user row without a
-`password` field before moving readers to the IAP path.
+backend audiences in that order. Use the DC verification hostname to make a
+signed-in `GET /user/{id}` as the owner (or an allowed admin) with an IAP
+grant on that backend. Require HTTP 200 and the expected user row without a
+`password` field. After it passes, move the notified readers to the IAP
+path and confirm they can read their authorized rows. Only then replace
+the old direct-Jetty instance. If DC Quartz is needed, enable it on the
+hardened instance only after the old scheduler has stopped.
 Cloud Run must leave ownership enforcement
 unset or set it to `true`, and its `IAP_AUDIENCE` must remain the single
 Cloud Run API backend audience (Terraform input `iap_audience`).
