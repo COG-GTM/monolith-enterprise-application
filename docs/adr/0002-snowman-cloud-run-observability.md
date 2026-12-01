@@ -172,6 +172,11 @@ reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
 DNS still points to DC. Run the pre-DNS programmatic writer canaries only
 after promotion, not while the maintenance pin still serves.
+Before changing DNS, require each production employee reader to use
+their own credential for a signed `GET /employee/{id}` on the primary
+hostname, pinned to the new load balancer IP with `--resolve` and
+`--noproxy '*'`. Keep the write deny active. A missing or failed read
+blocks cutover; the pre-DNS hostname is for canaries only.
 On the final hostname, verify browser reads and the expected write-deny
 502 from each writer's real origin before lifting the deny. Then verify
 authorized browser operations before resuming writers or retiring the
@@ -600,6 +605,9 @@ before it serves traffic.
 Verify each browser writer from its real application origin with the
 browser's `Sec-Fetch-Site` unchanged; a 403 blocks that writer's sign-off.
 Headerless CLI canaries verify only programmatic writers.
+Configure exact trusted write origins via Terraform `allowed_write_origins`,
+which sets `ALLOWED_WRITE_ORIGINS` on Cloud Run revisions. Never set that
+environment variable by hand.
 
 Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate

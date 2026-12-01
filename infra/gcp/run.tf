@@ -145,6 +145,14 @@ resource "google_cloud_run_v2_service" "app" {
         value = var.iap_audience == null ? null : join(",", concat([var.iap_audience], var.predns_iap_audience[*]))
       }
 
+      dynamic "env" {
+        for_each = length(local.allowed_write_origins) > 0 ? [join(",", local.allowed_write_origins)] : []
+        content {
+          name  = "ALLOWED_WRITE_ORIGINS"
+          value = env.value
+        }
+      }
+
       env {
         name  = "QUARTZ_ENABLED"
         value = tostring(var.quartz_enabled)

@@ -507,6 +507,49 @@ variable "iap_audience" {
   }
 }
 
+locals {
+  write_origin_trim = "/^[\\x00-\\x20]+|[\\x00-\\x20]+$/"
+  allowed_write_origins = [
+    for origin in var.allowed_write_origins : try(replace(origin, local.write_origin_trim, ""), "")
+  ]
+  write_origin_ipv4 = "[0-9]+(?:\\.[0-9]+){3}"
+  write_origin_dns  = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+}
+
+variable "allowed_write_origins" {
+  description = "Additional exact HTTPS origins for IAP writes carrying Origin or Referer but no Sec-Fetch-Site header."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for origin in var.allowed_write_origins : try(one([
+        for parsed in [regex(
+          "^[Hh][Tt][Tt][Pp][Ss]://(?:(?P<host>[A-Za-z0-9.-]+)|\\[(?P<ipv6>[0-9A-Fa-f:.]+)(?:%[A-Za-z0-9_.]+)?\\])(?::(?P<port>[0-9]*))?$",
+          replace(origin, local.write_origin_trim, "")
+          )] : (
+          tonumber(coalesce(parsed.port, "443")) >= 1 &&
+          tonumber(coalesce(parsed.port, "443")) <= 65535 &&
+          (parsed.host != null ? (
+            can(regex("^(?:${local.write_origin_dns}\\.)*[a-z](?:[a-z0-9-]*[a-z0-9])?\\.?$|^${local.write_origin_dns}\\.?$", lower(parsed.host))) ||
+            (can(regex("^${local.write_origin_ipv4}$", parsed.host)) && alltrue([
+              for part in split(".", parsed.host) : try(tonumber(part) <= 255, false)
+            ]))
+            ) : (
+            strcontains(parsed.ipv6, ":") &&
+            can(cidrhost("${replace(parsed.ipv6, "/:${local.write_origin_ipv4}$/", ":0:0")}/128", 0)) &&
+            (!strcontains(parsed.ipv6, ".") ? true : alltrue([
+              for part in split(".", regex("${local.write_origin_ipv4}$", parsed.ipv6)) : tonumber(part) <= 255
+            ]))
+          ))
+        )
+      ]), false)
+    ])
+    error_message = "Set allowed_write_origins to exact HTTPS origins (https://host or https://host:port with port 1–65535), without userinfo, paths, queries, or fragments."
+  }
+}
+
 variable "domain" {
   description = "Public DNS hostname for the HTTPS load balancer's Google-managed certificate."
   type        = string
