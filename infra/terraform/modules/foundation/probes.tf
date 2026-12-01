@@ -43,6 +43,10 @@ resource "google_cloud_run_v2_job" "probe" {
           value = trimsuffix(var.private_dns_domain, ".")
         }
         env {
+          name  = "PROBE_REQUIRE_DNS"
+          value = "true"
+        }
+        env {
           name  = "PROBE_EXPECT"
           value = each.key == "authorized" ? "reachable" : "blocked"
         }

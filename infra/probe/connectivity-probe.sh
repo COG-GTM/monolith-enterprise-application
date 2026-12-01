@@ -9,6 +9,8 @@ DOMAIN="${PROBE_DOMAIN:-snowman.internal}"
 EXPECT="${PROBE_EXPECT:-reachable}"
 TIMEOUT="${PROBE_TIMEOUT_SECONDS:-5}"
 TARGETS="${PROBE_TARGETS:-mysql:3306 activemq:61617 client-system:443}"
+# In GCP the unauthorized probe shares the VPC's private DNS, so "blocked" must mean resolved but TCP closed.
+REQUIRE_DNS="${PROBE_REQUIRE_DNS:-false}"
 
 case "$EXPECT" in
   reachable|blocked) ;;
@@ -31,7 +33,7 @@ for target in $TARGETS; do
   if [ "$EXPECT" = reachable ]; then
     if [ -n "$addr" ] && [ "$tcp" = open ]; then result=PASS; else result=FAIL; fi
   else
-    if [ "$tcp" = closed ]; then result=PASS; else result=FAIL; fi
+    if [ "$tcp" = closed ] && { [ "$REQUIRE_DNS" != true ] || [ -n "$addr" ]; }; then result=PASS; else result=FAIL; fi
   fi
   [ "$result" = FAIL ] && failures=$((failures + 1))
   printf '{"probe":"%s","target":"%s","port":%s,"dns":"%s","tcp":"%s","expect":"%s","result":"%s"}\n' \

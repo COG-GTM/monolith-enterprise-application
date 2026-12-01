@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Runs the AB-661 connectivity evidence against a real project. NOT EXECUTED: requires a GCP project.
 # Prereqs: foundation applied with enable_connectivity_probes=true and probe_image pushed to Artifact Registry;
-# AB-662/AB-663 dependencies running and registered in private DNS. Caller needs run.developer.
+# AB-662/AB-663 dependencies running and registered in private DNS. Operator needs roles/run.developer,
+# roles/logging.viewer and a temporary roles/iam.serviceAccountTokenCreator on snowman-probe-unauthorized
+# (grant for the check only, revoke afterwards).
 # Usage: scripts/gcp/connectivity-check.sh <project-id> <env> [region]
 set -euo pipefail
 PROJECT="$1"; ENV_NAME="$2"; REGION="${3:-us-central1}"
 OUT="connectivity-evidence-${ENV_NAME}-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$OUT"
 gc() { gcloud --project "$PROJECT" "$@"; }
+failures=0
 
 echo "1. Authorized workload (runtime SA, runtime tag) must resolve and reach every dependency"
-gc run jobs execute "snowman-${ENV_NAME}-probe-authorized" --region "$REGION" --wait | tee "$OUT/authorized.txt"
+AUTH_EXEC="$(gc run jobs execute "snowman-${ENV_NAME}-probe-authorized" --region "$REGION" --wait --format 'value(metadata.name)' | tee "$OUT/authorized.txt")"
 
 echo "2. Unauthorized workload (no-grant SA, untrusted tag) must be blocked"
-gc run jobs execute "snowman-${ENV_NAME}-probe-unauthorized" --region "$REGION" --wait | tee "$OUT/unauthorized.txt"
+UNAUTH_EXEC="$(gc run jobs execute "snowman-${ENV_NAME}-probe-unauthorized" --region "$REGION" --wait --format 'value(metadata.name)' | tee "$OUT/unauthorized.txt")"
 
-echo "3. Probe output"
-gc logging read "resource.type=cloud_run_job AND resource.labels.job_name:snowman-${ENV_NAME}-probe AND jsonPayload.result:*" \
+echo "3. Probe output for these two executions only"
+gc logging read "resource.type=cloud_run_job AND (labels.\"run.googleapis.com/execution_name\"=\"${AUTH_EXEC}\" OR labels.\"run.googleapis.com/execution_name\"=\"${UNAUTH_EXEC}\")" \
   --freshness 1h --format json > "$OUT/probe-logs.json"
 
 echo "4. Firewall deny logs (best-effort; the unauthorized probe TCP result is authoritative)"
@@ -44,7 +47,7 @@ while IFS= read -r url; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$url")"
   echo "$url -> $code" | tee -a "$OUT/public-ingress.txt"
   case "$code" in
-    2??|3??) echo "FAIL: $url is reachable from the internet (HTTP $code)"; exit 1 ;;
+    2??|3??) echo "FAIL: $url is reachable from the internet (HTTP $code)"; failures=$((failures + 1)) ;;
   esac
 done <<< "$urls"
 
@@ -53,3 +56,4 @@ gc compute routes list --filter "network:snowman-${ENV_NAME}-vpc" > "$OUT/routes
 gc compute firewall-rules list --filter "network:snowman-${ENV_NAME}-vpc" > "$OUT/firewall.txt"
 gc dns record-sets list --zone "snowman-${ENV_NAME}-internal" > "$OUT/dns.txt"
 echo "Evidence written to $OUT"
+if [ "$failures" -gt 0 ]; then echo "FAIL: $failures service(s) reachable from the internet"; exit 1; fi
