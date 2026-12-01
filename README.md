@@ -397,9 +397,14 @@ such as `OutOfMemoryError` still propagates, and it is logged first. On Cloud Ru
 zero-failure gate with a log-based metric on
 `jsonPayload.loggerName="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" AND severity=ERROR`.
 This logger stays at ERROR even when `LOG_LEVEL` lowers or turns off the root logger.
-Zero counts as a pass only after a positive control: in the rehearsal environment, run one
-`both` revision whose `PUBSUB_INVOICE_TOPIC` names a topic that does not exist, send one
-harness message, and confirm the deployed metric rises by exactly one before the rehearsal starts.
+No production code path calls the payroll, invoice or notification ports, so a deployed
+revision never dual-publishes; during the rehearsal these failures are logged by the JVM that
+runs `MessagingHarnessITest`, which uses the same `logback.xml` and JSON encoder. Run the harness
+where its stdout is ingested into the rehearsal project's Cloud Logging (for example a Cloud Run
+job or a VM with the Ops Agent parsing JSON), and point the metric at those logs. Zero counts as a
+pass only after a positive control in that same setup: one harness run with `MESSAGING_PROVIDER=both`
+and a `PUBSUB_INVOICE_TOPIC` that does not exist must raise the metric by exactly one before the
+rehearsal starts.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
@@ -410,6 +415,8 @@ docker run -d -p 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud
   gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
 # No apache/activemq-classic image is published for 6.3.3; run the Apache distribution
 # (verify the download against its .sha512 file).
+# The stock config listens on all interfaces with no authentication; bind it to loopback.
+sed -i 's#://0.0.0.0:#://127.0.0.1:#' apache-activemq-6.3.3/conf/activemq.xml
 apache-activemq-6.3.3/bin/activemq start
 PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
 ```
