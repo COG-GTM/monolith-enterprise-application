@@ -1155,6 +1155,14 @@ run "accept_client_system_https_with_noncredential_query" {
   }
 }
 
+run "accept_client_system_query_words_containing_credential_substrings" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects?design=compact&keyword=active&clientId={clientId}"
+  }
+}
+
 run "reject_client_system_url_userinfo_with_password" {
   command = plan
 
@@ -1205,6 +1213,26 @@ run "reject_client_system_access_token_query_parameter" {
   expect_failures = [var.client_system_projects_url]
 }
 
+run "reject_client_system_camel_case_api_key_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?apiKey=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_camel_case_token_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?accessToken=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
 run "reject_client_system_authentication_query_parameter" {
   command = plan
 
@@ -1230,6 +1258,26 @@ run "reject_client_system_short_signature_query_parameter" {
 
   variables {
     client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-sIg=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_bare_sig_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sig=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_dot_delimited_signature_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?x.signature=fixture"
   }
 
   expect_failures = [var.client_system_projects_url]
