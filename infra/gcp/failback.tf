@@ -205,14 +205,14 @@ resource "google_iap_web_backend_service_iam_member" "dc_api" {
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_api_primary_reader" {
-  for_each            = local.dc_verification_domain == null ? toset([]) : var.primary_reader_iap_members
+  for_each            = local.dc_verification_domain == null ? {} : local.primary_reader_iap_scopes
   web_backend_service = google_compute_backend_service.dc_api[0].name
   role                = "roles/iap.httpsResourceAccessor"
-  member              = each.value
+  member              = each.key
 
   condition {
     title      = "snowman-primary-reader"
-    expression = local.primary_reader_iap_scope
+    expression = each.value
   }
 }
 

@@ -757,14 +757,14 @@ variable "iap_access_members" {
 }
 
 variable "primary_reader_iap_members" {
-  description = "Migrated readers granted IAP access only to the configured read paths on the primary hostname."
-  type        = set(string)
-  default     = []
+  description = "Migrated reader principals mapped to their exact approved read paths on the primary hostname."
+  type        = map(set(string))
+  default     = {}
   nullable    = false
 
   validation {
     condition = alltrue([
-      for member in var.primary_reader_iap_members :
+      for member in keys(var.primary_reader_iap_members) :
       can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))
     ])
     error_message = "Use user:, group:, or serviceAccount: principals for primary readers."
@@ -772,7 +772,7 @@ variable "primary_reader_iap_members" {
 
   validation {
     condition = length(setintersection(
-      [for member in var.primary_reader_iap_members : lower(member)],
+      [for member in keys(var.primary_reader_iap_members) : lower(member)],
       concat(
         [for member in setunion(var.iap_access_members, var.browser_writer_canary_members, try(var.dc_writer_replacement.iap_members, toset([]))) : lower(member)],
         [local.return_verifier_member, "serviceaccount:${lower(coalesce(var.iap_synthetic_probe_service_account_email, "-"))}"]
@@ -780,20 +780,14 @@ variable "primary_reader_iap_members" {
     )) == 0
     error_message = "Keep primary readers out of unscoped API and isolated writer grants, and do not include the synthetic probe or return verifier."
   }
-}
-
-variable "primary_reader_paths" {
-  description = "Exact numeric /user/{id} and /employee/{id} paths approved for migrated readers on the primary hostname."
-  type        = set(string)
-  default     = []
-  nullable    = false
-
   validation {
-    condition = (
-      (length(var.primary_reader_iap_members) == 0) == (length(var.primary_reader_paths) == 0) &&
-      alltrue([for path in var.primary_reader_paths : can(regex("^/(user|employee)/[0-9]+$", path))])
-    )
-    error_message = "Configure both primary reader principals and exact numeric /user/{id} or /employee/{id} read paths, or leave both unset."
+    condition = alltrue([
+      for paths in values(var.primary_reader_iap_members) : try(
+        length(paths) > 0 && alltrue([for path in paths : can(regex("^/(user|employee)/[0-9]+$", path))]),
+        false
+      )
+    ])
+    error_message = "For each primary reader, configure at least one exact numeric /user/{id} or /employee/{id} read path."
   }
 }
 

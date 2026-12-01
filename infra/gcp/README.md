@@ -83,8 +83,8 @@ scope; move needed grants to their intended individual backends.
 Compare applicable inherited access, including expanded groups, against
 the backend's intended access: `predns_iap_access_members` on the exact
 pre-DNS host and configured read-probe paths;
-`primary_reader_iap_members` on the exact primary host and configured
-read paths on the Cloud Run and DC API backends;
+`primary_reader_iap_members` on the exact primary host and each
+principal's approved read paths on the Cloud Run and DC API backends;
 `browser_writer_canary_members` for the isolated browser listener;
 `dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
 the probe's exact-path grant for DC verification; and
@@ -1934,9 +1934,19 @@ writes fenced; do not grant execution back to CI.
 4. Before switching production DNS, confirm the production DC failback
    backends are provisioned as described below. Apply `iap_access_members`
    for callers approved for unscoped API access. Move migrated read-only
-   callers to `primary_reader_iap_members` instead; set
-   `primary_reader_paths` to their exact approved numeric `/user/{id}`
-   and `/employee/{id}` read paths. Verify the resulting
+   callers to `primary_reader_iap_members` instead. Map each principal
+   to its own exact approved numeric `/user/{id}` and `/employee/{id}`
+   read paths, for example:
+
+   ```hcl
+   primary_reader_iap_members = {
+     "user:alex@example.org" = ["/user/12", "/employee/34"]
+     "user:jo@example.org"   = ["/employee/56"]
+   }
+   ```
+
+   Replace any previous shared reader list and remove `primary_reader_paths`
+   from the inputs. Verify the resulting
    `roles/iap.httpsResourceAccessor` grants on both the production main
    and DC API backends. Readers' grants match only the primary hostname
    and those exact paths. Cloud Armor permanently allows only GET and HEAD

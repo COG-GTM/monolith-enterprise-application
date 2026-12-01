@@ -7,7 +7,10 @@ locals {
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
   api_policy_keys            = ["app", "predns", "dc-api", "dc-writer", "browser-canary"]
   api_read_only_expression   = "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
-  primary_reader_iap_scope   = "request.host == ${jsonencode(lower(var.domain))} && (${join(" || ", [for path in var.primary_reader_paths : "request.path == ${jsonencode(path)}"])})"
+  primary_reader_iap_scopes = {
+    for member, paths in var.primary_reader_iap_members :
+    member => "request.host == ${jsonencode(lower(var.domain))} && (${join(" || ", [for path in coalesce(paths, toset([])) : "request.path == ${jsonencode(path)}"])})"
+  }
   uptime_check_ip_batches = chunklist(distinct(sort([
     for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
     "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
@@ -373,14 +376,14 @@ resource "google_iap_web_backend_service_iam_member" "access" {
 }
 
 resource "google_iap_web_backend_service_iam_member" "primary_reader" {
-  for_each            = var.primary_reader_iap_members
+  for_each            = local.primary_reader_iap_scopes
   web_backend_service = google_compute_backend_service.app.name
   role                = "roles/iap.httpsResourceAccessor"
-  member              = each.value
+  member              = each.key
 
   condition {
     title      = "snowman-primary-reader"
-    expression = local.primary_reader_iap_scope
+    expression = each.value
   }
 }
 

@@ -4299,8 +4299,10 @@ run "grant_primary_api_callers_access_to_dc" {
       "serviceAccount:snowman-api-caller@snowman-test.iam.gserviceaccount.com",
     ]
     dc_verification_reader_iap_members = ["user:snowman-reader@example.org"]
-    primary_reader_iap_members         = ["user:snowman-reader@example.org"]
-    primary_reader_paths               = ["/user/12", "/employee/34"]
+    primary_reader_iap_members = {
+      "user:snowman-reader@example.org" = ["/user/12", "/employee/34"]
+      "user:other-reader@example.org"   = ["/employee/56"]
+    }
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -4346,14 +4348,18 @@ run "grant_primary_api_callers_access_to_dc" {
 
   assert {
     condition = (
-      toset(keys(google_iap_web_backend_service_iam_member.primary_reader)) == var.primary_reader_iap_members &&
-      toset(keys(google_iap_web_backend_service_iam_member.dc_api_primary_reader)) == var.primary_reader_iap_members &&
-      google_iap_web_backend_service_iam_member.primary_reader["user:snowman-reader@example.org"].web_backend_service == google_compute_backend_service.app.name &&
-      google_iap_web_backend_service_iam_member.dc_api_primary_reader["user:snowman-reader@example.org"].web_backend_service == google_compute_backend_service.dc_api[0].name &&
       alltrue([
-        for grant in concat(values(google_iap_web_backend_service_iam_member.primary_reader), values(google_iap_web_backend_service_iam_member.dc_api_primary_reader)) :
-        grant.role == "roles/iap.httpsResourceAccessor" &&
-        one(grant.condition).expression == "request.host == \"snowman.example.org\" && (request.path == \"/employee/34\" || request.path == \"/user/12\")"
+        for backend, grants in {
+          (google_compute_backend_service.app.name)       = google_iap_web_backend_service_iam_member.primary_reader
+          (google_compute_backend_service.dc_api[0].name) = google_iap_web_backend_service_iam_member.dc_api_primary_reader
+        } :
+        alltrue([for grant in grants :
+          grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == backend
+        ]) &&
+        { for grant in grants : grant.member => one(grant.condition).expression } == {
+          "user:snowman-reader@example.org" = "request.host == \"snowman.example.org\" && (request.path == \"/employee/34\" || request.path == \"/user/12\")"
+          "user:other-reader@example.org"   = "request.host == \"snowman.example.org\" && (request.path == \"/employee/56\")"
+        }
       ]) &&
       alltrue([
         for key in ["app", "dc-api"] :
@@ -4366,7 +4372,7 @@ run "grant_primary_api_callers_access_to_dc" {
         ])
       ])
     )
-    error_message = "Reader IAP grants must exclude business write paths and Cloud Armor must deny non-read methods even when all temporary fences are off."
+    error_message = "Each reader must receive only its own approved paths on both API backends, and the method rule must remain when the temporary fences are off."
   }
 }
 
@@ -4375,8 +4381,7 @@ run "reject_primary_reader_with_unscoped_iap_access" {
 
   variables {
     iap_access_members         = ["user:reader@example.org"]
-    primary_reader_iap_members = ["user:Reader@example.org"]
-    primary_reader_paths       = ["/user/12"]
+    primary_reader_iap_members = { "user:Reader@example.org" = ["/user/12"] }
   }
 
   expect_failures = [var.primary_reader_iap_members]
@@ -4386,11 +4391,10 @@ run "reject_primary_reader_on_shared_client_write_path" {
   command = plan
 
   variables {
-    primary_reader_iap_members = ["user:reader@example.org"]
-    primary_reader_paths       = ["/client/12"]
+    primary_reader_iap_members = { "user:reader@example.org" = ["/client/12"] }
   }
 
-  expect_failures = [var.primary_reader_paths]
+  expect_failures = [var.primary_reader_iap_members]
 }
 
 run "route_primary_api_and_health_to_dc" {
