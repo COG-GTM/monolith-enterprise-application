@@ -2176,7 +2176,23 @@ final GTID/binlog audit and source recheck in the
 If Cloud SQL is unreachable, keep DC MySQL read-only and do not switch
 the API to DC. Keep any active write fences in place and recover in GCP
 using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
-instance. Promoting DC without the completed audit is outside this
+instance. HA failover preserves the same Cloud SQL instance and connection
+name, so it does not require Terraform adoption.
+
+For PITR, keep traffic off the restored instance until it passes the
+[return-target adoption checks](#adopt-and-verify-the-return-target).
+Use the restored instance as the target for the import, IAM and connector,
+and maintenance revision steps only; do not run the DMS promotion or DC
+route-switch steps. Set `cloud_sql_instance_name` and import the restored
+instance into the existing Terraform resource address. Recreate or import
+the app and Liquibase IAM database users and restore their recorded MySQL
+grants. Repoint both connectors and verify the workload IAM grants allow
+connector and login access to the restored instance alone, not the former
+primary. Before serving traffic, verify and pin a new Cloud Run maintenance
+revision with Quartz off that targets the restored instance, and verify
+both workloads can connect and log in to it with writers still paused.
+
+Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
 unaudited promotion procedure here.
 
@@ -2575,6 +2591,8 @@ the following against the same final DC boundary:
 Recheck that the DC source boundary has not moved before promoting the
 new DMS destination. If any check fails, the evidence is unavailable,
 or the DC boundary has changed, keep writes frozen and do not proceed.
+
+#### Adopt and verify the return target
 
 After promoting the fresh destination, pause concurrent Terraform runs and
 back up state via the approved backend workflow. Detach the former instance
