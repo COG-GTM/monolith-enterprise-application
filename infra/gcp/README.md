@@ -506,35 +506,38 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-4. Freeze writes to Cloud SQL and pause CI deployments and any other automation
-   that updates the Cloud Run service. Record the current traffic split and
-   any revision tags. Remove all tags before stopping the service: revisions
-   reachable only by tag are not disabled by service-level manual scaling.
-   Then disable the service without deleting it or changing the load balancer:
+4. Freeze application writes to Cloud SQL and pause CI deployments. Use
+   a Snowman image that supports `QUARTZ_ENABLED=false` (#89). In Terraform
+   set `quartz_enabled = false` and apply with `route_health` still false.
+   This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
+   CI-owned image. Verify that setting on the new ready revision, then send
+   100% of Cloud Run traffic to it. Record and remove old revision tags so
+   tagged URLs cannot restart old instances:
 
    ```sh
-   gcloud run services update-traffic snowman --clear-tags --project=PROJECT_ID --region=REGION
-   gcloud run services update snowman --scaling=0 --project=PROJECT_ID --region=REGION
+   gcloud run services update-traffic snowman --clear-tags \
+     --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
    ```
 
-   Manual scaling to zero blocks new requests, allows in-flight requests to
-   drain, and overrides the revision minimum for traffic-serving revisions.
-   Terraform leaves service-level scaling alone so later failback applies do
-   not restart the service. Expect a main API outage until traffic moves to
-   DC; keep Cloud Run disabled in the meantime.
-
-   **Do not start the DC app** until all Snowman Cloud Run revisions have zero
-   active **and** idle instances. In Metrics Explorer, check
+   Keep the main API on Cloud Run throughout verification. Wait for all older
+   revisions to drain (zero active **and** idle instances). In Metrics Explorer, check
    `run.googleapis.com/container/instance_count` for the project, region and
-   `snowman` service across all revisions; allow for monitoring lag and confirm
-   the data is from after the shutdown. Also check the Cloud Run app logs for
-   no new `ReportingSnapshotJob` executions after shutdown. Missing or stale
-   telemetry is not proof the scheduler stopped. Quartz cannot coordinate
-   across Cloud SQL and DC MySQL. Follow the migration runbook to verify
-   DC MySQL has executed Cloud SQL's final GTID before making it writable
-   and starting the DC app.
+   `snowman` service by revision; allow for monitoring lag and confirm the
+   data is from after the traffic shift.
+5. Set `dc_failback.route_health = true` and apply before starting the DC app.
+   Keep `quartz_enabled = false`. Verify exact `/health` is now routed to the
+   IAP-disabled DC hybrid NEG backend with the same Cloud Armor rate limit.
+   Expect the public uptime probe to fail until the DC app starts. The main
+   API still serves Cloud Run on the revision with `QUARTZ_ENABLED=false`.
 
-   Only after these checks pass, set `dc_failback.enable_canary_write = true`
+   **Do not start the DC app** until all older Cloud Run revisions have drained
+   and Cloud Run has stopped firing `ReportingSnapshotJob`. Check Cloud Run
+   logs or the Cloud SQL Quartz scheduler state; missing or stale telemetry
+   alone is not proof. Quartz cannot coordinate across Cloud SQL and DC
+   MySQL. Verify DC MySQL has executed Cloud SQL's final GTID before making
+   it writable and starting the DC app.
+
+   Only after these checks pass and DC is running, set `dc_failback.enable_canary_write = true`
    and apply. From the ops host, verify that exact `/health` succeeds and a
    non-health API request is denied. Through the verification hostname,
    sign in with IAP, confirm the canary write succeeds and is recorded,
@@ -545,12 +548,7 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   The main API route still points to the disabled Cloud Run service.
-5. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
-   on exactly `/health`; only its backend changes. The DC backend uses the same
-   Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
-   Cloud Run application backend on the main hostname. The API traffic switch
-   remains a separate ticket 9 runbook step.
+   The API traffic switch remains a separate ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -568,8 +566,7 @@ traffic switch to provision the verification hostname.
    time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
-   only if both pass. If either fails, stop the traffic switch. Restoring the
-   prior health route alone will not bring the disabled Cloud Run service back.
+   only if both pass. If either fails, stop the traffic switch.
 6. **Do not shift API traffic** until the browser and service-caller DC checks,
    the canary write, and the public uptime probe have passed.
    To reuse the verified backend ID for the separate API switch, replace
@@ -582,13 +579,17 @@ traffic switch to provision the verification hostname.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Stop the DC app and confirm its process has exited and its Quartz reporting job
-is no longer running **before** re-enabling any Cloud Run instances. Verify
-Cloud Run is configured for the intended database, then restore automatic scaling:
+is no longer running **before** restoring a Cloud Run revision with Quartz
+enabled. Verify Cloud Run is configured for the intended database, set
+`quartz_enabled = true` in Terraform, and apply to deploy a revision with
+`QUARTZ_ENABLED=true`. When it is ready, move all Cloud Run traffic to it:
 
 ```sh
-gcloud run services update snowman --scaling=auto --project=PROJECT_ID --region=REGION
+gcloud run services update-traffic snowman \
+  --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
 ```
 
 Verify Cloud Run health and IAP, restore the main API and public health routes
-to Cloud Run, and resume writes and CI only after the checks pass. Restore any
+to Cloud Run (`dc_failback.route_health = false` for health), and resume
+writes and CI only after the checks pass. Restore any
 needed revision tags only after verifying which revisions they expose.

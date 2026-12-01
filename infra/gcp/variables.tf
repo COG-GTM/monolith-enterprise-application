@@ -363,7 +363,7 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write. Set verification_domain to opt into the IAP-protected DC user check."
+  description = "Optional private DC app endpoint for failback. Set route_health after moving Cloud Run traffic to the Quartz-disabled revision and before starting the DC app. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
     ip_address              = string
     port                    = number
@@ -464,6 +464,13 @@ variable "app_max_instances" {
     condition     = var.app_max_instances >= 1 && floor(var.app_max_instances) == var.app_max_instances
     error_message = "The app instance cap must be a positive integer."
   }
+}
+
+variable "quartz_enabled" {
+  description = "Whether to start Quartz on the Snowman Cloud Run revision. Disable it during DC failback."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "enable_liquibase_job" {
