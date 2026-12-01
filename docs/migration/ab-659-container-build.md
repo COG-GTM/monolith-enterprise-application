@@ -119,7 +119,9 @@ against a deployed database.
 
 No `clearCheckSums` step is required: a local Liquibase 3.0.5 `update`
 succeeded on a MySQL database with all 10 checksums already at version 9,
-without rerunning changesets.
+without rerunning changesets. The legacy update rewrote the checksums from
+v9 to v7 in `DATABASECHANGELOG`; it writes migration history even when no
+changesets run.
 
 After taking the rollback snapshot and confirming schema compatibility, use
 a private, disposable checkout of the legacy release under JDK 8. Restrict
@@ -131,6 +133,7 @@ running the configured legacy plugin:
 
 ```bash
 mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
+  -Dliquibase.promptOnNonLocalDatabase=false \
   -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
 ```
 

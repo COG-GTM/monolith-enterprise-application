@@ -136,7 +136,8 @@ None for AB-659; ADR 0001 tracks the epic's GCP exceptions.
 
 AB-659 upgrades stored Liquibase checksums from version 7 to version 9.
 Liquibase 3.0.5 successfully ran `update` against that history in disposable
-MySQL with no checksum reset or changeset rerun.
+MySQL with no checksum reset or changeset rerun. It rewrote the checksums
+from v9 to v7 in `DATABASECHANGELOG`, so it still writes migration history.
 
 After taking the rollback snapshot and confirming schema compatibility, use
 a private, disposable checkout of the legacy release under JDK 8. Restrict
@@ -148,6 +149,7 @@ running the configured legacy plugin:
 
 ```bash
 mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
+  -Dliquibase.promptOnNonLocalDatabase=false \
   -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
 ```
 
