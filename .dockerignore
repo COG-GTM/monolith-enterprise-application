@@ -4,3 +4,4 @@
 !src/main/
 !src/main/**
 !src/test/java/com/mycompany/entapp/snowman/infrastructure/rest/security/ComposeTestApplication.java
+!src/test/compose/META-INF/application-context.xml
