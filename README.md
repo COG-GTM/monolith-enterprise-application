@@ -135,7 +135,7 @@ disposable database only. First confirm that
 mvn liquibase:update
 ```
 
-With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#database-migration),
+With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#database-migration),
 set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
 `JDBC_PASSWORD` before running local Maven Liquibase. Do not set
 `liquibase.password`, which Maven can log with `-X`. The Maven Liquibase
@@ -155,7 +155,7 @@ mvn compile liquibase:update
 ```
 
 On a local or disposable database only, follow the
-[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#roll-back-changeset-007).
+[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#roll-back-changeset-007).
 Confirm that 008 and 007 are the two most recently applied changesets
 before rolling back through 007:
 
@@ -173,7 +173,7 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
 
-For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#L520-L645),
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L520-L645),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL MySQL socket-factory URL, even with a MySQL password,
 bind-mount only `LIQUIBASE_ADC_FILE` read-only and point
@@ -213,11 +213,19 @@ job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`. Only then does the
 app deployer roll out the app. The operator's Liquibase timeout does not count
 against CI's rollout budget.
 
+At the write freeze and before promotion, [export the frozen DC changeset
+identities](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L801-L823) (`ID`, `AUTHOR`, `FILENAME`) from `DATABASECHANGELOG`.
+Record the retained manifest path and SHA-256 alongside the DMS boundary
+in a record restricted to authorized operators.
+
 At first cutover, promote Cloud SQL before registering the workload IAM
 database users and applying and verifying their grants. Verify both IAM
 logins before enabling the fixed Liquibase jobs on the promoted instance.
 The scoped operator runs `snowman-liquibase-status` before production
-publication is approved. After status passes, set the protected production
+publication is approved. [Verify the retained manifest’s SHA-256 and compare
+its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L847-L870).
+Keep writes frozen and do not proceed if either check fails. After status
+and both manifest checks pass, set the protected production
 `APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
 resume summary (`sha256:` plus 64 lowercase hex digits), then approve.
 Once publication succeeds, the named operator
@@ -287,6 +295,13 @@ Before lifting the public fence, close the isolated listener in a separate
 apply (`browser_writer_canary_enabled = false`), verify the forwarding rule
 is gone and the isolated policy denies all requests, then remove the browser
 overrides and verify normal DNS.
+
+The read-only staging failback rehearsal branches off before the Cloud SQL
+database fence. Keep DC reverse replication running, both DC MySQL read-only
+settings on, and DC Quartz off. On success or abort, restore and verify the
+staging routes, normal Cloud Run traffic, and monitoring before resuming CI
+or writers. The database fence and later write steps are only for actual
+failback, including a write-capable rehearsal.
 
 During write-capable DC failback, use only the dedicated
 `dc_writer_replacement` hostname and its approved programmatic IAP
