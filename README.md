@@ -235,8 +235,11 @@ database users and applying and verifying their grants. Verify both IAM
 logins before enabling the fixed Liquibase jobs on the promoted instance.
 The scoped operator runs `snowman-liquibase-status` before production
 publication is approved. Require repeatable 008 to be the only pending
-changeset in the status output and confirm it is already recorded as
-`EXECUTED` or `RERAN`. [Verify the retained manifest’s SHA-256 and compare
+changeset in the status output. Separately, use the verified read-only
+`snowman-promoted` MySQL login to check `DATABASECHANGELOG.EXECTYPE` on the
+promoted database for 008’s exact `ID`, `AUTHOR`, and `FILENAME`. Require
+`EXECUTED` or `RERAN`; neither status nor the manifest identity comparison
+checks the execution type. [Verify the retained manifest’s SHA-256 and compare
 its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L867-L891).
 If any status or manifest check fails, keep writes frozen; do not approve
 publication or run the update. Production uses
