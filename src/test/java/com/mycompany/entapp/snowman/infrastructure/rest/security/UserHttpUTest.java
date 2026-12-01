@@ -36,11 +36,13 @@ import java.util.Date;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -311,6 +313,48 @@ public class UserHttpUTest {
                 .header(ASSERTION_HEADER, assertion(OWNER))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
             .andExpect(status().isBadRequest());
+        verify(service, never()).updateUser(any());
+    }
+
+    @Test
+    public void legacyFormUpdateUsesBodyFieldsAndTheSameAuthorization() throws Exception {
+        String body = "userId=1&firstName=Form+Name&password=body%2Bonly";
+        mvc.perform(post("/user/update?userId=99&secondName=query")
+                .header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isOk());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, "other@example.test"))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, "admin@example.test"))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isOk());
+        mvc.perform(post(URI.create("/user/update?%70assword=query"))
+                .header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/user/update?userId=1").header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content("firstName=body"))
+            .andExpect(status().isBadRequest());
+        ArgumentCaptor<User> updated = ArgumentCaptor.forClass(User.class);
+        verify(service, times(2)).updateUser(updated.capture());
+        for (User user : updated.getAllValues()) {
+            assertEquals(1, user.getUserId());
+            assertEquals("Form Name", user.getFirstname());
+            assertNull(user.getLastname());
+            assertEquals("body+only", user.getPassword());
+            assertEquals(OWNER_SUBJECT, user.getIapSubject());
+        }
+    }
+
+    @Test
+    public void legacyFormUpdateAuthenticatesBeforeReadingTheLimitedBody() throws Exception {
+        String body = "userId=1&firstName=" + "x".repeat(64 * 1024);
+        mvc.perform(post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion(OWNER))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(body))
+            .andExpect(status().isPayloadTooLarge());
         verify(service, never()).updateUser(any());
     }
 

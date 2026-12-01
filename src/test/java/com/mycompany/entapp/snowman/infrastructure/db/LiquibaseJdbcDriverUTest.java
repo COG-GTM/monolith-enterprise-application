@@ -29,7 +29,7 @@ public class LiquibaseJdbcDriverUTest {
         var driver = new LiquibaseJdbcDriver();
         String url = "jdbc:h2:mem:liquibase_target";
         assertTrue(driver.acceptsURL(url));
-        try (var connection = driver.connect(url, new Properties())) {
+        try (var connection = driver.connect(url, testCredentials())) {
             assertEquals("H2", connection.getMetaData().getDatabaseProductName());
         }
     }
@@ -46,7 +46,7 @@ public class LiquibaseJdbcDriverUTest {
     public void neverFallsBackToAnotherProviderForMysql() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         SQLException failure = assertThrows(SQLException.class,
-            () -> driver.connect("jdbc:mysql://db.example.test/snowman", new Properties()));
+            () -> driver.connect("jdbc:mysql://db.example.test/snowman", testCredentials()));
         assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY", failure.getMessage());
     }
 
@@ -54,7 +54,7 @@ public class LiquibaseJdbcDriverUTest {
     public void rejectsPerHostSocketTimeoutBeforeConnecting() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         String url = "jdbc:mysql://address=(host=localhost)(socketTimeout=1200),127.0.0.1/snowman";
-        SQLException failure = assertThrows(SQLException.class, () -> driver.connect(url, new Properties()));
+        SQLException failure = assertThrows(SQLException.class, () -> driver.connect(url, testCredentials()));
         assertEquals("Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query",
             failure.getMessage());
         assertEquals("08001", failure.getSQLState());
@@ -91,7 +91,7 @@ public class LiquibaseJdbcDriverUTest {
         try (var construction = mockConstruction(SocketFactory.class, (factory, context) ->
                 when(factory.connect(anyString(), anyInt(), any(PropertySet.class), anyInt()))
                     .thenThrow(new IOException("Stop before contacting Cloud SQL")))) {
-            assertThrows(SQLException.class, () -> driver.connect(url, new Properties()));
+            assertThrows(SQLException.class, () -> driver.connect(url, testCredentials()));
 
             var properties = ArgumentCaptor.forClass(PropertySet.class);
             verify(construction.constructed().get(0)).connect(anyString(), anyInt(), properties.capture(), anyInt());
@@ -121,5 +121,26 @@ public class LiquibaseJdbcDriverUTest {
         SQLException failure = assertThrows(SQLException.class,
             () -> driver.connect(" jdbc:mysql://db.example.test/snowman", new Properties()));
         assertEquals("JDBC_URL must not contain surrounding whitespace", failure.getMessage());
+    }
+
+    @Test
+    public void rejectsMissingMigrationCredentialsBeforeConnecting() throws SQLException {
+        var driver = new LiquibaseJdbcDriver();
+        String url = "jdbc:mysql://localhost/snowman";
+        var info = testCredentials();
+        info.remove("user");
+        var missingUser = assertThrows(IllegalArgumentException.class, () -> driver.connect(url, info));
+        assertEquals("JDBC_USERNAME must be set", missingUser.getMessage());
+        info.setProperty("user", "fixture-user");
+        info.setProperty("password", "");
+        var missingPassword = assertThrows(IllegalArgumentException.class, () -> driver.connect(url, info));
+        assertEquals("JDBC_PASSWORD must be set unless using Cloud SQL IAM authentication", missingPassword.getMessage());
+    }
+
+    private static Properties testCredentials() {
+        var info = new Properties();
+        info.setProperty("user", "fixture-user");
+        info.setProperty("password", "fixture-password");
+        return info;
     }
 }

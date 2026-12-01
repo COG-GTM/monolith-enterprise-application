@@ -29,14 +29,7 @@ public class UserRequestBodyLimit extends RequestBodyAdviceAdapter {
     @Override
     public HttpInputMessage beforeBodyRead(HttpInputMessage input, MethodParameter parameter, Type targetType,
                                           Class<? extends HttpMessageConverter<?>> converterType) throws IOException {
-        if (input.getHeaders().getContentLength() > MAX_BYTES) {
-            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
-        }
-        byte[] bytes = input.getBody().readNBytes(MAX_BYTES + 1);
-        if (bytes.length > MAX_BYTES) {
-            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
-        }
-        var body = new ByteArrayInputStream(bytes);
+        var body = boundedBody(input.getBody(), input.getHeaders().getContentLength());
         return new HttpInputMessage() {
             @Override
             public InputStream getBody() {
@@ -48,5 +41,16 @@ public class UserRequestBodyLimit extends RequestBodyAdviceAdapter {
                 return input.getHeaders();
             }
         };
+    }
+
+    public static InputStream boundedBody(InputStream input, long contentLength) throws IOException {
+        if (contentLength > MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        }
+        byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+        if (bytes.length > MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        }
+        return new ByteArrayInputStream(bytes);
     }
 }

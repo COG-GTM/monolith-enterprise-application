@@ -449,19 +449,6 @@
             </properties>
         </profile>
         <profile>
-            <id>liquibase-local-password</id>
-            <activation>
-                <property>
-                    <name>env.JDBC_PASSWORD</name>
-                    <value>!</value>
-                </property>
-            </activation>
-            <properties>
-                <!-- Active for unset or nonempty; the next profile takes precedence for nonempty. -->
-                <liquibase.password>password</liquibase.password>
-            </properties>
-        </profile>
-        <profile>
             <id>liquibase-jdbc-password</id>
             <activation>
                 <property>

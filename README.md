@@ -51,9 +51,23 @@ backend web service.
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
-2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
-3. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
-4. Start the app with `./run.sh`.
+2. Export the local development database settings in the shell used for Maven
+   and the app:
+
+   ```bash
+   export JDBC_URL='jdbc:mysql://localhost:3306/snowman'
+   export JDBC_USERNAME=username
+   export JDBC_PASSWORD=password
+   ```
+
+3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+4. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
+5. Start the app with `./run.sh`.
+
+For local app runs, if `JDBC_URL` is unset, `run.sh` supplies the local URL and
+fills in any unset username or password with the development values above.
+An explicit URL, including a Cloud SQL IAM URL, disables these defaults.
+The packaged JAR does not supply defaults; containers launch Java directly.
 
 ### Simulate the data center locally
 
@@ -213,11 +227,11 @@ JDBC driver. On a fresh checkout, both steps can be run together:
 mvn compile liquibase:update
 ```
 
-The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
-`JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
-use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
-Keep usernames and passwords out of `JDBC_URL`; pass them separately for both
-the app and Liquibase so Liquibase does not log them.
+The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
+`JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
+socket-factory URLs. There are no local database defaults.
+Do not embed credentials in the URL; pass them separately so Liquibase does not
+log them.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
@@ -241,9 +255,9 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
-| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true&socketTimeout=30000` (effective MySQL default; the pool supplies the timeout when omitted) |
+| `JDBC_URL` | Required |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
-| `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
+| `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
@@ -337,8 +351,9 @@ subject owns the same user row through either backend.
 Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
-for verification. User write payloads use JSON request bodies, never a password in
-the URL or form parameters. Every app route rejects a `password` query parameter
+for verification. User writes accept JSON request bodies; `POST /user/update` also
+accepts legacy URL-encoded form bodies with the same ownership check. Send passwords
+only in the request body. Every app route rejects a `password` query parameter
 with HTTP 400 before routing, including case and percent-encoded variants.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
@@ -365,8 +380,8 @@ before continuing through 004. Otherwise the original 004 inserts cannot run
 again: they expect the table to have no subject column.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
-private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
-string for the app instead of using its local demo default. IAM database authentication
+private-IP/IAM JDBC URL. With `enableIamAuth=true` and the Cloud SQL socket factory,
+omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
 
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
@@ -419,9 +434,29 @@ settings are persisted; changing the interval or start delay in the environment
 does not reschedule an already registered trigger.
 
 `QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
-Set `QUARTZ_ENABLED=false` on the Cloud Run failback revision before starting the
-DC scheduler. That revision continues serving HTTP, but does not create a
-Quartz scheduler, run jobs, check in, or access the Quartz tables.
+The flag is read when each instance starts; deploying a new revision does not
+stop Quartz on older revisions. During failback:
+
+1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
+   serving HTTP without creating a scheduler or accessing the Quartz tables.
+2. Route 100% of Cloud Run traffic to that revision. Confirm older revisions
+   have no instances running (set their minimum instances to zero if needed).
+   Zero traffic alone does not stop a scheduler on a live instance.
+3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
+   rows. Each row is treated as live until its last check-in is older than its
+   check-in interval plus a 7.5-second margin.
+4. Once Cloud Run Quartz is inactive and replication has caught up, start the
+   DC scheduler against writable DC MySQL. Its clustered JobStore releases
+   stranded triggers; a lost tick is not replayed. Cloud SQL and DC MySQL do
+   not share locks, so running Quartz on both can run reporting twice.
+
+```sql
+SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
+FROM QRTZ_SCHEDULER_STATE
+WHERE SCHED_NAME = 'snowman'
+  AND CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
+      <= LAST_CHECKIN_TIME + CHECKIN_INTERVAL + 7500;
+```
 
 See [Scalability](#scalability) for more info.
 

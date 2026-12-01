@@ -8,6 +8,7 @@ import com.mysql.cj.conf.PropertyKey;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 final class MysqlTlsPolicy {
@@ -15,6 +16,45 @@ final class MysqlTlsPolicy {
     private static final String CLOUD_SQL_SOCKET_FACTORY = "com.google.cloud.sql.mysql.SocketFactory";
 
     private MysqlTlsPolicy() {
+    }
+
+    static void requireCredentials(String jdbcUrl, String username, String password) {
+        if (jdbcUrl == null || jdbcUrl.isBlank()) {
+            throw new IllegalArgumentException("JDBC_URL must be set");
+        }
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("JDBC_USERNAME must be set");
+        }
+        if ((password == null || password.isEmpty()) && !usesCloudSqlIam(jdbcUrl)) {
+            throw new IllegalArgumentException("JDBC_PASSWORD must be set unless using Cloud SQL IAM authentication");
+        }
+    }
+
+    private static boolean usesCloudSqlIam(String jdbcUrl) {
+        if (!isMysqlUrl(jdbcUrl)) {
+            return false;
+        }
+        ConnectionUrlParser parsed;
+        try {
+            parsed = ConnectionUrlParser.parseConnectionString(jdbcUrl);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Invalid MySQL JDBC_URL");
+        }
+        Map<String, String> options = parsed.getProperties();
+        return CLOUD_SQL_SOCKET_FACTORY.equals(option(options, "socketFactory", null))
+            && "true".equalsIgnoreCase(option(options, "enableIamAuth", null))
+            && parsed.getHosts().stream().allMatch(host ->
+                CLOUD_SQL_SOCKET_FACTORY.equals(option(host.getHostProperties(), "socketFactory", CLOUD_SQL_SOCKET_FACTORY))
+                    && "true".equalsIgnoreCase(option(host.getHostProperties(), "enableIamAuth", "true")));
+    }
+
+    private static String option(Map<String, String> options, String key, String fallback) {
+        for (var entry : options.entrySet()) {
+            if (key.equalsIgnoreCase(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return fallback;
     }
 
     static boolean isMysqlUrl(String jdbcUrl) {

@@ -54,11 +54,12 @@ public class ClientDaoImplTransactionUTest {
         @Bean
         static PropertySourcesPlaceholderConfigurer propertySourcesPlaceholderConfigurer() {
             PropertySourcesPlaceholderConfigurer configurer = new PropertySourcesPlaceholderConfigurer();
+            configurer.setLocalOverride(true);
             Properties props = new Properties();
             props.setProperty("jdbc.driverClassName", "org.h2.Driver");
             props.setProperty("jdbc.url", "jdbc:h2:mem:snowman_tx_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
             props.setProperty("jdbc.username", "sa");
-            props.setProperty("jdbc.password", "");
+            props.setProperty("jdbc.password", "test-password");
             props.setProperty("hibernate.dialect", "org.hibernate.dialect.H2Dialect");
             props.setProperty("hibernate.hbm2ddl.auto", "create-drop");
             props.setProperty("client.system.readTimeoutMs", "3000");
