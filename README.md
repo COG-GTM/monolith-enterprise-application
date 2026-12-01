@@ -405,10 +405,13 @@ the adapters to `HARNESS_JMS_BROKER_URL`. For phase 1 this is the DC broker over
 HA VPN, on the real `payroll-system-queue` and `invoice-system-queue`. It never
 consumes, so the real payroll and invoice consumers receive the messages, and it
 prints their correlation IDs (`EmployeeId-<HARNESS_EMPLOYEE_ID>`,
-`ClientID-<HARNESS_CLIENT_ID>`). Use disposable IDs agreed with the consumer owners.
-A successful run is a send only and does not pass. The check passes only when
-payroll and invoice each confirm they consumed the message with their correlation
-ID from that broker. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
+`ClientID-<HARNESS_CLIENT_ID>`) and the expected fixtures as JSON. Use disposable IDs
+agreed with the consumer owners. A successful run is a send only and does not pass,
+and neither does a matching correlation ID alone. The check passes only when payroll
+and invoice each consume their message from that broker, match its correlation ID,
+deserialize the `ObjectMessage` body and match every field of the printed fixture:
+payroll the full `EmployeeDTO` plus the `pristine=true` property, invoice the full
+`ClientDTO`, nested projects and dates included. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
 `MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings (project ID falling back to
 `GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
 because it sends nothing to the DC broker.

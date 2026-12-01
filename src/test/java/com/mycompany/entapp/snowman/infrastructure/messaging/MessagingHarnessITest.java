@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.junit.Test;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
@@ -12,8 +14,9 @@ import static org.junit.Assume.assumeTrue;
 /**
  * Send-only harness for the migration consumer checks: sends one payroll and one invoice test
  * message to the configured broker (and Pub/Sub with MESSAGING_PROVIDER=both) and prints their
- * correlation IDs. It never consumes, so the real payroll and invoice consumers receive them; the
- * check passes only when each consumer confirms it consumed its correlation ID.
+ * correlation IDs and expected fixtures. It never consumes, so the real payroll and invoice consumers
+ * receive them; the check passes only when each consumer confirms it consumed its message with that
+ * correlation ID and its deserialized body matches every field of the fixture.
  * Runs only when HARNESS_JMS_BROKER_URL is set.
  */
 public class MessagingHarnessITest {
@@ -23,8 +26,11 @@ public class MessagingHarnessITest {
         "JMS_PAYROLL_QUEUE", "JMS_INVOICE_QUEUE",
         "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
 
+    private static final ObjectMapper FIXTURE_JSON = new ObjectMapper()
+        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
     @Test
-    public void sendsOneTestMessagePerAdapterForConsumersToConfirm() {
+    public void sendsOneTestMessagePerAdapterForConsumersToConfirm() throws Exception {
         String brokerUrl = System.getenv("HARNESS_JMS_BROKER_URL");
         assumeTrue("HARNESS_JMS_BROKER_URL not set", brokerUrl != null && !brokerUrl.isBlank());
         int employeeId = requiredId("HARNESS_EMPLOYEE_ID");
@@ -47,8 +53,13 @@ public class MessagingHarnessITest {
         }
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
             List<String> sent = MessagingHarness.sendOnce(context, employeeId, clientId);
-            System.out.println("Sent once; not yet a pass. Payroll must confirm it consumed JMSCorrelationID="
-                + sent.get(0) + " and invoice JMSCorrelationID=" + sent.get(1));
+            System.out.println("Sent once; not yet a pass. Each consumer must consume its message, match the"
+                + " JMSCorrelationID, deserialize the ObjectMessage body and match every field of its fixture,"
+                + " nested projects included.");
+            System.out.println("Payroll: JMSCorrelationID=" + sent.get(0) + ", pristine=true, EmployeeDTO="
+                + FIXTURE_JSON.writeValueAsString(MessagingHarness.employee(employeeId)));
+            System.out.println("Invoice: JMSCorrelationID=" + sent.get(1) + ", ClientDTO="
+                + FIXTURE_JSON.writeValueAsString(MessagingHarness.client(clientId)));
         }
     }
 
