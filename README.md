@@ -182,6 +182,9 @@ When the Liquibase job is enabled, Terraform grants `snowmanCiLiquibaseDeployer`
 and the corresponding runtime account role
 through `google_cloud_run_v2_job_iam_member.liquibase_ci`
 and `google_service_account_iam_member.liquibase_ci`.
+Before enabling deployments, apply #86's job-scoped `run.executions.list`
+grant for `snowmanCiLiquibaseDeployer`. CI stops before Liquibase if this
+permission is missing; do not substitute a project-wide grant.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.

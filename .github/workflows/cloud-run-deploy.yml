@@ -256,9 +256,12 @@ jobs:
             exit 0
           fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
-          google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions" |
-            jq --exit-status '(.permissions // []) as $granted |
-              (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"] - $granted | length) == 0' > /dev/null ||
+          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
+            { echo "::error::Cannot verify Liquibase job permissions, including run.executions.list required from the job-scoped #86 Terraform grant."; exit 1; }
+          jq -e '(.permissions // []) | index("run.executions.list") != null' <<< "$job_permissions" > /dev/null ||
+            { echo "::error::Missing run.executions.list on the Liquibase job. Apply the job-scoped #86 Terraform grant for snowmanCiLiquibaseDeployer before enabling deployments."; exit 1; }
+          jq --exit-status '(.permissions // []) as $granted |
+              (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"] - $granted | length) == 0' <<< "$job_permissions" > /dev/null ||
             { echo "::error::Could not verify snowmanCiLiquibaseDeployer grants on the Liquibase job."; exit 1; }
           job=$(google_api "$job_url")
           jq -e '.template.template.containers[0]' <<< "$job" |

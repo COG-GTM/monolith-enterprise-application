@@ -1022,7 +1022,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             */jobs/snowman-return-verification:testIamPermissions)
               printf '%s\\n' "$MOCK_PERMISSIONS" ;;
             */jobs/snowman-liquibase:testIamPermissions)
-              printf '%s\\n' '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' ;;
+              jq -nc --arg list "$MOCK_CAN_LIST_EXECUTIONS" '{permissions:
+                (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"] +
+                 if $list == "true" then ["run.executions.list"] else [] end)}' ;;
             */jobs/snowman-liquibase) printf '%s\\n' "$MOCK_JOB" ;;
             https://us-central1-docker.pkg.dev/v2/snowman-test/snowman/snowman/manifests/sha256:*)
               [[ "$*" == *'--head'* && "$MOCK_REGISTRY_ACCESS" == true ]] ;;
@@ -1041,6 +1043,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, False, True, False, granted, "before deployment"),
             (target, False, True, False, granted, "app connector"),
             (target, False, True, False, granted, "Liquibase connector"),
+            (target, False, True, False, granted, "Missing run.executions.list"),
             ("", False, True, False, [], "no public invoker"),
             ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
             (target, False, True, True, granted, "approved app digest"),
@@ -1053,7 +1056,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
                          "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
                          "MOCK_REGISTRY_ACCESS": str(expected != "approved app digest").lower(),
-                         "PREPARE_DC_RETURN": "false" if expected in ("before deployment", "Liquibase connector") else "true",
+                         "PREPARE_DC_RETURN": "false" if expected in (
+                             "before deployment", "Liquibase connector", "Missing run.executions.list") else "true",
+                         "MOCK_CAN_LIST_EXECUTIONS": str(expected != "Missing run.executions.list").lower(),
                          "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "LIQUIBASE_JOB": "snowman-liquibase",
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
@@ -1071,6 +1076,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
                 if expected:
                     self.assertIn(expected, result.stdout)
+                if expected == "Missing run.executions.list":
+                    self.assertIn("job-scoped #86 Terraform grant", result.stdout)
 
     def liquibase_slot_mock(self):
         return """
