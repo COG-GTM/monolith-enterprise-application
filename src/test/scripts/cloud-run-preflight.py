@@ -83,8 +83,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertIn("mode=false revision=snowman-ci-release-probe", result.stdout)
                 self.assertEqual("mode=true revision=" in result.stdout, success)
 
-    def test_production_approval_scope_audit_fails_closed(self):
-        script = self.workflow_script("Audit production approval variable scopes")
+    def test_release_approval_scope_audit_fails_closed(self):
+        script = self.workflow_script("Audit release approval variable scopes")
         mock = """
         gh() {
           [[ "$1 $2 $3" == "api --paginate --slurp" ]] || return 1
@@ -124,18 +124,21 @@ class CloudRunPreflightTest(unittest.TestCase):
                 ("mock-token", empty, pages, f"Remove {name} from organization-variables scope", [repo_call, org_call]),
             ])
         for token, repo, org, error, calls in cases:
-            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp:
-                call_log = Path(temp) / "calls"
-                result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "GH_TOKEN": token, "GITHUB_REPOSITORY": "test/snowman",
-                         "REPO_VARIABLES": json.dumps(repo), "ORG_VARIABLES": json.dumps(org), "CALLS": str(call_log)},
-                    capture_output=True, text=True,
-                )
-                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
-                self.assertIn(error, result.stdout)
-                self.assertNotIn("do-not-log", result.stdout + result.stderr)
-                self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], calls)
+            for target in ("staging", "production"):
+                with self.subTest(target=target, error=error), tempfile.TemporaryDirectory() as temp:
+                    call_log = Path(temp) / "calls"
+                    result = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", mock + script],
+                        env={**os.environ, "TARGET": target, "GH_TOKEN": token, "GITHUB_REPOSITORY": "test/snowman",
+                             "REPO_VARIABLES": json.dumps(repo), "ORG_VARIABLES": json.dumps(org), "CALLS": str(call_log)},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                    self.assertIn(error, result.stdout)
+                    if not token:
+                        self.assertIn(f"protected {target} environment", result.stdout)
+                    self.assertNotIn("do-not-log", result.stdout + result.stderr)
+                    self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], calls)
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",

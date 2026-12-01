@@ -60,14 +60,13 @@ jobs:
       CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
       CLOUD_RUN_RETURN_IAM_VERIFIED: ${{ vars.CLOUD_RUN_RETURN_IAM_VERIFIED }}
     steps:
-      - name: Audit production approval variable scopes
-        if: inputs.target == 'production'
+      - name: Audit release approval variable scopes
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.VARIABLE_SCOPE_AUDIT_TOKEN }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Set VARIABLE_SCOPE_AUDIT_TOKEN in the protected production environment."
+            echo "::error::Set VARIABLE_SCOPE_AUDIT_TOKEN in the protected $TARGET environment."
             exit 1
           fi
           for endpoint in variables organization-variables; do
@@ -85,7 +84,7 @@ jobs:
                 else error("incomplete or malformed variable inventory")
                 end
               '); then
-              echo "::error::Cannot audit $endpoint for production approval variables. Check the audit token and its repository Variables read permission."
+              echo "::error::Cannot audit $endpoint for $TARGET approval variables. Check the audit token and its repository Variables read permission."
               exit 1
             fi
             if [[ -n "$conflicts" ]]; then

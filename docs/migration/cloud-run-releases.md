@@ -32,22 +32,22 @@ projects and deployer identities so staging cannot release to production.
 
 Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
-environment scope. In the protected `production` environment only, set
-`VARIABLE_SCOPE_AUDIT_TOKEN` to a fine-grained token restricted to this
-repository with **Variables: read** and an expiry. Do not set a repository
-or organization secret by that name. Have a designated owner rotate the
-production secret before expiry and revoke the old token. The standard
-workflow token cannot request the Variables permission.
+environment scope. In each protected GitHub environment (`staging` and
+`production`), set `VARIABLE_SCOPE_AUDIT_TOKEN` to an expiring fine-grained
+token restricted to this repository with **Variables: read**. Do not set a
+repository or organization secret by that name. Have a designated owner
+rotate each environment's secret before expiry and revoke the old token.
+The standard workflow token cannot request the Variables permission.
 
-Before authenticating to GCP, production lists all pages of the repository
+Before authenticating to GCP, both environments list all pages of the repository
 variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
 GitHub documents repository **Variables: read** for both repository
 endpoints. The separate organization-wide endpoint requires organization
 **Variables: read** and is not used. A successful list without the reserved
 names means they are absent at that scope. A collision, missing token, or
-incomplete response blocks production. Neither list documents HTTP 404 as
+incomplete response blocks the deployment. Neither list documents HTTP 404 as
 an empty scope, and GitHub can return 404 when a token lacks access, so
-an HTTP 404 also blocks production. The audit
+an HTTP 404 also blocks the deployment. The audit
 does not see organization variables that are not shared with this repository,
 lock variable settings after the check, or enforce an org-wide policy.
 Operators must keep the reserved names out of broader scopes, restrict who
