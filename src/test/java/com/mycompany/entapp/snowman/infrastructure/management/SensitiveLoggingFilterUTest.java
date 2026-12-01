@@ -7,27 +7,36 @@ import ch.qos.logback.core.read.ListAppender;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.impl.UserDaoImpl;
 import com.zaxxer.hikari.HikariConfig;
 import org.hibernate.type.descriptor.JdbcBindingLogging;
+import org.hibernate.type.descriptor.JdbcExtractingLogging;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.BeanPropertyRowMapper;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.StatementCreatorUtils;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.sql.DriverManager;
 import java.sql.Types;
+import java.util.List;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class SensitiveLoggingFilterUTest {
 
     @Test
-    public void boundIapSubjectNeverReachesTraceLogs() throws Exception {
+    public void boundOrExtractedIapSubjectNeverReachesTraceLogs() throws Exception {
         Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         Logger springBinder = (Logger) LoggerFactory.getLogger(StatementCreatorUtils.class);
         Logger hibernateBinder = (Logger) LoggerFactory.getLogger(JdbcBindingLogging.NAME);
         Logger legacyBinder = (Logger) LoggerFactory.getLogger("org.hibernate.type.descriptor.sql.BasicBinder");
+        var extractors = List.of(JdbcExtractingLogging.NAME, "org.hibernate.type.descriptor.sql.BasicExtractor",
+            JdbcTemplate.class.getName(), BeanPropertyRowMapper.class.getName(), DataClassRowMapper.class.getName(),
+            JdbcUtils.class.getName());
         Level originalLevel = root.getLevel();
         var captured = new ListAppender<ILoggingEvent>();
         captured.start();
@@ -38,12 +47,19 @@ public class SensitiveLoggingFilterUTest {
             var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
             jdbc.execute("CREATE TABLE user (id INT, iap_subject VARCHAR(255))");
             jdbc.update("INSERT INTO user VALUES (?, ?)", 1, subject);
+            assertEquals(subject, jdbc.queryForObject("SELECT iap_subject FROM user WHERE id = ?", String.class, 1));
             var dao = new UserDaoImpl();
             ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
             assertTrue(dao.removeUser(1, subject));
 
             JdbcBindingLogging.logBinding(1, Types.VARCHAR, subject);
             legacyBinder.trace("binding parameter [1] as [VARCHAR] - [{}]", subject);
+            JdbcExtractingLogging.logExtracted(1, Types.VARCHAR, subject);
+            for (String extractor : extractors) {
+                var logger = LoggerFactory.getLogger(extractor);
+                logger.trace("extracted [{}]", subject);
+                assertFalse(logger.isTraceEnabled());
+            }
             springBinder.info("parameter bind test complete");
 
             assertTrue(captured.list.stream().anyMatch(event -> event.getFormattedMessage().equals("parameter bind test complete")));
