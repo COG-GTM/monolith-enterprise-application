@@ -45,6 +45,9 @@ or test real service behavior.
 
 For the operational runbooks below, use curl 7.82.0 or later
 (`--json` requires 7.82.0; `--fail-with-body` requires 7.76.0).
+Use Cloud SQL Auth Proxy (`cloud-sql-proxy`) 2.13.0 or later for the
+instance's [shared server CA](https://docs.cloud.google.com/sql/docs/mysql/sql-proxy#before-you-begin)
+(`GOOGLE_MANAGED_CAS_CA`).
 Commands labeled `bash` require Bash, not POSIX `sh`.
 
 ## IAP inheritance preflight
@@ -1888,7 +1891,9 @@ using the operator's job-scoped permissions.
      (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
      response confirms connectivity). Verify TCP access to the instance's
      private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
-   A staging database operator starts `cloud-sql-proxy --private-ip PROJECT_ID:REGION:INSTANCE`
+   The staging database operator runs `cloud-sql-proxy --version` and
+   confirms 2.13.0 or later before starting
+   `cloud-sql-proxy --private-ip PROJECT_ID:REGION:INSTANCE`
    and signs in to MySQL as the built-in `root` user or a dedicated MySQL
    administrator. Retrieve the admin password from Secret Manager or set a
    one-off password with `gcloud sql users set-password`. As that administrator,
@@ -1896,7 +1901,8 @@ using the operator's job-scoped permissions.
    for both registered users before CI can run Liquibase.
    Rotate the admin password afterward or
    remove the temporary dedicated administrator.
-   IAM login does not grant MySQL admin privileges. To verify IAM login, run
+   IAM login does not grant MySQL admin privileges. To verify IAM login,
+   confirm 2.13.0 or later with `cloud-sql-proxy --version`, then run
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
