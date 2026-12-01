@@ -345,7 +345,10 @@ DNS/TLS, app, database and Slack destination are ready:
    synthetic metric population, or incident delivery.
    Confirm the uptime signal, both SLOs and the dashboard populate under
    representative traffic in the intended project. Check that both SLOs
-   measure the Cloud Run API backend and exclude requests to `/health`.
+   measure the Cloud Run API backend and exclude the public primary-host
+   `/health` probe, which uses a separate health backend. A signed-in
+   `/health` request on a retained hostname uses the API backend and
+   contributes to the SLOs when that API backend is Cloud Run.
    Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
    outside the failback window and confirm the on-call reminder and next
    rotation deadline.
@@ -353,9 +356,11 @@ DNS/TLS, app, database and Slack destination are ready:
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
 3. Generate controlled 5xx with authenticated requests to protected API
-   paths that reach the Cloud Run container. Do not use `/health` to
-   generate these errors: it routes to a separate load-balancer backend
-   and its responses do not count toward `app_backend_5xx`.
+   paths that reach the Cloud Run container. Do not use the public
+   primary-host `/health` to generate these errors: its separate health
+   backend does not count toward `app_backend_5xx`. Signed-in health
+   requests on retained hostnames count toward the 5xx metrics of the
+   serving API backend, Cloud Run or DC.
    The API backend alert requires the load balancer's 5xx fraction to exceed
    `app_backend_5xx_ratio_threshold` (default 5%) for
    `app_backend_5xx_duration_seconds` (default five minutes). The fast
