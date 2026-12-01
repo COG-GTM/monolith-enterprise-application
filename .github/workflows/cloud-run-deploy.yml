@@ -169,13 +169,16 @@ jobs:
           backend_id=$(gcloud compute backend-services describe snowman --global \
             --project "$GCP_PROJECT_ID" --format='value(id)') ||
             { echo "::error::Cannot read the Snowman IAP backend; the deploy identity needs compute.backendServices.get." >&2; exit 1; }
-          [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
-            jq --exit-status --arg backend_id "$backend_id" '
+          project_number=$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)') ||
+            { echo "::error::Cannot read the deployment project number; the deploy identity needs resourcemanager.projects.get." >&2; exit 1; }
+          [[ "$backend_id" =~ ^[1-9][0-9]*$ && "$project_number" =~ ^[1-9][0-9]*$ ]] &&
+            jq --exit-status --arg audience "/projects/$project_number/global/backendServices/$backend_id" '
               any(.spec.template.spec.containers[0].env[]?;
                 .name == "IAP_AUDIENCE" and
-                ((.value // "") | split(",") | any(.[]; test("/backendServices/" + $backend_id + "[\\x00-\\x20]*\\z"))))
+                ((.value // "") | split(",") |
+                  any(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)))
             ' <<< "$service" > /dev/null ||
-            { echo "::error::Set Terraform iap_audience to include the current Snowman IAP backend ID before releasing." >&2; exit 1; }
+            { echo "::error::Set Terraform iap_audience to include the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
       - name: Push the release images to Artifact Registry
         id: publish
         shell: bash
