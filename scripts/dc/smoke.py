@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from base64 import urlsafe_b64encode
 from contextlib import contextmanager
 import json
@@ -25,10 +26,10 @@ def request(method, path, *, payload=None, form=None, assertion=None):
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
         with DIRECT_OPENER.open(req, timeout=10) as response:
-            return response.status, response.read()
+            return response.status, response.read(), response.headers
     except HTTPError as response:
         with response:
-            return response.code, response.read()
+            return response.code, response.read(), response.headers
 
 
 def check(condition, message):
@@ -36,9 +37,11 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def expect(method, path, expected, **kwargs):
-    status, body = request(method, path, **kwargs)
+def expect(method, path, expected, *, retry_after=None, **kwargs):
+    status, body, headers = request(method, path, **kwargs)
     check(status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}")
+    if retry_after is not None:
+        check(headers.get("Retry-After") == retry_after, f"{method} {path}: expected Retry-After: {retry_after}")
     print(f"{method} {path} -> {status}", flush=True)
     return body
 
@@ -47,7 +50,7 @@ def wait_for_snowman():
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
-            status, body = request("GET", "/health")
+            status, body, _ = request("GET", "/health")
             if status == 200 and json.loads(body) == {"status": "UP"}:
                 return
         except (URLError, TimeoutError, ConnectionResetError):
@@ -144,10 +147,21 @@ def check_user_ownership():
               "JSON/form updates: owner 500, non-owner 403; unauthenticated 401, admin 200)", flush=True)
 
 
-def main():
-    wait_for_snowman()
+def check_health():
     health = json.loads(expect("GET", "/health", 200))
     check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
+
+
+def check_maintenance():
+    wait_for_snowman()
+    check_health()
+    expect("GET", "/app/info", 503, retry_after="60")
+    print("Maintenance smoke passed (health 200, app info 503 with Retry-After: 60)", flush=True)
+
+
+def main():
+    wait_for_snowman()
+    check_health()
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
     cache_path = "/cache/clientFindCache/clear"
@@ -192,9 +206,13 @@ def main():
     project_id = int(sql("INSERT INTO project (project_title, date_started, client_id) "
                          "VALUES ('Smoke project', '2020-01-01', 1); SELECT LAST_INSERT_ID()"))
     with clean_up_row("project", f"id = {project_id}"):
+        delete_path = f"/project/{project_id}/delete"
+        expect("GET", "/project/create", 405)
+        expect("GET", "/project/update", 405)
+        expect("GET", delete_path, 405)
         expect("POST", "/project/create", 500, form={"title": "Smoke project"})
         expect("POST", "/project/update", 500, form={"projectId": project_id, "title": "Smoke project"})
-        expect("DELETE", f"/project/{project_id}/delete", 200)
+        expect("DELETE", delete_path, 200)
         expect_deleted("project", project_id)
 
     user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
@@ -207,4 +225,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = ArgumentParser()
+    parser.add_argument("--maintenance", action="store_true", help="Check a stack started in maintenance mode")
+    if parser.parse_args().maintenance:
+        check_maintenance()
+    else:
+        main()
