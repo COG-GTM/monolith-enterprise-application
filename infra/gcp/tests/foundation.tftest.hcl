@@ -699,6 +699,52 @@ run "reject_broker_url_encoded_parameter" {
   expect_failures = [var.jms_broker_url]
 }
 
+run "accept_broker_tls_endpoint" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617"
+  }
+}
+
+run "accept_broker_loopback_transport" {
+  command = plan
+
+  variables {
+    jms_broker_url = "tcp://127.23.42.5:61616"
+  }
+}
+
+run "reject_broker_remote_plaintext" {
+  command = plan
+
+  variables {
+    jms_broker_url = "tcp://broker.example.org:61616"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_mixed_failover_transports" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,tcp://backup.example.org:61616)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_dynamic_failover_endpoints" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsURL=file:/broker-list"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
 run "reject_app_without_broker_url" {
   command = plan
 

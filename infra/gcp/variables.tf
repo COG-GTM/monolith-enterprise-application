@@ -46,6 +46,32 @@ variable "jms_broker_url" {
     )
     error_message = "Use a non-empty broker URL without userinfo, username or password parameters, or percent-encoded parameter names. Supply credentials through the broker secrets."
   }
+
+  validation {
+    condition = var.jms_broker_url == null ? true : (
+      length(regexall("[?&]updateURIsURL(?:[=&)]|$)", var.jms_broker_url)) == 0 &&
+      alltrue([
+        for url in try(
+          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", lower(var.jms_broker_url))[0]),
+          [lower(var.jms_broker_url)]
+          ) : try(one([
+            for endpoint in [regex(
+              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
+              trimspace(url)
+            )] :
+            endpoint.scheme == "ssl" || (
+              contains(["tcp", "nio", "nio+ssl", "http"], endpoint.scheme) &&
+              (
+                contains(["localhost", "localhost."], endpoint.host) ||
+                try(cidrhost("${trim(endpoint.host, "[]")}/128", 0) == "::1", false) ||
+                can(regex("^127\\.", cidrhost("${endpoint.host}/32", 0)))
+              )
+            )
+        ]), false)
+      ])
+    )
+    error_message = "Use ssl:// for each remote broker endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+  }
 }
 
 variable "broker_secret_versions" {
@@ -68,37 +94,28 @@ variable "client_system_projects_url" {
   default     = null
 
   validation {
-    condition = var.client_system_projects_url == null ? true : try(
+    condition = var.client_system_projects_url == null ? true : (
       length(regexall("\\{[^{}]+\\}", var.client_system_projects_url)) <= 1 &&
-      (local.client_system_url.port == "" || tonumber(local.client_system_url.port) <= 65535) &&
-      (local.client_system_ip != null || local.client_system_dns_host) &&
-      (local.client_system_url.scheme == "https" || local.client_system_loopback),
-      false
+      try(one([
+        for url in [regex(
+          "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
+          replace(lower(var.client_system_projects_url), "/\\{[^{}]+\\}/", "1")
+          )] : (
+          tonumber(coalesce(url.port, "0")) <= 65535 &&
+          (url.scheme == "https" ? (
+            can(cidrhost("${trim(url.host, "[]")}/128", 0)) ||
+            can(cidrhost("${url.host}/32", 0)) ||
+            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", url.host))
+            ) : (
+            contains(["localhost", "localhost."], url.host) ||
+            try(cidrhost("${trim(url.host, "[]")}/128", 0) == "::1", false) ||
+            can(regex("^127\\.", cidrhost("${url.host}/32", 0)))
+          ))
+        )
+      ]), false)
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and at most one template placeholder."
   }
-}
-
-locals {
-  client_system_url = try(regex(
-    "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
-    replace(lower(var.client_system_projects_url), "/\\{[^{}]+\\}/", "1")
-  ), null)
-  client_system_host = try(local.client_system_url.host, "")
-  client_system_ip = startswith(local.client_system_host, "[") ? try(
-    cidrhost("${trim(local.client_system_host, "[]")}/128", 0), null
-    ) : try(
-    cidrhost("${local.client_system_host}/32", 0), null
-  )
-  client_system_dns_host = (
-    can(regex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\\.?$", local.client_system_host)) &&
-    (!strcontains(trimsuffix(local.client_system_host, "."), ".") || can(regex("\\.[a-z][a-z0-9-]*\\.?$", local.client_system_host)))
-  )
-  client_system_loopback = (
-    contains(["localhost", "localhost."], local.client_system_host) ||
-    local.client_system_ip == "::1" ||
-    can(regex("^127\\.", local.client_system_ip))
-  )
 }
 
 variable "domain" {

@@ -41,6 +41,8 @@ or test real service behavior.
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
   `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  For failover, list the endpoints explicitly and use `ssl://` for every
+  remote member. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
