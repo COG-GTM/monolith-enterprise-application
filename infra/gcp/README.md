@@ -60,8 +60,8 @@ or test real service behavior.
   so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
   exempt from the direct MySQL TLS rule. For any operator-supplied direct
   non-loopback MySQL JDBC URL, such as for DC staging, set
-  `sslMode=VERIFY_IDENTITY` (recommended: verifies the CA and hostname) or
-  `sslMode=VERIFY_CA`, and configure Connector/J to trust the database CA.
+  `sslMode=VERIFY_IDENTITY` and configure Connector/J to trust the database CA.
+  This verifies both the CA and the hostname; `VERIFY_CA` is not accepted.
   Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
   unset. Terraform provisions
