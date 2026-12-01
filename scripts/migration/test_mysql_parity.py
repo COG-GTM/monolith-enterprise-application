@@ -1,9 +1,26 @@
+import json
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from mysql.connector import Error, errorcode
 
 from mysql_parity import column_expression, compare, replica_lag, summarize
+
+
+class CliTest(unittest.TestCase):
+    def test_missing_connector_returns_execution_error(self):
+        script = Path(__file__).with_name("mysql_parity.py")
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(script), "--json"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 3)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "ERROR")
+        self.assertIn("Cannot import mysql.connector", report["error"])
 
 
 class ChecksumTest(unittest.TestCase):

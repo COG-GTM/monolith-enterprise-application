@@ -8,8 +8,13 @@ import struct
 import sys
 from datetime import datetime, timezone
 
-import mysql.connector
-from mysql.connector import Error, errorcode
+try:
+    import mysql.connector
+    from mysql.connector import Error, errorcode
+except ImportError:
+    CONNECTOR_AVAILABLE = False
+else:
+    CONNECTOR_AVAILABLE = True
 
 
 EXIT_CODES = {"MATCH": 0, "DRIFT": 1, "LAG_FAILED": 2, "ERROR": 3}
@@ -233,6 +238,12 @@ def main():
     parser.add_argument("--exclude-table", action="append", default=[], metavar="NAME",
                         help="skip an explicitly approved table (repeatable)")
     args = parser.parse_args()
+    if not CONNECTOR_AVAILABLE:
+        print_report({
+            "status": "ERROR",
+            "error": "Cannot import mysql.connector; install scripts/migration/requirements.txt",
+        }, args.json)
+        return EXIT_CODES["ERROR"]
     try:
         with connect("SOURCE_MYSQL") as source, connect("TARGET_MYSQL") as target:
             report = compare(source, target, set(args.exclude_table), args.max_lag_seconds)
