@@ -696,8 +696,8 @@ column set from changeset 008, require 13 matching rows on each database,
 and stop if any column is missing, signed with the wrong type, or has a
 different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
-Backfill `user.iap_subject` on DC MySQL using each
-caller's verified IAP subject. Never run these changes during the full dump.
+Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
+using their verified IAP subjects. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
