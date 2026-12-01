@@ -204,8 +204,15 @@ Use the same flags on return to restore both routes to Cloud Run in
 maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
-the DC app. A staging rehearsal must pass before
-production failback.
+the DC app. A staging rehearsal must pass before production failback.
+During [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run), keep traffic pinned to
+the exact maintenance revision until the tagged, zero-traffic revision is
+verified using revision logs and a fresh Quartz check-in. There is no
+GitHub-runner tag URL probe under #86's ingress. The approved
+`prepare_dc_return` dispatch can deploy a new app digest with no traffic,
+but only operators move 100% after verification and re-pin maintenance if
+post-switch health or IAP fails. Normal CI refuses while a maintenance
+revision serves traffic.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,
@@ -219,9 +226,10 @@ gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
   --project "$GCP_PROJECT_ID" --region "$GCP_REGION"
 ```
 
-Do not carry a rollback pin into failback, return, or broker credential
-rotation. Follow the linked runbook checks to verify the intended latest ready
-revision and route 100% of traffic to the latest revision.
+Do not carry a rollback pin into failback or broker credential rotation.
+On return, replace any rollback pin with the explicit maintenance pin
+above. Resume latest-revision routing only when the verified return
+revision is still the latest ready.
 
 ## Policy exceptions requested
 

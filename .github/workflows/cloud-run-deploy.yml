@@ -10,6 +10,9 @@ on:
         type: string
       staging_liquibase_digest:
         type: string
+      prepare_dc_return:
+        type: boolean
+        default: false
     outputs:
       app_digest:
         value: ${{ jobs.deploy.outputs.app_digest }}
@@ -37,6 +40,8 @@ jobs:
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
+      TARGET: ${{ inputs.target }}
+      PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return }}
     steps:
       - name: Reject stale releases
         env:
@@ -112,6 +117,7 @@ jobs:
             jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
             { echo "::error::Could not verify iam.serviceAccounts.actAs on the Liquibase runtime service account for the deploy identity."; exit 1; }
       - name: Check Terraform-managed release settings
+        id: settings
         shell: bash
         run: |
           service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -121,6 +127,45 @@ jobs:
               .name != "MAINTENANCE_MODE" or .value == "false")
           ' <<< "$service" > /dev/null ||
             { echo "::error::End Cloud Run maintenance mode through Terraform before releasing." >&2; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == production ]] ||
+              { echo "::error::Preparing a DC return requires a manual production promotion." >&2; exit 1; }
+            jq --exit-status '
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].percent == 100 and .[0].latestRevision != true) and
+              all(.status.traffic[]; (.tag // "") == "") and
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "QUARTZ_ENABLED" and .value == "true") and
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "MAINTENANCE_MODE" and .value == "false")
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::Pin traffic to the named maintenance revision, clear tags, and apply the return settings through Terraform first." >&2; exit 1; }
+          fi
+          serving_revisions=$(jq --exit-status --raw-output '
+            [.status.traffic[] | select((.percent // 0) > 0) | .revisionName] |
+            select(length > 0 and all(.[]; type == "string" and length > 0)) |
+            unique[]
+          ' <<< "$service") ||
+            { echo "::error::Cannot identify the Cloud Run revisions serving traffic." >&2; exit 1; }
+          while IFS= read -r revision; do
+            serving_revision=$(gcloud run revisions describe "$revision" \
+              --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
+              { echo "::error::Cannot inspect serving Cloud Run revision $revision (requires run.revisions.get)." >&2; exit 1; }
+            jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" '
+              .metadata.name == $revision and
+              (.spec.containers[0] | type == "object") and
+              (if $prepare == "true" then
+                any(.spec.containers[0].env[]?; .name == "MAINTENANCE_MODE" and .value == "true") and
+                any(.spec.containers[0].env[]?; .name == "QUARTZ_ENABLED" and .value == "false")
+              else
+                all(.spec.containers[0].env[]?; .name != "MAINTENANCE_MODE" or .value == "false")
+              end)
+            ' <<< "$serving_revision" > /dev/null ||
+              { echo "::error::Serving revision $revision does not match the requested release mode. Complete the operator-led return before a normal release." >&2; exit 1; }
+          done <<< "$serving_revisions"
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            printf 'maintenance_revision=%s\n' "$serving_revisions" >> "$GITHUB_OUTPUT"
+          fi
           # #86 (adbf46f) hard-codes ownership enforcement in infra/gcp/run.tf.
           jq --exit-status '
             all(.spec.template.spec.containers[0].env[]?;
@@ -250,6 +295,7 @@ jobs:
             printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Run the Liquibase job before deploying the app
+        if: "!inputs.prepare_dc_return"
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
@@ -276,7 +322,12 @@ jobs:
         env:
           APP_IMAGE: ${{ steps.publish.outputs.app }}
         run: |
-          revision=$(gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" \
+          tag=()
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            tag=(--tag return-check --revision-suffix "return-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          fi
+          revision=$(gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" --no-traffic \
+            "${tag[@]}" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet \
             --format='value(status.latestCreatedRevisionName)')
           if [[ -z "$revision" ]]; then
@@ -284,7 +335,27 @@ jobs:
             exit 1
           fi
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Verify the return revision is ready and traffic is still pinned
+        if: inputs.prepare_dc_return
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+        run: |
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+              $revision != $maintenance and
+              .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision and
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
+              ([.status.traffic[] | select((.tag // "") != "")] |
+                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0)
+            ' > /dev/null || { echo "::error::The tagged return revision is not ready or traffic is not pinned to maintenance."; exit 1; }
+          printf 'Tagged return revision: %s. Traffic remains on %s. Follow the operator verification and routing steps in the release runbook.\n' \
+            "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
       - name: Route traffic to the release revision
+        if: "!inputs.prepare_dc_return"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -297,6 +368,7 @@ jobs:
               ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
             ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
       - name: Smoke-test the load balancer health route
+        if: "!inputs.prepare_dc_return"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -315,6 +387,7 @@ jobs:
           echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
           exit 1
       - name: Restore latest-revision routing after a healthy release
+        if: "!inputs.prepare_dc_return"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}

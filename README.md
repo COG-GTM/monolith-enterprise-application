@@ -191,6 +191,11 @@ database-only apply and verify IAM connector access. While
 API backend. On return or failed verification,
 restore public health and any moved API routes via
 `dc_failback.route_api = false` and `dc_failback.route_health = false`.
+Follow the [return procedure](docs/migration/cloud-run-releases.md#dc-failback):
+keep traffic pinned to the exact maintenance revision until the tagged,
+zero-traffic revision passes the operator checks. If a new app digest is
+needed, `prepare_dc_return` deploys it without shifting traffic; normal
+releases refuse while maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -417,6 +422,8 @@ and binary logging enabled, with retention long enough for DC to catch up.
 Verify DC can reach Cloud SQL over TLS using the replication account and the
 instance's private `*.sql-psa.goog` name. The replica must trust the shared
 Google-managed Cloud SQL CA and use `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+Follow [#86's manual server-certificate rotation](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate):
+check expiry monthly and schedule rotation at least 60 days before expiry.
 Verify the servers have distinct replication identities. Before using GTID
 auto-positioning for DC, verify that its executed GTID set matches the
 cutover baseline and that Cloud SQL retains any transactions DC needs.

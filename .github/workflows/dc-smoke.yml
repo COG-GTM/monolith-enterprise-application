@@ -10,6 +10,10 @@ on:
         description: Promote this master commit to production after staging passes
         type: boolean
         default: false
+      prepare_dc_return:
+        description: Prepare a tagged production revision without moving traffic (requires promotion approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,5 +99,6 @@ jobs:
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: production
+      prepare_dc_return: ${{ inputs.prepare_dc_return }}
       staging_app_digest: ${{ needs.staging.outputs.app_digest }}
       staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}

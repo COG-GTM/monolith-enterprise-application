@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
@@ -15,7 +16,8 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
-                      ownership_enforced=None):
+                      ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
+                      event="workflow_dispatch", target="production"):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -26,12 +28,26 @@ class CloudRunPreflightTest(unittest.TestCase):
             settings.append({"name": "MAINTENANCE_MODE", "value": maintenance})
         if ownership_enforced is not None:
             settings.append({"name": "USER_OWNERSHIP_ENFORCED", "value": ownership_enforced})
-        service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}}}
+        if prepare:
+            settings.append({"name": "QUARTZ_ENABLED", "value": "true"})
+        traffic = list(traffic) if traffic is not None else [{"revisionName": "snowman-active", "percent": 100}]
+        if serving_modes is None:
+            serving_modes = {"snowman-active": "false"}
+        revisions = {
+            name: {"metadata": {"name": name}, "spec": {"containers": [{"env": [
+                {"name": "MAINTENANCE_MODE", "value": mode},
+                {"name": "QUARTZ_ENABLED", "value": "false"},
+            ]}]}}
+            for name, mode in serving_modes.items()
+        }
+        service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}},
+                   "status": {"traffic": traffic}}
         if project_number is not None:
             service["metadata"] = {"namespace": project_number}
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run revisions describe") jq -ec --arg name "$4" '.[$name]' <<< "$MOCK_REVISIONS" ;;
             "compute backend-services describe")
               [[ $# == 8 && "$4" == snowman && "$5" == --global &&
                 "$6" == --project && "$7" == snowman-test && "$8" == '--format=json(id,iap.enabled)' ]] || return 1
@@ -40,13 +56,15 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        return subprocess.run(
-            ["bash", "-eo", "pipefail", "-c", mock + script],
-            env={**os.environ, "GCP_PROJECT_ID": project,
-                 "MOCK_SERVICE": json.dumps(service),
-                 "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
-            capture_output=True, text=True,
-        )
+        with tempfile.TemporaryDirectory() as temp:
+            return subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", mock + script],
+                env={**os.environ, "GCP_PROJECT_ID": project, "GITHUB_OUTPUT": str(Path(temp) / "output"),
+                     "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
+                     "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
+                     "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
+                capture_output=True, text=True,
+            )
 
     def test_broker_url(self):
         for url, error in [
@@ -119,6 +137,25 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("Set USER_OWNERSHIP_ENFORCED=true", result.stderr)
 
+    def test_serving_revisions_block_release_even_after_template_leaves_maintenance(self):
+        normal = {"revisionName": "snowman-active", "percent": 95}
+        maintenance = {"revisionName": "snowman-maintenance", "percent": 5}
+        modes = {"snowman-active": "false", "snowman-maintenance": "true"}
+        for traffic, revisions, error in (
+            ([dict(maintenance, percent=100)], modes, "Complete the operator-led return"),
+            ([normal, maintenance], modes, "Complete the operator-led return"),
+            ([normal, dict(maintenance, percent=0)], modes, None),
+            ([normal, maintenance], {"snowman-active": "false"}, "Cannot inspect serving Cloud Run revision"),
+            ([], modes, "Cannot identify the Cloud Run revisions serving traffic"),
+            ([{"percent": 100}], modes, "Cannot identify the Cloud Run revisions serving traffic"),
+        ):
+            with self.subTest(traffic=traffic, revisions=revisions):
+                result = self.run_preflight("ssl://host:61617", maintenance="false",
+                                            traffic=traffic, serving_modes=revisions)
+                self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
+                if error:
+                    self.assertIn(error, result.stderr)
+
     def test_production_health_routes_to_current_cloud_run_revision(self):
         script = self.workflow_script("Check production health routes to Cloud Run before migration")
         mock = """gcloud() {
@@ -151,6 +188,58 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn("before Liquibase runs", result.stderr)
+
+    def test_return_requires_manual_production_dispatch_and_exact_maintenance_pin(self):
+        pin = {"revisionName": "snowman-maintenance", "percent": 100}
+        for traffic, mode, event, target, expected in (
+            ([pin], "true", "workflow_dispatch", "production", 0),
+            ([pin], "false", "workflow_dispatch", "production", 1),
+            ([dict(pin, latestRevision=True)], "true", "workflow_dispatch", "production", 1),
+            ([pin], "true", "push", "production", 1),
+            ([pin], "true", "workflow_dispatch", "staging", 1),
+        ):
+            with self.subTest(traffic=traffic, mode=mode, event=event, target=target):
+                result = self.run_preflight("ssl://host:61617", maintenance="false", traffic=traffic,
+                                            serving_modes={"snowman-maintenance": mode}, prepare=True,
+                                            event=event, target=target)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_return_deploy_and_ready_check_cannot_move_traffic(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
+        for name in ("Run the Liquibase job before deploying the app", "Route traffic to the release revision",
+                     "Restore latest-revision routing after a healthy release"):
+            step = workflow.split(f"- name: {name}\n", 1)[1]
+            self.assertTrue(step.startswith('        if: "!inputs.prepare_dc_return"\n'))
+        deploy = self.workflow_script("Update the existing Cloud Run service")
+        verify = self.workflow_script("Verify the return revision is ready and traffic is still pinned")
+        mock = """gcloud() {
+          case "$1 $2 $3" in
+            "run services update")
+              [[ "$*" == *'--no-traffic --tag return-check --revision-suffix return-12-1 '* ]] || return 1
+              printf '%s\\n' snowman-return ;;
+            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        for ready in ("snowman-return", "snowman-maintenance"):
+            status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
+                      "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
+                                  {"revisionName": "snowman-return", "tag": "return-check"}]}
+            with self.subTest(ready=ready), tempfile.TemporaryDirectory() as temp:
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + deploy + "\n" + verify],
+                    env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
+                         "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
+                         "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
+                         "RELEASE_REVISION": "snowman-return", "MAINTENANCE_REVISION": "snowman-maintenance",
+                         "MOCK_SERVICE": json.dumps({"status": status})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0 if ready == "snowman-return" else 1, result.stderr)
+                if ready != "snowman-return":
+                    self.assertIn("not ready", result.stdout)
 
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64

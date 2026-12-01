@@ -244,15 +244,20 @@ required ingress through GCP policy.
    which requires the #90 head carrying #89 `45938be`. The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
    CI waits for the job to succeed before updating the app by digest.
-   If the job fails, stop the cutover and keep writes frozen. A release
-   routes all traffic to the new revision and verifies that it is serving
-   before probing the load balancer. The public `/health` response must return
+   If the job fails, stop the cutover and keep writes frozen. A normal release
+   creates the new revision with `--no-traffic`, explicitly routes all traffic
+   to that revision, and verifies that it is serving before probing the load
+   balancer. The public `/health` response must return
    HTTP 200 with JSON `"status": "UP"` and a `revision` matching the release.
    The app reports Cloud Run's `K_REVISION`; a healthy response from the DC
    failback backend or a different revision cannot pass. The check
    is not a test of IAP, broker delivery or client-system connectivity, and
    runs after the database and routing changes. Pause releases during
-   [DC failback](#dc-failback); do not rely on the probe to prevent those changes.
+   [DC failback](#dc-failback). Before updating or executing Liquibase or
+   updating the service, normal CI checks both the current template and
+   every revision serving traffic for maintenance mode. The deploy identity
+   needs `run.revisions.get`, available in #86's service-scoped Cloud Run
+   Developer role.
    After the probe passes, the workflow restores 100% latest-revision routing
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
@@ -271,6 +276,9 @@ required ingress through GCP policy.
    the verified Cloud SQL GTID set. The DC replica must trust the shared
    Google-managed Cloud SQL CA bundle and use the instance's private
    `*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+   Follow [#86's manual certificate rotation procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#rotate-the-cloud-sql-shared-ca-server-certificate):
+   check expiry monthly and schedule rotation at least 60 days before expiry,
+   outside migration or failback.
    Verify the channel is running before switching DNS or allowing Cloud Run
    to take writes.
    Before changing production routing, verify that every production
@@ -377,7 +385,9 @@ After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
 verification backend uses `dc_verification_iap_members` for operator grants.
-These grants do not move API routes.
+These grants do not move API routes. Cloud Armor allows `GET` and `HEAD`
+on the verification backend's exact read paths; run the signed-in checks
+as `GET`. The verification canary POST is separately controlled.
 The first Terraform apply must not change API routing. Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
@@ -409,12 +419,40 @@ configured for the intended database before routing traffic. Apply
 to restore both routes to Cloud Run. Verify public health and,
 if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored route before stopping the DC app.
-After the DC app and scheduler stop, set `maintenance_mode = false` and
-`quartz_enabled = true` in Terraform. Verify the resulting Cloud Run
-revision is the latest ready revision and restore
-100% latest-revision routing. Normal CI releases neither set nor clear
-`MAINTENANCE_MODE` or `QUARTZ_ENABLED`; resume them only after #95's return
-checks pass.
+
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run)
+to stop the DC app and scheduler, pin 100% to the exact Cloud Run
+maintenance revision (not `LATEST`), and clear tags. Keep client writes
+and normal releases paused. Apply `maintenance_mode = false` and
+`quartz_enabled = true` in Terraform without changing traffic allocation.
+If the resulting revision already has the intended image digest, use
+#86's operator procedure to tag it for verification. If a different,
+schema-compatible app digest is needed, manually dispatch **Cloud Run CI/CD**
+on master with both `promote_to_production` and `prepare_dc_return` selected.
+After staging passes and production reviewers approve, CI checks the
+maintenance pin and Terraform template, deploys the staged app digest with
+`--no-traffic --tag return-check`, and checks that the exact new revision
+is Ready and the maintenance pin remains at 100%. The production prepare
+step does not run Liquibase, write runtime settings, or move traffic.
+Do not use this return procedure to roll out a schema change.
+
+Under #86's internal/load-balancer ingress, with the default `run.app`
+URL disabled, neither the GitHub runner nor the public load balancer
+probes the tag. Ready alone does not verify database health: #86 has no
+HTTP startup/readiness probe or in-VPC revision probe. Before shifting
+traffic, verify the tagged revision's digest and runtime settings, app
+startup and Quartz initialization in that revision's logs, and a fresh
+Cloud Run scheduler check-in on Cloud SQL, as described in #86. If a check
+fails, remove the tag and keep the maintenance pin.
+
+Once those checks pass, send 100% to the exact verified revision. Require
+`https://$HEALTH_HOST/health` to return HTTP 200, `status: UP`, and that
+revision, and repeat the public health and signed-in IAP checks. If any
+check fails, immediately route 100% back to the named maintenance revision,
+remove the return tag, and keep writes and CI paused. After success, confirm
+the verified revision is still the latest ready, restore latest-revision
+routing, clear the temporary tag, and resume client writes and normal CI
+only after #95's return checks pass.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
