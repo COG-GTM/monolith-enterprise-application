@@ -14,9 +14,15 @@ output "liquibase_job" {
 }
 
 output "iap_programmatic_client_id" {
-  description = "OAuth audience for caller ID tokens on the main API and enabled DC verification backends, or null when not configured."
+  description = "OAuth audience for caller ID tokens on the main API and enabled pre-DNS and DC backends, or null when not configured."
   value       = var.iap_programmatic_client_id
 }
+
+output "predns_backend_iap_audience" {
+  description = "Numeric IAP JWT audience of the pre-DNS API backend, or null when disabled."
+  value       = local.predns_backend_audience
+}
+
 
 output "maintenance_snooze_policy_names" {
   description = "Full Cloud Monitoring policy names for the time-boxed failback snooze: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
@@ -26,7 +32,6 @@ output "maintenance_snooze_policy_names" {
     [for key, policy in google_monitoring_alert_policy.iap_probe : policy.name if key == "read"],
   )
 }
-
 output "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name for administration through a connector."
   value       = google_sql_database_instance.snowman.connection_name

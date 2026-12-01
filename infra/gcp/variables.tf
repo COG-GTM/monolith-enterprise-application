@@ -403,7 +403,7 @@ variable "additional_certificate_domains" {
 }
 
 variable "predns_hostname" {
-  description = "Optional dedicated HTTPS hostname for pre-DNS checks on the production Cloud Run IAP backend."
+  description = "Optional dedicated HTTPS hostname for the isolated pre-DNS Cloud Run IAP backend."
   type        = string
   default     = null
 
@@ -419,6 +419,35 @@ variable "predns_hostname" {
       ) : lower(domain)], lower(var.predns_hostname))
     )
     error_message = "Set predns_hostname to a distinct DNS hostname, not the primary, retained, detached, or DC verification hostname."
+  }
+}
+
+variable "predns_iap_access_members" {
+  description = "Approved pre-DNS canary principals. Not inherited from iap_access_members."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = (
+      (var.predns_hostname == null ? length(var.predns_iap_access_members) == 0 : length(var.predns_iap_access_members) > 0) &&
+      alltrue([for member in var.predns_iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
+    )
+    error_message = "Set explicit user:, group:, or serviceAccount: canary principals only when the pre-DNS hostname is enabled."
+  }
+}
+
+variable "predns_iap_audience" {
+  description = "IAP JWT audience of the pre-DNS backend, used in addition to the main Cloud Run IAP audience."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.predns_hostname == null ? var.predns_iap_audience == null : (
+      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", var.predns_iap_audience)) &&
+      var.predns_iap_audience != var.iap_audience
+    )
+    error_message = "The pre-DNS hostname requires its own numeric IAP backend audience, distinct from the main API audience. Omit it when pre-DNS is disabled."
   }
 }
 
