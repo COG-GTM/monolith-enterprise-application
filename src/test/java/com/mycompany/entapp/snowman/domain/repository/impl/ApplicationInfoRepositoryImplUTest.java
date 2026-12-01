@@ -50,4 +50,17 @@ public class ApplicationInfoRepositoryImplUTest {
         assertEquals(appInfoMap.entrySet().iterator().next().getValue(), appInfo);
     }
 
+    @Test
+    public void retriesAnEmptyStartupLoadAndCachesTheRecoveredData() {
+        AppInfo appInfo = new AppInfo();
+        appInfo.setId(1);
+        Mockito.when(applicationInfoDao.loadApplicationInfos()).thenReturn(List.of(), List.of(appInfo));
+
+        classUnderTest.initialize();
+
+        assertEquals(Map.of(1, appInfo), classUnderTest.getAppInfoMap());
+        assertEquals(Map.of(1, appInfo), classUnderTest.getAppInfoMap());
+        Mockito.verify(applicationInfoDao, Mockito.times(2)).loadApplicationInfos();
+    }
+
 }

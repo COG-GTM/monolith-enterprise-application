@@ -26,21 +26,29 @@ public class ApplicationInfoRepositoryImpl implements ApplicationInfoRepository 
     @Autowired
     private ApplicationInfoDao applicationInfoDao;
 
-    // using an in-memory collection (map) to load this static data upon app startup
-    private Map<Integer, AppInfo> appInfoMap = new HashMap<>();
+    private Map<Integer, AppInfo> appInfoMap = Map.of();
 
     @PostConstruct
     public void initialize() {
+        getAppInfoMap();
+    }
+
+    private Map<Integer, AppInfo> loadAppInfo() {
         LOGGER.info("Loading AppInfo from Database");
 
+        Map<Integer, AppInfo> loaded = new HashMap<>();
         List<AppInfo> appInfos = applicationInfoDao.loadApplicationInfos();
         for (AppInfo appInfo : appInfos) {
-            appInfoMap.put(appInfo.getId(), appInfo);
+            loaded.put(appInfo.getId(), appInfo);
         }
+        return Map.copyOf(loaded);
     }
 
     @Override
-    public Map<Integer, AppInfo> getAppInfoMap() {
+    public synchronized Map<Integer, AppInfo> getAppInfoMap() {
+        if (appInfoMap.isEmpty()) {
+            appInfoMap = loadAppInfo();
+        }
         return appInfoMap;
     }
 }
