@@ -20,7 +20,16 @@ resource "google_sql_database_instance" "snowman" {
     ip_configuration {
       ipv4_enabled    = false
       private_network = google_compute_network.snowman.id
-      ssl_mode        = "ENCRYPTED_ONLY"
+      ssl_mode        = var.require_cloud_sql_connector ? "ENCRYPTED_ONLY" : "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"
+
+      dynamic "authorized_networks" {
+        for_each = local.reverse_replication_authorized_network[*]
+
+        content {
+          name  = "dc-reverse-replica"
+          value = authorized_networks.value
+        }
+      }
     }
 
     database_flags {
@@ -96,10 +105,18 @@ resource "google_secret_manager_secret_version" "reverse_replication" {
   secret                 = google_secret_manager_secret.reverse_replication[0].id
   secret_data_wo         = ephemeral.random_password.reverse_replication[0].result
   secret_data_wo_version = var.reverse_replication_password_version
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 locals {
   enable_reverse_replication = var.register_iam_db_users && var.reverse_replication_host != null
+  reverse_replication_authorized_network = (
+    !var.require_cloud_sql_connector && local.enable_reverse_replication &&
+    !can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", var.reverse_replication_host))
+  ) ? "${var.reverse_replication_host}/32" : null
 
   connector_jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
   jdbc_url           = "${local.connector_jdbc_url}&socketTimeout=30000"

@@ -126,22 +126,21 @@ observed 5xx fraction, probe 5xx responses can raise it, and probe timings
 can materially affect the latency distribution. IAP denials before backend
 dispatch are detected by the probe alert, not counted by the backend SLOs.
 
-The separate DC IAP verification backend is outside the Cloud Run API SLOs
+The DC verification and DC API backends are outside the Cloud Run API SLOs
 and burn alerts, including when `dc_failback.route_api` sends normal API
-traffic to DC. The absence of a Cloud Run API burn alert is not evidence
-of DC health. Caller grants are provisioned before routing changes.
-The paging signed-in monitor checks the main hostname until the API itself
-moves; a health-only move does not change its target. When the API moves to
-DC, it checks the DC verification hostname because the probe's DC IAP grant
-does not allow the primary hostname. Verify production-host IAP separately
-with a normal API caller.
+traffic to DC. The foundation's **Snowman API backend 5xx** policy adds a
+separate DC API condition when routing is enabled; it does not add DC SLOs.
+The paging signed-in monitor stays on the primary hostname in both modes.
+Verify production-host IAP separately with a normal API caller.
 With a DC verification hostname configured, **Snowman signed-in IAP read (DC
 verification)** uses the same identity and audience to call `GET /app/info`
-on that hostname each minute. It is non-paging and is useful after DC
-reopens; failures while DC is offline are expected. The failback runbook
-requires a direct DC verification read after reopening, not a passing DC
-monitor as a separate gate. Require passing main-host reads before the freeze
-and again after API cutover, not while the main host serves maintenance.
+on that hostname each minute. It is non-paging: failures while DC is offline
+or returns HTTP 503 `DRAINED` in maintenance are expected. Do not treat a
+passing DC verification monitor as a cutover gate. Require a successful
+direct DC verification read only after the DC app reopens with
+`MAINTENANCE_MODE=false`. Keep `dc_failback.route_api = false` until then.
+Require passing main-host reads before the freeze and again after API
+cutover, not while the main host serves maintenance.
 The public health route switch alone does not change the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
@@ -201,11 +200,11 @@ DNS/TLS, app, database and Slack destination are ready:
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
    grant on the **main Cloud Run API backend**. After a successful staged API
    switch with `dc_failback.route_api = true`, end the freeze snooze and repeat
-   the drill against the probe account's grant on the **DC verification
-   backend**, not the Cloud Run grant. In each case, confirm failure and
+   the drill against the probe account's grant on the **DC API backend**,
+   not the Cloud Run or DC verification grant. In each case, confirm failure and
    notification delivery from **Snowman signed-in IAP read**, then restore
    the same grant and confirm recovery. The separate DC verification check
-   remains non-paging even when both monitors use the verification hostname.
+   remains non-paging and should be unaffected by either revocation.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -388,6 +387,14 @@ DNS/TLS, app, database and Slack destination are ready:
   band for standalone staging.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
   `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
+  Terraform sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in both normal
+  and maintenance mode. It cannot be disabled through Terraform; the
+  application refuses to start on Cloud Run with enforcement off.
+  Cloud Run keeps one minimum instance with CPU always allocated
+  (`cpu_idle = false`, equivalent to `--no-cpu-throttling`) so Quartz can
+  run between requests. Terraform keeps the same settings in maintenance
+  mode with Quartz off. Budget for an always-running instance even when
+  the service receives no requests.
 - When rotating broker credentials, keep the old pair active while creating the
   new pair on the broker and publishing both new secret versions. Before applying,
   use an approved broker client to verify the new pair can authenticate and has
@@ -455,25 +462,27 @@ DNS/TLS, app, database and Slack destination are ready:
   client or replacing the backend; review any intentional removal or
   replacement separately before lifting that guard.
   Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
-  When the DC verification backend exists, Terraform also grants these
-  production API principals access there, restricted to the primary hostname.
-  It does not give them access through the DC verification hostname or move
-  API traffic to DC.
+  When DC verification is enabled, Terraform grants these production API
+  principals access on the separate DC API backend. It does not grant them
+  access on the DC verification backend or move API traffic to DC.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
-  backend. Both grants are restricted to exact `/app/info`, and the DC grant
-  is limited to its verification hostname.
-  IAP matches the path, not the method. The app's endpoint is read-only, and the DC verification
-  Cloud Armor rule admits only GET on that path. Do not add the probe
+  backend. When `dc_failback.route_api` is on, the separate DC API backend
+  also grants the probe access so paging can continue on the primary hostname.
+  All probe grants are restricted to exact `/app/info`, the read-only endpoint
+  used by #95. IAP matches the path, not the method; both DC Cloud Armor
+  policies enforce GET on that path. Do not add the probe
   account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
   Cloud Run. The same client is registered on the DC verification backend
-  when enabled; it does not change the public health route.
+  and on the DC API backend when enabled. Each backend sends its own IAP
+  assertion audience to the app; the probes mint caller tokens with the shared
+  OAuth client ID, not those backend audience values.
 
   Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
@@ -614,6 +623,9 @@ Cloud SQL connector.
    intended account before starting the channel. Do not independently
    replace one side with the same version. Re-establish the verified GTID
    baseline below after any such account change before restarting replication.
+   Never rotate the replication password during the failback window.
+   Rehearse partial provisioning recovery and credential verification in
+   staging before production failback.
 2. Cloud SQL grants `cloudsqlsuperuser` by default when its API creates a
    built-in user without database roles. Before enabling direct connections
    or retrieving the password for use, have a DBA revoke that role and grant
@@ -637,13 +649,25 @@ Cloud SQL connector.
    Cloud SQL–specific account changes are not replayed on DC. Do not mark
    unreconciled GTIDs as executed or reuse a baseline taken before the account
    changes. Stop if the baseline cannot be verified.
-3. Set `require_cloud_sql_connector = false` and apply the instance change.
-   Keep Cloud SQL private and TLS-only; restrict network access to the
-   expected replica. Retrieve the password from Secret Manager through the
+3. Have a DBA issue a dedicated Cloud SQL client certificate for the DC
+   replica before opening direct connections. Store its private key in
+   Secret Manager outside Terraform: the pinned `google_sql_ssl_cert`
+   resource would persist the generated key in state. Grant access only
+   to the authorized replication operator. Set
+   `require_cloud_sql_connector = false` and apply; Cloud SQL stays private
+   and requires trusted client certificates for direct connections. Cloud
+   SQL connectors continue to authenticate and encrypt their own connections.
+   Use the exact replica address for the MySQL account and limit access at
+   the network boundary: Cloud SQL authorized networks do not restrict
+   private RFC 1918 clients. For a private non-RFC 1918 source, Terraform
+   allow-lists only the replica's /32 while connector enforcement is relaxed.
+   Retrieve the password and client key through the
    approved secret-handling procedure. On DC MySQL use `CHANGE REPLICATION
    SOURCE TO` with the Cloud SQL private endpoint, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
-   GTID auto-position, and TLS with certificate verification. Do not paste
+   GTID auto-position, and TLS with server certificate verification and the
+   dedicated client certificate and key (`SOURCE_SSL_CERT` and
+   `SOURCE_SSL_KEY`). Do not paste
    the password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs. Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
@@ -652,7 +676,8 @@ Cloud SQL connector.
    rollback window closes, set `reverse_replication_host = null` and
    `require_cloud_sql_connector = true` and apply to remove the user and its
    secret and restore connector enforcement. Do not disable IAM user
-   registration for cleanup.
+   registration for cleanup. Revoke the replica's client certificate and
+   remove its private key from the replica and Secret Manager.
 
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
@@ -676,7 +701,7 @@ result on the main hostname before the freeze. Immediately before entering
 maintenance, activate a time-boxed snooze for that paging policy and the four
 SLO burn policies only; keep public `/health` and backend 5xx paging unsnoozed.
 After API cutover, require a fresh passing result from the same paging
-monitor on the DC verification hostname, plus a successful signed-in read
+monitor on the primary hostname now served by DC, plus a successful signed-in read
 by an ordinary caller on the primary hostname. After rollback, require a
 fresh passing result on the main hostname once the Cloud Run API is serving
 again, plus a successful direct signed-in main-host read. End the snooze once
@@ -721,8 +746,8 @@ the applicable checks pass, unless it has already expired.
    using the preparation steps below. Apply the production `iap_access_members`
    allowlist and verify that every existing human and service caller has
    `roles/iap.httpsResourceAccessor` on both the production main API backend
-   and the DC failback backend. The DC grant is restricted to the primary
-   hostname; keep the primary API route pointing at Cloud Run. Staging grants
+   and the DC API backend (not the DC verification backend). Keep the
+   primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
 5. Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
@@ -823,7 +848,7 @@ Prepare DNS and TLS **before the failback window**; do not wait for the API
 traffic switch to provision the verification hostname.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
-   zone in `region`. When verification is enabled, both DC backend services
+   zone in `region`. When verification is enabled, all three DC backend services
    use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
    default). Serve exact `/health` for both the primary hostname and the
    verification hostname: public health traffic keeps the primary Host header,
@@ -833,8 +858,10 @@ traffic switch to provision the verification hostname.
    default certificate on the DC listener so it is served without SNI.
    The DC verification backend uses the verification hostname for SNI and
    verifies its SAN and certificate chain against Google's public roots.
-   The separate public health backend validates the certificate against the
-   same roots, using the primary hostname for SNI and SAN validation.
+   The separate public health and DC API backends validate the certificate
+   against the same roots using the primary hostname for SNI and SAN
+   validation. Configure the DC listener to serve the primary and retained
+   API Host headers on that TLS connection.
    HTTPS load-balancer health probes themselves do not authenticate certificates.
    Leave `route_health` and `route_api` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
@@ -853,20 +880,22 @@ traffic switch to provision the verification hostname.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals and explicitly include any separate failback test caller as
-   `serviceAccount:EMAIL`; the primary-hostname-only grant for
-   `iap_access_members` does not grant access through this verification
-   hostname. Terraform requires both `iap_synthetic_probe_service_account_email`
+   `serviceAccount:EMAIL`; grants for `iap_access_members` are on the
+   separate DC API backend, not the verification backend. Terraform requires
+   both `iap_synthetic_probe_service_account_email`
    (the dedicated same-project probe account) and `iap_programmatic_client_id`
    (the shared OAuth client) when the verification hostname is enabled.
    The probe receives its own grants and does not replace the migration-operator
-   list. The DC operator and probe grants both apply only to the verification
-   hostname. Set `manage_dc_iap_settings = true` after reviewing the DC backend's existing
+   list. The DC operator grants apply only to verification; the probe gets
+   a separate DC API grant only when that backend serves API traffic.
+   Set `manage_dc_iap_settings = true` after reviewing the DC backends' existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,
    complete the main-backend settings review above and declare any existing
    non-default settings before opting in there. For DC, declare any non-default settings
-   that must survive in Terraform (`google_iap_settings.dc_programmatic_access`)
-   instead of editing them out of band. The same destruction guard applies.
+   that must survive in `google_iap_settings.dc_programmatic_access` and
+   `google_iap_settings.dc_api_programmatic_access` instead of editing them
+   out of band. The same destruction guard applies.
    Before publishing DNS or enabling the canary, list project-level
    IAP-Secured Web App User bindings:
 
@@ -885,15 +914,16 @@ traffic switch to provision the verification hostname.
 
    Leave `dc_failback.enable_canary_write = false` during preparation.
    Do not publish verification
-   DNS yet. Apply to provision the backend and read `terraform output -raw
-   dc_app_iap_audience`. The output contains the Cloud Run audience followed
-   by the DC audience. Use the #89 build with comma-separated audience
+   DNS yet. Apply to provision both DC IAP backends and read
+   `terraform output -raw dc_app_iap_audience`. The output contains the
+   Cloud Run API, DC verification, and DC API audiences in that order.
+   Use the #89 build with comma-separated audience
    support (at least `72e3419`) on the DC app. Cloud Run's single value remains
    compatible with #92's deploy preflight.
 3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
    deployed value as `dc_failback.configured_iap_audience`. The Terraform
    check warns on an unset or stale recorded value; it does not read the
-   running DC app. If either backend is replaced, update the DC app and
+   running DC app. If any backend is replaced, update the DC app and
    the recorded value before use. Apply the configuration and read
    `terraform output -json dc_verification_endpoint`. In the authoritative
    DNS zone, create its A record pointing to the load-balancer IP. Terraform
@@ -912,8 +942,9 @@ traffic switch to provision the verification hostname.
    The last check is for TLS only; it does not replace the signed-in check.
    Before freezing writes, confirm that the probe account and shared client ID
    are configured in the applied failback environment, that the dedicated
-   probe grant is present on both IAP backends, and that the shared client is
-   registered on both. Do not freeze writes if any prerequisite is missing.
+   probe grant is present on Cloud Run and DC verification only, and that the
+   shared client is registered on all three IAP backends. Do not freeze writes
+   if any prerequisite is missing.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
    as audience. Send it as an Authorization bearer token on `GET /app/info`
@@ -1051,7 +1082,7 @@ traffic switch to provision the verification hostname.
    now that the reverse channel is gone, and run an interactive Terraform apply
    with `dc_failback.route_api = false`. At the approval
    prompt, require both the URL map's top-level default service and the
-   primary hostname matcher's default service to remain unchanged. Reject
+   primary and retained API matchers' default services to remain unchanged. Reject
    the plan if it changes either API default or any other API routing; this
    apply moves only exact `/health` to the IAP-disabled DC hybrid NEG backend
    with the same Cloud Armor rate limit. Make a public `GET /health` to the
@@ -1063,20 +1094,20 @@ traffic switch to provision the verification hostname.
    Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
    Then set `dc_failback.route_api = true`, disable the verification canary
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
-   Confirm that the only URL-map changes move the primary hostname's API
-   default and its test expectations to the DC backend. Keep exact `/health`
-   on the DC health backend and the URL map's top-level default on Cloud Run.
-   Confirm the plan also disables the verification canary POST and points
-   the paging synthetic function at the DC verification hostname. Do not
-   edit these routes outside Terraform as part of ticket 9.
-   The pre-provisioned `iap_access_members` grants on that backend apply only
-   to the primary hostname. Keep the Terraform-managed Cloud Armor policy
-   attached: it applies WAF checks to both hosts, permits general API requests
-   only on the primary hostname, and retains the method and canary limits
-   on the verification hostname.
+   Confirm the plan moves the primary and retained hostnames' API defaults
+   and URL-map tests to the DC API backend, keeps exact `/health` unauthenticated
+   only on the primary hostname, and disables the verification canary POST. Leave
+   the URL map's top-level default on Cloud Run. Do not edit these routes
+   outside Terraform as part of ticket 9.
+   The pre-provisioned `iap_access_members` grants on the DC API backend
+   serve the primary and retained API hostnames. Keep the separate Cloud
+   Armor policies attached: the DC API backend uses the production WAF,
+   with a GET-only `/app/info` rule, and the verification backend retains its
+   method and canary limits.
    The Cloud Run API backend's 5xx alert is always enabled, including during
-   failback. It divides 5xx responses by all requests to that backend in
-   one-minute windows and fires when the ratio stays above 5% for five minutes
+   failback. While `route_api` is on, a second condition independently covers
+   the DC API backend. Each divides 5xx responses by all requests to its backend
+   in one-minute windows and fires when the ratio stays above 5% for five minutes
    by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
    `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
    uses live load-balancer traffic, so it does not detect outages with no
@@ -1097,9 +1128,14 @@ traffic switch to provision the verification hostname.
    `iap_access_members`, not a migration operator or the synthetic probe.
    Require HTTP 200 for both requests without following redirects, and the
    expected app-info JSON for `/app/info` (integer `id` and string or null
-   `version`). Confirm **Snowman signed-in IAP read** reports a fresh passing
-   result after its function has switched to the DC verification hostname.
-   The synthetic result verifies the DC app, not production-host caller access.
+   `version`). Confirm retained hostnames also
+   serve authenticated API requests from DC. After the switch, confirm the
+   dedicated paging probe also gets HTTP 200 and app-info JSON from the
+   primary hostname now routed to DC. Require a fresh passing **Snowman
+   signed-in IAP read** result sampled after routing takes effect. Keep the
+   pre-switch synthetic checks on live Cloud Run before the freeze and on the
+   DC verification hostname after DC reopens. Do not require a successful
+   `GET /app/info` while either backend is in maintenance.
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
    Apply to restore public `/health` and any moved API traffic to Cloud Run.
@@ -1114,8 +1150,7 @@ traffic switch to provision the verification hostname.
 
 After successful cutover or rollback, end the snooze immediately once the
 direct signed-in main-host read and a fresh result from the paging signed-in
-monitor pass against the serving API. The monitor uses the DC verification
-hostname at cutover and the main hostname after rollback. If the snooze is
+monitor pass against the serving API on the main hostname. If the snooze is
 still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
@@ -1134,8 +1169,8 @@ Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with
 `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
 `dc_failback.route_health = false` and `dc_failback.route_api = false` and
-apply to restore public `/health` and the primary API routes to Cloud Run. The
-primary-hostname grants can remain on the DC backend for future failback. Confirm
+apply to restore public `/health` and the primary and retained API routes
+to Cloud Run. Caller grants can remain on the DC API backend for future failback. Confirm
 the public uptime probe reaches Cloud Run and passes. If the API routes moved,
 verify a signed-in request through the restored routes returns the Cloud Run
 maintenance response before stopping the DC app.

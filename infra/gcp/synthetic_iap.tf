@@ -2,7 +2,7 @@ locals {
   iap_probe      = var.iap_programmatic_client_id == null || var.iap_synthetic_probe_service_account_email == null ? toset([]) : toset(["read"])
   iap_probe_name = "snowman-iap-probe"
   iap_probe_hosts = length(local.iap_probe) == 0 ? {} : merge(
-    { read = try(var.dc_failback.route_api, false) ? coalesce(local.dc_verification_domain, lower(var.domain)) : lower(var.domain) },
+    { read = lower(var.domain) },
     local.dc_verification_domain == null ? {} : { dc = local.dc_verification_domain },
   )
   iap_probe_names = { read = local.iap_probe_name, dc = "${local.iap_probe_name}-dc" }
@@ -175,8 +175,10 @@ resource "google_monitoring_uptime_check_config" "iap_probe" {
   depends_on = [
     google_iap_settings.app_programmatic_access,
     google_iap_settings.dc_programmatic_access,
+    google_iap_settings.dc_api_programmatic_access,
     google_iap_web_backend_service_iam_member.synthetic_probe,
     google_iap_web_backend_service_iam_member.dc_synthetic_probe,
+    google_iap_web_backend_service_iam_member.dc_api_synthetic_probe,
     google_project_service.foundation["monitoring.googleapis.com"],
     google_compute_global_forwarding_rule.https,
   ]
@@ -210,6 +212,6 @@ resource "google_monitoring_alert_policy" "iap_probe" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "The paging signed-in GET ${local.synthetic_probe_path} failed or stopped reporting. It checks the main hostname on Cloud Run and the DC verification hostname when dc_failback.route_api routes the API to DC. The separate DC verification monitor does not page. Missing data can open an incident only after the check has emitted its first result; verify a fresh passing result after deployment. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant for this exact path and host. The Cloud Run maintenance revision intentionally returns HTTP 503 DRAINED. Do not run the manual app-info check against that revision. Keep the policy enabled and follow the runbook's time-boxed snooze for this policy and the burn policies only. Before ending the snooze, require a successful direct main-host read as an ordinary API caller and a fresh passing result from this monitor on the serving backend. Public uptime and backend 5xx remain unsnoozed. For other 5xx, check the monitored backend and its database. Do not share tokens or response bodies."
+    content   = "The paging signed-in GET ${local.synthetic_probe_path} failed or stopped reporting. It checks the main hostname whether Cloud Run or the DC API backend serves it. The separate DC verification monitor does not page. Missing data can open an incident only after the check has emitted its first result; verify a fresh passing result after deployment. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant for this exact path and host. The Cloud Run maintenance revision intentionally returns HTTP 503 DRAINED. Do not run the manual app-info check against that revision. Keep the policy enabled and follow the runbook's time-boxed snooze for this policy and the burn policies only. Before ending the snooze, require a successful direct main-host read as an ordinary API caller and a fresh passing result from this monitor on the serving backend. Public uptime and backend 5xx remain unsnoozed. For other 5xx, check the monitored backend and its database. Do not share tokens or response bodies."
   }
 }

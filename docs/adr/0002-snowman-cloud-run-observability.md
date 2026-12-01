@@ -119,8 +119,9 @@ function for the DC hostname (one run per minute, without an alert). Also
 include two SLOs, seven other policies (including the foundation's API
 backend 5xx policy), one dashboard
 and three project log-based counters; check pricing for condition evaluation and
-time series volume using expected log and request rates. No new Snowman app
-instances or log sinks are planned.
+time series volume using expected log and request rates. No extra Snowman app instances or log sinks are introduced by observability.
+Budget separately for the foundation's Cloud Run baseline: one minimum
+instance with CPU always allocated so Quartz can run between requests.
 
 ## Operations
 
@@ -144,26 +145,30 @@ health, canary write, and the runbook's signed-in checks. After moving
 the API. A green public probe alone proves neither the backend nor API readiness.
 
 Confirm a fresh passing main-host read before the freeze. Do not repeat the
-manual `GET /app/info` on the main host during maintenance. After DC reopens,
-require the direct signed-in read on the DC verification hostname; its
-non-paging monitor is not a separate cutover gate. Keep all alert policies
+manual `GET /app/info` on the main host during maintenance. The DC app also
+returns HTTP 503 `DRAINED` in maintenance. Require the direct signed-in read
+on the DC verification hostname only after DC reopens and before routing
+the API there. Its non-paging monitor can fail during maintenance and is not
+a separate cutover gate. Keep all alert policies
 enabled. Immediately before entering maintenance, create a time-boxed Cloud
 Monitoring snooze for only the main signed-in probe policy and all four
 SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result from the paging monitor
-against the DC verification hostname. End the snooze only after those checks
+against the primary hostname now served by DC. End the snooze only after those checks
 pass on the serving API, on cutover or rollback, unless it has expired. Public
-uptime and the independent Cloud Run API backend 5xx policy remain unsnoozed.
+uptime and the independent API backend 5xx policy remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
 the availability SLO and can fire the backend 5xx policy. IAP grants for
 ordinary callers exist on both backends before routing changes.
-`dc_failback.route_api` moves primary-host API traffic to DC, outside the
-Cloud Run SLOs and backend alerts. The paging synthetic monitor switches to
-the DC verification hostname because its DC grant is valid only there. It
-does not substitute for a caller's primary-host IAP check. The separate
-non-paging monitor stays on the DC verification hostname.
+`dc_failback.route_api` moves the primary and retained API hostnames to DC,
+outside the Cloud Run SLOs and burn alerts. The foundation's unsnoozed API
+5xx policy then adds a DC API condition. The paging monitor stays on the
+primary hostname, and the non-paging monitor stays on the DC verification
+hostname. Both mint tokens for the shared programmatic OAuth client; each
+backend sends a distinct IAP assertion audience to the app. The paging probe
+does not substitute for an ordinary caller's primary-host IAP check.
 
 The 4xx/5xx password-query exclusion applies to request logs. It does not
 remove the structured application events on stdout that feed the

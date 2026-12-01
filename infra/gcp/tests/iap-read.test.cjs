@@ -6,7 +6,7 @@ const { signedInRead } = require('../synthetics/iap-read/read');
 const endpoint = 'https://snowman.example.org/app/info';
 const audience = '123456789012-fixture.apps.googleusercontent.com';
 
-function mockRequests(apiResponse, metadataResponse = new Response('fixture-token')) {
+function mockRequests(apiResponse, metadataResponse = new Response('fixture-token'), apiEndpoint = endpoint) {
   return async (url, options) => {
     if (url instanceof URL) {
       deepEqual(url.origin, 'http://metadata.google.internal');
@@ -15,7 +15,7 @@ function mockRequests(apiResponse, metadataResponse = new Response('fixture-toke
       deepEqual(options.headers, { 'Metadata-Flavor': 'Google' });
       return metadataResponse;
     }
-    deepEqual(url, endpoint);
+    deepEqual(url, apiEndpoint);
     deepEqual(options.method, 'GET');
     deepEqual(options.redirect, 'manual');
     deepEqual(options.headers.Authorization, 'Bearer fixture-token');
@@ -45,6 +45,17 @@ test('reports the planned maintenance response as a failed read', async () => {
     signedInRead(endpoint, audience, mockRequests(Response.json({ status: 'DRAINED' }, { status: 503 }))),
     /^Error: Protected API returned HTTP 503$/,
   );
+});
+
+test('the DC verification read fails in maintenance and passes once DC reopens', async () => {
+  const dcEndpoint = 'https://verify.snowman.example.org/app/info';
+  const dcRequests = (response) => mockRequests(response, undefined, dcEndpoint);
+
+  await rejects(
+    signedInRead(dcEndpoint, audience, dcRequests(Response.json({ status: 'DRAINED' }, { status: 503 }))),
+    /^Error: Protected API returned HTTP 503$/,
+  );
+  await signedInRead(dcEndpoint, audience, dcRequests(Response.json({ id: 1, version: null })));
 });
 
 test('fails when a successful response is not app info', async () => {

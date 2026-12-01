@@ -1,12 +1,18 @@
 locals {
   health_path                       = "/health"
   app_backend_5xx_alignment_seconds = 60
-  app_backend_requests_filter = join(" AND ", [
-    "resource.type = \"https_lb_rule\"",
-    "resource.label.project_id = \"${var.project_id}\"",
-    "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
-    "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
-  ])
+  api_backend_names = merge(
+    { "Cloud Run" = google_compute_backend_service.app.name },
+    try(var.dc_failback.route_api, false) ? { "DC" = google_compute_backend_service.dc_api[0].name } : {},
+  )
+  api_backend_requests_filters = {
+    for location, name in local.api_backend_names : location => join(" AND ", [
+      "resource.type = \"https_lb_rule\"",
+      "resource.label.project_id = \"${var.project_id}\"",
+      "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+      "resource.label.backend_target_name = \"${name}\"",
+    ])
+  }
 
   run_scope = join(" AND ", [
     "resource.type = \"cloud_run_revision\"",
@@ -292,32 +298,36 @@ moved {
 }
 
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
-  display_name          = "Snowman Cloud Run API backend 5xx"
+  display_name          = "Snowman API backend 5xx"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channels
 
-  conditions {
-    display_name = "Sustained 5xx rate on the Cloud Run API backend"
+  dynamic "conditions" {
+    for_each = local.api_backend_requests_filters
 
-    condition_threshold {
-      filter                  = "${local.app_backend_requests_filter} AND metric.label.response_code_class = \"500\""
-      denominator_filter      = local.app_backend_requests_filter
-      comparison              = "COMPARISON_GT"
-      threshold_value         = var.app_backend_5xx_ratio_threshold
-      duration                = "${var.app_backend_5xx_duration_seconds}s"
-      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
+    content {
+      display_name = "Sustained 5xx rate on the ${conditions.key} API backend"
 
-      aggregations {
-        alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
-      }
+      condition_threshold {
+        filter                  = "${conditions.value} AND metric.label.response_code_class = \"500\""
+        denominator_filter      = conditions.value
+        comparison              = "COMPARISON_GT"
+        threshold_value         = var.app_backend_5xx_ratio_threshold
+        duration                = "${var.app_backend_5xx_duration_seconds}s"
+        evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
 
-      denominator_aggregations {
-        alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
-        per_series_aligner   = "ALIGN_SUM"
-        cross_series_reducer = "REDUCE_SUM"
+        aggregations {
+          alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
+          per_series_aligner   = "ALIGN_SUM"
+          cross_series_reducer = "REDUCE_SUM"
+        }
+
+        denominator_aggregations {
+          alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
+          per_series_aligner   = "ALIGN_SUM"
+          cross_series_reducer = "REDUCE_SUM"
+        }
       }
     }
   }
