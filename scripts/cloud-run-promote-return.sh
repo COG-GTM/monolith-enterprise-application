@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+restore_pin() {
+  local revision=$1 updated=false traffic
+  if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
+    updated=true
+  fi
+  if traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    jq -ce '.status.traffic | arrays'); then
+    if [[ "$updated" == true ]] && jq -e --arg revision "$revision" '
+      map(select((.percent // 0) > 0)) |
+      length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true
+    ' <<< "$traffic" > /dev/null; then
+      return 0
+    fi
+    echo "Live Cloud Run traffic: $traffic" >&2
+  else
+    echo "Live Cloud Run traffic could not be read." >&2
+  fi
+  echo "pin NOT confirmed for $revision. Keep writes frozen and escalate immediately." >&2
+  return 1
+}
+
 if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
   revision=$2
   : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
@@ -25,8 +46,7 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
         length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true)
     ' > /dev/null; then
     echo "Could not verify LATEST serves $revision; restoring its exact pin. Keep writes frozen." >&2
-    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100" ||
-      echo "Could not restore the exact pin. Re-pin $revision immediately." >&2
+    restore_pin "$revision" || exit 1
     exit 1
   fi
   exit 0
@@ -111,9 +131,7 @@ finish() {
   trap '' INT TERM
   if [[ "$handoff_passed" != true ]]; then
     echo "Return handoff did not pass; restoring $maintenance. Keep writes frozen." >&2
-    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet \
-      --to-revisions="$maintenance=100" ||
-      { echo "Could not restore maintenance traffic. Re-pin $maintenance immediately; do not resume writes." >&2; status=1; }
+    restore_pin "$maintenance" || status=1
   fi
   rm -f "$health"
   exit "$status"

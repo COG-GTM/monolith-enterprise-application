@@ -652,7 +652,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe")
-              if [[ -f "$MOCK_SHIFTED.removed" ]]; then
+              if [[ -f "$MOCK_SHIFTED.restored" ]]; then printf '%s\\n' "$MOCK_SERVICE"
+              elif [[ -f "$MOCK_SHIFTED.removed" ]]; then
                 jq '.metadata.annotations["run.googleapis.com/default-url-disabled"] = "true" |
                   .status.traffic = [{"revisionName":"snowman-return","percent":100}]' <<< "$MOCK_SERVICE"
               elif [[ -f "$MOCK_SHIFTED" ]]; then
@@ -663,6 +664,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             "compute security-policies describe") printf '%s\\n' "$MOCK_POLICY" ;;
             "run services update-traffic")
               printf '%s\\n' "$*"
+              if [[ "${!#}" == --to-revisions=snowman-maintenance=100 ]]; then touch "$MOCK_SHIFTED.restored"; fi
               if [[ "${!#}" == --remove-tags=return-check ]]; then touch "$MOCK_SHIFTED.removed"; fi
               if [[ "${!#}" == --to-revisions=snowman-return=100 ]]; then
                 touch "$MOCK_SHIFTED"
@@ -757,10 +759,13 @@ class CloudRunPreflightTest(unittest.TestCase):
         gcloud() {
           case "$1 $2 $3 ${!#}" in
             'run services update-traffic --to-latest') touch "$SHIFTED" ;;
-            'run services update-traffic --to-revisions=api=100') touch "$SHIFTED.restored" ;;
+            'run services update-traffic --to-revisions=api=100')
+              touch "$SHIFTED.restored"
+              [[ "$FAIL_REPIN" != true ]] ;;
             'run services describe --format=json')
               latest=false
-              if [[ -f "$SHIFTED" && "$VERIFY_LATEST" == true ]]; then latest=true; fi
+              if [[ -f "$SHIFTED" && "$VERIFY_LATEST" == true &&
+                ( ! -f "$SHIFTED.restored" || "$FAIL_REPIN" == true ) ]]; then latest=true; fi
               if [[ -f "$SHIFTED" ]]; then CREATED="$CREATED_AFTER"; fi
               printf '{"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
                 "$CREATED" "$READY" "$latest" ;;
@@ -768,13 +773,14 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        for dns, ready, created, created_after, allowed, verified in (
-            ("api", "api", "api", "api", True, True),
-            ("api", "api", "api", "api", True, False),
-            ("api", "api", "api", "replacement", True, True),
-            ("maintenance", "api", "api", "api", False, True),
-            ("api", "replacement", "replacement", "replacement", False, True),
-            ("api", "api", "replacement", "replacement", False, True),
+        for dns, ready, created, created_after, allowed, verified, failed_repin in (
+            ("api", "api", "api", "api", True, True, False),
+            ("api", "api", "api", "api", True, False, False),
+            ("api", "api", "api", "replacement", True, True, False),
+            ("api", "api", "api", "replacement", True, True, True),
+            ("maintenance", "api", "api", "api", False, True, False),
+            ("api", "replacement", "replacement", "replacement", False, True, False),
+            ("api", "api", "replacement", "replacement", False, True, False),
         ):
             with self.subTest(dns=dns, ready=ready, created=created, created_after=created_after,
                               verified=verified), tempfile.TemporaryDirectory() as temp:
@@ -784,13 +790,17 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted),
-                         "VERIFY_LATEST": str(verified).lower(), "CREATED_AFTER": created_after},
+                         "VERIFY_LATEST": str(verified).lower(), "CREATED_AFTER": created_after,
+                         "FAIL_REPIN": str(failed_repin).lower()},
                     capture_output=True, text=True,
                 )
                 success = allowed and verified and created_after == "api"
                 self.assertEqual(result.returncode, int(not success), result.stderr)
                 self.assertEqual(shifted.exists(), allowed)
                 self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not success)
+                if failed_repin:
+                    self.assertIn("pin NOT confirmed", result.stderr)
+                    self.assertIn('"revisionName":"api","percent":100,"latestRevision":true', result.stderr)
 
 
 if __name__ == "__main__":

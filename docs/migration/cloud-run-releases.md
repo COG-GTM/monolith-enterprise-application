@@ -468,7 +468,14 @@ required ingress through GCP policy.
    ```sh
    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" \
      --region "$GCP_REGION" --to-revisions="$MAINTENANCE_REVISION=100"
+   gcloud run services describe "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" \
+     --region "$GCP_REGION" --format='yaml(status.traffic)'
    ```
+
+   Verify a single 100% target on the named maintenance revision, not
+   LATEST. If the helper prints `pin NOT confirmed` or the live target
+   cannot be verified, keep writes frozen and escalate immediately. Apply
+   the same check to the verified API revision after a failed LATEST switch.
 
    Keep the maintenance revision available for rollback. After these checks
    pass, move DNS and verify it resolves to the
