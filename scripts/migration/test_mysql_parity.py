@@ -1,9 +1,9 @@
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from mysql.connector import Error, errorcode
 
-from mysql_parity import column_expression, replica_lag, summarize
+from mysql_parity import column_expression, compare, replica_lag, summarize
 
 
 class ChecksumTest(unittest.TestCase):
@@ -58,6 +58,26 @@ class ReplicaLagTest(unittest.TestCase):
     def test_select_only_account(self):
         self.cursor.execute.side_effect = Error(errno=errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR)
         self.assertEqual(replica_lag(self.target), {"state": "permission_denied", "seconds": None})
+
+
+class LagGateTest(unittest.TestCase):
+    def test_failed_sample_on_either_side_of_scan_fails_lag_gate(self):
+        available = {"state": "available", "seconds": 0}
+        unavailable = Error(errno=errorcode.ER_UNKNOWN_ERROR)
+        table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
+        for samples in [(available, unavailable), (unavailable, available)]:
+            with (
+                self.subTest(samples=samples),
+                patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
+                patch("mysql_parity.tables", return_value={"example"}),
+                patch("mysql_parity.table_summary", return_value=table),
+                patch("mysql_parity.replica_lag", side_effect=samples),
+            ):
+                report = compare(MagicMock(), MagicMock(), set(), 0)
+                self.assertEqual(report["status"], "LAG_FAILED")
+                lag = report["replication_lag"]
+                self.assertFalse(lag["passes"])
+                self.assertLessEqual(lag["before"]["sampled_at"], lag["after"]["sampled_at"])
 
 
 if __name__ == "__main__":

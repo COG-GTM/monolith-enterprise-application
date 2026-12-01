@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import sys
+from datetime import datetime, timezone
 
 import mysql.connector
 from mysql.connector import Error, errorcode
@@ -70,6 +71,14 @@ def replica_lag(target):
     return {"state": "available", "seconds": max(lag)}
 
 
+def sample_lag(target):
+    try:
+        lag = replica_lag(target)
+    except Error as exc:
+        lag = {"state": "query_failed", "seconds": None, "mysql_errno": exc.errno}
+    return {**lag, "sampled_at": datetime.now(timezone.utc).isoformat()}
+
+
 def tables(connection):
     with connection.cursor() as cursor:
         cursor.execute(
@@ -132,9 +141,7 @@ def table_summary(connection, table):
 def compare(source, target, excluded, max_lag):
     if database_identity(source) == database_identity(target):
         raise ValueError("Source and target resolve to the same MySQL server and schema")
-    lag = replica_lag(target)
-    lag["maximum_seconds"] = max_lag
-    lag_ok = max_lag is None or (lag["seconds"] is not None and lag["seconds"] <= max_lag)
+    before = sample_lag(target)
     for connection in (source, target):
         connection.start_transaction(
             consistent_snapshot=True, isolation_level="REPEATABLE READ", readonly=True
@@ -155,11 +162,19 @@ def compare(source, target, excluded, max_lag):
             "table": name, "status": "MATCH" if left == right else "DRIFT",
             "source": left, "target": right,
         })
+    after = sample_lag(target)
+    lag_ok = max_lag is None or all(
+        sample["seconds"] is not None and sample["seconds"] <= max_lag
+        for sample in (before, after)
+    )
     drift = any(table["status"] == "DRIFT" for table in results)
     return {
         "status": "DRIFT" if drift else "MATCH" if lag_ok else "LAG_FAILED",
         "tables": results, "excluded_tables": sorted(excluded),
-        "replication_lag": {**lag, "passes": lag_ok if max_lag is not None else None},
+        "replication_lag": {
+            "before": before, "after": after, "maximum_seconds": max_lag,
+            "passes": lag_ok if max_lag is not None else None,
+        },
     }
 
 
@@ -184,11 +199,13 @@ def print_report(report, as_json):
     if report["excluded_tables"]:
         print("Excluded tables: " + ", ".join(report["excluded_tables"]))
     lag = report["replication_lag"]
-    measurement = f"{lag['seconds']}s" if lag["seconds"] is not None else f"n/a ({lag['state']})"
-    gate = "" if lag["passes"] is None else (
-        f" (limit {lag['maximum_seconds']}s: {'PASS' if lag['passes'] else 'FAIL'})"
-    )
-    print(f"Replication lag: {measurement}{gate}")
+    for phase in ("before", "after"):
+        sample = lag[phase]
+        seconds = sample["seconds"]
+        measurement = f"{seconds}s" if seconds is not None else f"n/a ({sample['state']})"
+        print(f"Replication lag ({phase}, {sample['sampled_at']}): {measurement}")
+    if lag["passes"] is not None:
+        print(f"Replication lag limit {lag['maximum_seconds']}s: {'PASS' if lag['passes'] else 'FAIL'}")
     print(f"Overall: {report['status']}")
 
 

@@ -172,8 +172,10 @@ An exit code of **0** means parity and any configured lag limit passed; **1** me
 drift or a failed lag limit; **2** means the check could not run. With a lag limit,
 missing permissions, an unhealthy replica, or a standalone target fails the gate;
 omit the limit to compare data on two standalone databases. The tool reads MySQL's
-`Seconds_Behind_Source` (the maximum over channels), not a DMS or end-to-end heartbeat
-metric. Confirm the managed target exposes this status before configuring the bot.
+`Seconds_Behind_Source` (the maximum over channels) before and after the scans, with
+UTC timestamps. Both samples must be available and within any configured limit.
+This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
+this status before configuring the bot.
 Snapshots are consistent per InnoDB database, not across servers: ongoing writes
 can produce transient drift. Freeze writes and DDL and drain DMS before using this
 as a cutover gate. Full scans are best run in a low-traffic window.
