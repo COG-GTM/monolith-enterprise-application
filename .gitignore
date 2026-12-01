@@ -39,3 +39,6 @@ Thumbs.db
 # Environment files #
 #####################
 .env
+
+# Maven build output (all modules)
+target/

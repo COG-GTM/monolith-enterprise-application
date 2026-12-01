@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd
+        http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
+
+    <!-- Split from 001_Create_Schema.xml changeSet 1 (which created every domain table at once).
+         Databases that already ran the original changeSet have the table, so this one is skipped (CONTINUE, not MARK_RAN,
+         so a rollback on an upgraded database never drops tables this changeSet did not create). -->
+    <changeSet id="employee-schema-1" author="snowman-modularization">
+        <preConditions onFail="CONTINUE" onSqlOutput="TEST">
+            <not><tableExists tableName="employee"/></not>
+        </preConditions>
+        <comment>Create employee bounded context tables</comment>
+        <sql>
+            create table employee_role (
+                id INT PRIMARY KEY,
+                role VARCHAR(30) NOT NULL
+            );
+
+            create table employee (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                firstname VARCHAR(20) NOT NULL,
+                surname VARCHAR(20) NOT NULL,
+                employee_role_id INT,
+                FOREIGN KEY (employee_role_id) REFERENCES employee_role(id) ON DELETE CASCADE
+            );
+
+            <!-- employee_project is the employee <-> project relation (cross-context, see docs/modular-monolith.md) -->
+            create table employee_project (
+                employee_id INT,
+                project_id INT,
+                date_started DATE,
+                date_ended DATE,
+                PRIMARY KEY (employee_id, project_id)
+            );
+
+        </sql>
+        <rollback>
+            drop table employee_project;
+            drop table employee;
+            drop table employee_role;
+        </rollback>
+    </changeSet>
+
+    <changeSet id="1" author="Colin" logicalFilePath="/src/main/resources/db/changelog/002_Insert_Initial_Data.xml">
+        <comment>Insert employee roles</comment>
+        <sql>
+            insert into employee_role (id, role) values (1,'Development Manager');
+            insert into employee_role (id, role) values (2,'Testing Manager');
+            insert into employee_role (id, role) values (3,'Software Developer');
+            insert into employee_role (id, role) values (4,'Technical Architect');
+            insert into employee_role (id, role) values (5,'Solutions Architect');
+            insert into employee_role (id, role) values (6,'Enterprise Architect');
+            insert into employee_role (id, role) values (7,'Data Architect');
+            insert into employee_role (id, role) values (8,'Integration Architect');
+            insert into employee_role (id, role) values (9,'Systems Architect');
+            insert into employee_role (id, role) values (10,'Infrastructure Architect');
+            insert into employee_role (id, role) values (11,'Operations Architect');
+            insert into employee_role (id, role) values (12,'Frontend Architect');
+            insert into employee_role (id, role) values (13,'Build Engineer');
+            insert into employee_role (id, role) values (14,'Java Developer');
+            insert into employee_role (id, role) values (15,'Full Stack Developer');
+            insert into employee_role (id, role) values (16,'Frontend Developer');
+            insert into employee_role (id, role) values (17,'Team Lead');
+            insert into employee_role (id, role) values (18,'Operations Engineer');
+            insert into employee_role (id, role) values (19,'Systems Administrator');
+            insert into employee_role (id, role) values (20,'Linux Engineer');
+            insert into employee_role (id, role) values (21,'DevOps Engineer');
+            insert into employee_role (id, role) values (22,'Database Administrator');
+            insert into employee_role (id, role) values (23,'Test Engineer');
+            insert into employee_role (id, role) values (24,'QA');
+            insert into employee_role (id, role) values (25,'Test Automation Engineer');
+            insert into employee_role (id, role) values (26,'SDET');
+            insert into employee_role (id, role) values (27,'Developer In Test');
+            insert into employee_role (id, role) values (28,'Tech Tester');
+            insert into employee_role (id, role) values (29,'Business Analyst');
+            insert into employee_role (id, role) values (30,'Product Owner');
+            insert into employee_role (id, role) values (31,'Scrum Master');
+            insert into employee_role (id, role) values (32,'Support Analyst');
+        </sql>
+        <rollback>
+            <sql>
+                truncate table employee_role
+            </sql>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="2" author="Colin" logicalFilePath="/src/main/resources/db/changelog/002_Insert_Initial_Data.xml">
+        <comment>Insert employee</comment>
+        <sql>
+            insert into employee (firstname, surname, employee_role_id) values ('Colin','But', 3);
+            insert into employee (firstname, surname, employee_role_id) values ('PersonA','SurnameA', 28);
+            insert into employee (firstname, surname, employee_role_id) values ('Firstname','Secondname', 24);
+            insert into employee (firstname, surname, employee_role_id) values ('Danny','Little', 18);
+        </sql>
+        <rollback>
+            <sql>
+                truncate table employee;
+            </sql>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="5" author="Colin" logicalFilePath="/src/main/resources/db/changelog/002_Insert_Initial_Data.xml">
+        <comment>Insert projects to employees</comment>
+        <sql>
+            insert into employee_project values (1, 3, DATE('2011-08-31'), DATE('2013-06-15'));
+            insert into employee_project values (2, 2, DATE('2017-06-15'), null);
+            insert into employee_project values (3, 3, DATE('2017-06-15'), null);
+            insert into employee_project values (4, 4, DATE('2017-06-15'), null);
+            insert into employee_project values (1, 5, DATE('2017-06-15'), null);
+        </sql>
+        <rollback>
+            <sql>
+                truncate table project;
+            </sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
