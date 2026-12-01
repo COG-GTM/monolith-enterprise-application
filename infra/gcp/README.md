@@ -1212,9 +1212,8 @@ traffic switch to provision the verification hostname.
    designated ops host. On the DC HTTP layer (outside Terraform), allow that
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
-   `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
-   the literal path of the agreed canary POST on the DC app, for example
-   `/project/create`. The hostname is off by default;
+   `failback-check.snowman.example.org`) and set
+   `dc_failback.canary_write_path = "/client/new"`. The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
@@ -1465,14 +1464,23 @@ traffic switch to provision the verification hostname.
    (still restricted to exact `/app/info`). Check that former readers
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
-   Then set `dc_failback.enable_canary_write = true` and apply with
-   `dc_failback.route_api = false`. Through the verification hostname,
-   sign in as an approved IAP migration operator and send the exact
-   configured POST (for example, `POST /project/create`) with approved
-   disposable data. Require HTTP 200 and verify the expected row was
-   written in DC MySQL. The cutover DELETE canary does not satisfy this
-   failback gate. If either check fails, disable the write canary, keep
-   the existing health route, and do not move API traffic.
+   Confirm `dc_failback.canary_write_path = "/client/new"` before setting
+   `dc_failback.enable_canary_write = true` and applying with
+   `dc_failback.route_api = false`. As an approved IAP migration operator,
+   send `POST /client/new` with `Content-Type: application/json`
+   through the verification hostname:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Use an approved, run-specific name of at most 30 characters and verify
+   it does not exist in DC MySQL before sending the request. Require HTTP
+   200, then verify exactly one matching `client` row by `client_name` in
+   DC MySQL and record its generated `id` for cleanup. If either check
+   fails, disable the write canary, keep the existing health route, and
+   do not move API traffic. Do not use `POST /project/create`: it leaves
+   the required `project.client_id` unset.
 
 6. **Only after all the above gates pass**, including a fresh comparison
    of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`,
@@ -1547,7 +1555,16 @@ traffic switch to provision the verification hostname.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
 
-7. **Only after health and API traffic are on DC and the post-switch checks
+7. Once the primary API route is verified on DC, clean up as an approved
+   signed-in caller through that API host, not the POST-only verification
+   route. Verify that the recorded ID still matches the disposable client
+   by name and that no projects reference it; client deletion cascades to
+   projects. Send `DELETE /client/{id}` for that ID, require HTTP 200, and
+   verify that the row is gone in DC MySQL. If failback is aborted or API
+   cleanup is unavailable, have the DC DBA remove only the verified
+   disposable row, with the same no-project and removal checks.
+
+8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
    database-only apply described under reverse replication. The SSL mode
    change restarts Cloud SQL; keep both DC routes in place. Wait for Cloud SQL
