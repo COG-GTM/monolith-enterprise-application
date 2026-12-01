@@ -975,9 +975,12 @@ leave public uptime and DC alerts active.
 5. After the DC restart and listener switch, rerun the authenticated
    paging-identity `GET /app/info` against the DC verification hostname.
    Use the configured paging service account and IAP programmatic client;
-   require HTTP 200 and app-info JSON without redirects, and match the
-   request to the replacement JVM's logs. Do not move API traffic if it
-   fails. Also verify a signed-in `GET /user/{userId}` through the
+   require HTTP 200 and app-info JSON without redirects. Correlate the
+   request with a DC listener or load-balancer log that shows the
+   replacement JVM's upstream port. If the log lacks an upstream port,
+   record the replacement's startup timestamp and listener switch, then
+   verify the successful probe occurred after both. Do not move API
+   traffic if verification fails. Also verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC verification backend. A read is not the write gate.
    With `dc_failback.enable_canary_write = false`, remove and verify former
    readers' access, including inherited access, in a separate apply.
