@@ -387,7 +387,7 @@ restore and verify both DC workload accounts' original write grants with
 change only, then restore it and recheck the fences and boundary before
 reopening DC writes or starting Quartz. Reopen the DC app with
 `USER_OWNERSHIP_ENFORCED=true`. Keep the DC verification hostname
-read-only. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+read-only. Use [#86's operator check](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to validate each DC audience against its own live backend ID before routing.
 Verify the live read-only deny on the public DC API backend and
 verify that only the dedicated IAP principal can reach the temporary

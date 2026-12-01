@@ -167,10 +167,8 @@ check_database "$maintenance" true && check_database "$revision" false ||
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
 unset service
-if [[ "$shell_flags" == *x* ]]; then set -x; fi
 service_url="https://${tag_url#https://return-check---}"
 receipt=$(
-  set +x
   token=$(gcloud auth print-access-token) || exit
   curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
     <<< "Authorization: Bearer $token"
@@ -189,6 +187,8 @@ jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" 
 jq -e '.template' <<< "$receipt" |
   bash "$script_dir/cloud-run-check-verifier.sh" "$APPROVED_RETURN_VERIFIER_DIGEST" "snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com" > /dev/null ||
   { echo "Require the verifier execution to use the dedicated account, approved image digest, fixed command, only the three target environment variables, and no volumes or mounts." >&2; exit 1; }
+unset receipt
+if [[ "$shell_flags" == *x* ]]; then set -x; fi
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||

@@ -1303,7 +1303,7 @@ to Cloud Run. For failback, set the DC app's
 Cloud Run API, DC verification, and DC API audiences in that order, followed
 by the temporary DC writer audience when `dc_writer_replacement` is configured.
 Before routing, compare each entry with its own live backend ID using [#86's operator
-check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). Follow the
+check](infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). Follow the
 [release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)
 before starting the DC app. Verify a signed-in `GET /user/{userId}` through the
 IAP-protected DC verification backend before shifting API traffic. The same

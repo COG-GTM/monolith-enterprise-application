@@ -1968,11 +1968,12 @@ class CloudRunPreflightTest(unittest.TestCase):
                 --argjson env "${MOCK_EXECUTION_ENV:-$MOCK_DEFAULT_ENV}" \
                 --argjson settings "${MOCK_EXECUTION_SETTINGS:-"{}"}" \
                 --argjson volumes "${MOCK_EXECUTION_VOLUMES:-"[]"}" \
+                --argjson retries "${MOCK_EXECUTION_RETRIES-0}" \
                 --arg image "${MOCK_EXECUTION_IMAGE:-$LIQUIBASE_IMAGE}" \
                 --arg start "${MOCK_EXECUTION_START:-2026-01-01T00:00:01Z}" \
                 --arg success "${MOCK_EXECUTE_SUCCESS:-true}" '
                 {name:$name,job:$job,taskCount:1,succeededCount:(if $success == "true" then 1 else 0 end),
-                  template:{volumes:$volumes,containers:[({image:$image,env:$env,
+                  template:{maxRetries:$retries,volumes:$volumes,containers:[({image:$image,env:$env,
                     command:(if $command == "" then ["/liquibase/docker-entrypoint.sh"] else ($command|fromjson) end),
                     args:(if $args == "" then ["update"] else ($args|fromjson) end)} + $settings)]},createTime:$start,startTime:$start,
                   completionTime:"2026-01-01T00:05:00Z",
@@ -2065,6 +2066,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-east1", "snowman-liquibase", {}, "expected Liquibase job"),
             ("1234", "us-central1", "snowman-liquibase-status", {}, "expected Liquibase job"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTE_SUCCESS": "false"}, "did not succeed"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_RETRIES": "3"}, "retry limit does not match"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_RETRIES": "null"}, "retry limit does not match"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_IMAGE": "other@" + APP_DIGEST}, "image differs"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ARGS": '["status","--verbose"]'}, "pinned Liquibase update"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_COMMAND": '["other"]'}, "pinned Liquibase update"),
@@ -2133,7 +2136,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         name = numeric_job + "/executions/checked"
         image = "registry/snowman-liquibase@" + APP_DIGEST
         jdbc_url = database_env(liquibase=True)[0]["value"]
-        reviewed_job = {"template": {"template": {"containers": [{
+        reviewed_job = {"template": {"template": {"maxRetries": 0, "containers": [{
             "command": ["/liquibase/docker-entrypoint.sh"], "args": ["update"], "env": [
             {"name": "LIQUIBASE_COMMAND_URL", "value": jdbc_url},
             {"name": "LIQUIBASE_COMMAND_PASSWORD", "valueSource": {
@@ -2150,7 +2153,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                         "job": numeric_job, "name": name, "createTime": started, "startTime": started,
                         "completionTime": completed, "taskCount": 1, "succeededCount": 1,
                         "conditions": [{"type": "Completed", "state": "CONDITION_SUCCEEDED"}],
-                        "template": {"containers": [{
+                        "template": {"maxRetries": 0, "containers": [{
                             "image": image, "command": ["/liquibase/docker-entrypoint.sh"], "args": ["update"],
                             "env": [{"name": "LIQUIBASE_COMMAND_PASSWORD", "valueSource": {
                                 "secretKeyRef": {"secret": secret, "version": version}}},
@@ -2776,7 +2779,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                        ]}]}}
             if overrides.get("verifier_env"):
                 receipt["template"]["containers"][0]["env"].append(
-                    {"name": overrides["verifier_env"], "value": "unexpected"})
+                    {"name": overrides["verifier_env"], "value": "verifier-fixture-secret"})
             if overrides.get("verifier_volume"):
                 receipt["template"]["volumes"] = [{"name": "unexpected", "emptyDir": {}}]
             if overrides.get("verifier_mount"):
@@ -2833,6 +2836,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertNotIn("mock-token", result.stderr)
                 self.assertNotIn("template-fixture-password", result.stdout + result.stderr)
                 self.assertNotIn("fixture-password", result.stdout + result.stderr)
+                self.assertNotIn("verifier-fixture-secret", result.stdout + result.stderr)
+                if overrides.get("verifier_env"):
+                    self.assertIn("only the three target environment variables", result.stderr)
                 if expected == 0:
                     self.assertIn("+ backends=(snowman)", result.stderr)
                 self.assertNotIn("Health was called after interrupting the shift", result.stderr)

@@ -1469,7 +1469,7 @@ This exclusion does not replace the app's password-query rejection.
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
-cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+cutover, and after rollback. Use [#86's Terraform runbook](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 for the backend layout, routing, Terraform inputs, and resource names.
 Terraform rejects either DC route without `dc_failback.verification_domain`.
 The private HTTPS listener must serve a trusted certificate for that name;
@@ -2805,9 +2805,10 @@ API audiences. CI's live audience checks cover only Cloud Run;
 they do not check the DC app. #86's Terraform
 check compares the recorded DC value with all configured backend-specific
 audiences in order. It warns on a mismatch but does not read the running DC
-app. Before routing, use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic) to compare each
-output entry with its own live backend ID in order and confirm that the
-running DC app uses that exact list. Stop on a mismatch and recheck after
+app. Before routing, use [#86's operator check](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to compare each output entry with its live backend ID in order. The check
+includes `snowman-dc-writer` last when the writer endpoint is configured.
+Confirm the running DC app uses that exact list. Stop on a mismatch and recheck after
 any backend replacement or deployment change. Exercise the DC API backend
 through the main and retained hostnames in the read-only staging routing
 rehearsal and immediately after the production API switch.
