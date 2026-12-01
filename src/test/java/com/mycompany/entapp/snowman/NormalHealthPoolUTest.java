@@ -56,8 +56,9 @@ public class NormalHealthPoolUTest {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path output = files.newFile().toPath();
+        Path ready = output.resolveSibling(output.getFileName() + ".ready");
         var command = new ProcessBuilder(java, "-cp", classpath, NormalHealthProbe.class.getName(),
-            expectedRevision == null ? "" : expectedRevision)
+            expectedRevision == null ? "" : expectedRevision, ready.toString())
             .redirectErrorStream(true).redirectOutput(output.toFile());
         var env = command.environment();
         env.remove("K_SERVICE");
@@ -71,7 +72,17 @@ public class NormalHealthPoolUTest {
         }
         var process = command.start();
         try {
-            assertTrue("Normal health probe timed out", process.waitFor(35, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+            while (!Files.exists(ready) && process.isAlive() && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            if (!Files.exists(ready)) {
+                String phase = process.isAlive() ? "did not become ready" : "exited before readiness";
+                throw new AssertionError("Normal health fixture " + phase + ":\n" + Files.readString(output));
+            }
+            if (!process.waitFor(35, TimeUnit.SECONDS)) {
+                throw new AssertionError("Normal health assertions or cleanup timed out:\n" + Files.readString(output));
+            }
             assertEquals(Files.readString(output), 0, process.exitValue());
         } finally {
             process.destroyForcibly();
@@ -80,11 +91,11 @@ public class NormalHealthPoolUTest {
 
     public static class NormalHealthProbe {
         public static void main(String[] args) throws Exception {
-            checkNormalHealthPool(args[0].isEmpty() ? null : args[0]);
+            checkNormalHealthPool(args[0].isEmpty() ? null : args[0], Path.of(args[1]));
         }
     }
 
-    private static void checkNormalHealthPool(String revision) throws Exception {
+    private static void checkNormalHealthPool(String revision, Path ready) throws Exception {
         String url = "jdbc:h2:mem:normal_health_pool;MODE=MySQL;NON_KEYWORDS=USER";
         try (var db = DriverManager.getConnection(url, "sa", "fixture");
                 var statement = db.createStatement();
@@ -121,6 +132,7 @@ public class NormalHealthPoolUTest {
                 var client = HttpClient.newHttpClient();
                 var userRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/1"))
                     .timeout(Duration.ofSeconds(8)).header("X-Goog-IAP-JWT-Assertion", "fixture-assertion").build();
+                Files.createFile(ready);
                 var user = client.send(userRequest, HttpResponse.BodyHandlers.ofString());
                 assertEquals(user.body(), 200, user.statusCode());
                 assertEquals(1, new ObjectMapper().readTree(user.body()).path("userId").asInt());

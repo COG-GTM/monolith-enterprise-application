@@ -69,6 +69,7 @@ public class EnterpriseApplication {
                 String method = request.getMethod();
                 if ("TRACE".equalsIgnoreCase(method) || "TRACK".equalsIgnoreCase(method)) {
                     response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+                    response.getHeaders().put(HttpHeader.ALLOW, "GET, HEAD, POST, DELETE, OPTIONS");
                     callback.succeeded();
                     return true;
                 }

@@ -375,7 +375,7 @@ Resolve any mismatch before allowing Cloud Run writes.
 Before deploying the hardened build on DC, apply the Liquibase changesets on
 DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
 schema validation (008). It validates the eleven named Quartz JobStore
-base tables, including signed `BIGINT` timestamp and long-value columns;
+base tables, including signed numeric types, string widths, and BLOB capacity;
 other `QRTZ_`-prefixed tables and views do not block it.
 Resolve any incompatibilities in those JobStore tables before proceeding. Backfill
 `user.iap_subject` for verified owner mappings as described below before
@@ -384,8 +384,11 @@ response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
 Before deploying, inventory and notify all callers of the old DC Jetty
 listener, including each reader's and writer's methods, routes, and intended
-replacement credentials. Keep the existing listener running until the
-parallel rollout and both handoffs below are verified.
+replacement credentials. Keep the existing listener running through the
+parallel rollout. At the production freeze, stop legacy Jetty only after
+each writer's IAP-backed replacement passes pre-freeze verification and
+legacy writes have drained. The production writer canary gate follows
+promotion and does not block stopping legacy Jetty.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
@@ -651,8 +654,10 @@ complete captured source GTID set to have executed on the destination and
 destination-side evidence of application through the captured source
 binlog file and position. Stop if either check cannot be verified.
 
-**Production freeze (stop legacy Jetty):** Pause writers, drain writes
-and Quartz on all writable DC instances, stop those JVMs, and disable
+**Production freeze (stop legacy Jetty):** Before freezing, verify every
+writer's replacement as described above (a read-only production IAP check
+or an IAP-protected staging rehearsal, with pre-DNS evidence where available).
+Pause writers, drain writes and Quartz on all writable DC instances, stop those JVMs, and disable
 automatic restart. Confirm legacy Jetty has exited and takes no traffic;
 the legacy RAMJobStore has no scheduler row to verify. Leave the legacy
 listener, DNS and firewall configuration in place for legacy configuration
@@ -908,7 +913,11 @@ a separate interactive apply. Verify the temporary primary write block
 is gone and the normal WAF rules and isolated canary IAP policy remain.
 Resume routine writes and CI only after verifying the lift.
 
-**Writer canary gate (before DNS and routine writes):** Inventory every
+**Writer canary gate (before DNS and routine writes):** For Cloud Run
+cutover, run this gate after promotion and once the writable API is serving.
+It is not a prerequisite to stopping legacy Jetty during the freeze. If it
+fails, follow the production cutover abort below; after DNS, use the failback
+procedure. Inventory every
 production writer and the methods and routes it uses, including non-`/user`
 routes. Keep routine writers paused on both sides and, for Cloud Run
 cutover, keep DC in maintenance; only approved canary calls may reach the writable API during the

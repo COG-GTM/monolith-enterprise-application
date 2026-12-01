@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary key columns and order, VARCHAR widths, and signed BIGINT columns from changeset 006"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary keys, column types and widths against changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -105,6 +105,28 @@
                         ('QRTZ_SIMPROP_TRIGGERS', 'LONG_PROP_1'), ('QRTZ_SIMPROP_TRIGGERS', 'LONG_PROP_2'),
                         ('QRTZ_FIRED_TRIGGERS', 'FIRED_TIME'), ('QRTZ_FIRED_TRIGGERS', 'SCHED_TIME'),
                         ('QRTZ_SCHEDULER_STATE', 'LAST_CHECKIN_TIME'), ('QRTZ_SCHEDULER_STATE', 'CHECKIN_INTERVAL')
+                    )
+            </sqlCheck>
+            <sqlCheck expectedResult="7">
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_TYPE NOT LIKE '%unsigned%'
+                    AND (
+                        (TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME = 'MISFIRE_INSTR'
+                            AND DATA_TYPE IN ('smallint', 'mediumint', 'int', 'bigint'))
+                        OR ((TABLE_NAME, COLUMN_NAME) IN (
+                                ('QRTZ_TRIGGERS', 'PRIORITY'), ('QRTZ_FIRED_TRIGGERS', 'PRIORITY'),
+                                ('QRTZ_SIMPROP_TRIGGERS', 'INT_PROP_1'), ('QRTZ_SIMPROP_TRIGGERS', 'INT_PROP_2')
+                            ) AND DATA_TYPE IN ('int', 'bigint'))
+                        OR (TABLE_NAME = 'QRTZ_SIMPROP_TRIGGERS' AND COLUMN_NAME IN ('DEC_PROP_1', 'DEC_PROP_2')
+                            AND DATA_TYPE = 'decimal' AND NUMERIC_SCALE >= 4 AND NUMERIC_PRECISION - NUMERIC_SCALE >= 9)
+                    )
+            </sqlCheck>
+            <sqlCheck expectedResult="4">
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE IN ('blob', 'mediumblob', 'longblob')
+                    AND (TABLE_NAME, COLUMN_NAME) IN (
+                        ('QRTZ_JOB_DETAILS', 'JOB_DATA'), ('QRTZ_TRIGGERS', 'JOB_DATA'),
+                        ('QRTZ_BLOB_TRIGGERS', 'BLOB_DATA'), ('QRTZ_CALENDARS', 'CALENDAR')
                     )
             </sqlCheck>
             <sqlCheck expectedResult="11">
