@@ -531,10 +531,8 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
 ```
 
 Confirm the live traffic allocation shows that exact API revision at 100%
-and `return-check` still points to it. Record the database's current time
-in epoch milliseconds as the handoff checkpoint. Remove the temporary
-verification job and IAM grants using #86's cleanup procedure, then remove
-the tag:
+and `return-check` still points to it. Remove the temporary verification
+job and IAM grants using #86's cleanup procedure, then remove the tag:
 
 ```sh
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
@@ -543,13 +541,20 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
   --format='yaml(status.traffic)'
 ```
 
-Confirm the tag is gone, the same revision still has 100%, and finish
-#86's cleanup of direct tag access. Verify health and signed-in API access
-through the Cloud Run IAP backend. Rerun the freshness query after the
-handoff: require a fresh `snowman` row with a check-in after the switch
-checkpoint for the serving instance, matching its Quartz ID in the logs for
-`API_REVISION`. If scaled out, verify one fresh row per serving instance
-and no unexpected fresh rows. If the checks fail, pin traffic back to the
+Confirm the tag is gone and the same revision still has 100%. Only then
+record the promoted database's current time in epoch milliseconds:
+
+```sql
+SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms;
+```
+
+Finish #86's cleanup of direct tag access and verify health and signed-in
+API access through the Cloud Run IAP backend. Rerun the freshness query
+and require the serving instance's fresh `snowman` row to have
+`LAST_CHECKIN_TIME > handoff_ms`, using the recorded value, not the
+current time. Match its Quartz ID in the logs for `API_REVISION`. If
+scaled out, verify one qualifying row per serving instance and no
+unexpected fresh rows. If the checks fail, pin traffic back to the
 named maintenance revision, leave DNS unchanged and keep routine writes
 frozen. Before moving DNS, complete the writer canary gate below. Only
 after those checks pass, remove any remaining tags from the maintenance
