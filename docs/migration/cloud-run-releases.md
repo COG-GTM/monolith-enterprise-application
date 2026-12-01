@@ -210,7 +210,10 @@ apply, confirm the new revision receives 100% of traffic.
 
 ## DC failback
 
-Follow [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
+including the freeze snooze and paging-probe checks before the freeze, after
+cutover, and after rollback. #86 remains the source for Terraform inputs and
+resource names.
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
 Enabling the DC verification hostname requires both
@@ -225,8 +228,8 @@ do not execute the job manually. Preflight blocks normal releases when the
 service is in maintenance, but does not coordinate with concurrent Terraform
 applies or detect every stage of failback.
 
-Follow [#89's maintenance-mode sequence](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering).
-Use an image from that commit or later that retains both switches. Set
+Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
+or a later image that retains both. Set
 #86's Terraform inputs `maintenance_mode = true` and `quartz_enabled = false`
 to deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
 `QUARTZ_ENABLED=false`. Verify it is the latest ready revision, route 100% of
@@ -243,7 +246,7 @@ Start the reverse channel from the verified Cloud SQL GTID set after the DBA
 checks. #86 provisions the password through write-only inputs without storing
 new passwords in Terraform state. Verify any in-flight Liquibase executions
 have finished before recording the final Cloud SQL GTID set and
-confirm DC has applied it. Before allowing writes on DC, follow #86's failback procedure
+confirm DC has applied it. Before allowing writes on DC, follow #95's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
@@ -270,7 +273,7 @@ to restore both routes to Cloud Run. Verify
 public health and the maintenance response on restored API routes, then
 stop the cutover. Do not reopen Cloud Run writes.
 
-On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
+On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
 configured for the intended database before routing traffic. Apply
 `dc_failback.route_health = false` and `dc_failback.route_api = false`
@@ -281,7 +284,7 @@ After the DC app and scheduler stop, set `maintenance_mode = false` and
 `quartz_enabled = true` in Terraform. Verify the resulting Cloud Run
 revision is the latest ready revision and restore
 100% latest-revision routing. Normal CI releases neither set nor clear
-`MAINTENANCE_MODE` or `QUARTZ_ENABLED`; resume them only after #86's return
+`MAINTENANCE_MODE` or `QUARTZ_ENABLED`; resume them only after #95's return
 checks pass.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`

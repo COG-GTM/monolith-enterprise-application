@@ -156,7 +156,9 @@ modes, with no opt-out. CI checks the setting without writing it. The
 pre-cutover DC app uses `USER_OWNERSHIP_ENFORCED=false`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
-[#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+[#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Follow its freeze snooze and paging-probe checks before the freeze, after
+cutover, and after rollback.
 Pause CI releases and manual Liquibase job executions against Cloud SQL during failback.
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
