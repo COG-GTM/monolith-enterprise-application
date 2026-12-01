@@ -968,10 +968,23 @@ variable "maintenance_mode" {
 }
 
 variable "cutover_reverse_replication_verified" {
-  description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the promoted primary had no Quartz check-ins newer than 22.5 seconds. Reset before a new DMS promotion."
+  description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the active primary had no Quartz check-ins newer than 22.5 seconds. Reset before adopting another instance."
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition = var.cutover_reverse_replication_verified ? (
+      var.cutover_reverse_replication_instance_name == var.cloud_sql_instance_name
+    ) : var.cutover_reverse_replication_instance_name == null
+    error_message = "An active reverse-replication attestation must name the active Cloud SQL instance. Clear both attestation inputs before adopting a new instance."
+  }
+}
+
+variable "cutover_reverse_replication_instance_name" {
+  description = "Cloud SQL instance name covered by the active reverse-replication attestation. Leave null while the attestation is false."
+  type        = string
+  default     = null
 }
 
 variable "reverse_replica_retired" {

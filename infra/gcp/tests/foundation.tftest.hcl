@@ -1081,10 +1081,12 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   command = plan
 
   variables {
-    api_rate_limit                       = { count = 1200, interval_sec = 60 }
-    cutover_reverse_replication_verified = true
-    maintenance_mode                     = false
-    quartz_enabled                       = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cloud_sql_instance_name                   = "snowman-restored"
+    cutover_reverse_replication_instance_name = "snowman-restored"
+    cutover_reverse_replication_verified      = true
+    maintenance_mode                          = false
+    quartz_enabled                            = true
   }
 
   assert {
@@ -1096,11 +1098,38 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   }
 }
 
+run "reject_reverse_replication_attestation_for_former_primary" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cloud_sql_instance_name                   = "snowman-restored"
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    cutover_reverse_replication_verified      = true
+    maintenance_mode                          = false
+    quartz_enabled                            = true
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "reject_reverse_replication_attestation_without_instance" {
+  command = plan
+
+  variables {
+    api_rate_limit                       = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified = true
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
 run "reject_cutover_attestation_without_api_throttle" {
   command = plan
 
   variables {
-    cutover_reverse_replication_verified = true
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
   }
 
   expect_failures = [var.api_rate_limit]

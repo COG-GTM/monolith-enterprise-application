@@ -936,6 +936,7 @@ pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
+`cutover_reverse_replication_instance_name = null`,
 `reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
 defaults). If a maintenance rollout is needed, start time-bounded snoozes
@@ -1279,12 +1280,13 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Cache-clear is limited to subjects that already need user admin; a
    separate cache-admin list is out of scope.
    Only after all these gates pass, attest
-   `cutover_reverse_replication_verified = true` and deploy the approved
+   `cutover_reverse_replication_verified = true` with
+   `cutover_reverse_replication_instance_name` set to the verified primary's
+   name (matching `cloud_sql_instance_name`), and deploy the approved
    cutover revision with `maintenance_mode = false` and
    `quartz_enabled = true`. Keep routine writes frozen through the cutover
-   checks. Retain the attestation for the lifetime of this completed cutover,
-   including failback and return. Reset it and restore safe defaults before
-   another DMS promotion.
+   checks. Retain the attestation while it covers the same primary. Clear
+   both attestation inputs before another DMS promotion or PITR adoption.
 
    Before setting `return_tag_access = "prepared"`, provision the DC
    health backend using the [DC failback
@@ -2182,7 +2184,10 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR, keep traffic off the restored instance until it passes the
+For PITR, first clear `cutover_reverse_replication_verified` and set
+`cutover_reverse_replication_instance_name = null` before changing
+`cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
+off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM and connector,
 and maintenance revision steps only; do not run the DMS promotion or DC
@@ -2194,6 +2199,18 @@ connector and login access to the restored instance alone, not the former
 primary. Before serving traffic, verify and pin a new Cloud Run maintenance
 revision with Quartz off that targets the restored instance, and verify
 both workloads can connect and log in to it with writers still paused.
+
+Before leaving maintenance or enabling Quartz, rebuild DC reverse
+replication from the restored instance. Reconcile DC to a consistent seed
+and fresh GTID boundary from that instance; do not reuse the former
+primary's channel or evidence. Require both replication threads healthy,
+the new boundary applied, and zero lag as in the
+[return replication checks](#rebuild-reverse-replication-for-the-return-target).
+Verify the DC scheduler is stopped and the restored instance has no Quartz
+check-ins newer than 22.5 seconds. Only then set
+`cutover_reverse_replication_verified = true` with
+`cutover_reverse_replication_instance_name` equal to the restored
+`cloud_sql_instance_name`. Keep fences in place if any check fails.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
@@ -2408,7 +2425,8 @@ Retire the DC failback resources in a separate interactive apply:
    writer or tag access through their respective cleanup steps. In a
    separate reviewed plan, set `rollback_window_open = false` and
    `reverse_replica_retired = true` and clear
-   `cutover_reverse_replication_verified`. This permits normal Cloud Run
+   both `cutover_reverse_replication_verified` and
+   `cutover_reverse_replication_instance_name`. This permits normal Cloud Run
    operation, including Quartz, without an attestation for a live channel.
    Do not use retirement to bypass Quartz checks or to perform a DC
    failback or tagged return. Reset `reverse_replica_retired = false`
@@ -2597,7 +2615,8 @@ or the DC boundary has changed, keep writes frozen and do not proceed.
 
 #### Adopt and verify the return target
 
-After promoting the fresh destination, pause concurrent Terraform runs and
+Before adopting the fresh destination, clear both reverse-replication
+attestation inputs. Pause concurrent Terraform runs and
 back up state via the approved backend workflow. Detach the former instance
 from state without deleting it. Reconcile its instance-scoped SQL user
 state too: do not let Terraform delete users from the fenced former
@@ -2665,6 +2684,8 @@ even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+
+#### Rebuild reverse replication for the return target
 
 While both API write denies are live and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Confirm DC local and operator writes
@@ -2756,8 +2777,9 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm the only traffic target is the named maintenance revision at 100%,
 not a target following latest. Only after the rebuilt reverse channel has
 passed the GTID and zero-lag checks and the pre-start Quartz checks above
-pass, set `cutover_reverse_replication_verified = true` for the promoted
-return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
+pass, set `cutover_reverse_replication_verified = true` with
+`cutover_reverse_replication_instance_name` equal to the promoted return
+instance's `cloud_sql_instance_name`. Set `maintenance_mode = false`, `quartz_enabled = true`,
 and `return_tag_access = "private"`. Repeat the saved-plan image check
 above with these candidate inputs, then use a fresh interactive apply
 without a plan file. Keep
