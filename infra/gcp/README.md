@@ -3244,7 +3244,6 @@ backend and stop if anyone other than the canary principal has access.
    to its configured value and pinning the request to the load balancer:
 
    ```sh
-   LB_IP=$(terraform output -raw load_balancer_ip)
    curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
      --noproxy '*' \
      --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"
