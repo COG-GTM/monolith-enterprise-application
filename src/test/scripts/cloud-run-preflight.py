@@ -11,11 +11,35 @@ VERIFIER_JOB = "projects/snowman-test/locations/us-central1/jobs/snowman-return-
 VERIFIER_EXECUTION = VERIFIER_JOB + "/executions/snowman-return-verification-example"
 
 class CloudRunPreflightTest(unittest.TestCase):
-    def workflow_script(self, step_name):
+    def workflow_script(self, step_name, filename="cloud-run-deploy.yml"):
         root = Path(__file__).resolve().parents[3]
-        workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
+        workflow = (root / ".github/workflows" / filename).read_text()
         step = workflow.split(f"- name: {step_name}\n", 1)[1]
         return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+
+    def test_manual_dispatch_input_validation(self):
+        script = self.workflow_script("Validate manual deployment inputs", "dc-smoke.yml")
+        defaults = {"GITHUB_REF": "refs/heads/master", "ENABLE_GCP_DEPLOY": "true",
+                    "PROMOTE_TO_PRODUCTION": "false", "FIRST_CUTOVER": "false",
+                    "PREPARE_DC_RETURN": "false", "VERIFY_DC_RETURN_DIGEST": ""}
+        for changes, error in (
+            ({"FIRST_CUTOVER": "true"}, "first_cutover requires promote_to_production"),
+            ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true"}, ""),
+            ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true", "PREPARE_DC_RETURN": "true"},
+             "first_cutover cannot be combined with DC return"),
+            ({"PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},
+             "Prepare and verify DC return in separate dispatches"),
+            ({"PREPARE_DC_RETURN": "true", "GITHUB_REF": "refs/heads/other"},
+             "Dispatch deployment from master"),
+            ({"VERIFY_DC_RETURN_DIGEST": APP_DIGEST, "ENABLE_GCP_DEPLOY": ""},
+             "Dispatch deployment from master"),
+            ({"ENABLE_GCP_DEPLOY": "", "GITHUB_REF": "refs/heads/other"}, ""),
+        ):
+            with self.subTest(changes=changes):
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                                        env={**os.environ, **defaults, **changes}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                self.assertIn(error, result.stdout)
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
