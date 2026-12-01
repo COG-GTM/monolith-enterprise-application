@@ -29,6 +29,17 @@ def changes_replication_credentials:
     mutates and (.address == "google_sql_user.reverse_replication[0]" or
                  .address == "google_secret_manager_secret_version.reverse_replication[0]"));
 
+def deletes_workload_sql_access:
+  (.change.actions | index("delete")) != null and
+  (.address as $address | [
+    "google_sql_user.runtime[\"app\"]",
+    "google_sql_user.runtime[\"liquibase\"]",
+    "google_project_iam_member.cloud_sql[\"app_connect\"]",
+    "google_project_iam_member.cloud_sql[\"app_login\"]",
+    "google_project_iam_member.cloud_sql[\"liquibase_connect\"]",
+    "google_project_iam_member.cloud_sql[\"liquibase_login\"]"
+  ] | index($address) != null);
+
 database_values(.prior_state.values) as $prior_db |
 database_values(.planned_values) as $planned_db |
 $prior_db.settings[0].connector_enforcement as $before |
@@ -36,6 +47,8 @@ $planned_db.settings[0].connector_enforcement as $after |
 [.resource_changes[]? | select(mutates and (allowed_database_change | not)) | .address] as $outside_allowlist |
 if ($outside_allowlist | length) > 0 then
   error("Changes outside the reverse-replication allowlist: " + ($outside_allowlist | join(", ")))
+elif any(.resource_changes[]?; deletes_workload_sql_access) then
+  error("Do not delete or replace workload Cloud SQL grants or IAM database users in a reverse-replication plan.")
 elif ($after != "REQUIRED" and $after != "NOT_REQUIRED") then
   error("The plan must show the intended Cloud SQL connector mode.")
 elif ($prior_db != null and $prior_db.database_version != $planned_db.database_version) then

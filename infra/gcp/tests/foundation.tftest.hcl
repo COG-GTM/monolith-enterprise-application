@@ -1068,6 +1068,30 @@ run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   expect_failures = [var.return_verification_target]
 }
 
+run "deduplicate_return_verifier_operator_and_ci_grants" {
+  command = plan
+
+  variables {
+    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access               = "private"
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    return_verification_target = {
+      tag_url           = "https://return-check---snowman-example-uc.a.run.app"
+      service_url       = "https://snowman-example-uc.a.run.app"
+      expected_revision = "snowman-00001-example"
+      invoker_member    = "serviceAccount:github-deploy@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job_iam_member.return_verification) == 0 &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).member == var.return_verification_target.invoker_member
+    )
+    error_message = "When CI is also the designated operator, only the CI resource may manage the job grant."
+  }
+}
+
 run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 

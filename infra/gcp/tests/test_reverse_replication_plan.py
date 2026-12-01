@@ -93,6 +93,21 @@ class ReverseReplicationPlanTest(unittest.TestCase):
             change(address, "update"),
         ], f"Changes outside the reverse-replication allowlist: {address}")
 
+    def test_rejects_deletes_and_replacements_of_workload_sql_access(self):
+        for workload in ("app", "liquibase"):
+            addresses = (
+                f'google_sql_user.runtime["{workload}"]',
+                f'google_project_iam_member.cloud_sql["{workload}_connect"]',
+                f'google_project_iam_member.cloud_sql["{workload}_login"]',
+            )
+            for address in addresses:
+                for actions in (("delete",), ("delete", "create"), ("create", "delete")):
+                    with self.subTest(address=address, actions=actions):
+                        self.check_gate(
+                            REQUIRED, REQUIRED, [change(address, *actions)],
+                            "Do not delete or replace workload Cloud SQL grants or IAM database users",
+                        )
+
     def test_rejects_database_version_change(self):
         self.check_gate(
             REQUIRED, REQUIRED, [change(DATABASE, "update")],

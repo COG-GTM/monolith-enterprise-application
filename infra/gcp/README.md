@@ -233,7 +233,9 @@ DNS/TLS, app, database and Slack destination are ready:
    is retired, auto-restart is disabled, and every old JVM has exited.
    Before routing, compare each audience entry in order with its own live
    Cloud Run, DC verification, or DC API backend ID, as the failback procedure
-   specifies.
+   specifies. Follow the same procedure to compare the running DC app's
+   `IAP_ADMIN_SUBJECTS` with the applied `iap_admin_subjects` before the
+   freeze and again before switching public health. Stop on any mismatch.
    Record passing private HTTPS listener, direct health, and signed-in DC
    reads while DC is read-only and before Cloud Run enters maintenance. If
    any fails, stop the rehearsal without starting the freeze. Rehearse an
@@ -724,7 +726,11 @@ Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 `terraform output -raw dc_app_iap_audience` in the production foundation
 state; leave Cloud Run's audience unchanged. Set
 `USER_OWNERSHIP_ENFORCED=false` for this pre-cutover DC rollout to preserve
-legacy writes; reads still require IAP and owner-or-admin authorization.
+legacy behavior only for direct `/user` writes without an IAP assertion.
+Reads still require IAP and owner-or-admin authorization. A `/user` write
+through IAP, including a pre-cutover canary, must present a valid IAP
+assertion and pass the route's authorization: use the row's owner or an
+approved admin where allowed, and an approved admin for admin-only routes.
 Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
 including through restarts, until the old direct-Jetty listener is retired
 and the old JVM has exited.
@@ -862,7 +868,9 @@ through planning, apply, and the digest checks below.
 
 Review the saved plan and run this gate before applying that same file.
 The gate rejects changes outside its database-resource allowlist and
-changes to an existing instance's Cloud SQL database version. It also
+changes to an existing instance's Cloud SQL database version. It rejects
+deletion or replacement of app or Liquibase Cloud SQL grants and IAM
+database users. It also
 rejects account or secret-version changes unless connector enforcement is
 REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
@@ -1012,27 +1020,8 @@ an operator from bypassing the saved-plan workflow.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
-   Quartz tables exist there. Before enabling Quartz, confirm the DC JVM
-   that ran Quartz has exited and cannot restart with Quartz enabled.
-   Record its Quartz `INSTANCE_NAME` from its startup logs or the scheduler
-   table. On the promoted primary, require zero fresh scheduler rows:
-
-   ```sql
-   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
-   FROM QRTZ_SCHEDULER_STATE
-   WHERE LAST_CHECKIN_TIME >
-         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
-   ```
-
-   A check-in newer than 22.5 seconds blocks startup. Older DC rows do
-   not block it; leave them for Cloud Run Quartz's cluster recovery.
-   Stale rows do not prove a JVM stopped. Only after both gates pass, attest
-   `cutover_reverse_replication_verified = true` and deploy the approved
-   cutover revision with `maintenance_mode = false` and
-   `quartz_enabled = true`; keep routine writes frozen through the cutover
-   checks. Retain the attestation for the lifetime of this completed cutover,
-   including failback and return. Reset it and restore safe defaults before
-   another DMS promotion.
+   Quartz tables exist there. Keep Cloud Run in maintenance with Quartz
+   off until the Liquibase and Quartz gates in cutover step 3 pass.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC with the post-switch checks, set
    `require_cloud_sql_connector = true` in a
@@ -1051,14 +1040,15 @@ an operator from bypassing the saved-plan workflow.
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
 `GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Artifact Registry Writer on
-the Snowman image repository for both image pushes, Cloud Run Developer on the
-Snowman service for service reads and updates, and Service Account User on
+the Snowman image repository for both image pushes, `snowmanCiAppDeployer` on
+the Snowman service for service and revision reads, updates and operation
+polling, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
 enabled. It also grants a custom role containing only
 `compute.backendServices.get` on the main Snowman load-balancer backend so
 #92 can verify the live IAP audience and that IAP is enabled. With
-`enable_liquibase_job = true`, it grants Cloud Run Developer
-on the job for update, run, and execution reads, and Service Account User
+`enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
+on the job for reads, updates, execution and polling, and Service Account User
 on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
@@ -1123,7 +1113,29 @@ the snooze once the applicable checks pass, unless it has already expired.
      --args=update --wait
    ```
 
-   Require a successful execution before unfreezing writes.
+   Require a successful execution, including repeatable 008's JobStore
+   validation, before enabling Quartz. Confirm reverse replication has
+   passed the canary gate above. Confirm the DC JVM that ran Quartz has
+   exited and cannot restart with Quartz enabled. Record its Quartz
+   `INSTANCE_NAME` from its startup logs or the scheduler table. On the
+   promoted primary, require zero fresh scheduler rows:
+
+   ```sql
+   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
+   FROM QRTZ_SCHEDULER_STATE
+   WHERE LAST_CHECKIN_TIME >
+         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
+   ```
+
+   A check-in newer than 22.5 seconds blocks startup. Leave older DC rows
+   for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
+   stopped. Only after all these gates pass, attest
+   `cutover_reverse_replication_verified = true` and deploy the approved
+   cutover revision with `maintenance_mode = false` and
+   `quartz_enabled = true`. Keep routine writes frozen through the cutover
+   checks. Retain the attestation for the lifetime of this completed cutover,
+   including failback and return. Reset it and restore safe defaults before
+   another DMS promotion.
 
 4. Before switching production DNS, confirm the production DC failback
    backends are provisioned as described below. Apply the production `iap_access_members`
@@ -1132,7 +1144,22 @@ the snooze once the applicable checks pass, unless it has already expired.
    and the DC API backend (not the DC verification backend). Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
-5. Before switching production DNS, require each caller to make one successful
+5. After Quartz preflight succeeds and before switching production DNS,
+   confirm the exact verified API revision is still ready, with
+   `MAINTENANCE_MODE=false`. Set `API_REVISION` to that revision and assign
+   it 100% of service traffic, not a target following `LATEST`:
+
+   ```sh
+   gcloud run services update-traffic snowman --project=PROJECT_ID --region=REGION \
+     --to-revisions="${API_REVISION}=100"
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.traffic)'
+   ```
+
+   Confirm the live configuration gives the named API revision 100% of
+   traffic. Verify its health and signed-in API access. If the allocation
+   or either check fails, keep DNS unchanged and routine writes frozen.
+   Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
@@ -1174,6 +1201,10 @@ the snooze once the applicable checks pass, unless it has already expired.
    Before closing the unauthenticated DC writer port, require every caller
    using the hardened private listener to make a successful authorized call
    on the Cloud Run IAP API for each route it uses, not just `/user`.
+   For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
+   the signed-in GET of its real row above satisfies that route's gate; it
+   must never delete that row. Exercise the delete route with the cross-user
+   admin canaries on approved disposable rows and in the staging rehearsal.
    An unverified caller blocks port closure and cutover sign-off. Keep DC
    in maintenance with writes blocked while resolving failures; do not
    use the private listener as a write fallback. Close the port only after
@@ -1260,9 +1291,16 @@ the snooze once the applicable checks pass, unless it has already expired.
    and job name. Stop if any grant is missing. Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. Run the CI release to publish both images, update and execute the Liquibase
-   job, then deploy the app. Confirm the job succeeds before admitting traffic;
-   verify VPN, DNS, HTTPS and IAP. The default revision serves only health.
+4. Run an actual staging CI release authenticated by WIF as the configured
+   CI deploy service account, without broader Cloud Run roles or an operator
+   completing any release step. From the workflow logs, verify that identity
+   publishes both images, updates and executes the Liquibase job, polls it
+   to success, and deploys the app and polls its update to completion. Confirm
+   it can read the resulting revision and verify traffic. Save the workflow
+   run link as evidence. If deploy or polling is denied, stop production
+   rollout and investigate the denied permission and scope; an IAM policy
+   read or mocked plan alone is not a pass. Verify VPN, DNS, HTTPS and IAP.
+   The default revision serves only health.
    For app and Quartz tests, first verify reverse replication and zero
    fresh scheduler rows in the staging cutover rehearsal, then set the cutover
    attestation and explicitly enable normal mode and Quartz in staging.
@@ -1424,6 +1462,11 @@ image digests before resuming CI.
    still replicating. Start or restart the DC app with
    `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`, and
    `USER_OWNERSHIP_ENFORCED=true` so it can serve reads without scheduling jobs.
+   Set DC's `IAP_ADMIN_SUBJECTS` to the comma-separated subjects in the
+   applied production Terraform `iap_admin_subjects` input, with no extras;
+   an empty input means an empty value. Verify the running DC process has
+   that exact value, not just the launch configuration. Before routing,
+   repeat the comparison if the DC process or the approved list changes.
    Keep both production route flags and the verification write canary off.
    From the designated ops host, check the private listener directly once
    for the verification, primary, and each retained API hostname. Set
@@ -1616,10 +1659,11 @@ image digests before resuming CI.
    redirects. If either read fails, stop
    and leave both public routes on Cloud Run.
 
-6. **Only after all the above gates pass**, set
-   `dc_failback.route_health = true` and run `terraform apply` without a plan
-   file, with `dc_failback.route_api = false`. At the approval prompt,
-   require both the URL map's top-level default service and the
+6. **Only after all the above gates pass**, including a fresh comparison
+   of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`, set
+   `dc_failback.route_health = true` and run an interactive Terraform apply
+   with `dc_failback.route_api = false`. At the approval
+   prompt, require both the URL map's top-level default service and the
    primary and retained API matchers' default services to remain unchanged. Reject
    the plan if it changes Cloud Run, either API default, or any other API
    routing. Both the health and API route plans must leave Cloud SQL settings
@@ -1635,7 +1679,8 @@ image digests before resuming CI.
    For a planned failback, keep `maintenance_mode = true` and
    `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
-   Then set `dc_failback.route_api = true`, disable the verification canary
+   Recheck the admin subjects if the list or process changed since the
+   health switch. Then set `dc_failback.route_api = true`, disable the verification canary
    with `dc_failback.enable_canary_write = false`, and apply in Terraform.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
@@ -2125,15 +2170,16 @@ run_api() {
 }
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
-  jq -e --arg revision "$RETURN_REVISION" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+  jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
+    --arg service_url "$SERVICE_URL" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
   JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
-to pass: its stored literal `EXPECTED_REVISION` must equal the intended
-`RETURN_REVISION` confirmed by the live tag mapping above. If the job
-read or comparison fails, do not execute it; fix the target and repeat
-both checks. After the gate passes:
+to pass: its stored literal `EXPECTED_REVISION`, `TAG_URL` and `SERVICE_URL`
+must match the intended revision and the two URLs read from the live
+service above. If the job read or comparison fails, do not execute it;
+fix the target and repeat both checks. After the gate passes:
 
 ```sh
 EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
