@@ -31,6 +31,8 @@ public class PubSubTopicPublisher implements DisposableBean {
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private static final Duration MIN_RETRY_BUDGET = Duration.ofSeconds(10);
+    private static final Duration INITIAL_RETRY_DELAY = Duration.ofMillis(100);
+    private static final long MIN_RPC_TIMEOUT_MS = 10;
 
     private final TopicName topicName;
     private final Publisher publisher;
@@ -47,12 +49,13 @@ public class PubSubTopicPublisher implements DisposableBean {
         }
         this.topicName = TopicName.of(projectId.trim(), topicId.trim());
         this.publishTimeoutMs = publishTimeoutMs;
-        Duration publishTimeout = Duration.ofMillis(publishTimeoutMs);
+        Duration publishTimeout = Duration.ofMillis(Math.max(publishTimeoutMs, MIN_RPC_TIMEOUT_MS));
+        Duration initialRetryDelay = publishTimeout.compareTo(INITIAL_RETRY_DELAY) < 0 ? publishTimeout : INITIAL_RETRY_DELAY;
         // The client library rejects retry budgets under 10s
         Duration retryBudget = publishTimeout.compareTo(MIN_RETRY_BUDGET) < 0 ? MIN_RETRY_BUDGET : publishTimeout;
         Publisher.Builder builder = Publisher.newBuilder(topicName)
             .setRetrySettings(RetrySettings.newBuilder()
-                .setInitialRetryDelayDuration(Duration.ofMillis(100))
+                .setInitialRetryDelayDuration(initialRetryDelay)
                 .setRetryDelayMultiplier(4.0)
                 .setMaxRetryDelayDuration(publishTimeout)
                 .setInitialRpcTimeoutDuration(publishTimeout)
