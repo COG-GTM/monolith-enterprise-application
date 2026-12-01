@@ -151,6 +151,19 @@ configured threshold in either environment. It cannot verify staging traffic or 
 freeze; the operator must verify the evidence and live policies before
 pausing writers.
 
+## Production paging preflight
+
+Use `deployment_environment = "production"` (the default) in production.
+Before the production write freeze, configure a non-empty
+`notification_channels` list with the on-call Cloud Monitoring channel
+resource names. Verify the live Snowman HTTPS health uptime policy is
+enabled, lists those channels, and can page the on-call team. Do not
+freeze writes if this check fails. Terraform rejects cutover attestation,
+cutover, failback or return fences, and API routing to DC in production
+without channels. Staging and local plans may leave the list empty if
+their tfvars set `deployment_environment` to `"staging"` or `"local"`,
+respectively; never use those values to bypass the production gate.
+
 ## Before a future staging deployment
 
 - Supply the existing billed `project_id`, `region` (defaults to `us-central1`),
@@ -484,13 +497,17 @@ pausing writers.
   `_Default` and that equivalent exclusions are live on any custom or
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
-  filters by status. The exclusion covers Snowman load-balancer and Cloud
-  Run request entries with a non-empty `password` query value in either
-  `httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
-  status or whether status is recorded. It matches mixed-case,
+  filters by status. For Snowman load-balancer and Cloud Run request logs,
+  the exclusion matches a non-empty `password` query value in
+  `httpRequest.requestUrl` for every method and in `httpRequest.referer`
+  only for GET and HEAD. Neither match depends on response status or
+  whether status is recorded. It matches mixed-case,
   single-, double-, and mixed-encoded key names. Bare keys and empty
-  values do not suppress logs. Deploy the app from #89, which rejects
-  password query keys on every route. The 5xx alert uses
+  values do not suppress logs. To preserve the write audit trail, a password
+  in a write's Referer is retained in request logs unless the request URL
+  itself matches the exclusion. This is an accepted risk: callers should
+  not send password-bearing page URLs. Deploy the app from #89, which
+  rejects password query parameters on every route. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
@@ -783,7 +800,8 @@ Before the production freeze, complete the
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
-[API rate-limit preflight](#api-rate-limit-preflight). Do not freeze writes
+[API rate-limit preflight](#api-rate-limit-preflight) and
+[production paging preflight](#production-paging-preflight). Do not freeze writes
 if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
@@ -2272,8 +2290,20 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR during the rollback window, set the recovery Terraform inputs
-`maintenance_mode = true` and `quartz_enabled = false` before clearing
+For PITR during the rollback window, pause routine writers and CI, and
+confirm in-flight deployments and Liquibase executions have finished.
+Before changing any maintenance inputs, verify the read-only DC health
+listener as in [DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
+If public health is not already there, set only `dc_failback.route_health
+= true` and keep `dc_failback.route_api = false`. Save and inspect a
+separate plan; approve only exact `/health` routing and its URL-map
+tests. Reject any Cloud Run service or revision change. Apply only the
+reviewed plan, then confirm public `GET /health` returns HTTP 200 with
+`status: UP` and correlates to a fresh DC listener log entry. Stop if
+the plan or live check fails.
+
+Only after verifying public health on DC, set the recovery Terraform
+inputs `maintenance_mode = true` and `quartz_enabled = false` before clearing
 `cutover_reverse_replication_verified` and setting
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
@@ -2281,16 +2311,8 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. Pause routine writers and CI, and confirm in-flight
-deployments and Liquibase executions have finished. Before changing
-`cloud_sql_instance_name` or importing, verify the read-only DC health listener as in
-[DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
-If public health is not already there, save and apply a separate
-health-only plan setting `dc_failback.route_health = true`; keep
-`dc_failback.route_api = false`. Verify the public `GET /health` returns
-HTTP 200 with `status: UP` and correlates to a fresh DC listener log
-entry. Stop if this check fails. If the unconditional deny is not already
-live, apply just the Cloud Armor policy change in
+the API to DC. If the unconditional deny is not already live, apply
+just the Cloud Armor policy change in
 [step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
 on every configured Cloud Run API policy. Do not run the shared database
 fence or switch the API to DC. With that deny live, set
@@ -2472,7 +2494,29 @@ and verify through the primary hostname.
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
-3. With the write deny still live, stage the approved digest with normal
+3. Before serving normal traffic, have the DBA preserve available binlogs
+   and exports from the former Cloud SQL primary. Record the restore
+   point and identify the valid commits after it. With writers and Quartz
+   still paused, reconcile or reapply those changes to the restored
+   instance and verify the result against the preserved evidence. Do not
+   blindly replay the transaction that triggered recovery. If any
+   valid changes will not be recovered, including an unknown delta when
+   evidence is unavailable, record explicit data-owner approval for the
+   accepted loss. Keep writes fenced and stop unless each delta is
+   reconciled or covered by that recorded approval.
+4. Before deploying any revision with `QUARTZ_ENABLED=true`, clear all
+   tags pointing to revisions that use the former primary. Remove their
+   traffic and minimum instances, or delete the revisions. Inventory
+   all former-primary revisions, including ones that were never tagged.
+   Require zero active and idle instances per revision in
+   `run.googleapis.com/container/instance_count` after the drain. Check
+   former-primary app logs for no new Quartz starts. On the former
+   primary, confirm `QRTZ_SCHEDULER_STATE` has no fresh `snowman`
+   check-ins and `QRTZ_FIRED_TRIGGERS` has no live `snowman` executions.
+   A stale row is not a live execution only if its owning instance is
+   confirmed stopped. Keep writes fenced and Quartz off if drain evidence
+   is missing or any former scheduler could still be running.
+5. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.

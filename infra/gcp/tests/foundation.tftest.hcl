@@ -54,6 +54,7 @@ override_resource {
 }
 
 variables {
+  deployment_environment      = "staging"
   project_id                  = "snowman-test"
   app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
   liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
@@ -117,11 +118,12 @@ run "exclude_request_logs_with_password_query" {
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
         AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
-             httpRequest.referer =~ "${local.password_query_url_pattern}")
+             ((httpRequest.requestMethod="GET" OR httpRequest.requestMethod="HEAD") AND
+              httpRequest.referer =~ "${local.password_query_url_pattern}"))
       EOT
       )
     )
-    error_message = "Exclude matching Snowman request logs regardless of response status."
+    error_message = "Exclude matching request URLs at any method and status, but apply the Referer exclusion only to GET and HEAD."
   }
 
   assert {
@@ -175,6 +177,31 @@ run "exclude_request_logs_with_password_query" {
       )[0], example.referer)) == example.excluded
     ])
     error_message = "The referer clause must independently match non-empty password query values, including encoded keys, without matching empty values, other keys or fragments."
+  }
+
+  assert {
+    condition = alltrue([
+      for example in [
+        { method = "GET", url = "/read", referer = "/page?password=example", excluded = true },
+        { method = "HEAD", url = "/read", referer = "/page?password=example", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?password=example", excluded = false },
+        { method = "POST", url = "/client/new?password=example", referer = "/page", excluded = true },
+        ] : (
+        can(regex(regex(
+          "httpRequest[.]requestUrl =~ \"([^\"]+)\"",
+          google_logging_project_exclusion.password_query_requests.filter
+          )[0], example.url)) || (
+          contains(flatten(regexall(
+            "httpRequest[.]requestMethod=\"([^\"]+)\"",
+            google_logging_project_exclusion.password_query_requests.filter
+            )), example.method) && can(regex(regex(
+            "httpRequest[.]referer =~ \"([^\"]+)\"",
+            google_logging_project_exclusion.password_query_requests.filter
+          )[0], example.referer))
+        )
+      ) == example.excluded
+    ])
+    error_message = "Keep write request logs when only the Referer matches, but suppress them when the request URL matches."
   }
 }
 
@@ -1293,6 +1320,67 @@ run "reject_reverse_replication_attestation_without_instance" {
   }
 
   expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "reject_production_attestation_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_targeted_production_fence_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment   = "production"
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+    cloud_sql_failback_fence = true
+    notification_channels    = [" "]
+  }
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "allow_production_cutover_fence_with_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment = "production"
+    api_rate_limit         = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only  = true
+    notification_channels  = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  assert {
+    condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
+    error_message = "The production health uptime alert must use the configured on-call channels."
+  }
+}
+
+run "allow_nonproduction_fence_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment = "local"
+    api_rate_limit         = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only  = true
+  }
+
+  assert {
+    condition     = length(google_monitoring_alert_policy.health_uptime.notification_channels) == 0
+    error_message = "Nonproduction can leave paging channels empty."
+  }
 }
 
 run "reject_cutover_attestation_without_api_throttle" {
@@ -2696,12 +2784,19 @@ run "public_health_uptime_pages_the_on_call_channels" {
       google_monitoring_alert_policy.health_uptime.enabled &&
       toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter == "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"snowman-health-fixture\"" &&
-      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_LT" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
       one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).duration == "60s" &&
-      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE"
+      alltrue([
+        for aggregation in one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold[0].aggregations :
+        aggregation.alignment_period == "60s" &&
+        aggregation.per_series_aligner == "ALIGN_NEXT_OLDER" &&
+        aggregation.cross_series_reducer == "REDUCE_COUNT_FALSE" &&
+        toset(aggregation.group_by_fields) == toset(["metric.label.check_id"])
+      ]) &&
+      length(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations) == 1
     )
-    error_message = "Failures of the existing public health check must trigger an alert on the on-call channels."
+    error_message = "The existing public health check must page on-call only when more than one checker location fails."
   }
 }
 

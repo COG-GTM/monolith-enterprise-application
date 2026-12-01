@@ -55,14 +55,15 @@ locals {
 resource "google_logging_project_exclusion" "password_query_requests" {
   project     = var.project_id
   name        = "password-query-requests"
-  description = "Exclude request logs with a non-empty password query value in the request URL or referer, regardless of response status."
+  description = "Exclude password queries in request URLs for every method and in referers for GET and HEAD, regardless of status."
   disabled    = false
 
   filter = <<-EOT
     ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${local.snowman_name}") OR
      (resource.type="cloud_run_revision" AND resource.labels.service_name="${local.snowman_name}" AND log_id("run.googleapis.com/requests")))
     AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
-         httpRequest.referer =~ "${local.password_query_url_pattern}")
+         ((httpRequest.requestMethod="GET" OR httpRequest.requestMethod="HEAD") AND
+          httpRequest.referer =~ "${local.password_query_url_pattern}"))
   EOT
 
   depends_on = [google_project_service.foundation["logging.googleapis.com"]]
