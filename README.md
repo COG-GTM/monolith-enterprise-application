@@ -6,6 +6,7 @@
 
 - [Preamble](#preamble)
 - [Pre-requisites](#prerequisites)
+- [Simulate the data center locally](#simulate-the-data-center-locally)
 - [Software Architecture](#architecture)
 - [Database Design](#db-design)
 - [Data Access](#data-access)
@@ -67,6 +68,30 @@ For local app runs, if `JDBC_URL` is unset, `run.sh` supplies the local URL and
 fills in any unset username or password with the development values above.
 An explicit URL, including a Cloud SQL IAM URL, disables these defaults.
 The packaged JAR does not supply defaults; containers launch Java directly.
+
+### Simulate the data center locally
+
+With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
+ActiveMQ Classic, and a stub for the legacy client-system:
+
+```sh
+docker compose up --build -d
+python3 scripts/dc/smoke.py
+docker compose down
+```
+
+The one-shot Liquibase service applies the repository changelog after MySQL is
+ready; Snowman starts only after that service exits successfully and ActiveMQ
+and the stub are ready. Only Snowman is published to the host, at
+`http://127.0.0.1:8090`. The database credentials and seeded records are for this
+disposable local setup only. To remove the local MySQL data, run
+`docker compose down --volumes`.
+
+The smoke test waits for Snowman's database health check and exercises the
+current HTTP endpoint baseline, including existing failures and fail-closed
+IAP routes. It verifies that seeded client 6 (which has no local projects)
+receives the stub's project via the bound client-system path. GitHub Actions
+runs the same smoke test on pull requests.
 
 ### <a name="architecture"></a>Software Architecture
 
