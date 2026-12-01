@@ -433,8 +433,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    If running an optional approved IAP writer canary, do so only after that
    drain and before the database fence. Then drain it, remove the temporary
    route, DNS, IAP grants and audience, and keep hardened DC in maintenance.
-   If a pre-freeze early-handoff canary fails, stop the handoff and keep
-   legacy DC as the only writer until cutover.
+   If a pre-freeze early-handoff canary fails, stop the handoff. Disable
+   the replacement writer route and verify it no longer admits writes.
+   Reconcile or delete any disposable canary writes and verify the database
+   result before allowing legacy DC to resume as the only writer until
+   cutover.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
    verify `@@GLOBAL.super_read_only = ON` to fence operators. Drain

@@ -566,8 +566,11 @@ cutover, verify an IAP-backed replacement for every writer and method/route
 on the matching staging API, using the writer's intended credentials and
 disposable data. Verify the expected database result. Stop and drain
 legacy writes before allowing writes on the hardened app sharing its
-database. If a pre-freeze early-handoff canary fails, stop the handoff and
-keep legacy DC as the only writer until cutover. Do not reopen the legacy
+database. If a pre-freeze early-handoff canary fails, stop the handoff.
+Disable the replacement writer route and verify it no longer admits
+writes. Reconcile or delete any disposable canary writes and verify the
+database result before allowing legacy DC to resume as the only writer
+until cutover. Do not reopen the legacy
 listener as a fallback after the production freeze. Leave `Sec-Fetch-Site`
 unset in programmatic writer and canary requests; the hardened build with
 #89 `5479dc1` rejects signed writes carrying `cross-site` or `same-site`.
