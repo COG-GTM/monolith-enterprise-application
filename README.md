@@ -42,13 +42,15 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 17
 - Maven
 - MySQL
  
  
-1. Start up MySQL Server 
-2. run `run.sh` script
+1. Start MySQL and create the application database if it does not exist.
+2. Run `mvn liquibase:update` against that database (see [Database Migration](#database-migration)).
+3. Build the JAR with `mvn package -Dliquibase.should.run=false`.
+4. Start the app with `./run.sh`.
 
 ### <a name="architecture"></a>Software Architecture
 
