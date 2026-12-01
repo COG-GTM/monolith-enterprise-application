@@ -7,6 +7,7 @@ import org.junit.rules.TemporaryFolder;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
+import org.quartz.TriggerKey;
 import org.quartz.spi.JobFactory;
 import org.springframework.beans.factory.config.TypedStringValue;
 import org.springframework.context.support.GenericXmlApplicationContext;
@@ -89,16 +90,33 @@ public class QuartzWorkerFailoverUTest {
                 assertTrue("Survivor ran while worker still held the job", ticks(survivorEvents).isEmpty());
                 var lost = ticks(workerEvents);
                 assertEquals(1, lost.size());
+                Tick interrupted = lost.get(0);
+                assertEquals(TriggerKey.triggerKey("simpleTrigger"), interrupted.trigger());
+                assertEquals("Worker must hold this exact trigger and tick immediately before it is killed",
+                    Integer.valueOf(1), jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM QRTZ_FIRED_TRIGGERS
+                        WHERE SCHED_NAME = ? AND INSTANCE_NAME = 'worker' AND STATE = 'EXECUTING'
+                          AND ENTRY_ID = ? AND TRIGGER_NAME = ? AND TRIGGER_GROUP = ? AND SCHED_TIME = ?
+                        """, Integer.class, schedulerName, interrupted.fireId(), interrupted.trigger().getName(),
+                        interrupted.trigger().getGroup(), interrupted.scheduled()));
                 worker.destroyForcibly();
                 assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
 
                 await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(25));
                 var resumed = ticks(survivorEvents);
+                assertEquals("Cluster recovery must clear the killed worker's fire record",
+                    Integer.valueOf(0), jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM QRTZ_FIRED_TRIGGERS WHERE SCHED_NAME = ? AND ENTRY_ID = ?
+                        """, Integer.class, schedulerName, interrupted.fireId()));
                 assertTrue(resumed.stream().noneMatch(Tick::recovering));
-                assertTrue(resumed.stream().allMatch(tick -> tick.scheduled() > lost.get(0).scheduled()));
+                assertTrue("Survivor must fire the same trigger", resumed.stream()
+                    .allMatch(tick -> interrupted.trigger().equals(tick.trigger())));
+                assertTrue("Survivor must not replay the lost tick", resumed.stream()
+                    .allMatch(tick -> tick.scheduled() > interrupted.scheduled()));
                 assertEquals(resumed.size(), resumed.stream().map(Tick::scheduled).distinct().count());
-                System.out.printf("Quartz worker killed in tick %d; survivor resumed at %d and %d without recovery%n",
-                    lost.get(0).scheduled(), resumed.get(0).scheduled(), resumed.get(1).scheduled());
+                System.out.printf("Quartz worker killed while holding %s (EXECUTING) at tick %d; "
+                        + "survivor resumed the same trigger at %d and %d without replay%n",
+                    interrupted.trigger(), interrupted.scheduled(), resumed.get(0).scheduled(), resumed.get(1).scheduled());
             }
         } finally {
             if (worker.isAlive()) {
@@ -155,14 +173,15 @@ public class QuartzWorkerFailoverUTest {
         try {
             return Files.readAllLines(events).stream().filter(line -> !line.isEmpty()).map(line -> {
                 String[] fields = line.split(",");
-                return new Tick(Long.parseLong(fields[0]), Boolean.parseBoolean(fields[1]));
+                return new Tick(Long.parseLong(fields[0]), Boolean.parseBoolean(fields[1]),
+                    TriggerKey.triggerKey(fields[2], fields[3]), fields[4]);
             }).toList();
         } catch (IOException e) {
             throw new AssertionError(e);
         }
     }
 
-    private record Tick(long scheduled, boolean recovering) {
+    private record Tick(long scheduled, boolean recovering, TriggerKey trigger, String fireId) {
     }
 
     public static class Worker {
@@ -186,7 +205,9 @@ public class QuartzWorkerFailoverUTest {
         @Override
         protected void executeInternal(JobExecutionContext context) {
             try {
-                Files.writeString(events, context.getScheduledFireTime().getTime() + "," + context.isRecovering() + "\n",
+                TriggerKey trigger = context.getTrigger().getKey();
+                Files.writeString(events, "%d,%b,%s,%s,%s%n".formatted(context.getScheduledFireTime().getTime(),
+                    context.isRecovering(), trigger.getName(), trigger.getGroup(), context.getFireInstanceId()),
                     StandardOpenOption.APPEND);
                 if (block) {
                     Thread.currentThread().join();
