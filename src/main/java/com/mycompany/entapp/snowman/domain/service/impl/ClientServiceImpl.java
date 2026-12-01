@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -81,7 +82,8 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private ResponseEntity<String> makeRequest(int clientId) {
-        return restTemplate.getForEntity(clientSystemUrl + "/client/{clientId}/projects", String.class, clientId);
+        var uri = URI.create(clientSystemUrl + "/client/" + clientId + "/projects");
+        return restTemplate.getForEntity(uri, String.class);
     }
 
     @Override
