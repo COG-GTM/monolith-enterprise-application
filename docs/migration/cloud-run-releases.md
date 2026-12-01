@@ -1483,12 +1483,16 @@ Before production cutover, time both paths with the rollback window open:
 For each drill, record RTO from the simulated outage until the primary-host
 canaries and `LATEST` rechecks pass and Cloud Run serves normal traffic.
 Record start and end times and route, revision, and fence evidence.
-For both paths, record the former Cloud SQL primary's final commit boundary
-after verifying the drain and confirming no writers can still commit.
+For each drill, pause or deny all other staging writers and drain their
+in-flight transactions before writing a marker to the Cloud SQL primary.
+Record the marker's acknowledgement timestamp independently, stop the
+marker writer, and keep all staging writes paused or denied until the
+simulated outage. Record evidence from the rehearsal write log that no
+write was acknowledged after the marker.
 Before reconciliation, measure RPO from the restore-point timestamp to
-the last committed write at that boundary. Record both timestamps; do not
-substitute the DC replica's last applied commit. Missing evidence, RPO
-over five minutes, or RTO over one hour on either path blocks production cutover.
+that last acknowledged primary write. Record both timestamps; do not
+substitute the DC replica's timestamp. Missing evidence, RPO over five
+minutes, or RTO over one hour on either path blocks production cutover.
 
 ### PITR after DC retirement
 
