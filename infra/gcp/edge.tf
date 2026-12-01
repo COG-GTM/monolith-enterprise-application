@@ -24,12 +24,23 @@ resource "google_compute_region_network_endpoint_group" "health" {
   }
 }
 
+resource "google_compute_region_network_endpoint_group" "predns" {
+  count                 = var.predns_hostname == null ? 0 : 1
+  name                  = "snowman-predns"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.app.name
+  }
+}
+
 resource "google_compute_security_policy" "app" {
-  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"])
+  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"], var.predns_hostname == null ? [] : ["predns"])
   name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
   dynamic "rule" {
-    for_each = each.key == "app" && var.forced_failback_fence ? [1] : []
+    for_each = contains(["app", "predns"], each.key) && var.forced_failback_fence ? [1] : []
 
     content {
       action      = "deny(502)"
@@ -51,7 +62,7 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(502)"
       priority    = 10
-      description = "Keep Cloud Run API read-only while verifying the return"
+      description = "Keep the primary Cloud Run API read-only during traffic verification"
 
       match {
         expr {
@@ -84,7 +95,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = contains(["app", "dc-api"], each.key) ? "allow" : "deny(403)"
+    action   = contains(["app", "dc-api", "predns"], each.key) ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -210,7 +221,8 @@ resource "google_compute_backend_service" "app" {
   }
 
   log_config {
-    enable = false
+    enable      = true
+    sample_rate = 1.0
   }
 
   depends_on = [google_cloud_run_v2_service_iam_member.iap]
@@ -219,6 +231,44 @@ resource "google_compute_backend_service" "app" {
 resource "google_iap_web_backend_service_iam_member" "access" {
   for_each            = var.iap_access_members
   web_backend_service = google_compute_backend_service.app.name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+}
+
+resource "google_compute_backend_service" "predns" {
+  count                 = var.predns_hostname == null ? 0 : 1
+  name                  = "snowman-predns"
+  protocol              = "HTTP"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app["predns"].id
+
+  backend {
+    group = google_compute_region_network_endpoint_group.predns[0].id
+  }
+
+  iap {
+    enabled = true
+  }
+
+  log_config {
+    enable = false
+  }
+
+  depends_on = [google_cloud_run_v2_service_iam_member.iap]
+}
+
+data "google_project" "predns" {
+  count      = var.predns_hostname == null ? 0 : 1
+  project_id = var.project_id
+}
+
+locals {
+  predns_backend_audience = var.predns_hostname == null ? null : "/projects/${data.google_project.predns[0].number}/global/backendServices/${google_compute_backend_service.predns[0].generated_id}"
+}
+
+resource "google_iap_web_backend_service_iam_member" "predns" {
+  for_each            = var.predns_hostname == null ? toset([]) : var.predns_iap_access_members
+  web_backend_service = google_compute_backend_service.predns[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
 }
@@ -255,6 +305,17 @@ resource "google_iap_settings" "app_programmatic_access" {
   }
 }
 
+resource "google_iap_settings" "predns_programmatic_access" {
+  count = var.predns_hostname != null && var.iap_programmatic_client_id != null ? 1 : 0
+  name  = "projects/${data.google_project.iap_programmatic_access[0].number}/iap_web/compute/services/${google_compute_backend_service.predns[0].generated_id}"
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.iap_programmatic_client_id]
+    }
+  }
+}
+
 check "iap_audience" {
   data "google_project" "deployment" {
     project_id = var.project_id
@@ -265,6 +326,11 @@ check "iap_audience" {
       "/projects/${data.google_project.deployment.number}/global/backendServices/${google_compute_backend_service.app.generated_id}"
     )
     error_message = "iap_audience does not match the IAP-protected API backend. Update it to the current project number and numeric backend ID before admitting traffic."
+  }
+
+  assert {
+    condition     = var.predns_iap_audience == local.predns_backend_audience
+    error_message = "predns_iap_audience must match the pre-DNS IAP backend before publishing its hostname or running canaries."
   }
 }
 
@@ -352,7 +418,7 @@ resource "google_compute_url_map" "app" {
 
     content {
       name            = "snowman-predns"
-      default_service = google_compute_backend_service.app.id
+      default_service = google_compute_backend_service.predns[0].id
 
       path_rule {
         paths   = [local.health_path]
@@ -367,7 +433,7 @@ resource "google_compute_url_map" "app" {
     content {
       host    = test.value[0]
       path    = test.value[1]
-      service = test.value[1] == local.health_path ? local.active_health_backend : google_compute_backend_service.app.id
+      service = test.value[1] == local.health_path ? local.active_health_backend : google_compute_backend_service.predns[0].id
     }
   }
 

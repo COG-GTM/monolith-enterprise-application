@@ -116,6 +116,17 @@ run "programmatic_iap_is_opt_in" {
   command = plan
 
   assert {
+    condition = (
+      length(google_compute_backend_service.predns) == 0 &&
+      length(google_compute_region_network_endpoint_group.predns) == 0 &&
+      length(google_iap_web_backend_service_iam_member.predns) == 0 &&
+      length(google_iap_settings.predns_programmatic_access) == 0 &&
+      output.predns_backend_iap_audience == null
+    )
+    error_message = "Keep the pre-DNS backend, NEG, and IAP access absent unless the hostname is configured."
+  }
+
+  assert {
     condition     = length(google_iap_settings.app_programmatic_access) == 0 && output.iap_programmatic_client_id == null
     error_message = "Do not change IAP settings when no OAuth client is configured."
   }
@@ -2322,6 +2333,9 @@ run "route_primary_api_and_health_to_dc" {
     additional_certificate_domains            = ["OLD.snowman.example.org"]
     detached_certificate_domains              = ["retired.snowman.example.org"]
     predns_hostname                           = "Preflight.snowman.example.org"
+    predns_iap_access_members                 = ["user:snowman-canary@example.org", "serviceAccount:snowman-canary@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+    return_api_read_only                      = true
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -2365,22 +2379,76 @@ run "route_primary_api_and_health_to_dc" {
     values          = { id = "projects/snowman-test/global/sslCertificates/predns" }
   }
 
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_compute_region_network_endpoint_group.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/regions/us-central1/networkEndpointGroups/snowman-predns" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["app"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["predns"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-predns" }
+  }
+
+  assert {
+    condition = (
+      one(google_compute_backend_service.predns[0].iap).enabled &&
+      one(google_compute_backend_service.predns[0].backend).group == google_compute_region_network_endpoint_group.predns[0].id &&
+      one(google_compute_region_network_endpoint_group.predns[0].cloud_run).service == google_cloud_run_v2_service.app.name &&
+      google_compute_region_network_endpoint_group.predns[0].network_endpoint_type == "SERVERLESS" &&
+      google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
+      google_compute_backend_service.predns[0].security_policy != google_compute_backend_service.app.security_policy &&
+      toset([for grant in google_iap_web_backend_service_iam_member.predns : grant.member]) == var.predns_iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.predns :
+      grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.predns[0].name]) &&
+      google_iap_settings.predns_programmatic_access[0].name == "projects/123456789012/iap_web/compute/services/987654325" &&
+      toset(one(one(google_iap_settings.predns_programmatic_access[0].access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      output.predns_backend_iap_audience == var.predns_iap_audience &&
+      one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "IAP_AUDIENCE"]) == "${var.iap_audience},${output.predns_backend_iap_audience}"
+    )
+    error_message = "The pre-DNS backend must isolate canary grants and its WAF and send an audience accepted by the same Cloud Run app."
+  }
+
+  assert {
+    condition = (
+      one(google_compute_backend_service.app.log_config).enable &&
+      one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
+      length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
+      toset(google_compute_security_policy.app["predns"].rule) == toset([
+        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 10
+      ])
+    )
+    error_message = "Log every primary request and enforce the temporary write deny only on the primary policy, preserving all baseline WAF rules on pre-DNS."
+  }
+
   assert {
     condition = (
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman-predns"]) == "preflight.snowman.example.org" &&
-      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-predns"]) == google_compute_backend_service.app.id &&
-      one(google_compute_backend_service.app.iap).enabled &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-predns"]) == google_compute_backend_service.predns[0].id &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "snowman-predns"]) == toset(["/health"]) &&
       one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "snowman-predns"]) == google_compute_backend_service.dc_health[0].id &&
       { for test in google_compute_url_map.app.test : test.path => test.service if test.host == "preflight.snowman.example.org" } == {
         "/health"       = google_compute_backend_service.dc_health[0].id
-        "/health/other" = google_compute_backend_service.app.id
-        "/user/1"       = google_compute_backend_service.app.id
+        "/health/other" = google_compute_backend_service.predns[0].id
+        "/user/1"       = google_compute_backend_service.predns[0].id
       } &&
       one(one(google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].managed).domains) == "preflight.snowman.example.org" &&
       contains(google_compute_target_https_proxy.app.ssl_certificates, google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"].id)
     )
-    error_message = "The pre-DNS host must attach its certificate and use the active health backend for exact /health only. Its API must still use the Cloud Run IAP backend during failback."
+    error_message = "The pre-DNS host must attach its certificate, use the active health backend for exact /health only, and send API traffic only to the pre-DNS IAP backend."
   }
 
   assert {
@@ -3371,9 +3439,29 @@ run "reject_predns_hostname_collision" {
   variables {
     additional_certificate_domains = ["old.snowman.example.org"]
     predns_hostname                = "OLD.snowman.example.org"
+    predns_iap_access_members      = ["user:snowman-canary@example.org"]
+    predns_iap_audience            = "/projects/123456789012/global/backendServices/987654325"
   }
 
   expect_failures = [var.predns_hostname]
+}
+
+run "reject_public_predns_access" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["allAuthenticatedUsers"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  expect_failures = [var.predns_iap_access_members]
 }
 
 run "detach_drained_certificate_before_deletion" {

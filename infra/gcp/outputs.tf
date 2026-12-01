@@ -14,8 +14,13 @@ output "liquibase_job" {
 }
 
 output "iap_programmatic_client_id" {
-  description = "OAuth audience for caller ID tokens on the main API and enabled DC verification backends, or null when not configured."
+  description = "OAuth audience for caller ID tokens on the main API and enabled pre-DNS and DC backends, or null when not configured."
   value       = var.iap_programmatic_client_id
+}
+
+output "predns_backend_iap_audience" {
+  description = "Numeric IAP JWT audience of the pre-DNS API backend, or null when disabled."
+  value       = local.predns_backend_audience
 }
 
 output "cloud_sql_connection_name" {

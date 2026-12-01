@@ -86,11 +86,11 @@ or test real service behavior.
   permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
-  Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification. Use
-  the numeric project number and backend ID, not an OAuth client ID or a
-  backend name. Cloud Run keeps this single audience; only the DC app needs
-  the three-value list. DMS and staging bootstrap plans that omit the app do
-  not need this input.
+  Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification and,
+  when pre-DNS is enabled, appends `predns_iap_audience` as a second,
+  comma-separated value. Use the numeric project number and backend IDs,
+  not an OAuth client ID or a backend name. DMS and staging bootstrap plans
+  that omit the app do not need this input.
   Cloud Run pins `REQUEST_BODY_MAX_BYTES=65536`. On `/user` routes, method
   or content-type matching (HTTP 405 or 415) and required IAP authentication
   (HTTP 401) can reject a request before the body-size check returns HTTP 413.
@@ -262,8 +262,8 @@ or test real service behavior.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
-  Cloud Run. The same client is registered on the DC verification backend
-  when enabled; it does not change the public health route.
+  Cloud Run. The same client is registered on the optional pre-DNS and DC
+  verification backends; it does not change the public health route.
 
   Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
@@ -484,20 +484,59 @@ is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
-DC verification hostnames. In a separate interactive apply, verify the
-plan attaches its managed certificate to the existing HTTPS proxy and
-maps its API to the production `snowman` IAP backend and exact `/health`
-to the same health backend as the primary hostname, with no
-routing or DNS changes for existing hostnames. Publish the new hostname's
-A record using `terraform output -raw load_balancer_ip`. Wait for its
-certificate to be active and verify trusted HTTPS, that an unauthenticated
-API request is rejected or sent to IAP sign-in, and that an approved
-production identity reaches Cloud Run through IAP (the expected maintenance
-response is acceptable before the writable revision is deployed). Stop
-before the freeze if any of these checks fail. Leave the hostname attached
-through the pre-DNS canaries. To retire it, remove its DNS record, allow
-the TTL and traffic to drain, then move it from `predns_hostname` to
-`detached_certificate_domains` and apply before deleting the certificate.
+DC verification hostnames. Keep its DNS unpublished during setup. Set
+`predns_iap_access_members` to only the individually approved canary
+principals or a dedicated, vetted canary group. Do not copy
+`iap_access_members` or reuse general access groups. Inspect broader
+IAP grants and group memberships for inherited access; do not continue
+if ordinary users can reach this backend.
+
+Use a Cloud Run image containing PR #89 commit `20f290a` or later with
+comma-separated IAP audience support. Before using #92 to release with
+pre-DNS enabled, require its preflight to verify the main backend audience
+is present and permit the explicitly configured second audience. A
+singleton-only release check will reject this configuration.
+If the pre-DNS backend does not
+exist, temporarily set
+`predns_iap_audience = "/projects/0/global/backendServices/0"` and use an
+interactive apply targeting `google_compute_backend_service.predns` to
+create the backend and NEG without publishing the hostname. The temporary
+second audience matches no real assertion and leaves the main audience
+in place. Read the backend's numeric ID:
+
+```sh
+gcloud compute backend-services describe snowman-predns --global \
+  --project=PROJECT_ID --format='value(id)'
+```
+
+Set `predns_iap_audience` to its real
+`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`.
+After the full apply, compare it with
+`terraform output -raw predns_backend_iap_audience`.
+In a separate interactive apply, verify the plan attaches its managed
+certificate, maps only this hostname's API to the dedicated
+`snowman-predns` IAP backend, and leaves exact `/health` on the same health
+backend as the primary hostname. Both IAP backends reach the same Cloud
+Run service through separate NEGs and have separate Cloud Armor policies
+with the same baseline WAF rules. Only the primary policy gets the
+temporary `return_api_read_only` method deny.
+Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
+by the pre-DNS audience and that existing hostnames are unchanged. If
+traffic is pinned, the template update alone will not update the serving
+revision; verify the actual traffic target before continuing.
+
+Publish its A record using `terraform output -raw load_balancer_ip` and
+wait for the certificate to be active. Verify trusted HTTPS, that an
+unauthenticated API request is rejected or sent to sign-in, and that an
+ordinary signed-in production user not approved for this canary receives
+an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
+pre-DNS API. Verify that an approved production identity reaches Cloud
+Run through IAP (maintenance is acceptable before the writable revision).
+Stop before the freeze if any check fails. Leave the hostname attached
+through the pre-DNS canaries. To retire it, remove its DNS record, wait
+for traffic and the TTL to drain, and clear `predns_iap_access_members` and
+`predns_iap_audience` when moving `predns_hostname` to
+`detached_certificate_domains`. Apply before deleting the certificate.
 
 Before the same freeze, run `liquibase status --verbose` from the exact
 digest-pinned cutover job image against a staging or DC-snapshot copy that
@@ -947,7 +986,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    and test results do not carry over.
 5. After Quartz preflight succeeds and before switching production DNS,
    confirm the exact verified API revision is still ready, with
-   `MAINTENANCE_MODE=false`. Set `API_REVISION` to that revision and assign
+   `MAINTENANCE_MODE=false`. Before moving traffic, set
+   `return_api_read_only = true` in a separate interactive apply. Verify the
+   primary `snowman` policy has a non-preview priority-10 `deny(502)` for
+   every method except GET and HEAD and the pre-DNS policy does not.
+   Confirm the primary backend logs all requests for the deny probe.
+   Set `API_REVISION` to the verified revision and assign
    it 100% of service traffic, not a target following `LATEST`:
 
    ```sh
@@ -983,10 +1027,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
    Before switching production DNS, require each caller to make one successful
-   read-only call through the **production main IAP backend**: browser sign-in
+   read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
-   client ID registered on that production backend as its audience. Use an
-   verified `predns_hostname` HTTPS endpoint on that production backend;
+   client ID registered on that backend as its audience. Use the verified
+   `predns_hostname` HTTPS endpoint with explicitly approved principals;
    do not use the DC verification hostname or the private Cloud Run tag.
    Include the migrated DC readers in this check; their usual reads on the
    DC verification hostname do not count. Stop if the endpoint is not ready
@@ -999,10 +1043,22 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    **Before moving DNS or resuming routine writes**, inventory every
    production writer and the methods and routes it uses, including
-   non-`/user` routes. Keep DC in maintenance and allow only approved
+   non-`/user` routes. As an ordinary signed-in user, send a disposable
+   `POST /client/new` with a unique name and no projects through the
+   primary hostname, pinned to the new load balancer IP with
+   `curl --resolve` so the primary TLS name and Host header are preserved.
+   Require trusted TLS, HTTP 502, and a matching primary load balancer
+   Cloud Armor deny log for the request, not an IAP denial or application
+   error. Correlate the exact host, path, and a unique non-secret User-Agent.
+   Verify zero rows with that client name in Cloud SQL before and after.
+   If any result is missing or fails, keep the deny in place, re-pin
+   maintenance, and stop before writer canaries or DNS.
+   Immediately before any writer canary, repeat the
+   ordinary signed-in user's IAP-generated HTTP 403 check on the
+   pre-DNS API; stop if it does not pass. Keep DC in maintenance and allow only approved
    canaries on the writable Cloud Run API. Each writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
-   through the production Cloud Run IAP backend, not the tag, and verify
+   through the dedicated pre-DNS IAP backend, not the tag, and verify
    an authorized call for each supported method and route it uses. Use
    approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
@@ -1079,6 +1135,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    remove any remaining tags from the maintenance revision, let in-flight
    requests drain, delete it, and confirm it is absent and no longer
    running. Keep routine writes and CI paused until these checks pass.
+   Keep the primary write deny in place until every writer canary and
+   post-DNS check passes. Then set `return_api_read_only = false` in a
+   separate interactive apply. Verify the deny is gone and the normal WAF
+   and pre-DNS IAP isolation are unchanged before resuming writes and CI.
 
 ### First staging rollout after ARB approval
 
@@ -1517,20 +1577,22 @@ traffic switch to provision the verification hostname.
    pass within the change window, keep the write canary disabled and stop.
    Confirm `dc_failback.canary_write_path = "/client/new"` before setting
    `dc_failback.enable_canary_write = true` and applying with
-   `dc_failback.route_api = false`. As an approved IAP migration operator,
-   send `POST /client/new` with `Content-Type: application/json`
+   `dc_failback.route_api = false`. Generate an approved, run-specific name
+   of at most 30 characters, record it in the failback log, and verify no
+   row in DC MySQL already has that name. As an approved IAP migration operator,
+   send `POST /client/new` once with `Content-Type: application/json`
    through the verification hostname:
 
    ```json
    {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
    ```
 
-   Use an approved, run-specific name of at most 30 characters and verify
-   it does not exist in DC MySQL before sending the request. Require HTTP
-   200, then verify exactly one matching `client` row by `client_name` in
-   DC MySQL and record its generated `id` for cleanup. If either check
-   fails, disable the write canary, keep the existing health route, and
-   do not move API traffic. Do not use `POST /project/create`: it leaves
+   Use the exact recorded name in the request. Require HTTP 200, then
+   verify exactly one matching `client` row by `client_name` in DC MySQL
+   and record its generated `id` for cleanup. If the response is lost or
+   either check fails, never resend the POST. Disable the write canary,
+   keep the existing health route, do not move API traffic, and use the
+   DBA cleanup in step 7. Do not use `POST /project/create`: it leaves
    the required `project.client_id` unset.
 
 6. **Only after all the above gates pass**, including a fresh comparison
@@ -1611,9 +1673,14 @@ traffic switch to provision the verification hostname.
    route. Verify that the recorded ID still matches the disposable client
    by name and that no projects reference it; client deletion cascades to
    projects. Send `DELETE /client/{id}` for that ID, require HTTP 200, and
-   verify that the row is gone in DC MySQL. If failback is aborted or API
-   cleanup is unavailable, have the DC DBA remove only the verified
-   disposable row, with the same no-project and removal checks.
+   verify that the row is gone in DC MySQL. If the response was lost,
+   failback was aborted, or API cleanup is unavailable, have the DC DBA
+   look up the exact recorded name with
+   `SELECT id, client_name FROM client WHERE client_name = ?`. If one row
+   matches, verify its name exactly and confirm no projects reference it,
+   then delete only that row by its verified ID and name. If multiple
+   rows match or the name differs, stop and reconcile without deleting
+   any rows. Repeat the lookup and require zero rows.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
