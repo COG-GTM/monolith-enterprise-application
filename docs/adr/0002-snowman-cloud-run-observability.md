@@ -123,8 +123,11 @@ uptime paging stays enabled during drain and DC startup: `/health` still
 uses Cloud Run until the DC app passes its direct health, canary write and
 IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
 confirm older revisions and in-flight Quartz jobs have drained before
-starting DC. The IAP synthetic
-read, API burn alerts, and Cloud Run p95 alert stay active. A green public probe
+starting DC. The IAP synthetic read checks Cloud Run at the main hostname until
+API cutback. The DC verification hostname redirects `/app/info` to the main
+hostname, so the pre-handoff DC IAP check is the foundation runbook's
+authenticated `GET /user/USER_ID`, not the synthetic read. API burn alerts and
+the Cloud Run p95 alert stay active. A green public probe
 does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
 to the same on-call channels. It depends on API traffic, not on the probe, and
 defaults to alerting when the 5xx rate exceeds 5% for five minutes; both values

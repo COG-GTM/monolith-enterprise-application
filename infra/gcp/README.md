@@ -102,11 +102,13 @@ dispatch are detected by the probe alert, not counted by the backend SLOs.
 The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;
-the absence of a Cloud Run API burn alert is not evidence of DC health. Before
-that separate switch, verify the synthetic probe has IAP access on the target
-backend and confirm its signed-in read there. The DC verification grant does
-not change where the monitor sends requests. The health-only switch does not
-require any change to the probe's IAP grants.
+the absence of a Cloud Run API burn alert is not evidence of DC health. Until
+API cutback, the signed-in monitor checks Cloud Run at the main hostname. The
+optional DC grant does not retarget it: the DC verification hostname redirects
+`/app/info` to the main hostname. Before moving `/health`, verify DC IAP using
+the failback runbook's authenticated `GET /user/USER_ID` on the verification
+hostname, not the signed-in monitor. The health-only switch does not require
+any change to the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
