@@ -41,8 +41,7 @@ jobs:
       CLIENT_SYSTEM_PROJECTS_URL: ${{ vars.CLIENT_SYSTEM_PROJECTS_URL }}
       IAP_AUDIENCE: ${{ vars.IAP_AUDIENCE }}
     steps:
-      - name: Reject stale staging releases
-        if: inputs.target == 'staging'
+      - name: Reject stale releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

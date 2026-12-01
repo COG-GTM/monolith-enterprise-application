@@ -51,8 +51,9 @@ does not change ingress; enforce the required ingress through GCP policy.
 2. Once staging is provisioned and configured, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. A push to `master` deploys staging; a manual
    run with production promotion disabled can also deploy staging. If a newer
-   commit has reached `master` before staging starts, the stale run stops before
-   making cloud changes. Start a new run from current `master` to promote.
+   commit has reached `master` before staging or production starts, the stale
+   release stops before making cloud changes. Start a new run from current
+   `master` to promote.
 3. Each release pins the digests returned by pushing the tested images.
    Production must match both staging digests before making any Cloud Run
    changes. The release updates and executes the existing Liquibase job by
