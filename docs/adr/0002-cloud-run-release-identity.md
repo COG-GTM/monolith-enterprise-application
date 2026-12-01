@@ -288,8 +288,11 @@ gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
 
 Do not carry a rollback pin into failback or broker credential rotation.
 On return, replace any rollback pin with the explicit maintenance pin
-above. Resume latest-revision routing only when the verified return
-revision is still the latest ready.
+above. After cutover or return, use
+`cloud-run-promote-return.sh --restore-latest-after-dns VERIFIED_REVISION`
+once production DNS and signed-in IAP are verified. It restores latest-revision
+routing only when the verified revision is still latest-ready, latest-created
+and pinned at 100%.
 
 ## Policy exceptions requested
 

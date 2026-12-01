@@ -670,5 +670,40 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   if line.startswith("run services update-traffic")], changes)
 
 
+    def test_operator_restores_latest_only_for_the_dns_verified_pin(self):
+        script = (Path(__file__).resolve().parents[3] / "scripts/cloud-run-promote-return.sh").read_text()
+        mock = """
+        curl() { printf '{"status":"UP","revision":"%s"}\\n' "$DNS_REVISION"; }
+        gcloud() {
+          case "$1 $2 $3 ${!#}" in
+            'run services update-traffic --to-latest') touch "$SHIFTED" ;;
+            'run services describe --format=json')
+              latest=false
+              if [[ -f "$SHIFTED" ]]; then latest=true; fi
+              printf '{"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
+                "$CREATED" "$READY" "$latest" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        for dns, ready, created, allowed in (
+            ("api", "api", "api", True),
+            ("maintenance", "api", "api", False),
+            ("api", "replacement", "replacement", False),
+            ("api", "api", "replacement", False),
+        ):
+            with self.subTest(dns=dns, ready=ready, created=created), tempfile.TemporaryDirectory() as temp:
+                shifted = Path(temp) / "shifted"
+                result = subprocess.run(
+                    ["bash", "-c", mock + script, "promote-return", "--restore-latest-after-dns", "api"],
+                    env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
+                         "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(not allowed), result.stderr)
+                self.assertEqual(shifted.exists(), allowed)
+
+
 if __name__ == "__main__":
     unittest.main()

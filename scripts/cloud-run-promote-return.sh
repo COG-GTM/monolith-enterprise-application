@@ -1,8 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
+  revision=$2
+  : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
+  [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
+  target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+  curl --fail --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' "https://$HEALTH_HOST/health" |
+    jq -e --arg revision "$revision" '.status == "UP" and .revision == $revision' > /dev/null ||
+    { echo "Keep the exact revision pinned: the verified DNS endpoint must serve healthy $revision." >&2; exit 1; }
+  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    jq -e --arg revision "$revision" '
+      .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
+      all(.status.traffic[]; (.tag // "") == "") and
+      ([.status.traffic[] | select((.percent // 0) > 0)] |
+        length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true)
+    ' > /dev/null ||
+    { echo "Do not switch to LATEST: require $revision to be latest-created, latest-ready, untagged and pinned at 100%. Verify the new revision before retrying." >&2; exit 1; }
+  gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest
+  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    jq -e --arg revision "$revision" '
+      [.status.traffic[] | select((.percent // 0) > 0)] |
+      length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true
+    ' > /dev/null ||
+    { echo "LATEST does not serve the verified revision. Keep writes frozen and investigate routing." >&2; exit 1; }
+  exit 0
+fi
+
 if [[ $# != 5 || "$1" != --operator-verified ]]; then
   echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION APP_DIGEST VERIFICATION_EXECUTION_JSON" >&2
+  echo "   or: bash $0 --restore-latest-after-dns VERIFIED_REVISION" >&2
   exit 1
 fi
 maintenance=$2

@@ -446,8 +446,19 @@ required ingress through GCP policy.
 
    Only after these checks pass, drain and delete the untagged maintenance
    revision as an authorized operator and verify its absence and zero
-   instances before moving DNS.
-   After completing the cutover checks, record
+   instances before moving DNS. After the DNS move, verify DNS resolves to the
+   production Cloud Run load balancer and recheck public health and signed-in
+   IAP on the production host. Keep CI and Terraform changes paused. Restore
+   latest-revision routing with the verified API revision and production
+   `HEALTH_HOST`:
+
+   ```sh
+   bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$API_REVISION"
+   ```
+
+   The helper refuses unless the verified revision is still latest-created,
+   latest-ready and pinned at 100%. If it refuses, leave the pin in place
+   and verify the new revision before trying again. After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
 4. The workflow updates the image digests without changing Terraform-managed
@@ -737,8 +748,12 @@ does not query SQL. On any failure or interruption before confirmation it
 re-pins to maintenance; do not enter `checks-passed` if a check fails.
 Restore both DC routes to the still-serving read-only DC app on failure,
 finish tag/private URL cleanup, and leave the rule enabled. Only after #86 and #95's
-post-switch checks pass, confirm the verified revision is still latest-ready,
-restore latest-revision routing, drain and stop the DC app, and set
+post-switch checks pass, verify DNS and signed-in IAP on the production host
+and restore latest-revision routing with
+`bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$RETURN_REVISION"`.
+Keep CI and Terraform changes paused. If the helper refuses, keep the traffic
+pin and the write block until the operator verifies the new revision.
+After successful restoration, drain and stop the DC app and set
 `return_api_read_only = false` in an
 interactive apply. Delete the drained maintenance revision only after all
 post-switch checks pass, using the command the helper prints. Then resume
