@@ -681,7 +681,7 @@ DNS/TLS, app, database and Slack destination are ready:
   once `dc_failback.route_api` is on.
   All probe grants are restricted to exact `/app/info`, the read-only endpoint
   used by #95. IAP matches the path, not the method; both DC Cloud Armor
-  policies enforce GET on that path. Do not add the probe
+  policies allow only GET and HEAD on that path. Do not add the probe
   account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the

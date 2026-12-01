@@ -29,7 +29,7 @@ dedicated same-project runtime identity supplied through the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
 identity access only to exact `/app/info` on the main IAP backend and, when DC
 verification is configured, on both the DC verification and DC API backends.
-Cloud Armor allows only GET on that path on the DC verification backend.
+Cloud Armor allows only GET and HEAD on that path on the DC verification backend.
 The DC API grant is in place before routing moves so the main monitor can
 keep checking the main API hostname after failback. Terraform requires
 both probe inputs to configure DC verification, which adds a second monitor
