@@ -35,23 +35,34 @@ resource "google_compute_network_endpoint" "dc_health" {
   network_endpoint_group = google_compute_network_endpoint_group.dc_health[0].name
   zone                   = google_compute_network_endpoint_group.dc_health[0].zone
   ip_address             = var.dc_failback.ip_address
-  port                   = var.dc_failback.port
+  port                   = local.dc_verification_domain == null ? var.dc_failback.port : var.dc_failback.tls_port
 }
 
 resource "google_compute_health_check" "dc" {
   count = var.dc_failback == null ? 0 : 1
   name  = "snowman-dc-health"
 
-  http_health_check {
-    request_path       = local.health_path
-    port_specification = "USE_SERVING_PORT"
+  dynamic "http_health_check" {
+    for_each = local.dc_verification_domain == null ? [1] : []
+    content {
+      request_path       = local.health_path
+      port_specification = "USE_SERVING_PORT"
+    }
+  }
+
+  dynamic "https_health_check" {
+    for_each = local.dc_verification_domain == null ? [] : [1]
+    content {
+      request_path       = local.health_path
+      port_specification = "USE_SERVING_PORT"
+    }
   }
 }
 
 resource "google_compute_backend_service" "dc_health" {
   count                 = var.dc_failback == null ? 0 : 1
   name                  = "snowman-dc-health"
-  protocol              = "HTTP"
+  protocol              = local.dc_verification_domain == null ? "HTTP" : "HTTPS"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["health"].id
   health_checks         = [google_compute_health_check.dc[0].id]
@@ -72,7 +83,7 @@ resource "google_compute_backend_service" "dc_health" {
 resource "google_compute_backend_service" "dc_verification" {
   count                 = local.dc_verification_domain == null ? 0 : 1
   name                  = "snowman-dc-verification"
-  protocol              = "HTTP"
+  protocol              = "HTTPS"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["dc-verification"].id
   health_checks         = [google_compute_health_check.dc[0].id]

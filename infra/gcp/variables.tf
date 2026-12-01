@@ -327,6 +327,7 @@ variable "dc_failback" {
   type = object({
     ip_address              = string
     port                    = number
+    tls_port                = optional(number, 443)
     zone                    = string
     route_health            = optional(bool, false)
     verification_domain     = optional(string)
@@ -340,9 +341,11 @@ variable "dc_failback" {
       can(cidrnetmask("${var.dc_failback.ip_address}/32")) &&
       var.dc_failback.port >= 1 && var.dc_failback.port <= 65535 &&
       floor(var.dc_failback.port) == var.dc_failback.port &&
+      var.dc_failback.tls_port >= 1 && var.dc_failback.tls_port <= 65535 &&
+      floor(var.dc_failback.tls_port) == var.dc_failback.tls_port &&
       startswith(var.dc_failback.zone, "${var.region}-")
     )
-    error_message = "The DC endpoint needs an IPv4 address, a valid TCP port, and a NEG zone in the selected region."
+    error_message = "The DC endpoint needs an IPv4 address, valid HTTP and TLS TCP ports, and a NEG zone in the selected region."
   }
 
   validation {

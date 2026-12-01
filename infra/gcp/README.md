@@ -357,8 +357,13 @@ Prepare DNS and TLS **before the failback window**; do not wait for the API
 traffic switch to provision the verification hostname.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
-   zone in `region`. Leave `route_health` false while preparing. Include the app
-   endpoint in the exact DC BGP routes and permit TCP to that port from
+   zone in `region`. When verification is enabled, both DC backend services
+   use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
+   default). Serve exact `/health` on that listener too. Install a trusted
+   backend certificate valid for the verification hostname, and make it the
+   default certificate on the DC listener so it is served without SNI.
+   Leave `route_health` false while preparing. Include the app
+   endpoint in the exact DC BGP routes and permit TCP to the serving port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
    dynamic routing and advertises those return ranges over both VPN tunnels.
    Restrict direct access to those load-balancer ranges except for a temporary
