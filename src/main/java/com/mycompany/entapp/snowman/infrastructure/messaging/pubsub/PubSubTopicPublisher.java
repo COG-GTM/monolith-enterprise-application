@@ -33,6 +33,8 @@ public class PubSubTopicPublisher implements DisposableBean {
     private static final Duration MIN_RETRY_BUDGET = Duration.ofSeconds(10);
     private static final Duration INITIAL_RETRY_DELAY = Duration.ofMillis(100);
     private static final long MIN_RPC_TIMEOUT_MS = 10;
+    // Publishes are synchronous, so little is in flight once Jetty has drained; stay inside the 8.5s shutdown cap
+    private static final long SHUTDOWN_WAIT_MS = 500;
 
     private final TopicName topicName;
     private final Publisher publisher;
@@ -110,7 +112,7 @@ public class PubSubTopicPublisher implements DisposableBean {
     public void destroy() throws InterruptedException {
         try {
             publisher.shutdown();
-            publisher.awaitTermination(publishTimeoutMs, TimeUnit.MILLISECONDS);
+            publisher.awaitTermination(Math.min(publishTimeoutMs, SHUTDOWN_WAIT_MS), TimeUnit.MILLISECONDS);
         } finally {
             if (emulatorChannel != null) {
                 emulatorChannel.shutdownNow();
