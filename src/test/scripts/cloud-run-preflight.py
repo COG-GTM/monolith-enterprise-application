@@ -109,6 +109,38 @@ class CloudRunPreflightTest(unittest.TestCase):
             return {"name": f"projects/snowman-test/locations/us-central1/jobs/{name}", "template": {"template": task}}
 
         update = job("snowman-liquibase", ["update"])
+        runbook = (root / "docs/migration/cloud-run-releases.md").read_text()
+        status_check = runbook.split('<a id="liquibase-status-pre-freeze"></a>', 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+        mock = """
+        gcloud() { [[ "$*" == "auth print-access-token" ]] && printf '%s\n' mock-token; }
+        curl() {
+          case "${!#}" in
+            */jobs/snowman-liquibase-status) printf '%s\n' "$MOCK_STATUS" ;;
+            */jobs/snowman-liquibase) printf '%s\n' "$MOCK_UPDATE" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        image = "registry/snowman-liquibase@" + APP_DIGEST
+        with tempfile.TemporaryDirectory() as temp:
+            status = job("snowman-liquibase-status", ["status", "--verbose"])
+            status["template"]["template"]["containers"][0]["image"] = image
+            baseline = Path(temp) / "status.json"
+            baseline.write_text(json.dumps(status))
+            for nonce in (False, True):
+                with self.subTest(status_nonce=nonce):
+                    if nonce:
+                        status["template"]["labels"] = {"client.knative.dev/nonce": "unexpected"}
+                    result = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", mock + status_check],
+                        cwd=root, capture_output=True, text=True,
+                        env={**os.environ, "PROJECT_ID": "snowman-test", "REGION": "us-central1",
+                             "REVIEWED_STATUS_JOB_JSON": str(baseline), "REVIEWED_STATUS_IMAGE": image,
+                             "MOCK_STATUS": json.dumps(status), "MOCK_UPDATE": json.dumps(update)},
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (1, "") if nonce else (0, "true\n"),
+                                     result.stderr)
+
         for case in ("ok", "missing", "missing-update", "wrong-args", "entrypoint", "db", "identity", "network"):
             with self.subTest(case=case):
                 status = job("snowman-liquibase-status", ["status", "--verbose"])

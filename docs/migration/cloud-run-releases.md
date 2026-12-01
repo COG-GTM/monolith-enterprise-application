@@ -540,24 +540,34 @@ probes, never evidence of health.
    wait for readiness, and verify connector access. Record versions
    and outcomes, never the secret value. Mocked results do not pass this gate.
    <a id="liquibase-status-pre-freeze"></a>
-   Before freezing writes, verify the live staging jobs defined by [#86 at `1ea109fb`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/run.tf).
+   Before freezing writes, verify the live staging jobs defined in
+   [Terraform](../../infra/gcp/run.tf).
    The fixed status job uses the update job's runtime identity, database
-   settings and VPC network. As an authorized job reader, run this
-   read-only check from the repository root, with `PROJECT_ID` and
-   `REGION` set to the staging target (repeat against production after promotion):
+   settings and VPC network. Pin staging's `liquibase_image` to the exact
+   approved staging digest. As an authorized job reader, run this read-only
+   check from the repository root. Set `PROJECT_ID` and `REGION` to the
+   staging target, `REVIEWED_STATUS_JOB_JSON` to the path of the reviewed
+   Terraform baseline for the status job, and `REVIEWED_STATUS_IMAGE` to
+   the full approved image reference by digest. Repeat with the equivalent
+   production inputs after promotion.
 
    ```bash
    (
      set -euo pipefail
      set +x
-     : "${PROJECT_ID:?}" "${REGION:?}"
+     : "${PROJECT_ID:?}" "${REGION:?}" "${REVIEWED_STATUS_JOB_JSON:?}"
+     [[ "${REVIEWED_STATUS_IMAGE:?}" =~ @sha256:[0-9a-f]{64}$ ]]
      token=$(gcloud auth print-access-token)
      describe_job() {
        curl -q --fail --silent --show-error --header @- \
          "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/$1" \
          <<< "Authorization: Bearer $token"
      }
-     { describe_job snowman-liquibase-status && describe_job snowman-liquibase; } |
+     status_job=$(describe_job snowman-liquibase-status)
+     update_job=$(describe_job snowman-liquibase)
+     jq -es --arg job snowman-liquibase-status --arg image "$REVIEWED_STATUS_IMAGE" \
+       -f infra/gcp/liquibase-job.jq "$REVIEWED_STATUS_JOB_JSON" - <<< "$status_job" > /dev/null
+     printf '%s\n' "$status_job" "$update_job" |
        jq --slurp --exit-status -f scripts/cloud-run-check-liquibase-status.jq
    )
    ```
@@ -576,8 +586,7 @@ probes, never evidence of health.
    the status job in the project and Cloud Run region. Verify log routing,
    set `liquibase_status_log_bucket_location` if the bucket is not global,
    and have the IAM owner review and remove old broad grants.
-   Pin staging's `liquibase_image` to the exact approved staging digest;
-   check the live status image and staging database target. As the named
+   Check the staging database target. As the named
    cutover operator, run the status job with the
    [drift guard and checked etag](../../infra/gcp/README.md#liquibase-job-drift-gate)
    without overrides and read that execution's logs. Record the operator,
