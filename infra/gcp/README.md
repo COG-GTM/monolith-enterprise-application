@@ -284,8 +284,10 @@ or test real service behavior.
   Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the primary or configured
-  pre-DNS hostname bypasses IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
-  at 10 requests per minute per source IP. Excess requests receive HTTP 429;
+  pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
+  backends, Cloud Armor allows only GET and HEAD on exact `/health`, with
+  an aggregate throttle of 60 requests per minute per backend instead of
+  a separate quota per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on

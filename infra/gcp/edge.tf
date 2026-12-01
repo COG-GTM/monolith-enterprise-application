@@ -178,7 +178,7 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "throttle"
       priority    = 1020
-      description = "Limit unauthenticated health requests per source IP"
+      description = "Limit aggregate unauthenticated health requests"
 
       match {
         expr {
@@ -189,10 +189,10 @@ resource "google_compute_security_policy" "app" {
       rate_limit_options {
         conform_action = "allow"
         exceed_action  = "deny(429)"
-        enforce_on_key = "IP"
+        enforce_on_key = "ALL"
 
         rate_limit_threshold {
-          count        = 10
+          count        = 60
           interval_sec = 60
         }
       }

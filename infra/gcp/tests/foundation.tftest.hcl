@@ -1946,9 +1946,9 @@ run "monitoring_only_health_route" {
         if rule.action == "throttle" &&
         try(one(one(rule.match).expr).expression == "request.path == '/health' && (request.method == 'GET' || request.method == 'HEAD')", false) &&
         try(one(rule.rate_limit_options).conform_action == "allow", false) &&
-        try(one(rule.rate_limit_options).enforce_on_key == "IP", false) &&
+        try(one(rule.rate_limit_options).enforce_on_key == "ALL", false) &&
         try(one(rule.rate_limit_options).exceed_action == "deny(429)", false) &&
-        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 10, false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 60, false) &&
         try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ]) == 1
     )
