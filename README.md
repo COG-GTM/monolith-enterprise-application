@@ -996,14 +996,22 @@ these controls and the binlog audit in staging before production.
    Verify the live IAP policy allows only approved migration operators
    and the dedicated read probe, which remains limited to exact
    `/app/info`. Rule out inherited access for former readers.
-   Then enable `dc_failback.enable_canary_write` with `dc_failback.route_api`
-   still false. As an approved signed-in migration operator, send the exact
-   POST configured in `dc_failback.canary_write_path` (for example,
-   `POST /project/create`) using approved disposable data. The verification
-   rule does not allow the `DELETE /user/{id}/delete` admin canary used at
-   cutover. Require HTTP 200 and verify the expected row was written in
-   DC MySQL. If either check fails, disable the canary, keep health on DC,
-   and do not move API traffic.
+   Set `dc_failback.canary_write_path = "/client/new"` before enabling
+   `dc_failback.enable_canary_write`; keep `dc_failback.route_api = false`.
+   As an approved signed-in migration operator, send `POST /client/new`
+   with `Content-Type: application/json` through the verification hostname:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Use an approved, run-specific name of at most 30 characters and verify
+   it does not exist in DC MySQL before sending the request. Require HTTP
+   200, then independently verify exactly one matching `client` row in DC
+   MySQL by `client_name` and record its generated `id` for cleanup. If either
+   check fails, disable the canary, keep health on DC, and do not move API
+   traffic. Do not use `POST /project/create`: it leaves the required
+   `project.client_id` unset.
 6. Only after the write gate passes, reconfirm public exact `/health` is
    healthy and served by DC using the listener log. Keep that health route
    in place. Enable
@@ -1028,6 +1036,14 @@ these controls and the binlog audit in staging before production.
    apply and subsequent applies while DC is authoritative. Reject plans
    that restore either workload grant or add the forced API deny. Restore
    Cloud SQL access only during the separate return to Cloud Run.
+7. Once the primary API route is verified on DC, clean up as an approved
+   signed-in caller through that API host, not the POST-only verification
+   route. Check that the recorded ID still identifies the disposable client
+   by name and that no projects reference it; client deletion cascades to
+   projects. Send `DELETE /client/{id}` for that ID, require HTTP 200,
+   and verify that the row is gone in DC MySQL. If failback is aborted or
+   the API cleanup is unavailable, have the DC DBA remove only that
+   verified disposable row, with the same no-project and removal checks.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
