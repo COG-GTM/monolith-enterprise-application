@@ -1,7 +1,11 @@
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -22,6 +26,7 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -31,6 +36,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
+import org.springframework.web.servlet.handler.MappedInterceptor;
 
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
@@ -64,6 +70,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -406,6 +413,55 @@ public class EnterpriseApplicationUTest {
                 assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
                 assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), response.headers().allValues("Vary"));
             }
+        } finally {
+            server.stop();
+            spring.close();
+        }
+    }
+
+    @Test
+    public void projectFormUsesRequestBodyLimitInsteadOfJettyDefaults() throws Exception {
+        int maxBytes = 210_000;
+        var fixture = UserHttpUTest.signedFixture();
+        var service = mock(ProjectService.class);
+        var spring = new GenericWebApplicationContext();
+        spring.registerBean(ProjectRestEndpoint.class, () -> {
+            var endpoint = new ProjectRestEndpoint();
+            ReflectionTestUtils.setField(endpoint, "projectService", service);
+            return endpoint;
+        });
+        spring.registerBean(MappedInterceptor.class,
+            () -> new MappedInterceptor(null, new RequestBodyLimitFilter.Enforce()));
+        var context = new ServletContextHandler("/");
+        EnterpriseApplication.configureFormLimits(context, maxBytes);
+        context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
+        context.addFilter(new FilterHolder(new RequestBodyLimitFilter(maxBytes)), "/*", EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new DispatcherServlet(spring)), "/");
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        server.setHandler(context);
+        server.start();
+        try {
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            var uri = URI.create("http://127.0.0.1:" + port + "/project/update");
+            var form = new StringBuilder("projectId=17&title=fixture");
+            for (int i = 0; i < 1001; i++) {
+                form.append("&unused").append(i).append("=x");
+            }
+            form.append("&padding=");
+            form.append("x".repeat(maxBytes - 1 - form.length()));
+            var client = HttpClient.newHttpClient();
+            for (int expectedStatus : List.of(200, 413)) {
+                String body = expectedStatus == 200 ? form.toString() : form + "xx";
+                var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
+                    .header("X-Goog-IAP-JWT-Assertion", fixture.token())
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                assertEquals(expectedStatus, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            }
+            var project = ArgumentCaptor.forClass(Project.class);
+            verify(service).updateProject(project.capture());
+            assertEquals(17, project.getValue().getId());
+            assertEquals("fixture", project.getValue().getProjectTitle());
         } finally {
             server.stop();
             spring.close();

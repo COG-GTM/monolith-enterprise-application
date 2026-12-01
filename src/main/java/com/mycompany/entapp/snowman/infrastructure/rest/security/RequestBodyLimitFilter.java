@@ -48,7 +48,11 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
     private final int readTimeoutMs;
 
     public RequestBodyLimitFilter() {
-        this(configuredInt(MAX_BYTES_ENV, DEFAULT_MAX_BYTES), configuredInt(READ_TIMEOUT_ENV, DEFAULT_READ_TIMEOUT_MS));
+        this(configuredMaxBytes(), configuredInt(READ_TIMEOUT_ENV, DEFAULT_READ_TIMEOUT_MS));
+    }
+
+    public static int configuredMaxBytes() {
+        return configuredInt(MAX_BYTES_ENV, DEFAULT_MAX_BYTES);
     }
 
     public RequestBodyLimitFilter(int maxBytes) {

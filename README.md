@@ -1219,9 +1219,11 @@ the protected listener; do not backfill while a bypass remains.
 
 Notify delete callers' owners before enabling the block. When it starts,
 those callers must queue or defer deletes; they have no production delete
-path until the normal production freeze. Do not send deletes to the read-only
-verification hostname or another production path. Resume only on each
-caller's verified IAP-backed replacement after its applicable canary gate passes.
+path until routine writes resume. Do not send deletes to the read-only
+verification hostname or another production path. Resume only through
+verified IAP-backed replacements after all applicable post-DNS checks pass,
+the isolated listener is closed, and the temporary public write fence lifts.
+Passing a delete caller's own canary does not release its queued deletes.
 
 Once the block is installed, seed a disposable bound user in the DC
 database and record its ID and subject. Without IAP credentials, send

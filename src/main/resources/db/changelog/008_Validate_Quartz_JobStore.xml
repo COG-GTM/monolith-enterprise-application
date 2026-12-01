@@ -187,6 +187,7 @@
                         'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
                 ) AS quartz_columns
                 WHERE NOT (IS_NULLABLE = expected_nullability)
+                    OR (expected_nullability IS NOT NULL AND GENERATION_EXPRESSION != '')
                     OR (expected_nullability IS NULL AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL
                         AND EXTRA NOT LIKE '%auto_increment%' AND GENERATION_EXPRESSION = '')
             </sqlCheck>
