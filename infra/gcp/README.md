@@ -2280,15 +2280,36 @@ verified non-maintenance revision by name, clean up the tag and verifier
 access, and move public health to Cloud Run. Do not switch the API to DC.
 
 With the write deny still live, require public health to report the
-recovered revision as UP, signed-in reads to return expected data, and
-fresh Quartz check-ins from only the serving recovery revision. Then
-review and apply removal of any remaining Cloud Armor recovery write
-denies and verify that the live API policy permits writes again. Keep
-routine writers paused while running the signed disposable writer
-canaries and cleanup described in the cutover checks. Resume routine
-writes and CI only if those checks pass. If any recovery check fails,
-restore the write deny and verified maintenance pin; keep writes paused
-and DC fenced.
+recovered revision as UP and require fresh Quartz check-ins from only
+that revision. Run the PITR canaries through the **primary IAP API
+hostname only**; neither pre-DNS nor the DC verification hostname is needed.
+Keep routine writers and CI paused throughout:
+
+1. With the deny in place, require a signed `GET /user/{id}` to return
+   HTTP 200 with the expected authorized record. Use an approved IAP
+   identity authorized to create and delete clients for the write
+   canary. Record a unique disposable client name of at most 30
+   characters and verify it is absent from restored Cloud SQL. Send a
+   signed JSON `POST /client/new` with `clientId: 0`, that
+   `clientName`, and `projects: []`, without `Sec-Fetch-Site`. Require
+   HTTP 502 from the primary Cloud Armor write rule (correlate the
+   request in the load-balancer log) and verify the name remains absent.
+2. Review and apply removal of the recovery write denies. Repeat the
+   signed read and require HTTP 200 with the expected record. Reconfirm
+   the name is absent, then send the same signed write once. Require
+   HTTP 200 and exactly one matching row in restored Cloud SQL; record
+   its generated ID. Verify the ID still matches the exact recorded name
+   and no projects reference it, then send signed `DELETE /client/{id}`
+   for that ID. Require HTTP 200 and verify the row is gone.
+
+If any check fails, restore the write deny and verified maintenance pin;
+keep writers paused and DC fenced. Never retry a POST whose outcome is
+unknown. If the response was lost or API cleanup is unavailable, have
+the DBA look up the exact recorded name on restored Cloud SQL and delete
+only the verified ID and name after confirming a single match with no
+referencing projects. If identity or uniqueness is uncertain, stop
+without deleting anything. Resume routine writes and CI only after all
+canary and cleanup checks pass.
 
 Before production cutover, demonstrate the one-hour recovery time objective
 (RTO) with a timed staging rehearsal of this PITR path. Use a restore point
