@@ -3,15 +3,38 @@ def connector_mode($state):
     select(.address == "google_sql_database_instance.snowman") |
     .values.settings[0].connector_enforcement] | first // null;
 
+def mutates:
+  .change.actions != ["no-op"] and .change.actions != ["read"];
+
+def allowed_database_change:
+  .address as $address |
+  .type == ($address | split(".")[0]) and
+  ([
+    "google_sql_database_instance.snowman",
+    "google_sql_user.reverse_replication[0]",
+    "google_secret_manager_secret.reverse_replication[0]",
+    "google_secret_manager_secret_version.reverse_replication[0]",
+    "google_sql_user.runtime[\"app\"]",
+    "google_sql_user.runtime[\"liquibase\"]",
+    "google_service_account.run[\"app\"]",
+    "google_service_account.run[\"liquibase\"]",
+    "google_project_iam_member.cloud_sql[\"app_connect\"]",
+    "google_project_iam_member.cloud_sql[\"app_login\"]",
+    "google_project_iam_member.cloud_sql[\"liquibase_connect\"]",
+    "google_project_iam_member.cloud_sql[\"liquibase_login\"]"
+  ] | index($address) != null);
+
 def changes_replication_credentials:
   any(.resource_changes[]?;
-    (.type == "google_sql_user" or .type == "google_secret_manager_secret_version")
-    and .name == "reverse_replication"
-    and .change.actions != ["no-op"]);
+    mutates and (.address == "google_sql_user.reverse_replication[0]" or
+                 .address == "google_secret_manager_secret_version.reverse_replication[0]"));
 
 connector_mode(.prior_state.values) as $before |
 connector_mode(.planned_values) as $after |
-if ($after != "REQUIRED" and $after != "NOT_REQUIRED") then
+[.resource_changes[]? | select(mutates and (allowed_database_change | not)) | .address] as $outside_allowlist |
+if ($outside_allowlist | length) > 0 then
+  error("Changes outside the reverse-replication allowlist: " + ($outside_allowlist | join(", ")))
+elif ($after != "REQUIRED" and $after != "NOT_REQUIRED") then
   error("The plan must show the intended Cloud SQL connector mode.")
 elif changes_replication_credentials and
     ($after != "REQUIRED" or ($before != "REQUIRED" and

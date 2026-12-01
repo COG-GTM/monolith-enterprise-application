@@ -147,13 +147,13 @@ the API. A green public probe alone proves neither the backend nor API readiness
 
 Before the freeze, verify the paging probe already has the exact `/app/info`
 IAP grant on the DC API backend and confirm a fresh passing main-host read.
-Do not repeat the
-manual `GET /app/info` on the main host during maintenance. The DC app also
-returns HTTP 503 `DRAINED` in maintenance. Require the direct signed-in read
-on the DC verification hostname only after DC reopens and before routing
-the API there. Its non-paging monitor can fail during maintenance and is not
-a separate cutover gate. Keep all alert policies
-enabled. Immediately before entering maintenance, create a time-boxed Cloud
+While DC is still read-only and before Cloud Run enters maintenance, require
+passing private HTTPS listener, direct health, and signed-in IAP read checks
+on DC. Stop before the freeze if any check fails. The canary write remains
+disabled until DC is writable. Do not expect `GET /app/info` to succeed on
+either app in maintenance; the non-paging DC monitor is not a separate
+cutover gate. Keep all alert policies enabled. Immediately before entering
+maintenance, create a time-boxed Cloud
 Monitoring snooze for only the main signed-in probe policy and all four
 SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
@@ -186,8 +186,11 @@ Follow the foundation's
 [reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
 the replica verifies the Cloud SQL shared CA chain and the private
 `*.sql-psa.goog` hostname, a DBA attests to the verified superuser revoke
-before connector enforcement is relaxed, and the saved-plan gate blocks
-replication credential changes while enforcement is relaxed. Restore
+before connector enforcement is relaxed, and the saved-plan gate applies
+only to allowlisted reverse-replication database work and its IAM
+dependencies. The gate blocks replication credential changes while
+enforcement is relaxed. Cloud Run and routing changes stay interactive,
+with CI paused until the service and Liquibase job digests are verified. Restore
 connector enforcement in a separate database-only apply, and verify IAM
 connector access after the restart, only after health and API traffic are
 verified on DC.

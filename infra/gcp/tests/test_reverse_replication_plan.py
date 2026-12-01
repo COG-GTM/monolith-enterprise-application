@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+
+GATE = Path(__file__).resolve().parents[1] / "reverse-replication-plan.jq"
+DATABASE = "google_sql_database_instance.snowman"
+REPLICA = "google_sql_user.reverse_replication[0]"
+SECRET_VERSION = "google_secret_manager_secret_version.reverse_replication[0]"
+REQUIRED = "REQUIRED"
+RELAXED = "NOT_REQUIRED"
+
+
+def change(address, *actions, resource_type=None):
+    return {
+        "address": address,
+        "type": resource_type or address.split(".", 1)[0],
+        "change": {"actions": list(actions)},
+    }
+
+
+def state(connector_mode):
+    resources = []
+    if connector_mode is not None:
+        resources.append({
+            "address": DATABASE,
+            "values": {"settings": [{"connector_enforcement": connector_mode}]},
+        })
+    return {"root_module": {"resources": resources}}
+
+
+class ReverseReplicationPlanTest(unittest.TestCase):
+    def check_gate(self, before, after, changes, rejection=None):
+        plan = {
+            "prior_state": {"values": state(before)},
+            "planned_values": state(after),
+            "resource_changes": changes,
+        }
+        result = subprocess.run(
+            ["jq", "-e", "-f", str(GATE)],
+            input=json.dumps(plan),
+            capture_output=True,
+            text=True,
+        )
+        if rejection:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(rejection, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "true")
+
+    def test_connector_mode(self):
+        credentials = "connectors are required before and after"
+        cases = (
+            (REQUIRED, REQUIRED, [change(REPLICA, "create")], None),
+            (REQUIRED, RELAXED, [change(REPLICA, "no-op")], None),
+            (REQUIRED, RELAXED, [change(REPLICA, "create")], credentials),
+            (RELAXED, RELAXED, [change(REPLICA, "delete", "create")], credentials),
+            (RELAXED, RELAXED, [change(REPLICA, "create", "delete")], credentials),
+            (RELAXED, RELAXED, [change(REPLICA, "update")], credentials),
+            (RELAXED, REQUIRED, [change(SECRET_VERSION, "create", "delete")], credentials),
+            (RELAXED, REQUIRED, [change(REPLICA, "no-op")], None),
+            (REQUIRED, REQUIRED, [change(REPLICA, "delete")], None),
+            (None, REQUIRED, [change(REPLICA, "create")], credentials),
+            (None, REQUIRED, [change(REPLICA, "create"), change(DATABASE, "create")], None),
+            (REQUIRED, None, [change(REPLICA, "no-op")], "intended Cloud SQL connector mode"),
+        )
+        for before, after, changes, rejection in cases:
+            with self.subTest(before=before, after=after, changes=changes):
+                self.check_gate(before, after, changes, rejection)
+
+    def test_allowed_database_changes(self):
+        self.check_gate(REQUIRED, REQUIRED, [
+            change(DATABASE, "update"),
+            change(REPLICA, "create"),
+            change("google_secret_manager_secret.reverse_replication[0]", "create"),
+            change(SECRET_VERSION, "create"),
+            change('google_sql_user.runtime["liquibase"]', "create"),
+            change('google_service_account.run["liquibase"]', "create"),
+            change('google_project_iam_member.cloud_sql["liquibase_login"]', "create"),
+            change("google_cloud_run_v2_service.app", "no-op"),
+            change("data.google_project.dc_verification[0]", "read"),
+        ])
+
+    def test_rejects_cloud_run_update_mixed_with_connector_change(self):
+        address = "google_cloud_run_v2_service.app"
+        self.check_gate(REQUIRED, RELAXED, [
+            change(DATABASE, "update"),
+            change(address, "update"),
+        ], f"Changes outside the reverse-replication allowlist: {address}")
+
+    def test_rejects_other_addresses_even_for_allowed_resource_types(self):
+        for address in (
+            "google_compute_url_map.app",
+            'google_secret_manager_secret.app["JMS_PASSWORD"]',
+            'google_project_iam_member.cloud_sql["other_login"]',
+            "module.other.google_sql_database_instance.snowman",
+        ):
+            with self.subTest(address=address):
+                self.check_gate(REQUIRED, REQUIRED, [change(address, "update")], address)
+
+    def test_rejects_wrong_type_at_allowed_address(self):
+        self.check_gate(REQUIRED, REQUIRED, [
+            change(DATABASE, "update", resource_type="google_cloud_run_v2_service"),
+        ], f"Changes outside the reverse-replication allowlist: {DATABASE}")
+
+
+if __name__ == "__main__":
+    unittest.main()

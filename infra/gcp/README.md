@@ -209,10 +209,13 @@ DNS/TLS, app, database and Slack destination are ready:
    configured on the DC API backend while `dc_failback.route_api = false`.
    Rehearse the [reverse-replication safeguards](#reverse-replication-to-dc)
    and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
-   for the staged switch. Record the private HTTPS listener certificate check
-   before routing and verify the verification canary POST is disabled after
-   the API switch. Restore connector enforcement only after both DC routes
-   pass the post-switch checks.
+   for the staged switch. Follow the [pre-cutover read canary](#before-cutover-to-the-promoted-cloud-sql-instance)
+   with the hardened DC build and the staging `dc_app_iap_audience` output.
+   Record passing private HTTPS listener, direct health, and signed-in DC
+   reads while DC is read-only and before Cloud Run enters maintenance. If
+   any fails, stop the rehearsal without starting the freeze. Verify the
+   verification canary POST is disabled after the API switch. Restore
+   connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
    not the Cloud Run or DC verification grant. Confirm failure and
@@ -296,16 +299,16 @@ DNS/TLS, app, database and Slack destination are ready:
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
-  Outside the [reverse-replication saved-plan workflow](#reverse-replication-to-dc),
-  do not apply a saved Terraform plan: Cloud Run updates can send the whole
-  template and overwrite an image CI deployed after planning. Pause CI
-  deploys and wait for in-flight deploys to finish. Record the current image
+  Never apply a saved Terraform plan that can change Cloud Run or routing:
+  Cloud Run updates can send the whole template and overwrite an image CI
+  deployed after planning. The only saved-plan exception is the targeted
+  [reverse-replication database workflow](#reverse-replication-to-dc).
+  For Cloud Run or routing, pause CI deploys and wait for in-flight deploys
+  to finish. Record the current image
   digest for the service and, if enabled, the Liquibase job. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
-  in one invocation; review its plan at the approval prompt. While connector
-  enforcement is relaxed, the saved-plan workflow takes precedence, even
-  for Cloud Run rollouts. Keep CI paused from before planning through apply
-  and image verification. Before resuming
+  in one invocation; review its plan at the approval prompt. Keep CI paused
+  from before planning through apply and image verification. Before resuming
   CI, verify the Cloud Run service and job still reference the recorded
   digests (or the intended initial digests on first creation).
   Add active broker secret versions out of band and set `broker_secret_versions`
@@ -575,6 +578,10 @@ DNS/TLS, app, database and Slack destination are ready:
   `app_max_instances` only after the image uses clustered Quartz JDBC JobStore and
   disables the per-instance client cache (ticket 2). The cap alone does not prevent
   overlapping revisions from running the scheduler during rollouts.
+  Budget Cloud SQL connections for the application pool plus one dedicated
+  `/health` connection per normal instance, counting overlapping revisions.
+  Maintenance instances use only the one health connection; reserve capacity
+  separately for Liquibase, replication, and operators.
 
 ### DMS destination bootstrap after ARB approval
 
@@ -632,11 +639,22 @@ DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
 Cloud SQL connector.
 
-For every plan while preparing, opening, or closing this window, including
-targeted recovery plans, use a refreshed saved plan and run the credential
-gate below before applying that same file. Do not use `-refresh=false`.
-The gate rejects account or secret-version changes unless connector enforcement
-is REQUIRED before and after the apply (or a new instance starts REQUIRED).
+Use a refreshed saved plan **only** for the targeted reverse-replication
+database steps below, including recovery. Target only the replica account,
+its secret and version, the Cloud SQL instance, and, when registering IAM
+database users, their database IAM dependencies. Complete any prerequisite
+network or API provisioning separately. Never include Cloud Run, routing,
+or other resources in a saved plan. Do not use `-refresh=false`.
+
+Before planning, pause CI deploys, wait for in-flight deploys to finish,
+and record the live image digests for the Cloud Run service and enabled
+Liquibase job (or record that a workload does not yet exist). Keep CI paused
+through planning, apply, and the digest checks below.
+
+Review the saved plan and run this gate before applying that same file.
+The gate rejects any change outside its database-resource allowlist, and
+rejects account or secret-version changes unless connector enforcement is
+REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
 
 ```sh
@@ -644,15 +662,19 @@ set -o pipefail
 terraform show -json reverse-replication.tfplan | jq -e -f reverse-replication-plan.jq
 ```
 
-Stop if the gate exits nonzero. The gate checks the planned operations;
-Terraform cannot inspect MySQL grants or prevent an operator from bypassing
-the saved-plan workflow.
+Stop if the gate exits nonzero. Otherwise apply only the checked file with
+`terraform apply reverse-replication.tfplan`. Before resuming CI, verify
+that the live service and job still reference the recorded digests and that
+any previously absent workload is still absent. If a check fails, keep
+CI paused and investigate. Terraform cannot inspect MySQL grants or prevent
+an operator from bypassing the saved-plan workflow.
 
 1. After promotion, set `register_iam_db_users = true` and
    `reverse_replication_host` to the exact source IPv4 address Cloud SQL sees
    for the DC replica. Keep connector enforcement on until a DBA constrains
    the new SQL account. Save the plan as `reverse-replication.tfplan` with
-   the post-promotion targets above, adding
+   `terraform plan -out=reverse-replication.tfplan` and the post-promotion
+   targets above, adding
    `-target=google_sql_user.reverse_replication` and
    `-target=google_secret_manager_secret_version.reverse_replication` to create
    the built-in `snowman_reverse_replica` account and its password in
@@ -707,8 +729,8 @@ the saved-plan workflow.
    Secret Manager outside Terraform: the pinned `google_sql_ssl_cert`
    resource would persist the generated key in state. Grant access only
    to the authorized replication operator. In a separate, database-only
-   maintenance apply, set `require_cloud_sql_connector = false`. Reject the
-   plan if it also changes health or API routing. Entering
+   maintenance apply, set `require_cloud_sql_connector = false` and target
+   only `google_sql_database_instance.snowman` in the gated saved plan. Entering
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to be ready and verify an
    IAM-authenticated connector connection before starting replication. Cloud SQL
@@ -759,13 +781,15 @@ the saved-plan workflow.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC with the post-switch checks, set
    `require_cloud_sql_connector = true` in a
-   separate database-only apply that leaves the user and secret untouched.
-   Reject any health or API route changes in that plan. Leaving
+   separate gated plan targeting only `google_sql_database_instance.snowman`
+   that leaves the user and secret untouched. Leaving
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to recover and verify an
    IAM-authenticated connector connection while traffic remains on DC. Then set
    `reverse_replication_host = null` and `reverse_replication_grants_verified = null`
-   in a separate gated plan to remove the user and secret. Do not disable IAM user
+   in a separate gated plan targeting `google_sql_user.reverse_replication`,
+   `google_secret_manager_secret.reverse_replication`, and
+   `google_secret_manager_secret_version.reverse_replication`. Do not disable IAM user
    registration for cleanup. Revoke the replica's client certificate and
    remove its private key from the replica and Secret Manager.
 
@@ -839,7 +863,16 @@ the snooze once the applicable checks pass, unless it has already expired.
    and the DC API backend (not the DC verification backend). Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
-5. Before switching production DNS, require each caller to make one successful
+5. After the DC schema changes and backfill and once the verification
+   endpoint is ready, deploy the hardened #89 build to DC. Set the DC app's
+   `IAP_AUDIENCE` to the exact value from
+   `terraform output -raw dc_app_iap_audience` in the production foundation
+   state; leave Cloud Run's audience unchanged. Before retiring direct
+   readers, sign in through the DC verification hostname and run
+   `GET /user/{id}` as the owner or an allowed admin. Require HTTP 200
+   and the expected user record without a `password` field. Stop if the
+   canary fails; do not retire direct readers until it passes.
+6. Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
@@ -941,9 +974,11 @@ Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
 traffic switch to provision the verification hostname. Use the
-[reverse-replication saved-plan gate](#reverse-replication-to-dc) for every
-apply while connector enforcement is relaxed, including both route switches
-and rollback.
+[reverse-replication saved-plan gate](#reverse-replication-to-dc) only for
+the targeted database workflow. Apply Cloud Run and routing changes
+interactively without a plan file, including during failback and rollback.
+Keep CI paused through those changes and verify the service and Liquibase job
+image digests before resuming CI.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, all three DC backend services
@@ -1060,6 +1095,43 @@ and rollback.
    following redirects. Also confirm a fresh passing **Snowman signed-in IAP
    read** result. Do not freeze writes unless both reads succeed. Do not
    repeat this manual `/app/info` check against the maintenance revision.
+
+   **Before Cloud Run enters maintenance**, keep both public routes on
+   Cloud Run, keep DC MySQL read-only and replicating, and keep the DC canary
+   POST disabled. Run the DC app with `MAINTENANCE_MODE=false` so IAP reads
+   can succeed, and `QUARTZ_ENABLED=false` so the DC scheduler cannot write.
+   Do not stop replication or make DC writable for these checks.
+
+   From the designated ops host, verify exact `/health` returns HTTP 200
+   and `{"status":"UP"}` directly from the private DC listener with the
+   verification Host header, and that a direct non-health API request is
+   denied. Repeat the health check with the primary and each retained API
+   hostname from `additional_certificate_domains` as the HTTP Host header.
+   Set `VERIFICATION_DOMAIN` to `dc_failback.verification_domain`,
+   `DC_TLS_PORT` and `DC_PRIVATE_IP` to the listener's port and IP, and
+   `API_HOST` to the Host header under test:
+
+   ```sh
+   curl --silent --show-error --include \
+     --resolve "${VERIFICATION_DOMAIN}:${DC_TLS_PORT}:${DC_PRIVATE_IP}" \
+     --header "Host: ${API_HOST}" "https://${VERIFICATION_DOMAIN}:${DC_TLS_PORT}/health"
+   ```
+
+   Require normal TLS certificate validation for the verification hostname
+   on each request. This direct listener check does not expose public
+   `/health` on retained hostnames. Repeat it before routing if the listener,
+   certificate, or hostnames have changed.
+
+   Through the DC verification hostname, repeat the signed-in
+   [pre-cutover `GET /user/{id}` canary](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Also require HTTP 200 from the DC app for that read as the allowed test
+   service account, using a Google-signed OIDC ID token with the account
+   email included and `iap_programmatic_client_id` as the audience. As the
+   dedicated probe account, send `GET /app/info` to the DC verification
+   hostname with the same token requirements as the main-host read above.
+   Require HTTP 200 and app-info JSON, without following redirects.
+   If any preflight check fails, stop before creating the snooze or putting
+   Cloud Run into maintenance.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
    **Immediately before entering maintenance**, create a time-boxed Cloud
@@ -1094,10 +1166,13 @@ and rollback.
 
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    keeping `dc_failback.route_health = false` and the DC canary disabled.
-   Use the [reverse-replication saved-plan gate](#reverse-replication-to-dc)
-   for the maintenance revision: review the refreshed saved plan, run the
-   gate, and apply that same file only if it passes. Verify that the latest
-   ready revision has `MAINTENANCE_MODE=true`
+   Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
+   wait for in-flight CI deploys to finish and record the service and enabled
+   Liquibase job image digests before planning. Run `terraform apply` without
+   a plan file and reject changes to routing, Cloud SQL, or replication
+   credentials at the approval prompt. Verify that the workload images
+   still match the recorded digests and that the latest ready revision has
+   `MAINTENANCE_MODE=true`
    and `QUARTZ_ENABLED=false`, then send 100% of Cloud Run traffic to it.
    This starts the write freeze: the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
@@ -1153,73 +1228,35 @@ and rollback.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    leave public `/health` on Cloud Run.
 
-   From the designated ops host, verify the DC app's exact `/health` returns
-   HTTP 200 and `{"status":"UP"}` with the verification hostname, and a
-   non-health API request is denied. Check the primary and each retained API
-   hostname in `additional_certificate_domains` directly against the private
-   listener, without going through the LB. Set `VERIFICATION_DOMAIN` to
-   `dc_failback.verification_domain` for TLS SNI and certificate validation,
-   and set `DC_TLS_PORT` and `DC_PRIVATE_IP` to the private listener's port and
-   IP. Run this once per API hostname, setting only the HTTP Host header to
-   that hostname via `API_HOST`:
-
-   ```sh
-   curl --silent --show-error --include \
-     --resolve "${VERIFICATION_DOMAIN}:${DC_TLS_PORT}:${DC_PRIVATE_IP}" \
-     --header "Host: ${API_HOST}" "https://${VERIFICATION_DOMAIN}:${DC_TLS_PORT}/health"
-   ```
-
-   Require HTTP 200 and `{"status":"UP"}` with normal certificate validation
-   for the verification hostname on every request. If any check fails, leave
-   public `/health` on Cloud Run and stop. This direct listener check does not
-   expose unauthenticated `/health` on retained public hostnames.
-   Require this listener and certificate check to pass before enabling
-   either DC route. Repeat it before the API routing apply if the listener,
-   certificate, or hostnames have changed since the health routing apply.
-
-   Then set `dc_failback.enable_canary_write = true` and apply. Through the
-   verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,
-   and confirm `GET /user/USER_ID` succeeds for a permitted account. Separately,
-   use the allowed test service account to mint a Google-signed OIDC ID token
-   with its email included and the `iap_programmatic_client_id` Terraform
-   output as the audience. Send the token in the Authorization bearer header
-   to `GET /user/USER_ID` through the verification hostname, using a user
-   that the service caller is authorized to read. Require HTTP 200 from the
-   DC app, not a redirect to IAP sign-in. Stop if any check fails.
-
-   Separately, mint a Google-signed OIDC ID token as the dedicated
-   `iap_synthetic_probe_service_account_email` account, with its email included
-   and the `iap_programmatic_client_id` Terraform output as the audience.
-   Only after the DC app reopens, use the Authorization bearer token to
-   send `GET /app/info` to the DC verification hostname only, without following
-   redirects. Require HTTP 200 and app-info JSON with an integer `id` and a
-   string or null `version`. If this check fails, stop and leave public
-   `/health` on Cloud Run.
+   Only now set `dc_failback.enable_canary_write = true` and apply
+   interactively. Through the verification hostname, sign in with IAP and
+   confirm the canary write succeeds and is recorded. If it fails, stop and
+   leave public `/health` on Cloud Run.
 
 6. **Only after all the above gates pass**, set
-   `dc_failback.route_health = true` and save the Terraform plan
-   with `dc_failback.route_api = false`. Before applying the gated plan,
+   `dc_failback.route_health = true` and run `terraform apply` without a plan
+   file, with `dc_failback.route_api = false`. At the approval prompt,
    require both the URL map's top-level default service and the
    primary and retained API matchers' default services to remain unchanged. Reject
    the plan if it changes either API default, any other API routing, or
-   Cloud SQL settings. This apply moves only exact `/health` to the IAP-disabled
-   DC hybrid NEG backend with the same Cloud Armor rate limit. Apply the same
-   saved plan, then make a public `GET /health` to the primary hostname using
-   a unique, non-secret User-Agent that the DC
+   Cloud SQL settings or replication credentials. This apply moves only exact
+   `/health` to the IAP-disabled DC hybrid NEG backend with the same Cloud
+   Armor rate limit. Then make a public `GET /health` to the primary hostname
+   using a unique, non-secret User-Agent that the DC
    listener records. Require HTTP 200 and `{"status":"UP"}`, and match the
    same User-Agent, primary Host and exact path in a fresh DC listener access
    log entry. Do not move API traffic without that proof: the uptime check
    would also pass on a healthy Cloud Run backend.
    Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
    Then set `dc_failback.route_api = true`, disable the verification canary
-   with `dc_failback.enable_canary_write = false`, and save the Terraform plan.
-   Confirm the plan moves the primary and retained hostnames' API defaults
-   and URL-map tests to the DC API backend, keeps exact `/health` unauthenticated
+   with `dc_failback.enable_canary_write = false`, and apply interactively.
+   At the approval prompt, confirm the plan moves the primary and retained
+   hostnames' API defaults and URL-map tests to the DC API backend, keeps exact `/health` unauthenticated
    only on the primary hostname, and disables the verification canary POST
-   without changing Cloud SQL settings. The verification policy blocks that
-   POST whenever `route_api` is on, even if the canary input is left enabled.
-   Apply the same gated plan. Leave
-   the URL map's top-level default on Cloud Run. Do not edit these routes
+   without changing Cloud SQL settings or replication credentials. The
+   verification policy blocks that POST whenever `route_api` is on, even if
+   the canary input is left enabled.
+   Leave the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Keep the separate Cloud
@@ -1256,8 +1293,8 @@ and rollback.
    dedicated paging probe also gets HTTP 200 and app-info JSON from the
    primary hostname now routed to DC. Require a fresh passing **Snowman
    signed-in IAP read** result sampled after routing takes effect. Keep the
-   pre-switch synthetic checks on live Cloud Run before the freeze and on the
-   DC verification hostname after DC reopens. Do not require a successful
+   pre-freeze checks on live Cloud Run and on read-only DC through the
+   verification hostname. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
    If any post-switch verification fails, freeze DC writes and immediately
    set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
@@ -1292,15 +1329,6 @@ it began. Google retains the record. If the deadline arrives first, the
 snooze expires and alerting resumes; the post-switch checks still must pass.
 Burn alerts can still see maintenance 503s in their lookback windows after
 the snooze ends.
-
-7. **Only after health and API traffic are on DC and the post-switch checks
-   pass**, restore Cloud SQL connector enforcement in the separate
-   database-only apply described under reverse replication. The SSL mode
-   change restarts Cloud SQL; keep both DC routes in place. Wait for Cloud SQL
-   to recover and verify IAM connector access, then use the separate cleanup
-   plan to remove the reverse-replication user and secret and clear the
-   attestation. Keep Cloud Run in maintenance and Cloud SQL Liquibase runs
-   paused while DC is authoritative.
 
 ### Return traffic to Cloud Run
 
