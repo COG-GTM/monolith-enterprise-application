@@ -147,6 +147,11 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
+At cutover, the named operator runs the fixed Liquibase status job without
+overrides. Only CI runs the fixed update job with the same approved digest.
+Keep traffic pinned to the verified maintenance revision and check the CI
+logs for repeatable 008 before enabling Quartz.
+
 Complete the organization-scoped [IAP inheritance preflight](../../infra/gcp/README.md#iap-inheritance-preflight)
 before opening any pre-DNS, DC verification, or temporary DC writer host
 mapping.
@@ -313,7 +318,8 @@ before connector enforcement is relaxed, and the saved-plan gate applies
 only to allowlisted reverse-replication database work and its IAM
 dependencies. The gate blocks replication credential changes while
 enforcement is relaxed. Cloud Run and routing changes stay interactive,
-with CI paused until the service and Liquibase job digests are verified. Restore
+with CI paused until the service and update job's recorded digests and the
+status job's intended Terraform digest are verified. Restore
 connector enforcement in a separate database-only apply, and verify IAM
 connector access after the restart, only after health and API traffic are
 verified on DC.
