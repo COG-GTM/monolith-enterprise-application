@@ -2782,10 +2782,13 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    harmless path, and a fresh Quartz check-in from every serving instance,
    strictly later than the checkpoint and within 22.5 seconds, before
    acknowledging `checks-passed`. If the helper, route change, or any
-   check fails, keep the rule enabled and writes frozen, confirm the
-   maintenance pin is restored, and restore both public routes to the
-   still-running DC app. End the maintenance snooze before applying the route
-   rollback; confirm DC health and signed-in reads before investigating.
+   check fails, keep the rule enabled and writes frozen. End the
+   maintenance snooze before restoring both public routes to the
+   still-running DC app. If the promotion helper has already restored the
+   maintenance pin automatically, callers can receive 503 until the
+   route rollback propagates. Otherwise wait for the rollback to propagate
+   and confirm DC health and signed-in reads before restoring the
+   maintenance pin manually.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
    `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.
@@ -2797,10 +2800,10 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    uptime result, a manual signed-in GET /app/info from each production
    API caller, and a fresh passing main-host monitor result if configured.
    If any of these post-switch checks fails after traffic follows latest,
-   keep the write deny enabled and writes frozen. Restore the maintenance
-   pin and follow the route rollback in step 3: end the snoozes before
-   restoring both public routes to the still-running DC app, then confirm
-   DC health and signed-in reads. Only after all final checks pass, drain
+   use the manual rollback in step 3: keep the write deny enabled and
+   writes frozen, end the snoozes, and restore both public routes to the
+   still-running DC app. Confirm DC health and signed-in reads before
+   restoring the maintenance pin. Only after all final checks pass, drain
    and stop the DC app and confirm its JVM has exited.
 
 Then set
