@@ -695,11 +695,15 @@ jobs:
           require_migration_slot() {
             local check_image=$1 job timeout page next= remaining
             job=$(run_api "$job_url") || return 1
+            jq -e '
+              .template.template.containers |
+              type == "array" and length == 1 and
+              (.[0] | (.command // []) == [] and .args == ["update"])
+            ' <<< "$job" > /dev/null ||
+              { echo "::error::Require the fixed Liquibase update command; only the separate status job may run status." >&2; return 1; }
             if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
               jq -e --arg image "$check_image" '
-                .template.template.containers as $containers |
-                ($containers | length) == 1 and ($containers[0] |
-                  (.command // []) == [] and .args == ["update"] and ($image == "" or .image == $image))
+                .template.template.containers[0] | $image == "" or .image == $image
               ' <<< "$job" > /dev/null &&
               jq -e '.template.template.containers[0]' <<< "$job" |
                 jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \

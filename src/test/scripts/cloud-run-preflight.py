@@ -1409,8 +1409,9 @@ class CloudRunPreflightTest(unittest.TestCase):
               elif [[ -n "${MOCK_LIQUIBASE_PAGE:-}" ]]; then printf '%s\\n' '{"nextPageToken":"next"}'
               else printf '%s\\n' '{}'; fi ;;
             */jobs/snowman-liquibase)
-              jq -nc --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-300}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" '
-                {template:{taskCount:1,template:({timeout:$timeout} +
+              jq -nc --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-300}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" --arg containers "${MOCK_LIQUIBASE_CONTAINERS:-}" '
+                (if $containers == "" then [{args:["update"]}] else ($containers | fromjson) end) as $tasks |
+                {template:{taskCount:1,template:({timeout:$timeout,containers:$tasks} +
                   if $retries == "" then {} else {maxRetries:($retries | tonumber)} end)}}' ;;
             *) return 1 ;;
           esac
@@ -1449,6 +1450,25 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
                     self.assertEqual(execute.split(), ["run", "jobs", "execute", "snowman-liquibase", "--wait",
                                                        "--project", "snowman-test", "--region", "us-central1", "--quiet"])
+
+    def test_liquibase_requires_the_fixed_update_command_outside_return(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
+        for target in ("staging", "production"):
+            for container in ({"args": ["status", "--verbose"]}, {"args": ["update", "--verbose"]},
+                              {"command": ["other"], "args": ["update"]}, {}):
+                with self.subTest(target=target, container=container):
+                    result = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", mock + script],
+                        env={**os.environ, "TARGET": target, "UPDATE_DC_RETURN": "false",
+                             "APPROVED_LIQUIBASE_DIGEST": APP_DIGEST, "LIQUIBASE_IMAGE": "job@" + APP_DIGEST,
+                             "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
+                             "GCP_REGION": "us-central1", "MOCK_LIQUIBASE_CONTAINERS": json.dumps([container])},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("Require the fixed Liquibase update command", result.stderr)
+                    self.assertEqual(result.stdout, "")
 
     def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
