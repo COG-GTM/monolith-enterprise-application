@@ -183,7 +183,7 @@ public class EnterpriseApplicationUTest {
             context.setConfigLocation("classpath:META-INF/application-context-maintenance.xml");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("maintenanceHealthFixture",
                 Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url, "jdbc.username", "sa",
-                    "jdbc.password", "fixture", "jdbc.maximumPoolSize", "10", "K_REVISION", "")));
+                    "jdbc.password", "fixture", "jdbc.maximumPoolSize", "10")));
             context.refresh();
 
             assertEquals(Map.of("healthDataSource", context.getBean("healthDataSource")),

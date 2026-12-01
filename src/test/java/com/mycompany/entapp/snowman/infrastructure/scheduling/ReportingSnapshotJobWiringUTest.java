@@ -57,7 +57,7 @@ public class ReportingSnapshotJobWiringUTest {
         var database = new EmbeddedDatabaseBuilder().generateUniqueName(true)
             .setType(EmbeddedDatabaseType.H2).build();
         var jdbc = new JdbcTemplate(database);
-        try (var context = schedulingContext(database, Map.of("QUARTZ_ENABLED", "false", "K_REVISION", ""))) {
+        try (var context = schedulingContext(database, Map.of("QUARTZ_ENABLED", "false"))) {
             jdbc.execute("CREATE TABLE app_info (id INT)");
             jdbc.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
             context.registerBean(DBHealthCheck.class);
