@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `6a883d5`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a883d5)
+[#96 at `e8cc44f`](https://github.com/COG-GTM/monolith-enterprise-application/commit/e8cc44f)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -304,7 +304,9 @@ counts only if it prints `Pub/Sub target: Google Cloud project <rehearsal projec
 with the actual rehearsal project ID, the payroll and invoice topics their
 consumers subscribe to, and both fixtures. Verify each printed topic against
 the corresponding consumer subscription; swapped topics do not qualify.
-Each consumer's subscription must already exist before the harness run.
+Each consumer's subscription must exist before the harness run and before
+any bridge first publishes to its topic. A later subscription does not
+receive those earlier messages, and seeking cannot recover them.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
@@ -339,7 +341,7 @@ Before switching a queue's last JMS consumer, require both conditions in order:
    immediately before switching; if any appear, repeat the drain and recheck.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
-to the earliest of the time it stopped reading JMS, the first direct
+no later than the earliest of the time it stopped reading JMS, the first direct
 publish by any publisher that switched to Pub/Sub, and the first publish
 by any bridge to that topic. Omit a publish time only if that type of
 publish never occurred. This prevents the seek from acknowledging unread

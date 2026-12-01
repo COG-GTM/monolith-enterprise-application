@@ -758,7 +758,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `6a883d5`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a883d5)
+[#96 at `e8cc44f`](https://github.com/COG-GTM/monolith-enterprise-application/commit/e8cc44f)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
@@ -788,7 +788,9 @@ the rehearsal cannot pass. Restore the valid topic and run with
 `MESSAGING_PROVIDER=both` and `HARNESS_JMS_BROKER_URL` configured. Count only
 runs that print the rehearsal Google Cloud project as the Pub/Sub target,
 both payroll and invoice fixtures, and the topics their consumers subscribe
-to. Each consumer's subscription must exist before the harness run.
+to. Each consumer's subscription must exist before the harness run and
+before any bridge first publishes to its topic. A later subscription does
+not receive those earlier messages, and seeking cannot recover them.
 Check each printed topic against the corresponding subscription; a swapped
 pair does not count. Exclude emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end
@@ -819,7 +821,7 @@ on every serving broker or its backlog has been bridged to the topic.
 Bridging the backlog does not satisfy the first condition. Before switching,
 recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its
-subscription to the earliest of the time it stopped reading JMS, the
+subscription no later than the earliest of the time it stopped reading JMS, the
 first direct publish by any publisher that switched to Pub/Sub, and
 the first publish by any bridge to that topic. Omit a publish time only
 if that type of publish never occurred. This preserves unread direct and
