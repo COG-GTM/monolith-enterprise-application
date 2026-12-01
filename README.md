@@ -203,8 +203,11 @@ The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
 fit within the same six-second lookup budget.
-The app disables JDK 17 HTTP client resends (a JVM-wide setting) so the
-client-system retry loop emits one `client_system_rest_retry` event per retry.
+At JVM startup the app sets `jdk.httpclient.disableRetryConnect=true` and
+`jdk.httpclient.redirects.retrylimit=1` before the first JDK HTTP request. The
+client-system loop then emits one `client_system_rest_retry` event per retry.
+The image entrypoint must not override these JVM-wide settings or make a JDK
+HTTP request before the app's main method runs.
 `CLIENT_SYSTEM_PROJECTS_URL` is validated at startup. Use an absolute `https://`
 URL for remote client systems; `http://` is allowed only on loopback (including
 the local default). Redirects must stay on the configured scheme, host, and port.
