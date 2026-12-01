@@ -272,8 +272,14 @@ jobs:
                 --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
                 --format='value(spec.containers[0].image)') &&
               [[ "$serving_image" == "$bootstrap_image" ]]; then
-              echo "::notice::Skipping the pre-migration revision probe: the sole serving revision is #86's bootstrap image. The post-rollout exact-revision health probe is still required."
-              exit 0
+              if [[ "$http_status" == 200 ]] &&
+                grep -Fq '<title>Congratulations | Cloud Run</title>' "$health" &&
+                grep -Fq 'Congratulations, you successfully deployed a container image to Cloud Run' "$health"; then
+                echo "::notice::Production HEALTH_HOST returned the Cloud Run bootstrap page for the sole serving bootstrap revision. The post-rollout exact-revision health probe is still required."
+                exit 0
+              fi
+              echo "::error::Production HEALTH_HOST must return the Cloud Run bootstrap page before Liquibase runs." >&2
+              exit 1
             fi
             echo "::error::Production HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1

@@ -168,8 +168,8 @@ required ingress through GCP policy.
    `HEALTH_HOST` must identify a revision currently serving traffic on the
    Cloud Run service. Either HTTP 200/UP or HTTP 503/DOWN from that revision
    proves routing. If the sole serving revision uses #86's exact digest-pinned
-   bootstrap image, the workflow logs that it cannot check a Snowman revision
-   before migration. The post-rollout check still requires HTTP 200/UP from
+   bootstrap image, require HTTP 200 and its distinctive Cloud Run
+   placeholder page, not a DC health response. The post-rollout check still requires HTTP 200/UP from
    the newly deployed revision.
    Production must match both staging digests before making any Cloud Run
    changes. For the first production cutover, run the checks below.

@@ -222,23 +222,36 @@ class CloudRunPreflightTest(unittest.TestCase):
             *) return 1 ;;
           esac
         }
-        curl() { printf '%s' "$MOCK_HTTP_STATUS"; }
+        curl() {
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s' "$MOCK_BODY" > "$2"
+          printf '%s' "$MOCK_HTTP_STATUS"
+        }
         """
-        for image, status, http_status, expected in ((bootstrap, 100, "404", 0), (bootstrap, 50, "404", 1),
-                                                     (bootstrap.replace("3507", "4507"), 100, "404", 1),
-                                                     (bootstrap, 100, "302", 1)):
+        page = ("<title>Congratulations | Cloud Run</title>"
+                "<div>Congratulations, you successfully deployed a container image to Cloud Run</div>")
+        for image, status, http_status, body, expected in (
+            (bootstrap, 100, "200", page, 0),
+            (bootstrap, 100, "200", '{"status":"UP"}', 1),
+            (bootstrap, 100, "404", "", 1),
+            (bootstrap, 50, "200", page, 1),
+            (bootstrap.replace("3507", "4507"), 100, "200", page, 1),
+            (bootstrap, 100, "302", page, 1),
+        ):
             traffic = [{"revisionName": "bootstrap", "percent": status},
                        {"revisionName": "other", "percent": 100 - status}]
-            with self.subTest(image=image, status=status, http_status=http_status):
+            with self.subTest(image=image, status=status, http_status=http_status, body=body):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "MOCK_IMAGE": image, "MOCK_HTTP_STATUS": http_status,
+                    env={**os.environ, "MOCK_IMAGE": image, "MOCK_HTTP_STATUS": http_status, "MOCK_BODY": body,
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}})},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected == 0:
-                    self.assertIn("sole serving revision is #86's bootstrap image", result.stdout)
+                    self.assertIn("returned the Cloud Run bootstrap page", result.stdout)
+                if body == '{"status":"UP"}':
+                    self.assertIn("must return the Cloud Run bootstrap page", result.stderr)
 
     def test_return_deploy_and_ready_check_cannot_move_traffic(self):
         root = Path(__file__).resolve().parents[3]

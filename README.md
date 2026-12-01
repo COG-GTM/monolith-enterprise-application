@@ -144,8 +144,9 @@ before rolling out the app or unfreezing writes.
 Set `HEALTH_HOST` to the load balancer's Terraform `domain`, not an
 `additional_certificate_domains` alias, which sends `/health` to IAP.
 Arrange approved pre-cutover routing to Cloud Run before Liquibase. CI
-requires the public HTTPS endpoint to report a serving Cloud Run revision
-unless the only serving revision is #86's exact bootstrap image.
+requires the public HTTPS endpoint to report a serving Cloud Run revision.
+On bootstrap, it instead requires HTTP 200 and the Cloud Run placeholder
+page from #86's exact image.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service

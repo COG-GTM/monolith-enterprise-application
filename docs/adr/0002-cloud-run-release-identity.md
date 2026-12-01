@@ -29,7 +29,8 @@ Production `HEALTH_HOST` must be Terraform's `domain` and route public
 `/health` to Cloud Run before API DNS cutover; retained aliases route
 `/health` to IAP. Before running Liquibase, CI checks that public
 `/health` identifies a serving Cloud Run revision, except when the sole
-serving revision uses #86's exact bootstrap image.
+serving revision uses #86's exact bootstrap image and `/health` returns its
+distinctive Cloud Run placeholder page with HTTP 200.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
 executing the job. Before the first cutover's write freeze, use the exact
