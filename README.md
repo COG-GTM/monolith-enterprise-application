@@ -258,9 +258,12 @@ pool. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
 stay within Cloud Run's 10-second shutdown window.
 
-Before the maintenance restart, verify that Liquibase changeset 007 is applied
-on DC MySQL. Run this read-only check against the DC application schema; it
-must return one row. If it does not, resolve the migration before cutover:
+Before deploying the hardened build on DC, apply the Liquibase changesets on
+DC MySQL, including Quartz (006) and `user.iap_subject` (007). Backfill
+`user.iap_subject` for verified owner mappings as described below before
+deploying that build. DMS copies the schema, Liquibase changelog, and backfilled
+rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
+DC schema is ready with this read-only check. It must return one row:
 
 ```sql
 SELECT COLUMN_NAME
@@ -273,7 +276,11 @@ Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
 rejects application writes. Wait for DMS to catch up through the last DC
-write. Only then complete the migration, promote Cloud SQL, and switch DNS.
+write. With the JDBC settings targeting Cloud SQL, run
+`mvn compile liquibase:status`; it must report **no pending changesets**.
+Resolve any discrepancy before proceeding; do not apply pending changesets to
+Cloud SQL during cutover. Only then complete the migration, promote Cloud SQL,
+and switch DNS.
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
@@ -383,6 +390,9 @@ does not reschedule an already registered trigger.
 The flag is read when each instance starts; deploying a new revision does not
 stop Quartz on older revisions. During failback:
 
+Pause all Liquibase runs against Cloud SQL before starting the failback, and
+keep them paused through the traffic shift.
+
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Moving traffic to it freezes application writes,
    with a short API outage: health still responds, but ordinary API requests
@@ -405,7 +415,17 @@ stop Quartz on older revisions. During failback:
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
 4. With Cloud Run writes frozen and Quartz inactive, wait for DC replication
-   to catch up through the last Cloud Run write. Then restart the DC app
+   to catch up through the last Cloud Run write. On DC MySQL, stop and remove
+   its inbound replication channel from Cloud SQL before allowing DC writes:
+
+   ```sql
+   STOP REPLICA;
+   RESET REPLICA ALL;
+   ```
+
+   These statements assume a single replication channel. If DC uses named
+   channels, use `FOR CHANNEL 'channel_name'` on both statements to remove only
+   the Cloud SQL channel. Confirm the channel is gone, then restart the DC app
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `IAP_AUDIENCE` set to both the Cloud Run and DC API backend audiences
    (comma-separated), and `QUARTZ_ENABLED=true` to start the DC scheduler.
