@@ -254,8 +254,9 @@ Once publication succeeds, the named operator
 runs the guarded `snowman-liquibase` update and verifies that only the
 already-recorded repeatable 008 reran. Pass the successful publication as
 `run-ID/attempt` (for example, `12345/2`) in `liquibase_publication_run`
-and the full update execution resource name in `liquibase_execution` to
-stage the app without shifting traffic. Resume rejects execution volumes,
+and the full update execution resource name in `liquibase_execution`. Use
+the same `staging_release_run` as the production publication to stage the
+app without shifting traffic. Resume rejects execution volumes,
 mounts, environment, and other non-image container settings that differ
 from the reviewed Liquibase job.
 
