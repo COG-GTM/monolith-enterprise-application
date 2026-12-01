@@ -4261,6 +4261,12 @@ run "configure_separate_iap_dc_writer_replacements" {
   }
 
   override_resource {
+    target          = google_compute_security_policy.app["dc-writer"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-writer" }
+  }
+
+  override_resource {
     target          = google_compute_network_endpoint_group.dc_health[0]
     override_during = plan
     values          = { id = "projects/snowman-test/zones/us-central1-a/networkEndpointGroups/snowman-dc-health" }
@@ -4271,6 +4277,7 @@ run "configure_separate_iap_dc_writer_replacements" {
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-writer"]) == "writers.snowman.example.org" &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "dc-writer"]) == google_compute_backend_service.dc_writer[0].id &&
       one(google_compute_backend_service.dc_writer[0].iap).enabled &&
+      google_compute_backend_service.dc_writer[0].security_policy == google_compute_security_policy.app["dc-writer"].id &&
       one(google_compute_backend_service.dc_writer[0].tls_settings).sni == var.dc_failback.verification_domain &&
       one(google_compute_backend_service.dc_writer[0].backend).group == google_compute_network_endpoint_group.dc_health[0].id &&
       google_compute_network_endpoint_group.dc_health[0].network_endpoint_type == "NON_GCP_PRIVATE_IP_PORT" &&
