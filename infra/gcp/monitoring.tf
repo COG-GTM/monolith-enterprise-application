@@ -222,13 +222,15 @@ resource "google_monitoring_alert_policy" "health_uptime" {
 
     condition_threshold {
       filter          = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
-      comparison      = "COMPARISON_LT"
+      comparison      = "COMPARISON_GT"
       threshold_value = 1
       duration        = "60s"
 
       aggregations {
-        alignment_period   = "60s"
-        per_series_aligner = "ALIGN_FRACTION_TRUE"
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_NEXT_OLDER"
+        cross_series_reducer = "REDUCE_COUNT_FALSE"
+        group_by_fields      = ["metric.label.check_id"]
       }
     }
   }
