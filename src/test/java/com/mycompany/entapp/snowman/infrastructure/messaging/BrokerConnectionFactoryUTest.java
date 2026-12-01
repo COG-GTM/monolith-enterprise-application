@@ -7,6 +7,7 @@ import ch.qos.logback.core.AppenderBase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.apache.activemq.broker.BrokerService;
 import org.apache.activemq.transport.TransportFactory;
 import org.apache.activemq.transport.failover.FailoverTransport;
@@ -25,6 +26,13 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class BrokerConnectionFactoryUTest {
+
+    @Test
+    public void trustsOnlyProjectGraphPackagesForObjectMessages() {
+        var factory = BrokerConnectionFactory.create("tcp://127.0.0.1:61616", "", "");
+        assertFalse(factory.isTrustAllPackages());
+        assertEquals(List.of(ProjectDTO.class.getPackageName(), "java.util", "java.sql"), factory.getTrustedPackages());
+    }
 
     @Test(timeout = 20000)
     public void deliversTransportEventsAndNativeRetryWarningWhenBrokerStopsAndRestarts() throws Exception {

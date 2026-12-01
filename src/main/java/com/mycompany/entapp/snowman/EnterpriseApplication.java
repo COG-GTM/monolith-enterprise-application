@@ -55,11 +55,26 @@ public class EnterpriseApplication {
 
         server.setConnectors(new Connector[]{serverConnector});
 
-        server.setHandler(new GracefulHandler(applicationHandler(System.getenv("MAINTENANCE_MODE"))));
+        server.setHandler(new GracefulHandler(rejectTraceMethods(applicationHandler(System.getenv("MAINTENANCE_MODE")))));
         server.setStopTimeout(8000);
         registerShutdownHook(server);
         server.start();
         server.join();
+    }
+
+    private static Handler rejectTraceMethods(Handler handler) {
+        return new Handler.Wrapper(handler) {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback) throws Exception {
+                String method = request.getMethod();
+                if ("TRACE".equalsIgnoreCase(method) || "TRACK".equalsIgnoreCase(method)) {
+                    response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+                    callback.succeeded();
+                    return true;
+                }
+                return super.handle(request, response, callback);
+            }
+        };
     }
 
     static Handler applicationHandler(String maintenance) {

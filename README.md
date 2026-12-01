@@ -433,9 +433,10 @@ mvn compile liquibase:update
 The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
 socket-factory URLs. There are no local database defaults.
-Do not embed credentials (including MySQL MFA keys `password1`,
-`password2`, and `password3`) in the URL; pass credentials separately so
-Liquibase does not log them.
+Do not embed credentials in the JDBC URL. Use a single `JDBC_PASSWORD` or
+the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
+is unsupported; `password1`, `password2`, and `password3` are not accepted
+in the URL.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
@@ -593,12 +594,13 @@ Before allowing broker traffic over HA VPN, verify every DC broker runs
 ActiveMQ Classic 5.19.11+ in 5.x or 6.3.2+ in 6.x and record the oldest
 verified version in `dc_vpn.broker_version`. Follow the
 [foundation's broker checks](infra/gcp/README.md) before opening access.
-This revision uses ActiveMQ Classic client 6.1.8; changing the app client
-does not patch a separate broker. To test the packaged JAR against a local
-ActiveMQ Classic 5.19.0 distribution on Java 17, run
-`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-5.19.0`.
-This tests compatibility with that broker only, not with deployed consumers
-or with the production broker version gate above.
+This revision uses ActiveMQ Classic client 6.3.3; changing the app client
+does not patch a separate broker. Check each endpoint against the
+[current broker advisories](https://activemq.apache.org/components/classic/security).
+To test the packaged JAR on Java 17, run
+`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-6.3.3`.
+Use a Classic 5.19.11 distribution for the mixed-version run. This tests
+broker compatibility, not compatibility with deployed consumers.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
@@ -697,7 +699,7 @@ have moved to an approved replacement serving their routes. Writes on the
 hardened app do not invalidate the old JVM-local EhCache.
 Before moving writers, the invoice-system and payroll-system owners must
 each verify that their deployed consumer reads its fixture from the deployed
-broker. Produce fixtures with the packaged Snowman client, include nested
+broker. Produce fixtures with Snowman's packaged 6.3.3 client, include nested
 projects in both, and have each owner confirm the complete message body.
 The local broker smoke does not satisfy this gate.
 Before the production freeze, require the
@@ -1000,7 +1002,8 @@ Keep the dedicated pre-DNS canary backend isolated from the temporary
 write block by leaving `return_api_read_only` off during cutover.
 Stop with Cloud Run pinned to maintenance if the two
 backends cannot be fenced independently.
-Before moving production DNS, route 100% of Cloud Run traffic to the exact
+Inventory employee readers alongside `/user` readers. Before moving
+production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Before DNS, require HTTP 200 for an authorized
 `GET /user/{userId}` on `predns_hostname` from approved write-canary
 principals only; this verifies app acceptance of the assertion. Also
@@ -1010,7 +1013,8 @@ the Terraform load balancer IP with `--resolve` and `--noproxy '*'`, with
 TLS verification intact. Keep DNS
 unchanged and the primary write deny active for these probes. Missing HTTP 200
 with the expected record blocks DNS cutover and legacy listener retirement;
-keep those readers out of the pre-DNS canary allowlist. After DNS,
+keep those readers out of the pre-DNS canary allowlist. The `/user`
+canary and post-DNS reads do not substitute for this gate. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the verified writer replacements to the primary Cloud Run
