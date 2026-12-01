@@ -93,8 +93,10 @@ or test real service behavior.
   Review and apply the saved plan, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
-  For staging or after DMS promotion, create the two IAM database users out of band
-  and grant only the required runtime DML or Liquibase DDL/changelog permissions.
+  For staging or after DMS promotion, create the two IAM database users out of band.
+  Grant the app user only the required runtime DML. Grant the Liquibase user the
+  required DDL and changelog-table permissions, plus `INSERT`, `UPDATE`, `DELETE`,
+  and `SELECT` on application tables so changesets can seed and update data.
   Create the database out of band for standalone staging and enable the job.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
   `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
