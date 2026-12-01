@@ -396,7 +396,10 @@ covers exceptions and errors thrown by the Pub/Sub path. Only a `VirtualMachineE
 such as `OutOfMemoryError` still propagates, and it is logged first. On Cloud Run, count these for the rehearsal's
 zero-failure gate with a log-based metric on
 `jsonPayload.loggerName="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" AND severity=ERROR`.
-This logger stays at ERROR even when `LOG_LEVEL` lowers or turns off the root logger.
+Every confirmed copy is logged once at INFO on
+`com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`, with the same key-value pairs and a
+message containing "delivered to ActiveMQ and confirmed by Pub/Sub". Both loggers keep their levels
+even when `LOG_LEVEL` lowers or turns off the root logger.
 No production code path calls the payroll, invoice or notification ports, so a deployed
 revision never dual-publishes; during the rehearsal these failures are logged by the JVM that
 runs `MessagingHarnessITest`, which uses the same `logback.xml` and JSON encoder. The harness sends
@@ -407,7 +410,11 @@ where its stdout is ingested into the rehearsal project's Cloud Logging (for exa
 job or a VM with the Ops Agent parsing JSON), and point the metric at those logs. Zero counts as a
 pass only after a positive control in that same setup: one harness run with `MESSAGING_PROVIDER=both`
 and a `PUBSUB_INVOICE_TOPIC` that does not exist must raise the metric by exactly one before the
-rehearsal starts.
+rehearsal starts. Zero unconfirmed copies alone does not pass, since a run with
+`MESSAGING_PROVIDER` unset or `activemq` never attempts Pub/Sub and a missing
+`HARNESS_JMS_BROKER_URL` skips the harness: the rehearsal passes only when every payroll and
+invoice message the harness printed has exactly one matching `DualPublishConfirmed` entry
+(same `port` and `correlationId`) and the `DualPublishUnconfirmed` count is zero.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Rollback-window adapter: ActiveMQ consumers stay authoritative, Pub/Sub receives a copy.
- * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishFailures}
+ * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishOutcomes}
  * and never fails the caller, so a retry cannot duplicate the JMS message.
  */
 @Component
@@ -33,7 +33,9 @@ public class DualInvoiceSystemAdapter implements InvoiceSystemPort {
         try {
             pubSub.sendProjectInfo(clientDTO);
         } catch (Throwable failure) {
-            DualPublishFailures.record("invoice", "ClientID-" + clientDTO.getClientId(), failure);
+            DualPublishOutcomes.record("invoice", "ClientID-" + clientDTO.getClientId(), failure);
+            return;
         }
+        DualPublishOutcomes.confirmed("invoice", "ClientID-" + clientDTO.getClientId());
     }
 }

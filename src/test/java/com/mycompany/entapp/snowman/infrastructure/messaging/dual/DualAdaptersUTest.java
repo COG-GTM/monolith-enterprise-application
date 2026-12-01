@@ -41,8 +41,10 @@ public class DualAdaptersUTest {
 
     private final EmployeeDTO employee = new EmployeeDTO();
     private final ClientDTO client = new ClientDTO();
-    private final Logger failureLogger = (Logger) LoggerFactory.getLogger(DualPublishFailures.LOGGER_NAME);
+    private final Logger failureLogger = (Logger) LoggerFactory.getLogger(DualPublishOutcomes.LOGGER_NAME);
     private final ListAppender<ILoggingEvent> recorded = new ListAppender<>();
+    private final Logger confirmedLogger = (Logger) LoggerFactory.getLogger(DualPublishOutcomes.CONFIRMED_LOGGER_NAME);
+    private final ListAppender<ILoggingEvent> confirmed = new ListAppender<>();
 
     @Before
     public void captureFailures() {
@@ -51,12 +53,17 @@ public class DualAdaptersUTest {
         recorded.start();
         failureLogger.addAppender(recorded);
         failureLogger.setAdditive(false);
+        confirmed.start();
+        confirmedLogger.addAppender(confirmed);
+        confirmedLogger.setAdditive(false);
     }
 
     @After
     public void releaseFailures() {
         failureLogger.detachAppender(recorded);
         failureLogger.setAdditive(true);
+        confirmedLogger.detachAppender(confirmed);
+        confirmedLogger.setAdditive(true);
     }
 
     @Test
@@ -124,9 +131,10 @@ public class DualAdaptersUTest {
             Map.of("port", "invoice", "correlationId", "ClientID-9"),
             Map.of("port", "notification", "correlationId", "ClientDTO")),
             recorded.list.stream().map(DualAdaptersUTest::keyValues).collect(Collectors.toList()));
+        assertTrue(confirmed.list.isEmpty());
         for (ILoggingEvent event : recorded.list) {
             assertEquals(Level.ERROR, event.getLevel());
-            assertTrue(event.getFormattedMessage().contains(DualPublishFailures.MESSAGE));
+            assertTrue(event.getFormattedMessage().contains(DualPublishOutcomes.MESSAGE));
             assertEquals("timeout", event.getThrowableProxy().getMessage());
             CloudLoggingJsonEncoder encoder = new CloudLoggingJsonEncoder();
             encoder.setWithFormattedMessage(true);
@@ -134,8 +142,8 @@ public class DualAdaptersUTest {
             encoder.setWithArguments(false);
             JsonNode json = new ObjectMapper().readTree(encoder.encode(event));
             assertEquals("ERROR", json.path("severity").asText());
-            assertEquals(DualPublishFailures.LOGGER_NAME, json.path("loggerName").asText());
-            assertTrue(json.path("formattedMessage").asText().contains(DualPublishFailures.MESSAGE));
+            assertEquals(DualPublishOutcomes.LOGGER_NAME, json.path("loggerName").asText());
+            assertTrue(json.path("formattedMessage").asText().contains(DualPublishOutcomes.MESSAGE));
         }
     }
 
@@ -161,7 +169,7 @@ public class DualAdaptersUTest {
     }
 
     @Test
-    public void confirmedPubSubCopiesRecordNothing() {
+    public void confirmedPubSubCopiesAreRecordedAsConfirmedOnly() {
         new DualPayrollSystemAdapter(mock(PayrollSystemAdapter.class), mock(PubSubPayrollSystemAdapter.class))
             .sendEmployeeInfo(employee);
         new DualInvoiceSystemAdapter(mock(InvoiceSystemAdapter.class), mock(PubSubInvoiceSystemAdapter.class))
@@ -169,6 +177,15 @@ public class DualAdaptersUTest {
         new DualNotificationAdapter(mock(NotificationAdapter.class), mock(PubSubNotificationAdapter.class))
             .broadcastUpdates(client);
         assertTrue(recorded.list.isEmpty());
+        assertEquals(List.of(
+            Map.of("port", "payroll", "correlationId", "EmployeeId-42"),
+            Map.of("port", "invoice", "correlationId", "ClientID-9"),
+            Map.of("port", "notification", "correlationId", "ClientDTO")),
+            confirmed.list.stream().map(DualAdaptersUTest::keyValues).collect(Collectors.toList()));
+        for (ILoggingEvent event : confirmed.list) {
+            assertEquals(Level.INFO, event.getLevel());
+            assertTrue(event.getFormattedMessage().contains(DualPublishOutcomes.CONFIRMED_MESSAGE));
+        }
     }
 
     private static Map<String, Object> keyValues(ILoggingEvent event) {
@@ -183,8 +200,10 @@ public class DualAdaptersUTest {
         configurator.setContext(context);
         configurator.doConfigure(getClass().getResource("/logback.xml"));
         assertEquals(Level.OFF, context.getLogger(Logger.ROOT_LOGGER_NAME).getLevel());
-        assertTrue(context.getLogger(DualPublishFailures.LOGGER_NAME).isErrorEnabled());
-        assertTrue(context.getLogger(DualPublishFailures.LOGGER_NAME).isAdditive());
+        assertTrue(context.getLogger(DualPublishOutcomes.LOGGER_NAME).isErrorEnabled());
+        assertTrue(context.getLogger(DualPublishOutcomes.LOGGER_NAME).isAdditive());
+        assertTrue(context.getLogger(DualPublishOutcomes.CONFIRMED_LOGGER_NAME).isInfoEnabled());
+        assertTrue(context.getLogger(DualPublishOutcomes.CONFIRMED_LOGGER_NAME).isAdditive());
         context.stop();
     }
 }

@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Rollback-window adapter: ActiveMQ consumers stay authoritative, Pub/Sub receives a copy.
- * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishFailures}
+ * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishOutcomes}
  * and never fails the caller, so a retry cannot duplicate the JMS message.
  */
 @Component
@@ -32,7 +32,9 @@ public class DualNotificationAdapter implements NotificationPort {
         try {
             pubSub.broadcastUpdates(object);
         } catch (Throwable failure) {
-            DualPublishFailures.record("notification", object.getClass().getSimpleName(), failure);
+            DualPublishOutcomes.record("notification", object.getClass().getSimpleName(), failure);
+            return;
         }
+        DualPublishOutcomes.confirmed("notification", object.getClass().getSimpleName());
     }
 }

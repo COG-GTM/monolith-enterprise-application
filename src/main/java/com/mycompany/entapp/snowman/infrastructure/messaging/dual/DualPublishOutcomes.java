@@ -4,18 +4,23 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Records a message ActiveMQ accepted but Pub/Sub did not confirm, on one dedicated logger at ERROR,
- * so a log-based metric can count every such failure in a rehearsal. The caller still succeeds, so a
+ * Records each dual publish after ActiveMQ accepted the message: unconfirmed Pub/Sub copies on one
+ * dedicated logger at ERROR, confirmed ones on another at INFO, so log-based metrics can show a
+ * rehearsal attempted Pub/Sub and count every failure. After a failure the caller still succeeds, so a
  * retry cannot resend the JMS message; only a VirtualMachineError is rethrown, after it is recorded.
  */
-public final class DualPublishFailures {
+public final class DualPublishOutcomes {
 
     public static final String LOGGER_NAME = "com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed";
     public static final String MESSAGE = "delivered to ActiveMQ but not confirmed by Pub/Sub";
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(LOGGER_NAME);
+    public static final String CONFIRMED_LOGGER_NAME = "com.mycompany.entapp.snowman.messaging.DualPublishConfirmed";
+    public static final String CONFIRMED_MESSAGE = "delivered to ActiveMQ and confirmed by Pub/Sub";
 
-    private DualPublishFailures() {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LOGGER_NAME);
+    private static final Logger CONFIRMED_LOGGER = LoggerFactory.getLogger(CONFIRMED_LOGGER_NAME);
+
+    private DualPublishOutcomes() {
     }
 
     static void record(String port, String correlationId, Throwable failure) {
@@ -27,5 +32,12 @@ public final class DualPublishFailures {
         if (failure instanceof VirtualMachineError error) {
             throw error;
         }
+    }
+
+    static void confirmed(String port, String correlationId) {
+        CONFIRMED_LOGGER.atInfo()
+            .addKeyValue("port", port)
+            .addKeyValue("correlationId", correlationId)
+            .log("{} message {} was " + CONFIRMED_MESSAGE, port, correlationId);
     }
 }

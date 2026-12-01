@@ -21,7 +21,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualPublishFailures;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualPublishOutcomes;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
 import io.grpc.ManagedChannel;
@@ -276,7 +276,7 @@ public class MessagingProvidersITest {
             "JMS_INVOICE_QUEUE", "invoice-" + suffix,
             "JMS_NOTIFICATION_TOPIC", "notification-" + suffix));
 
-        Logger failureLogger = (Logger) LoggerFactory.getLogger(DualPublishFailures.LOGGER_NAME);
+        Logger failureLogger = (Logger) LoggerFactory.getLogger(DualPublishOutcomes.LOGGER_NAME);
         ListAppender<ILoggingEvent> recorded = new ListAppender<>();
         recorded.start();
         failureLogger.addAppender(recorded);
@@ -304,11 +304,11 @@ public class MessagingProvidersITest {
             assertEquals(List.of("payroll EmployeeId-42", "invoice ClientID-9", "notification ClientDTO"),
                 recorded.list.stream().map(event -> {
                     assertEquals(Level.ERROR, event.getLevel());
-                    assertTrue(event.getFormattedMessage().contains(DualPublishFailures.MESSAGE));
+                    assertTrue(event.getFormattedMessage().contains(DualPublishOutcomes.MESSAGE));
                     return event.getKeyValuePairs().get(0).value + " " + event.getKeyValuePairs().get(1).value;
                 }).collect(java.util.stream.Collectors.toList()));
             System.out.println("Both with missing Pub/Sub topics: ActiveMQ delivered each message once; recorded "
-                + recorded.list.size() + " unconfirmed Pub/Sub copies on " + DualPublishFailures.LOGGER_NAME);
+                + recorded.list.size() + " unconfirmed Pub/Sub copies on " + DualPublishOutcomes.LOGGER_NAME);
         } finally {
             failureLogger.detachAppender(recorded);
             connection.close();

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Rollback-window adapter: ActiveMQ consumers stay authoritative, Pub/Sub receives a copy.
- * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishFailures}
+ * A JMS failure propagates and skips Pub/Sub; a Pub/Sub failure is recorded by {@link DualPublishOutcomes}
  * and never fails the caller, so a retry cannot duplicate the JMS message.
  */
 @Component
@@ -33,7 +33,9 @@ public class DualPayrollSystemAdapter implements PayrollSystemPort {
         try {
             pubSub.sendEmployeeInfo(employeeDTO);
         } catch (Throwable failure) {
-            DualPublishFailures.record("payroll", "EmployeeId-" + employeeDTO.getId(), failure);
+            DualPublishOutcomes.record("payroll", "EmployeeId-" + employeeDTO.getId(), failure);
+            return;
         }
+        DualPublishOutcomes.confirmed("payroll", "EmployeeId-" + employeeDTO.getId());
     }
 }
