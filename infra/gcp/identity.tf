@@ -10,8 +10,10 @@ resource "google_service_account" "run" {
 }
 
 locals {
-  grant_ci_deploy_access    = var.ci_deploy_service_account_email != null
-  grant_ci_liquibase_access = var.enable_liquibase_job && local.grant_ci_deploy_access
+  grant_ci_deploy_access                 = var.ci_deploy_service_account_email != null
+  grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
+  grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
+  grant_ci_return_security_policy_access = var.return_api_read_only && local.grant_ci_deploy_access
 
   sql_roles = {
     app_connect       = { workload = "app", role = "roles/cloudsql.client" }
@@ -149,9 +151,58 @@ resource "google_service_account" "return_verification" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "return_verification" {
-  count    = var.return_verification_image == null ? 0 : 1
+  count    = var.return_verification_target == null ? 0 : 1
   location = google_cloud_run_v2_service.app.location
   name     = google_cloud_run_v2_service.app.name
   role     = "roles/run.invoker"
   member   = google_service_account.return_verification[0].member
+}
+
+resource "google_cloud_run_v2_job_iam_member" "return_verification" {
+  count    = var.return_verification_target == null ? 0 : 1
+  location = google_cloud_run_v2_job.return_verification[0].location
+  name     = google_cloud_run_v2_job.return_verification[0].name
+  role     = "roles/run.invoker"
+  member   = var.return_verification_target.invoker_member
+}
+
+resource "google_project_iam_custom_role" "ci_return_verification" {
+  count   = local.grant_ci_deploy_access ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanCiReturnVerification"
+  title   = "Snowman CI return verification"
+  permissions = [
+    "run.jobs.get",
+    "run.jobs.run",
+    "run.executions.get",
+    "run.executions.list",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "ci_return_verification" {
+  count    = local.grant_ci_return_verification_access ? 1 : 0
+  project  = var.project_id
+  location = google_cloud_run_v2_job.return_verification[0].location
+  name     = google_cloud_run_v2_job.return_verification[0].name
+  role     = one(google_project_iam_custom_role.ci_return_verification).name
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
+resource "google_project_iam_custom_role" "ci_return_security_policy_reader" {
+  count       = local.grant_ci_deploy_access ? 1 : 0
+  project     = var.project_id
+  role_id     = "snowmanCiReturnSecurityPolicyReader"
+  title       = "Snowman CI return security policy reader"
+  permissions = ["compute.securityPolicies.get"]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_project_iam_member" "ci_return_security_policy_reader" {
+  count   = local.grant_ci_return_security_policy_access ? 1 : 0
+  project = var.project_id
+  role    = one(google_project_iam_custom_role.ci_return_security_policy_reader).name
+  member  = "serviceAccount:${var.ci_deploy_service_account_email}"
 }

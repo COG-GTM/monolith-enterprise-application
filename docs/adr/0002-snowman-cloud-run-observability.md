@@ -177,12 +177,13 @@ policies, and the main signed-in probe policy if configured, using the
 `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
-an ordinary API caller, plus a fresh passing result from the paging monitor
+an ordinary API caller, plus a fresh passing result from the paging monitor, if configured,
 against the primary hostname now served by DC. On the
 [return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
-keep Cloud Run traffic pinned to maintenance and DC routes in place while
-the in-VPC job verifies the private zero-traffic revision and operators
-check Quartz. Public uptime and the main-host probe continue checking DC
+keep Cloud Run traffic pinned to maintenance and keep the DC listener
+serving public traffic on a Quartz-disabled instance while the in-VPC job
+verifies the private zero-traffic revision and operators check Quartz.
+Public uptime and the main-host probe continue checking DC
 until the routes move; the probe can then report the expected maintenance
 503 under the time-boxed snooze. The outage fence returns HTTP 502 to the
 main-host probe but does not intercept public health; revoked database
@@ -240,10 +241,10 @@ If post-switch verification fails, freeze DC writes and set
 `dc_failback.route_api` and `dc_failback.route_health` to false to restore
 both routes to the Cloud Run maintenance revision. The DC caller grants can
 remain for future failback.
-Verify public uptime and the restored routes before stopping DC.
-Confirm the DC app and its Quartz reporting job have stopped before
-leaving maintenance mode and re-enabling Cloud Run Quartz; then verify health
-and the signed-in main API read again.
+For the return to Cloud Run, confirm the old DC scheduler-enabled JVM and any
+in-flight Quartz work have stopped before starting Cloud Run with Quartz
+enabled. Keep the Quartz-disabled DC app available for rollback until the
+restored Cloud Run routes and post-switch checks pass.
 
 ## Policy exceptions requested
 

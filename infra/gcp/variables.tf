@@ -103,7 +103,29 @@ variable "return_tag_access" {
 
   validation {
     condition     = var.return_tag_access == "disabled" || var.return_verification_image != null
-    error_message = "Provision the return verification job before opening tag access."
+    error_message = "Configure the return verification image before opening tag access."
+  }
+}
+
+variable "return_verification_target" {
+  description = "Temporary verifier inputs and single approved job invoker. Clear after checking the tagged revision."
+  type = object({
+    tag_url           = string
+    service_url       = string
+    expected_revision = string
+    invoker_member    = string
+  })
+  default = null
+
+  validation {
+    condition = var.return_verification_target == null ? true : (
+      var.return_tag_access == "private" &&
+      can(regex("^https://[a-z0-9-]+(\\.[a-z0-9-]+)*\\.run\\.app$", var.return_verification_target.service_url)) &&
+      try(var.return_verification_target.tag_url == "https://return-check---${trimprefix(var.return_verification_target.service_url, "https://")}", false) &&
+      can(regex("^snowman-[a-z0-9]+(-[a-z0-9]+)*$", var.return_verification_target.expected_revision)) &&
+      can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", var.return_verification_target.invoker_member))
+    )
+    error_message = "Set a verifier target only in private tag access, with the exact run.app origins, a Snowman revision, and one named user or service account."
   }
 }
 

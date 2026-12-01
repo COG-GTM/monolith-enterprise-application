@@ -1,5 +1,4 @@
 import io
-import json
 from pathlib import Path
 import runpy
 import unittest
@@ -19,11 +18,11 @@ class Response(io.BytesIO):
 
 class ReturnVerificationTest(unittest.TestCase):
     @patch("urllib.request.build_opener")
-    def test_checks_both_paths_on_the_exact_revision(self, build_opener):
+    def test_checks_both_paths_through_the_tag_with_status_only_health(self, build_opener):
         opener = build_opener.return_value
         opener.open.side_effect = [
             Response(b"test-identity-token"),
-            Response(json.dumps({"status": "UP", "revision": REVISION}).encode()),
+            Response(b'{"status":"UP"}'),
             Response(b'{"id":1,"version":"1.0"}'),
         ]
 
@@ -38,13 +37,13 @@ class ReturnVerificationTest(unittest.TestCase):
             self.assertEqual(request.get_header("X-serverless-authorization"), "Bearer test-identity-token")
 
     @patch("urllib.request.build_opener")
-    def test_wrong_revision_fails_before_app_info(self, build_opener):
+    def test_down_health_fails_before_app_info(self, build_opener):
         opener = build_opener.return_value
         opener.open.side_effect = [
             Response(b"test-identity-token"),
-            Response(b'{"status":"UP","revision":"other"}'),
+            Response(b'{"status":"DOWN"}'),
         ]
-        with self.assertRaisesRegex(ValueError, "intended revision"):
+        with self.assertRaisesRegex(ValueError, "did not report UP"):
             PROBE["verify"](TAG_URL, SERVICE_URL, REVISION)
         self.assertEqual(opener.open.call_count, 2)
 

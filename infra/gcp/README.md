@@ -260,8 +260,9 @@ DNS/TLS, app, database and Slack destination are ready:
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
-   DC routes in place and Cloud Run traffic pinned to maintenance while
-   the in-VPC verification job checks the private zero-traffic tag and
+   the DC listener serving public health with Quartz disabled, and keep
+   Cloud Run traffic pinned to maintenance while the in-VPC verification
+   job checks the private zero-traffic tag and
    operators confirm a fresh Quartz check-in. Remove the tag and disable
    the default URL before restoring Cloud Run routes. Keep public uptime
    active and, if configured, require a fresh main-host probe pass on the
@@ -1861,14 +1862,17 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
 
 Rehearse the `return-check` sequence below in staging before production
 return. Keep 100% of Cloud Run traffic on the named maintenance revision
-and keep the DC load-balancer routes in place until the tagged revision
-passes the in-VPC HTTP and Quartz checks. Use a Cloud Run image that
-includes its `K_REVISION` as `revision` in `/health`. Provision the
-`snowman-return-verification` job with `return_verification_image` set to
-an approved, digest-pinned Python 3 image with CA certificates. It uses
-the app's Direct VPC egress subnet with Private Google Access and a
-dedicated service account with service-level Cloud Run Invoker only.
-Use an approved operator with permission to execute this job with overrides.
+and keep the DC load-balancer routes on a live, read-only DC app until
+the tagged revision passes the in-VPC HTTP and Quartz checks. Set
+`return_verification_image` to an approved, digest-pinned Python 3 image
+with CA certificates. The temporary `snowman-return-verification` job
+uses the app's Direct VPC egress subnet and Private Google Access. Its
+dedicated service account gets Invoker only on the Snowman service and
+only during verification; Cloud Run does not scope service IAM to tags.
+The designated job operator gets Invoker on the verifier job only.
+Do not grant that operator job updates, execution overrides, or act-as
+access to the verifier service account; check for equivalent inherited
+grants before using the job.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 If the forced fence is active, keep DC routes and the API deny in place
@@ -1887,12 +1891,18 @@ unrestricted apply until the maintenance revision has been verified.
 
 Verify the Cloud Run maintenance revision targets the intended database
 and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
-DC routes in place. Before stopping DC, enable `return_api_read_only = true`
+DC routes in place. Enable `return_api_read_only = true`
 with an interactive apply. Verify the priority-10 Cloud Run API rule is
 live: non-GET/HEAD requests receive HTTP 502. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+When a CI deploy account is configured, this apply also grants it
+`compute.securityPolicies.get` while the return write block is enabled.
+Cloud Armor policies do not expose resource-level IAM or a supported
+resource-name condition for policy gets, so this one read permission is
+bound at project scope. CI can describe the `snowman` policy and check for
+the non-preview priority-10 `deny(502)`; it cannot list or modify policies.
 
 The return job calls a tagged `run.app` URL; do not assume it works with
 the default URL disabled. Set `return_tag_access = "prepared"` in a
@@ -1909,9 +1919,17 @@ same policy list and active-snooze check under
 [DC failback](#verify-dc-failback-before-shifting-api-traffic).
 Leave public uptime and DC API backend 5xx paging unsnoozed.
 
-Stop the DC app and confirm its process has exited and its Quartz reporting job
-is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Keep CI and client writes paused. Cloud Run traffic allocation is
+Do not stop the DC listener serving public traffic. If the serving DC
+instance has Quartz enabled, start a separate hardened DC instance on a
+private upstream port with `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=false`, against the same read-only DC database. Keep the
+TLS listener and NEG unchanged. Verify health and signed-in reads on the
+replacement, switch the TLS listener's upstream to it, and verify public
+health and signed-in reads again. Drain and stop only the former
+scheduler-enabled JVM. Confirm it exited and no DC Quartz run is in
+flight before starting Cloud Run with Quartz enabled. If DC cannot
+continue serving without its scheduler, stop the return before opening
+tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
 not configured by Terraform. Before the Terraform apply, pin 100% of
 traffic to the exact, verified maintenance revision (not `LATEST`) and
 clear revision tags so the next revision is deployed with no serving traffic:
@@ -1931,9 +1949,17 @@ Terraform and use an interactive apply. This temporarily enables
 restoring the public invoker. Reject a plan that changes traffic allocation.
 Recheck that traffic
 still goes only to the maintenance revision, and that the latest created
-and latest ready revisions are the same new revision. Describe that new
-revision and check its intended app digest, `MAINTENANCE_MODE=false` and
-`QUARTZ_ENABLED=true`. With `RETURN_REVISION` set to that exact revision,
+and latest ready revisions are the same new revision. With
+`RETURN_REVISION` set to that exact revision, inspect its resolved
+image digest and runtime settings:
+
+```sh
+gcloud run revisions describe "$RETURN_REVISION" --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.imageDigest,spec.containers[0].env)'
+```
+
+Require the approved app image digest, `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=true`. Then
 add a temporary tag so its revision-level minimum instance starts without
 receiving production traffic:
 
@@ -1949,24 +1975,71 @@ from the live untagged service URL corresponding to that tag URL
 (the same hostname without the `return-check---` prefix).
 The public uptime and main-host signed-in monitor still check the serving
 DC routes; neither verifies the tagged revision.
-Confirm the tag is bound to `RETURN_REVISION`, then run:
+Check the live tag-to-revision mapping using the Cloud Run API, not the
+health response. Run the following immediately before and after executing
+the job; require it to print `true` both times:
 
 ```sh
-gcloud run jobs execute snowman-return-verification --wait \
-  --update-env-vars="TAG_URL=${TAG_URL},SERVICE_URL=${SERVICE_URL},EXPECTED_REVISION=${RETURN_REVISION}" \
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format=json | jq -e --arg revision "$RETURN_REVISION" --arg url "$TAG_URL" '
+  [.status.traffic[] | select(.tag == "return-check")] |
+  length == 1 and (.[0] | .revisionName == $revision and .url == $url and (.percent // 0) == 0)'
+```
+
+Cloud Run routes that tag URL only to the mapped revision. Keep CI paused
+and have no other operators or automation modify the tag until the
+verification completes. In the Terraform inputs, set:
+
+```hcl
+return_verification_target = {
+  tag_url           = "EXACT_TAG_URL"
+  service_url       = "EXACT_SERVICE_URL"
+  expected_revision = "EXACT_RETURN_REVISION"
+  invoker_member    = "user:APPROVED_OPERATOR_EMAIL"
+}
+```
+
+Review this targeted interactive apply; it must only provision the
+verifier job and its dependencies and IAM grants, not modify the app
+revision, routing, traffic allocation, or edge policy:
+
+```sh
+terraform apply \
+  -target='google_cloud_run_v2_job_iam_member.return_verification' \
+  -target='google_cloud_run_v2_job_iam_member.ci_return_verification' \
+  -target='google_cloud_run_v2_service_iam_member.return_verification'
+```
+
+After IAM propagation and the pre-execution tag check, the designated
+operator or configured CI deploy account runs the stored job, without
+overrides:
+
+```sh
+gcloud run jobs execute snowman-return-verification --async \
   --project=PROJECT_ID --region=REGION
 ```
 
-Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
-`UP`, and the exact revision; `GET /app/info` returns HTTP 200 and the
+Only the verifier job grants CI job execution and execution get/list;
+there is no execution override, cancel, or job update grant. CI can use
+`gcloud run jobs executions list --job=snowman-return-verification` and
+`gcloud run jobs executions describe EXECUTION` for that execution. Use
+an approved observer with existing logs access to check the probe logs.
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200
+and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs and a fresh check-in in
 Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
-service URL. If any check fails, remove the tag, keep traffic pinned and
-writes frozen, and investigate.
+service URL. If any check fails, leave both public routes on the live
+DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
+and perform the tag and IAM cleanup below. Do not stop the serving DC
+app or resume its scheduler while the Cloud Run scheduler could be active.
 
-On success or failure, remove the `return-check` tag, set
+On success or failure, first clear `return_verification_target` and use
+the same targets above (include
+`-target=google_cloud_run_v2_job.return_verification` explicitly when
+removing the job) to remove the job and its temporary IAM grants.
+Verify the live grants are gone. Remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
 restoring any public invoker. Verify the live service has no tags and
 the default URL is disabled, then set
@@ -1975,7 +2048,9 @@ After success only, set `dc_failback.route_health = false` and
 `dc_failback.route_api = false` and apply to restore the load-balancer
 routes to Cloud Run. The maintenance revision must still have 100% of
 Cloud Run traffic. Confirm the public health route and the signed-in
-maintenance response before moving Cloud Run traffic.
+maintenance response before moving Cloud Run traffic. If the route apply
+or either check fails, restore both DC routes to the still-serving DC
+app and confirm its public health and signed-in reads. Keep writes frozen.
 
 Only after those checks pass, confirm the latest ready and latest
 created revisions still match `RETURN_REVISION`. If either changed,
@@ -1993,8 +2068,9 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
-Verify Cloud Run health reports `UP` and the exact verified revision, and
-require a fresh passing public uptime result. Require each production API
+Verify the live traffic target's revision name matches `RETURN_REVISION`
+and public health reports `UP`. Require a fresh passing public uptime
+result. Require each production API
 caller to make a manual signed-in `GET /app/info` read through production IAP
 on the primary hostname: browser sign-in for people and a Google-signed OIDC
 ID token for services. Require HTTP 200 without redirects and valid app-info
@@ -2003,9 +2079,14 @@ passing main-host probe result sampled after the verified revision takes 100%
 of traffic.
 Repeat the deny verification with an authenticated request using a method
 other than GET or HEAD against a harmless path. If any post-switch check
-fails, keep the rule enabled, re-pin to the maintenance revision and
-investigate. Only after all checks pass, set `return_api_read_only = false`
-and interactively apply the Cloud Run API policy change.
+fails, keep the rule enabled, re-pin to the maintenance revision, and
+restore both DC routes to the still-running DC app in an interactive
+apply. Confirm public health and signed-in reads on DC; keep writes frozen
+and investigate. Only after the routes and post-switch checks have passed,
+drain and stop the DC app and verify its JVM has exited. Then set
+`return_api_read_only = false`
+and interactively apply the Cloud Run API policy change and remove the
+temporary Cloud Armor read grant.
 [End the freeze snooze](#end-the-freeze-snooze) if still active, then resume
 client writes and CI. Restore any needed revision tags only after verifying
 which revisions they expose.
