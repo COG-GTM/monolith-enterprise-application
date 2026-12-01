@@ -932,6 +932,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "unpinned-verifier-image", 1, False),
             ("snowman-return", tag, "wrong-verifier-digest", 1, False),
             ("snowman-return", tag, "wrong-verifier-command", 1, False),
+            ("snowman-return", tag, "unexpected-verifier-env", 1, False),
+            ("snowman-return", tag, "changed-execution-mount", 1, True),
             ("snowman-return", tag, "changed-execution-script", 1, True),
             ("snowman-return", tag, "changed-execution-identity", 1, True),
             ("snowman-return", tag, "wrong-tag", 1, False),
@@ -955,6 +957,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                                                                                   else VERIFIER_DIGEST)),
                                         "command": ["sh" if probe == "wrong-verifier-command" else "python3"],
                                         "args": ["-c", "fixed verifier fixture"]}]}
+                if probe == "unexpected-verifier-env":
+                    env.append({"name": "PYTHONPATH", "value": "/unexpected"})
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
                 execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
                 job = {"name": job_name, "template": {"template": task}}
@@ -966,6 +970,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                     receipt["template"] = dict(task, serviceAccount="unexpected@example.test")
                 if probe == "changed-execution-script":
                     receipt["template"] = dict(task, containers=[dict(task["containers"][0], args=["-c", "different"])])
+                if probe == "changed-execution-mount":
+                    receipt["template"] = dict(task, containers=[dict(
+                        task["containers"][0], volumeMounts=[{"name": "unexpected", "mountPath": "/unexpected"}])])
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c",
                      VERIFIER_HASH_MOCK + mock +
@@ -1273,6 +1280,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_job": "other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_digest": APP_DIGEST}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_args": ["-c", "different"]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_env": "UNEXPECTED"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_volume": True}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_mount": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"maintenance_db": "old-instance"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"unavailable": True}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"numeric": True}),
@@ -1305,6 +1315,14 @@ class CloudRunPreflightTest(unittest.TestCase):
                            {"name": "SERVICE_URL", "value": overrides.get("verified_service",
                                                                           "https://snowman-example-uc.a.run.app")},
                        ]}]}}
+            if overrides.get("verifier_env"):
+                receipt["template"]["containers"][0]["env"].append(
+                    {"name": overrides["verifier_env"], "value": "unexpected"})
+            if overrides.get("verifier_volume"):
+                receipt["template"]["volumes"] = [{"name": "unexpected", "emptyDir": {}}]
+            if overrides.get("verifier_mount"):
+                receipt["template"]["containers"][0]["volumeMounts"] = [
+                    {"name": "unexpected", "mountPath": "/unexpected"}]
             with (self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage,
                                overrides=overrides), tempfile.TemporaryDirectory() as temp):
                 receipt_path = Path(temp) / "receipt"

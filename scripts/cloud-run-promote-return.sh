@@ -152,7 +152,7 @@ jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" 
   ' <<< "$receipt" > /dev/null || { echo "Require a live successful verifier execution for the exact revision and URLs." >&2; exit 1; }
 jq -e '.template' <<< "$receipt" |
   bash "$script_dir/cloud-run-check-verifier.sh" "$APPROVED_RETURN_VERIFIER_DIGEST" "snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com" > /dev/null ||
-  { echo "Require the verifier execution to use the dedicated account, approved image digest and fixed command." >&2; exit 1; }
+  { echo "Require the verifier execution to use the dedicated account, approved image digest, fixed command, only the three target environment variables, and no volumes or mounts." >&2; exit 1; }
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||

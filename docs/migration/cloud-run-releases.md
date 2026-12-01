@@ -1143,7 +1143,9 @@ all IAP, admin and writer allowlists, including group and inherited grants,
 as required by #86. Do not grant keys or impersonation outside the platform
 access for the fixed job. CI requires the stored job and execution to use the
 dedicated account, independently approved image digest, and exact fixed
-Python command and script from #86. It cannot attest external allowlists
+Python command and script from #86. CI and the promotion helper permit only
+the three literal verifier target variables and no volumes or mounts.
+These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
 accepts a string or null `version`.

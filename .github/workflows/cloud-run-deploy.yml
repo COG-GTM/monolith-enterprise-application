@@ -784,7 +784,7 @@ jobs:
           verifier_identity="snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com"
           verifier=(bash scripts/cloud-run-check-verifier.sh "${APPROVED_RETURN_VERIFIER_DIGEST:-}" "$verifier_identity")
           verifier_container=$(jq -e '.template.template' <<< "$job" | "${verifier[@]}") ||
-            { echo "::error::The Terraform verifier must use the dedicated account, approved image digest and fixed command."; exit 1; }
+            { echo "::error::The Terraform verifier must use the dedicated account, approved image digest, fixed command, only the three target environment variables, and no volumes or mounts."; exit 1; }
           jq -e --arg job "$job_resource" --arg numeric "$numeric_job" '
             select(.name == $job or .name == $numeric) | .template.template.containers[0].env
           ' <<< "$job" | target_matches ||
