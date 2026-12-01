@@ -261,8 +261,9 @@ DNS/TLS, app, database and Slack destination are ready:
    operators apply and verify the exact-host `dc_writer_source_cidrs`
    allowlist (empty denies all). The listener is unauthenticated until
    its port closes at cutover. Rehearse the cutover procedure's port-closure
-   gate: verify every required method and route under the caller's production
-   identity, and require the evidence and notification record before treating
+   gate: verify every required method and route using the staging counterpart
+   of each caller's identity and staging IAP grants. Do not carry staging
+   grants or results into production. Require the evidence and notification record before treating
    any operation as unsupported by both builds. A failed or missing required
    check blocks closure; wait for the old DNS TTL to expire.
    Rehearse the
