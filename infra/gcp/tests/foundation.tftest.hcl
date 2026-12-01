@@ -997,6 +997,16 @@ run "seed_targeted_cloud_sql_fence_grants" {
     target = [google_project_iam_member.cloud_sql]
   }
 
+  override_resource {
+    target = google_service_account.run["app"]
+    values = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.run["liquibase"]
+    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition     = length(google_project_iam_member.cloud_sql) == 4
     error_message = "The unfenced workload IAM target must create the four grants."
