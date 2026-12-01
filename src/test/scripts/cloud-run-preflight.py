@@ -279,7 +279,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               [[ $# == 8 && "$5" == --global && "$6" == --project && "$7" == snowman-test ]] || return 1
               case "$4 $8" in
                 "snowman --format=json(id,iap.enabled)") [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
-                "snowman-predns --format=json(id,iap.enabled)") [[ -n "$MOCK_PREDNS" ]] && printf '%s\\n' "$MOCK_PREDNS" ;;
+                "snowman-predns --format=json(id,iap.enabled)") printf '%s\\n' "$MOCK_PREDNS" ;;
                 "snowman-predns --format=json")
                   case "$MOCK_RETURN_PREDNS" in
                     absent)

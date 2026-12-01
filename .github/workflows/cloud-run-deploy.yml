@@ -417,6 +417,8 @@ jobs:
             predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
               { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
+            [[ -n "$predns_backend" ]] ||
+              { echo "::error::Cannot read snowman-predns; backend response was empty." >&2; exit 1; }
           fi
           if [[ -n "$predns_backend" ]]; then
             predns_id=$(jq -r 'select(.iap.enabled == true) | .id' <<< "$predns_backend")
