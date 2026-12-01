@@ -97,9 +97,9 @@ resource "google_compute_backend_service_iam_member" "predns_ci" {
 
 resource "google_compute_backend_service_iam_member" "browser_canary_ci" {
   provider = google-beta
-  count    = local.grant_ci_deploy_access && length(var.browser_writer_canary_members) > 0 ? 1 : 0
+  count    = local.grant_ci_deploy_access ? length(google_compute_backend_service.browser_canary) : 0
   project  = var.project_id
-  name     = one(google_compute_backend_service.browser_canary).name
+  name     = google_compute_backend_service.browser_canary[count.index].name
   role     = one(google_project_iam_custom_role.ci_backend_reader).name
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }

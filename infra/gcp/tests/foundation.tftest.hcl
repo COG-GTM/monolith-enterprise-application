@@ -62,6 +62,7 @@ variables {
   iap_access_members          = ["group:snowman@example.org"]
   dc_verification_iap_members = ["group:snowman-migration@example.org"]
   iap_audience                = "/projects/123456789012/global/backendServices/987654321"
+  predns_read_probe_paths     = ["/client/12", "/user/34"]
   jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
   client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
@@ -1717,10 +1718,38 @@ run "stage_closed_browser_canary_listener" {
     condition = (
       length(google_compute_global_forwarding_rule.browser_canary) == 0 &&
       length(google_compute_backend_service.browser_canary) == 1 &&
+      length(google_compute_backend_service_iam_member.browser_canary_ci) == 0 &&
       one([for rule in google_compute_security_policy.app["browser-canary"].rule :
       rule.action == "deny(502)" && one(one(rule.match).expr).expression == "true" if rule.priority == 0])
     )
-    error_message = "Preparing the isolated backend must not create a reachable listener."
+    error_message = "Preparing the isolated backend must not open its listener or grant CI access without a deployer."
+  }
+}
+
+run "grant_ci_backend_reader_on_configured_browser_canary" {
+  command = plan
+
+  variables {
+    browser_writer_canary_members   = ["user:canary@example.org"]
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).name == one(google_compute_backend_service.browser_canary).name &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).name == "snowman-browser-canary" &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.browser_canary_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the CI deployer only backendServices.get on the configured canary backend, even with its listener closed."
   }
 }
 
@@ -2615,7 +2644,8 @@ run "empty_dms_destination" {
       one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
       one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
       one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
-      length(google_compute_backend_service_iam_member.predns_ci) == 0
+      length(google_compute_backend_service_iam_member.predns_ci) == 0 &&
+      length(google_compute_backend_service_iam_member.browser_canary_ci) == 0
     )
     error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }
@@ -4440,10 +4470,10 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
       length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
       toset(google_compute_security_policy.app["predns"].rule) == toset([
-        for rule in google_compute_security_policy.app["app"].rule : rule if !contains([10, 1020], rule.priority)
+        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 1020
       ])
     )
-    error_message = "Log every primary request and keep the primary-only write and probe denies separate from the baseline pre-DNS WAF rules."
+    error_message = "Log every primary request and keep both host write denies and the primary-only paging probe rule."
   }
 
   assert {
@@ -5787,6 +5817,79 @@ run "grant_ci_backend_reader_on_optional_predns_backend" {
     )
     error_message = "Grant the configured CI identity only backendServices.get on the optional pre-DNS backend."
   }
+}
+
+run "deny_predns_writes_after_promotion_without_cutover_fences" {
+  command = plan
+
+  variables {
+    predns_hostname                           = "preflight.snowman.example.org"
+    predns_iap_access_members                 = ["serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_compute_region_network_endpoint_group.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/regions/us-central1/networkEndpointGroups/snowman-predns" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["predns"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-predns" }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.predns :
+        grant.role == "roles/iap.httpsResourceAccessor" &&
+        one(grant.condition).expression == "request.host == \"preflight.snowman.example.org\" && (request.path == \"/client/12\" || request.path == \"/user/34\")"
+      ])
+    )
+    error_message = "Pre-DNS IAP must admit only configured principals on the exact host and read-probe paths."
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
+      one([
+        for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+    )
+    error_message = "Pre-DNS must deny writes after promotion even without the cutover or return fences."
+  }
+}
+
+run "reject_predns_probe_path_that_is_not_an_exact_read_fixture" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_read_probe_paths   = ["/user/34/delete"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  expect_failures = [var.predns_read_probe_paths]
 }
 
 run "fence_predns_and_primary_for_return" {
