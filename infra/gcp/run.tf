@@ -5,6 +5,20 @@ data "google_cloud_run_v2_service_iam_policy" "return_tag_access" {
   name     = local.snowman_name
 }
 
+locals {
+  return_tag_allowed_service_members = merge(
+    {
+      "roles/run.invoker" = concat(
+        [google_project_service_identity.iap.member],
+        var.return_verification_image == null ? [] : ["serviceAccount:${local.return_verifier_email}"]
+      )
+    },
+    local.grant_ci_deploy_access ? {
+      "projects/${var.project_id}/roles/${one(google_project_iam_custom_role.ci_app_deployer).role_id}" = ["serviceAccount:${var.ci_deploy_service_account_email}"]
+    } : {}
+  )
+}
+
 resource "google_cloud_run_v2_service" "app" {
   name                 = local.snowman_name
   location             = var.region
@@ -18,10 +32,14 @@ resource "google_cloud_run_v2_service" "app" {
 
     precondition {
       condition = var.return_tag_access != "private" ? true : try(alltrue([
-        for binding in jsondecode(one(data.google_cloud_run_v2_service_iam_policy.return_tag_access).policy_data).bindings :
-        !contains(binding.members, "allUsers")
+        for binding in lookup(jsondecode(one(data.google_cloud_run_v2_service_iam_policy.return_tag_access).policy_data), "bindings", []) :
+        contains(keys(local.return_tag_allowed_service_members), binding.role) &&
+        alltrue([
+          for member in binding.members :
+          contains(lookup(local.return_tag_allowed_service_members, binding.role, []), member)
+        ])
       ]), false)
-      error_message = "Apply return_tag_access = \"prepared\" first and verify the public invoker is gone before enabling the default URI."
+      error_message = "Apply return_tag_access = \"prepared\" first. Before enabling the default URI, allow only the IAP service agent and the configured verifier as direct invokers, and only the configured CI binding for its deploy-only role."
     }
 
     precondition {

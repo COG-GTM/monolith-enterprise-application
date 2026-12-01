@@ -38,6 +38,17 @@ mock_provider "time" {}
 mock_provider "external" {}
 
 override_resource {
+  target          = google_project_service_identity.iap
+  override_during = plan
+  values = {
+    project = "snowman-test"
+    id      = "projects/snowman-test/services/iap.googleapis.com"
+    email   = "service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+    member  = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
   target          = google_compute_backend_service.dc_api
   override_during = plan
   values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-api", generated_id = 987654324 }
@@ -245,6 +256,8 @@ run "reject_duplicate_synthetic_probe_grant" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
@@ -256,6 +269,8 @@ run "reject_duplicate_dc_synthetic_probe_grant" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_verification_iap_members               = ["group:snowman-migration@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
@@ -267,6 +282,8 @@ run "reject_invalid_synthetic_probe_email" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "probe@example.org"
   }
 
@@ -446,10 +463,22 @@ run "reject_cross_project_synthetic_probe_email" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@other-project.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_main_synthetic_probe_without_oauth_client" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
 }
 
 run "reject_programmatic_iap_without_settings_ownership" {
@@ -716,8 +745,8 @@ run "protected_foundation" {
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
-    error_message = "The Liquibase task must default to a one-hour timeout."
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1200s"
+    error_message = "The Liquibase task must default to 20 minutes to leave headroom in the CI deploy window."
   }
 
   assert {
@@ -793,6 +822,14 @@ run "adopt_named_return_database" {
       google_sql_user.reverse_replication[0].instance == "snowman-return"
     )
     error_message = "The adopted Cloud SQL name must be used for the instance, its outputs, and all managed database users."
+  }
+
+  assert {
+    condition = length(google_project_iam_member.cloud_sql) == 4 && alltrue([
+      for grant in google_project_iam_member.cloud_sql :
+      one(grant.condition).expression == "resource.name == 'projects/snowman-test/instances/snowman-return'"
+    ])
+    error_message = "Both workloads' connector and IAM login grants must be scoped to the adopted instance."
   }
 
   assert {
@@ -1351,6 +1388,19 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     }
   }
 
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values = {
+      policy_data = <<-JSON
+        {"bindings":[
+          {"role":"roles/run.invoker","members":["serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com","serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]},
+          {"role":"projects/snowman-test/roles/snowmanCiAppDeployer","members":["serviceAccount:github-deploy@snowman-test.iam.gserviceaccount.com"]}
+        ]}
+      JSON
+    }
+  }
+
   assert {
     condition = (
       length(google_cloud_run_v2_job_iam_member.return_verification) == 0 &&
@@ -1384,6 +1434,35 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
     target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
     override_during = plan
     values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"allUsers\"]}]}" }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "reject_private_return_tag_with_unapproved_service_invoker" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"user:other@example.org\"]}]}" }
   }
 
   expect_failures = [google_cloud_run_v2_service.app]
@@ -1823,7 +1902,7 @@ run "grant_ci_access_to_liquibase" {
   assert {
     condition = (
       one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
-        "run.executions.get", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
+        "run.executions.get", "run.executions.list", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
       ]) &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&

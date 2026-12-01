@@ -4,6 +4,10 @@ import subprocess
 import sys
 
 
+def normalize_hostname(hostname):
+    return hostname.removesuffix(".").lower()
+
+
 def matches_primary(certificate, domain):
     result = subprocess.run(
         ["openssl", "x509", "-noout", "-subject", "-nameopt", "multiline",
@@ -14,12 +18,18 @@ def matches_primary(certificate, domain):
         check=False,
     )
     subject, separator, names = result.stdout.partition("X509v3 Subject Alternative Name:")
-    common_names = re.findall(r"^\s*commonName\s*=\s*(.*?)\s*$", subject, re.MULTILINE)
+    common_names = [
+        normalize_hostname(name)
+        for name in re.findall(r"^\s*commonName\s*=\s*(.*?)\s*$", subject, re.MULTILINE)
+    ]
+    san = re.fullmatch(r"DNS:([^,\s]+)", names.removeprefix(" critical").strip())
+    primary = normalize_hostname(domain)
     return (
         result.returncode == 0
         and bool(separator)
-        and common_names in ([], [domain])
-        and names.removeprefix(" critical").strip() == f"DNS:{domain}"
+        and common_names in ([], [primary])
+        and san is not None
+        and normalize_hostname(san[1]) == primary
     )
 
 

@@ -34,6 +34,7 @@ The DC API grant is in place before routing moves so the main monitor can
 keep checking the main API hostname after failback. Terraform requires
 both probe inputs to configure DC verification, which adds a second monitor
 using the same source and identity to check the DC hostname without paging.
+A configured probe account without the programmatic client ID fails validation.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
@@ -172,8 +173,10 @@ the audit passes; recheck the source immediately before making DC writable.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
-Restore the workload grants on return while the applicable API fence is
-still in place. The fence does not change the replication account. Rehearse the
+Restore workload connector and login grants on return while the applicable
+API fence is still in place. Verify access to the promoted instance only,
+including no effective workload access to the former primary. The fence
+does not change the replication account. Rehearse the
 binlog audit in staging before relying on it in production. Legacy writers
 stay on the legacy DC app until the freeze. Remove any optional DC IAP
 writer route before capturing the DMS boundary. After lifting the primary
@@ -212,8 +215,10 @@ hostname now served by DC if the paging monitor is configured. On the
 keep Cloud Run traffic pinned to maintenance and keep the DC listener
 serving public traffic on a read-only, Quartz-disabled instance until the
 verified Cloud Run revision is pinned for promotion. The
-return procedure verifies the tag mapping and image digest separately from
-the in-VPC job's HTTP checks. The distinct verifier identity is not in IAP,
+return procedure verifies the live service invoker policy and inherited
+grants at organization scope before opening private tag access, and checks
+the tag mapping and image digest separately from the in-VPC job's HTTP
+checks. The distinct verifier identity is not in IAP,
 admin or writer grants. Its fixed job sends only GET to `/health` and
 `/app/info` without execution overrides. Neither check replaces the Quartz
 check. Drain DC Quartz before fencing DC and capturing the final boundary.

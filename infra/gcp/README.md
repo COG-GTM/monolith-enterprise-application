@@ -77,8 +77,9 @@ structured application events on stdout that feed these counters. Excluding
 matching request logs regardless of status does not change those events, the native Cloud Run and
 load-balancer metrics, or the uptime and signed-in probe results.
 
-When `iap_programmatic_client_id` and `iap_synthetic_probe_service_account_email`
-are configured, **Snowman signed-in IAP
+Set `iap_programmatic_client_id` when configuring
+`iap_synthetic_probe_service_account_email`; Terraform rejects a probe
+account without the client ID. With both set, **Snowman signed-in IAP
 read** runs a Cloud Monitoring synthetic monitor every minute. A private Cloud
 Run function uses its dedicated service account to obtain a Google-signed OIDC
 ID token from the metadata server with the same OAuth client ID exported by
@@ -390,11 +391,15 @@ DNS/TLS, app, database and Slack destination are ready:
    Rehearse deploying and pinning the new maintenance revision in both
    return paths; verify its live JDBC URL targets the promoted instance
    and its maintenance and Quartz settings match the return procedure
-   before restoring workload IAM.
+   before restoring workload IAM. Verify the connector and login grants
+   restore access only to the promoted instance, and neither workload
+   retains effective access to the former primary.
    Verify `return_api_read_only = true` blocks writes on the primary and,
    when configured, the pre-DNS Cloud Run API backends.
-   Keep Cloud Run traffic pinned to maintenance while following that procedure
-   to check the tag mapping and resolved image digest, run the in-VPC job
+   Keep Cloud Run traffic pinned to maintenance. Before opening private
+   tag access, verify the live service invoker policy and complete the
+   organization-scoped inherited IAM analysis in the return procedure.
+   Then check the tag mapping and resolved image digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`, and
    promote the verified revision before clearing the verifier target.
@@ -410,7 +415,7 @@ DNS/TLS, app, database and Slack destination are ready:
    serving DC JVM has exited and DC reverse replication executed both
    marker GTIDs and applied the marker insert and delete. Rehearse retiring
    the reverse replica before permanent DC shutdown at rollback-window closure.
-   If either input is unset, skip the signed-in drill. Verify that no signed-in
+   If the probe account input is unset, skip the synthetic drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
    the function build or invocation, real token minting, IAP authorization,
@@ -588,7 +593,10 @@ DNS/TLS, app, database and Slack destination are ready:
   job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
-  3,600 seconds by default (maximum 168 hours).
+  1,200 seconds (20 minutes) by default (Cloud Run maximum: 168 hours).
+  The default leaves five minutes in the 25-minute CI deploy window for
+  other steps and its 90-second safety margin. CI refuses to launch the job
+  unless the configured timeout still fits in the remaining window.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
@@ -727,6 +735,8 @@ DNS/TLS, app, database and Slack destination are ready:
   used by #95. IAP matches the path, not the method; both DC Cloud Armor
   policies allow only GET and HEAD on that path. Do not add the probe
   account to either backend's caller list.
+  Set `iap_programmatic_client_id` when configuring the dedicated synthetic
+  probe, even without a DC verification hostname.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
@@ -845,10 +855,15 @@ Terraform includes the VPC, private services range and peering, and required
 APIs as dependencies. Supply the VPN secrets for this invocation and review
 the plan at the approval prompt to configure Cloud SQL and Secret Manager data access
 audit logging before migration. The plan grants both workload service accounts
-`roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
-but does not register IAM database users on the instance. Only after promotion,
+`roles/cloudsql.client` and `roles/cloudsql.instanceUser` in the project IAM
+policy, with both roles conditioned on the exact managed instance name.
+The plan does not register IAM database users on the instance. Only after promotion,
 register them with the post-promotion Terraform apply above, then apply the
 MySQL grants before testing workload logins or running Liquibase.
+If an earlier state has unconditional workload grants, replace them in a
+separately reviewed IAM-only apply before using the reverse-replication
+saved-plan procedure, which rejects workload grant replacement. Allow for
+IAM propagation and verify both connector and login access after the change.
 Verify the VPN and routes in both directions before starting DMS. Confirm
 the destination and DC run the same MySQL 8.0 line, and that the
 destination runs at least 8.0.30 and uses Terraform's
@@ -887,9 +902,10 @@ the current health route. Stop before the freeze if this fails. This TLS
 check does not replace the later primary write-deny probe.
 
 After production DNS points at the load balancer and the primary
-Google-managed certificate and its domain are both `ACTIVE`, clear
-`primary_cutover_certificate_name`, review the proxy-only detachment and
-apply it. Verify trusted HTTPS again on the primary hostname; only then
+Google-managed certificate and its domain are both `ACTIVE`, wait at
+least another 30 minutes for the certificate to reach all Google Front
+Ends. Then clear `primary_cutover_certificate_name`, review the proxy-only
+detachment and apply it. Verify trusted HTTPS again on the primary hostname; only then
 retire the temporary Compute certificate through the key-handling workflow.
 
 ### Before cutover to the promoted Cloud SQL instance
@@ -1445,8 +1461,9 @@ only `compute.backendServices.get`, on the main Snowman load-balancer
 backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
-on the job for reads, updates, execution and polling, and Service Account User
-on the Liquibase runtime account for `actAs`.
+on the job for reads, updates, execution and polling, including
+`run.executions.list` so CI can check for unfinished executions. It grants
+Service Account User on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1841,8 +1858,10 @@ If failback is aborted, end it before the route rollback. A later
 
    The CI app deployer can update service-level ingress as well as deploy
    revisions. Because public health uses a service-wide invoker grant,
-   public ingress plus an enabled direct URL could bypass IAP and Cloud
-   Armor. Before enabling the CI deploy identity, have the organization
+   public ingress plus an enabled direct URL could bypass the load balancer
+   and Cloud Armor. The hardened Cloud Run app still requires its own IAP
+   assertion on protected paths; the direct URL does not add one.
+   Before enabling the CI deploy identity, have the organization
    policy administrator verify the effective `run.allowedIngress` policy
    allows only `internal-and-cloud-load-balancing`:
 
@@ -1882,13 +1901,16 @@ If failback is aborted, end it before the route rollback. A later
    Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. With `maintenance_mode = true`, manually dispatch #92's
-   `dc-smoke.yml` workflow with `target: staging` and
-   `staging_bootstrap: true`, not the normal release or return modes.
+4. With `maintenance_mode = true` and `ENABLE_GCP_DEPLOY=true`, manually
+   dispatch #92's `dc-smoke.yml` workflow from `master` with
+   `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
+   and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
+   The dispatcher selects staging; `target` is an internal reusable-workflow input.
    Run this staging CI release authenticated by WIF as the configured
    CI deploy service account, without broader Cloud Run roles or an operator
    completing any release step. From the workflow logs, verify that identity
-   publishes both images, updates and executes the Liquibase job, polls it
+   publishes both images, lists the Liquibase job's executions, updates and
+   executes the job, polls it
    to success, and deploys the app and polls its update to completion. Confirm
    it can read the resulting revision and verify traffic. Save the workflow
    run link as evidence. If deploy or polling is denied, stop production
@@ -2789,8 +2811,12 @@ frozen and the databases reconciled, have the DBA restore the recorded workload
 MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
 Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive
 `terraform apply -target=google_project_iam_member.cloud_sql` to restore only
-the four workload IAM grants; the edge deny stays in place. Wait for IAM
-propagation. Keep Liquibase runs and client writes paused. Do not run an
+the four workload IAM grants; the edge deny stays in place. Verify all four
+grant conditions name only the promoted instance. Wait for IAM propagation
+and verify both workloads can connect and log in to the promoted instance
+but neither retains effective connector or login access to the former
+primary through another direct, inherited, or group grant. Keep Liquibase
+runs and client writes paused. Do not run an
 unrestricted apply until the maintenance revision has been verified.
 
 Verify the Cloud Run maintenance revision targets the intended database
@@ -2832,10 +2858,26 @@ and that public health reaches DC. Keep that route until tag access is
 `return_tag_access = "prepared"` in a
 separate interactive apply. This removes the `allUsers` invoker used by
 Cloud Run's public health route while leaving its default URL disabled.
-Verify live service IAM has no unauthenticated or broad invoker access,
-including inherited grants, and that only approved identities have
-invocation access. Keep public health routed to DC during this interval.
-Do not set `return_tag_access = "private"` until that IAM check passes.
+Check the live service policy and effective invocation access:
+
+```sh
+gcloud run services get-iam-policy snowman --project="$PROJECT_ID" --region="$REGION"
+gcloud asset analyze-iam-policy --organization="$ORG_ID" \
+  --full-resource-name="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/snowman" \
+  --permissions=run.routes.invoke --expand-roles --expand-groups
+```
+
+Terraform checks direct service bindings in `private`: the IAP service
+agent and the configured verifier are the only allowed invokers. The
+configured CI deploy-only binding is also allowed; other direct roles
+are rejected, including unreviewed custom roles. The service policy does
+not show grants inherited from the project, folders, or organization.
+Have an operator with organization-wide IAM and group visibility check
+those grants using the analyzer, including custom roles, group membership,
+and any conditions that could grant invocation while the tag is open.
+Stop if the analysis is incomplete or any other principal has effective
+invocation access. Keep public health routed to DC and do not set
+`return_tag_access = "private"` until both checks pass.
 
 The fixed verifier job sends only `GET /health` and `GET /app/info` to
 the exact `return-check` origin, without following redirects. Run it
@@ -2848,12 +2890,16 @@ access required to run the fixed job. Verify these restrictions before
 opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
-Cloud Run Invoker is service-wide and cannot restrict methods, paths,
-or tags. A holder of the verifier's credentials could send a POST
-directly to the writable revision; the fixed job's GET-only behavior is
-not an IAM guarantee. Remove the temporary verifier invocation grant
-and disable private tag access after verification and promotion as
-described below.
+Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
+tags. Use a build containing #89 at `32162e0` or its equivalent: on Cloud
+Run, the app requires a verified IAP JWT on every path except exact
+`/health`, `/health/` and `/app/info`. That includes reads on protected
+paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
+assertion, so the app rejects an unsigned direct call to a protected route
+on `return-check`, including `POST /client/new`. The exceptions do not
+depend on IAP at the app; keep the direct tag protected by Cloud Run ingress
+and IAM. Remove the temporary verifier invocation grant and disable private
+tag access after verification and promotion as described below.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
