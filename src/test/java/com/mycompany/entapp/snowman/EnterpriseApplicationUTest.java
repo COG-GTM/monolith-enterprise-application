@@ -1,10 +1,26 @@
 package com.mycompany.entapp.snowman;
 
+import com.sun.net.httpserver.HttpServer;
 import org.junit.Test;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 public class EnterpriseApplicationUTest {
+
+    private static final String INVALID_PORT = "stop-before-spring";
 
     @Test
     public void legacyPortUsesDecimalEvenWithLeadingZeros() {
@@ -15,5 +31,53 @@ public class EnterpriseApplicationUTest {
     @Test
     public void envPortTakesPriority() {
         assertEquals(8888, EnterpriseApplication.resolvePort("08888", "010000"));
+    }
+
+    @Test
+    public void mainDisablesJdkHttpRetriesBeforeSpringStarts() throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var command = new ProcessBuilder(java, "-cp", classpath, EarlyStartupProbe.class.getName()).inheritIO();
+        command.environment().put("PORT", INVALID_PORT);
+        command.environment().remove("JDK_JAVA_OPTIONS");
+        command.environment().remove("JAVA_TOOL_OPTIONS");
+        command.environment().remove("_JAVA_OPTIONS");
+        var process = command.start();
+        try {
+            assertTrue("Startup probe timed out", process.waitFor(15, TimeUnit.SECONDS));
+            assertEquals("Startup probe exited unsuccessfully", 0, process.exitValue());
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    public static class EarlyStartupProbe {
+        public static void main(String[] args) throws Exception {
+            var startupFailure = assertThrows(NumberFormatException.class, () -> EnterpriseApplication.main(args));
+            assertTrue(startupFailure.getMessage().contains(INVALID_PORT));
+
+            var requests = new AtomicInteger();
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/", exchange -> {
+                try (exchange) {
+                    if (requests.incrementAndGet() > 1) {
+                        exchange.sendResponseHeaders(204, -1);
+                    }
+                }
+            });
+            server.start();
+            try {
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort()))
+                    .timeout(Duration.ofSeconds(3)).build();
+                var client = HttpClient.newHttpClient();
+                assertThrows(IOException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
+                assertEquals(1, requests.get());
+                assertEquals("true", System.getProperty("jdk.httpclient.disableRetryConnect"));
+            } finally {
+                server.stop(0);
+            }
+        }
     }
 }
