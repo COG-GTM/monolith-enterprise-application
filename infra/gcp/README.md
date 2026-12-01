@@ -1772,8 +1772,7 @@ writes fenced; do not grant execution back to CI.
    named `MAINTENANCE_REVISION` recorded in production's
    `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and that the service template is in
    maintenance with Quartz disabled. Record the tested digest as production's
-   `APPROVED_LIQUIBASE_DIGEST` and approve #92's `first_cutover` workflow
-   from the same dispatch that produced the staging evidence. Keep writes
+   `APPROVED_LIQUIBASE_DIGEST`. Approve the separate production publication dispatch with `promote_to_production` and `first_cutover` selected. Set `staging_release_run` to the successful staging resume for the same commit; the staging run is evidence, not the dispatch to approve. Keep writes
    frozen and pause other deploys, executions and Terraform changes. Only the executor runs
    `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
    passes. Require the guarded execution
