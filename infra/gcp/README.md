@@ -761,7 +761,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `5479dc1` or later: changeset 008
+Use the changelog from PR #89 commit `26433f5` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -1062,7 +1062,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `5479dc1` or later with
+Use a Cloud Run image containing PR #89 commit `26433f5` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -2406,6 +2406,33 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/26433f556d83ab6493f6bf4d84d2e20cd42e10fe/README.md)
+using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
+ADC file for the rehearsal migration identity. It must be readable by the
+container user and usable without host-only paths. Use the socket-factory
+JDBC URL, leave `LIQUIBASE_COMMAND_PASSWORD` unset, and use the same
+read-only bind mount for both `status --verbose` and `update`:
+
+```bash
+release_liquibase() {
+  local url=$1
+  shift
+  [[ "${LIQUIBASE_ADC_FILE:-}" == /* && -r "$LIQUIBASE_ADC_FILE" ]] || return 1
+  docker run --rm \
+    --mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly" \
+    -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json \
+    -e "LIQUIBASE_COMMAND_URL=$url" -e LIQUIBASE_COMMAND_USERNAME \
+    -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
+    -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
+    "$LIQUIBASE_IMAGE" "$@"
+}
+```
+
+Use the digest-pinned release image and dedicated rehearsal schemas, never
+production. Do not bake ADC into the image. The managed Cloud Run jobs
+instead use ADC from their assigned Liquibase runtime service account;
+neither the status operator nor the guarded executor mounts local ADC there.
+
 After staging CI publishes the approved Liquibase digest, set
 `liquibase_image` in the staging Terraform inputs to that exact image
 reference by digest. Set `liquibase_status_operator_member` to the approved
@@ -2746,7 +2773,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `5479dc1` or later that retains the maintenance and
+   from PR #89 commit `26433f5` or later that retains the maintenance and
    Quartz switches.
    Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
    the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
@@ -4215,7 +4242,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `32162e0` or its equivalent: on Cloud
+tags. Use a build containing #89 at `26433f5` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
