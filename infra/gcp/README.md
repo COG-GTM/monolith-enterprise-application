@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `43b530e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/43b530e)
+[#96 at `ef773e3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef773e3)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -293,8 +293,12 @@ evidence. In a shared project, the probe build and runtime identities
 must both differ from the harness writer.
 
 Pass `-Dharness.send=true` for both the positive control and each rehearsal
-run. In the ActiveMQ-only setup in Bash, read the broker password with
-`read -rs JMS_PASSWORD` and export it for the harness; never put it inline.
+run. For ActiveMQ credentials, use `HARNESS_JMS_USERNAME` and
+`HARNESS_JMS_PASSWORD`. In Bash, read the password with
+`read -rs HARNESS_JMS_PASSWORD`, never inline. Scope both variables to
+the harness invocation (for example, in a dedicated subshell). Only the
+harness passes them into its broker context; ordinary test contexts never
+inherit a broker password from the environment.
 Ordinary `mvn test`,
 `mvn verify`, and `mvn install` skip sending
 without that flag even when the harness environment variables are set;
@@ -1968,7 +1972,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `196d360` or later: changeset 008
+Use the changelog from PR #89 commit `0e56e6d` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -2279,7 +2283,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `196d360` or later with
+Use a Cloud Run image containing PR #89 commit `0e56e6d` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -3710,7 +3714,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360/README.md)
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d/README.md)
 using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
 ADC file for the rehearsal migration identity. It must be readable by the
 container user and usable without host-only paths. Use the socket-factory
@@ -4100,7 +4104,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `196d360` or later that retains the maintenance and
+   from PR #89 commit `0e56e6d` or later that retains the maintenance and
    Quartz switches.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
@@ -5735,7 +5739,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `196d360` or its equivalent: on Cloud
+tags. Use a build containing #89 at `0e56e6d` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP

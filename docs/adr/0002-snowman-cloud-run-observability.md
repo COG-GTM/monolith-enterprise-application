@@ -356,7 +356,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `196d360` or later, with Quartz off) serves `/health` while
+revision (PR #89 `0e56e6d` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `43b530e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/43b530e)
+[#96 at `ef773e3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef773e3)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -819,9 +819,12 @@ or audit evidence verifies the authenticated writer as
 fields do not prove writer identity. The harness writer must differ from
 both probe identities when they share a project.
 Pass `-Dharness.send=true` for both the positive control and each rehearsal
-run. In the ActiveMQ-only setup, read and export `JMS_PASSWORD` using
-Bash `read -rs JMS_PASSWORD`, never
-inline. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
+run. Use `HARNESS_JMS_USERNAME` and `HARNESS_JMS_PASSWORD` for ActiveMQ.
+In Bash, read the password with `read -rs HARNESS_JMS_PASSWORD`, never
+inline, and scope both variables to the harness invocation. Only the
+harness passes them into its broker context; ordinary test contexts
+never inherit a broker password from the environment.
+Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
 without that flag even with the harness environment variables set, so
 those runs do not count. Pass `PUBSUB_NOTIFICATION_TOPIC` explicitly to
 the harness so a blank value is not replaced by a test default.
