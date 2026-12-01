@@ -172,8 +172,11 @@ health-only handoffs [to DC](#pitr-during-the-rollback-window) and
 [back to Cloud Run](#recover-when-dc-cannot-serve-health), and the
 [return API fence handoff](#hand-off-the-cloud-run-api-fence). Other Cloud
 Run or routing changes require interactive Terraform applies. Review
-health-only saved plans without `-target`; only exact `/health` routing
-and its URL-map tests may change. For targeted
+health-only saved plans without `-target`; compare the entire URL map
+before and after. Only exact `/health` rules and their URL-map test entries
+may change. The mocked PITR health plan test compares the whole URL map
+and allows only those entries to move from DC to Cloud Run on the primary
+and pre-DNS hostnames; even an API default backend change fails. For targeted
 reverse-replication database work, before planning,
 pause CI deploys, wait for in-flight deploys to finish, and record the live
 Cloud Run service and Liquibase job image digests, or that either workload
@@ -1255,13 +1258,18 @@ and apply a reviewed, untargeted saved plan limited to exact `/health`
 routing and its URL-map tests. Describe the live global `snowman` URL
 map; require public health rules to point to `snowman-health` and the
 API to remain on Cloud Run. Before declaring rollback complete, make an
-unauthenticated HTTPS `GET /health` through the primary hostname without
-following redirects. Require HTTP 200, JSON `status: UP`, and exactly
-one `X-Snowman-Health-Origin: cloud-run` response header. If the build
+unauthenticated HTTPS `GET /health` through the primary hostname and
+through `predns_hostname` whenever configured, without following
+redirects. For pre-DNS, pin the request to the load balancer IP with
+`curl --noproxy '*' --resolve "${PREDNS_HOST}:443:${LB_IP}" "https://${PREDNS_HOST}/health"`
+using the configured hostname and Terraform's `load_balancer_ip`.
+For each required probe, require trusted TLS, HTTP 200, JSON `status: UP`,
+and exactly one `X-Snowman-Health-Origin: cloud-run` response header. If the build
 reports a revision, require it to match a revision with live traffic in
-the Cloud Run service's `status.traffic`. A failed probe leaves rollback
-incomplete even when the URL map is correct. Stop failback and investigate. Otherwise
-keep health on DC and do not apply either fence until all checks pass.
+the Cloud Run service's `status.traffic`. Any failed required probe leaves
+rollback incomplete even when the URL map is correct. Stop failback and
+investigate. If the original DC health checks pass, keep health on DC
+and do not apply either fence until all checks pass.
 
 Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
 or a later image that retains both. Start time-bounded snoozes for the

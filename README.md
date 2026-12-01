@@ -938,7 +938,8 @@ the failed pre-maintenance DC health rollback and the two rollback-window PITR h
 [to DC](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [back to Cloud Run](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health),
 and the [return API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
-Review health-only saved plans without `-target`; only exact health routing
+Review health-only saved plans without `-target`; compare the entire URL
+map before and after. Only exact `/health` routing
 and its URL-map tests may change. Use interactive applies for other Cloud Run or routing changes. For
 database-only applies, keep CI paused from before planning until both live image
 digests have been [checked after apply](docs/migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
@@ -1182,12 +1183,13 @@ its own reviewed interactive apply with no Cloud Run service or revision change.
 Verify health on the primary and any pre-DNS hostname before fencing
 either path. If it fails before maintenance or either fence, restore health
 to Cloud Run using an untargeted health-only plan and verify the live URL
-map. Before declaring rollback complete, require an unauthenticated
-primary-host HTTPS `GET /health` with no redirects to return HTTP 200,
+map. Before declaring rollback complete, send an unauthenticated HTTPS
+`GET /health` without redirects on the primary hostname and on
+`predns_hostname` whenever configured. Require trusted TLS, HTTP 200,
 `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
 header. A revision-aware build must also name a revision serving live
-traffic. A failed probe leaves rollback incomplete. Stop failback and
-investigate. Otherwise, start the time-bounded
+traffic. Failure on either required hostname leaves rollback incomplete.
+Stop failback and investigate. Otherwise, start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
 leave public uptime and DC alerts active.
 
