@@ -9,10 +9,11 @@ import struct
 import sys
 import time
 from datetime import datetime, timezone
+from math import ceil
 
 try:
     from mysql.connector import Error, MySQLConnection, errorcode
-    from mysql.connector.errors import ReadTimeoutError, WriteTimeoutError
+    from mysql.connector.errors import ConnectionTimeoutError, ReadTimeoutError, WriteTimeoutError
     from mysql.connector.network import MySQLTCPSocket
 except ImportError:
     CONNECTOR_AVAILABLE = False
@@ -60,7 +61,7 @@ def is_loopback(host):
     return address == ipaddress.IPv6Address("::1")
 
 
-def connect(prefix):
+def connect(prefix, *, connection_timeout=10, read_timeout=60):
     host = os.environ.get(f"{prefix}_HOST", "127.0.0.1")
     ca = os.environ.get(f"{prefix}_SSL_CA")
     if not ca and not is_loopback(host) and os.environ.get(f"{prefix}_ALLOW_INSECURE") != "1":
@@ -74,8 +75,8 @@ def connect(prefix):
         password=os.environ[f"{prefix}_PASSWORD"],
         charset="utf8mb4",
         time_zone="+00:00",
-        connection_timeout=10,
-        read_timeout=60,
+        connection_timeout=connection_timeout,
+        read_timeout=read_timeout,
         ssl_ca=ca,
         ssl_verify_cert=bool(ca),
         ssl_verify_identity=bool(ca),
@@ -126,10 +127,23 @@ def replica_lag(target, source_uuid=None):
     return {"state": "available", "seconds": max(lag)}
 
 
-def read_metadata(prefix, expected_uuid, reader, *args):
-    with connect(prefix) as connection:
+def read_metadata(prefix, expected_uuid, reader, *args, deadline=None):
+    options = {}
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ReadTimeoutError()
+        options = {"connection_timeout": min(10, remaining), "read_timeout": ceil(min(60, remaining))}
+    with connect(prefix, **options) as connection:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ReadTimeoutError()
+            connection.read_timeout = connection.write_timeout = ceil(min(60, remaining))
         if database_identity(connection)[0] != expected_uuid:
             raise MetadataServerMismatch()
+        if deadline is not None:
+            return reader(connection, *args, deadline=deadline)
         return reader(connection, *args)
 
 
@@ -183,8 +197,9 @@ def channels_from_source(channels, source_uuid):
     ]
 
 
-def wait_for_position(target, source_uuid, position, timeout, standalone):
-    deadline = time.monotonic() + timeout
+def wait_for_position(target, source_uuid, position, timeout, standalone, *, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
         if timeout and remaining <= 0:
@@ -197,7 +212,7 @@ def wait_for_position(target, source_uuid, position, timeout, standalone):
         except Error:
             return "position_unavailable"
         remaining = deadline - time.monotonic()
-        if timeout and remaining < 0:
+        if timeout and remaining <= 0:
             return "timed_out"
         if standalone and not channels:
             return "not_a_replica"
@@ -320,11 +335,15 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30, *, metadata=
     if mismatched:
         source.rollback()
         target.rollback()
+        deadline = time.monotonic() + catch_up_timeout if catch_up_timeout else None
         try:
             confirmation = metadata("TARGET_MYSQL", target_id[0], wait_for_position, source_id[0],
-                                    position, catch_up_timeout, standalone)
+                                    position, catch_up_timeout, standalone, deadline=deadline)
+        except (ConnectionTimeoutError, ReadTimeoutError, WriteTimeoutError):
+            confirmation = "timed_out"
         except Error:
-            confirmation = "position_unavailable"
+            confirmation = ("timed_out" if deadline is not None and time.monotonic() >= deadline
+                            else "position_unavailable")
         if confirmation == "applied":
             commits_visible = source_metadata(metadata, source_id[0], source_commits_visible)
             start_snapshot(source)

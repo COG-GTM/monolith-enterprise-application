@@ -185,7 +185,8 @@ to **apply** through that position, not just receive it. It then rechecks all
 selected tables using fresh snapshots, so it never mixes old and new results.
 A mismatch first seen on the recheck is `UNCONFIRMED`, not drift.
 Set `--catch-up-timeout-seconds`
-to change the 30-second wait (0 checks immediately without waiting). If a repeated
+to change the 30-second wait, including the catch-up connection setup
+(0 makes one poll without waiting for replica apply). If a repeated
 mismatch cannot be attributed to the captured position because the source advanced
 before the fresh snapshots aligned, the report marks it `UNCONFIRMED`, not drift.
 The source must have `gtid_mode=ON` to confirm drift during replication. A binlog

@@ -13,11 +13,11 @@ from mysql.connector.network import MySQLTCPSocket
 from mysql.connector.protocol import MySQLProtocol
 
 from mysql_parity import BundleOnlySocket, column_expression, compare, is_loopback, replica_lag, summarize
-from mysql_parity import EXIT_CODES, wait_for_position
+from mysql_parity import EXIT_CODES, read_metadata, wait_for_position
 
 
-def mock_metadata(prefix, expected_uuid, reader, *args):
-    return reader(MagicMock(), *args)
+def mock_metadata(prefix, expected_uuid, reader, *args, **kwargs):
+    return reader(MagicMock(), *args, **kwargs)
 
 
 class CliTest(unittest.TestCase):
@@ -175,10 +175,10 @@ class DriftConfirmationTest(unittest.TestCase):
         status_connection._socket = MySQLTCPSocket()
         table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
 
-        def metadata(prefix, expected_uuid, reader, *args):
+        def metadata(prefix, expected_uuid, reader, *args, **kwargs):
             if reader is wait_for_position:
-                return reader(status_connection, *args)
-            return mock_metadata(prefix, expected_uuid, reader, *args)
+                return reader(status_connection, *args, **kwargs)
+            return mock_metadata(prefix, expected_uuid, reader, *args, **kwargs)
 
         client, server = socket.socketpair()
         with (
@@ -311,6 +311,17 @@ class DriftConfirmationTest(unittest.TestCase):
             result = wait_for_position(target, "left", ("binlog.000001", 100), 5, False)
         self.assertEqual(result, "timed_out")
         status.assert_called_once_with(target, timeout=3)
+
+    def test_connection_setup_uses_catch_up_budget(self):
+        reader = MagicMock()
+        with (
+            patch("mysql_parity.connect", return_value=MagicMock()) as connect,
+            patch("mysql_parity.time.monotonic", side_effect=[2, 6]),
+        ):
+            with self.assertRaises(ReadTimeoutError):
+                read_metadata("TARGET_MYSQL", "right", reader, deadline=5)
+        connect.assert_called_once_with("TARGET_MYSQL", connection_timeout=3, read_timeout=3)
+        reader.assert_not_called()
 
 
 if __name__ == "__main__":
