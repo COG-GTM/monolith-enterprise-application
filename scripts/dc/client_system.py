@@ -2,6 +2,9 @@ import json
 import re
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import get_ident
+from time import monotonic, sleep
 
 
 class ClientSystem(BaseHTTPRequestHandler):
@@ -11,6 +14,15 @@ class ClientSystem(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         client_id = int(match[1])
+        gate = Path(f"/tmp/snowman-smoke-enrichment-{client_id}")
+        if gate.is_dir():
+            (gate / f"arrival-{get_ident()}").touch()
+            deadline = monotonic() + 3
+            while not (gate / "release").exists():
+                if monotonic() >= deadline:
+                    self.send_error(504, "Smoke enrichment gate did not open")
+                    return
+                sleep(0.01)
         body = json.dumps({
             "project": [
                 {"projectId": client_id * 1000 + 1, "title": f"DC demo project for client {client_id}",
