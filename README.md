@@ -202,8 +202,8 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
-| `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC first matches the route, method and content type (including 405 or 415), and matched `/user` handlers requiring IAP authenticate before reading (including 401). |
+| `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC first matches the route, method and content type (including 405 or 415), and matched handlers requiring IAP authenticate before reading (including 401). |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
@@ -270,7 +270,13 @@ Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 
 On IAP-protected API hostnames, the approved IAP group is the only access
-gate for `/client` and `/project` in this rollout. This is a scope decision:
+gate for `/client` and `/project` in this rollout. In all deployment modes,
+writes on these routes require a verified `X-Goog-IAP-JWT-Assertion`
+for one of the comma-separated `IAP_AUDIENCE` values, including the pre-DNS
+backend audience when configured. Missing, invalid, and wrong-audience
+assertions return HTTP 401. No owner, admin, or additional role is required.
+Reads do not validate an assertion in the app; the edge IAP policy still
+applies on IAP-protected hostnames. This is a scope decision:
 `GET /client/{id}` can return projects from client-system that the local
 `GET /project/{id}` cannot return.
 
@@ -321,9 +327,10 @@ Resolve any incompatibilities in those JobStore tables before proceeding. Backfi
 deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
-Before deploying, also identify and notify callers that read or write
-`/user` directly on DC Jetty. Keep their existing listener running until
-the parallel rollout and both handoffs below are verified.
+Before deploying, inventory and notify all callers of the old DC Jetty
+listener, including each reader's and writer's methods, routes, and intended
+replacement credentials. Keep the existing listener running until the
+parallel rollout and both handoffs below are verified.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
@@ -340,10 +347,9 @@ including any restarts. The old instance is the only scheduler during
 this period; its RAMJobStore does not coordinate with the hardened build's
 clustered JDBC JobStore.
 
-Set `USER_OWNERSHIP_ENFORCED=false` explicitly at this pre-cutover rollout
-so existing direct-Jetty `/user` writes can continue after replacement.
-Reads still require a verified IAP assertion and the owner-or-admin check;
-direct unauthenticated reads return HTTP 401. Set the hardened instance's
+Set `USER_OWNERSHIP_ENFORCED=true` explicitly on hardened DC so `/user`
+reads and writes require verified IAP assertions, with owner-or-admin
+checks where applicable. Set the hardened instance's
 `IAP_AUDIENCE` from
 `terraform output -raw dc_app_iap_audience` in
 #86's `infra/gcp`. It contains the Cloud Run API, DC verification, and DC API
@@ -351,28 +357,31 @@ backend audiences in that order. Use the DC verification hostname to make a
 signed-in `GET /user/{id}` as the owner (or an allowed admin) with an IAP
 grant on that backend. Require HTTP 200 and the expected user row without a
 `password` field. After it passes, move the notified readers to the IAP
-path and confirm they can read their authorized rows.
+path and confirm they can read their authorized rows. Keep the DC
+verification hostname read-only; do not enable the failback write canary
+or use that hostname to migrate writers during the parallel run.
 
 Before moving any client or project writer or sending a client or project
-canary write to the hardened listener, move all client and project readers
-off the old listener. Verify their reads on an approved hardened endpoint
-that serves those routes; the DC verification hostname is not a general API.
-If they use the private writer listener, apply its exact-host source
-allowlist to those readers too. The old JVM's EhCache `clientFindCache`
+canary write to a hardened instance that shares its database, move all
+client and project readers off the old listener. Verify their reads on
+an approved replacement that serves those routes; the DC verification
+hostname is not a general API. The old JVM's EhCache `clientFindCache`
 can still serve stale clients and their projects after writes on the
 hardened JVM, where the cache is a no-op. Block the writer handoff until
 these readers have moved.
 
-Before retiring the old listener, move direct writers to the hardened
-Jetty instance's private hostname and port configured above (not the DC
-verification hostname). While `USER_OWNERSHIP_ENFORCED=false`, only
-direct legacy writes without an IAP assertion skip the ownership check.
-Writes carrying an assertion must pass normal IAP authorization. From
-that private network, issue an
-unauthenticated `DELETE /user/{id}/delete` for a designated disposable
-user on the hardened listener. Require HTTP 200 and verify the test row
-was deleted from DC MySQL; a 200 alone also covers an already missing row.
-Confirm the notified writers have switched to the hardened private endpoint.
+Keep unauthenticated legacy writers on the legacy DC app and drain them
+there. Do not send any unauthenticated writer to hardened DC, including
+`/user` writers. Before retiring the old listener or starting cutover,
+verify an IAP-backed replacement for every writer and method/route in
+the inventory. Use a programmatic IAP client for noninteractive writers,
+with their intended credentials, and rehearse on the matching IAP-protected
+staging API with disposable data. Verify that missing or invalid assertions
+cannot write on the protected routes and that valid calls produce the
+expected database result. Keep the production canary evidence
+requirements below. If any caller has no verified replacement, block
+retirement and cutover. Stop and drain legacy writes before permitting any
+write on a hardened instance sharing the same DC database.
 
 Only then retire the old direct-Jetty listener and stop the old app on
 every host. Disable its service or supervisor from restarting it and
@@ -609,7 +618,10 @@ temporarily tag the exact ready API revision (`API_REVISION`) with
 `return-check` (the tag expected by #86's verifier) without giving
 it any production traffic. Keep internal/load-balancer ingress and restrict
 direct tag invocation to an approved authenticated in-VPC verifier. Do not
-route any public load-balancer hostname to the tag.
+route any public load-balancer hostname to the tag. The verifier uses only
+`GET /health` and `GET /app/info`; it does not get writer or IAP group access.
+Use the IAP-protected backend, not the tag, for signed-in writer canaries.
+Cloud Run invocation credentials alone are not an IAP assertion.
 
 ```sh
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
@@ -799,12 +811,11 @@ traffic cannot be kept paused, or any writer's check fails, stop the
 handoff. Keep the primary write block enabled, routine writes frozen,
 and DNS unchanged; pin Cloud Run traffic back to the named
 maintenance revision if already switched, and keep DC in maintenance. Do
-not reopen the private listener for writes as a fallback. Resolve the
+not reopen the legacy listener for writes as a fallback. Resolve the
 failure and pass the checks before moving DNS or resuming routine writes.
 
-At the DNS move, switch every caller of the hardened DC private writer
-listener to the primary Cloud Run IAP API hostname, including readers and
-callers of non-`/user` routes. Before closing the DC writer port, verify
+At the DNS move, switch callers to the primary Cloud Run IAP API hostname,
+including readers and callers of non-`/user` routes. Before cutover sign-off, verify
 that every caller has completed an authorized Cloud Run IAP call with its
 production identity for every route it uses; the pre-cutover writer
 canaries count for the routes they checked. For an owner-only delete
@@ -812,8 +823,7 @@ writer, accept the same signed-in production checks (`GET` of its own
 row returns HTTP 200 and `POST /user/update` targeting another user's ID
 returns HTTP 403) plus the staging-only self-delete rehearsal. No live
 self-delete or successful self-update is required. An unverified caller or route
-blocks cutover sign-off and port closure. Close the port only after all
-callers pass and the old DNS TTL has expired.
+blocks cutover sign-off. Do not reopen the legacy listener as a fallback.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except

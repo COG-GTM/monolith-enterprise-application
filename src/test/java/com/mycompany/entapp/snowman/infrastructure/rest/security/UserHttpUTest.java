@@ -7,9 +7,15 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
+import com.mycompany.entapp.snowman.domain.model.Client;
+import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
+import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -27,13 +33,17 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -45,6 +55,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -66,6 +77,8 @@ public class UserHttpUTest {
 
     private final UserService service = mock(UserService.class);
     private final ClientCacheService cacheService = mock(ClientCacheService.class);
+    private final ClientService clientService = mock(ClientService.class);
+    private final ProjectService projectService = mock(ProjectService.class);
     private MockMvc mvc;
     private ECKey signingKey;
 
@@ -91,6 +104,77 @@ public class UserHttpUTest {
         return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
             .addFilters(new PasswordQueryFilter(), new RequestBodyLimitFilter())
             .addInterceptors(new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
+    }
+
+    private MockMvc clientProjectMvc(boolean enforced) {
+        var identity = new IapIdentity(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE, ADMIN_SUBJECT,
+            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
+        var clientEndpoint = new ClientRestEndpoint();
+        var projectEndpoint = new ProjectRestEndpoint();
+        ReflectionTestUtils.setField(clientEndpoint, "clientService", clientService);
+        ReflectionTestUtils.setField(projectEndpoint, "projectService", projectService);
+        return MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint)
+            .addFilters(new RequestBodyLimitFilter())
+            .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
+                new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
+    }
+
+    private static List<Supplier<MockHttpServletRequestBuilder>> clientProjectWrites() {
+        String client = "{\"clientId\":1,\"clientName\":\"fixture\",\"projects\":[]}";
+        return List.of(
+            () -> post("/client/new").contentType(MediaType.APPLICATION_JSON).content(client),
+            () -> post("/client/update").contentType(MediaType.APPLICATION_JSON).content(client),
+            () -> delete("/client/1"),
+            () -> post("/project/create").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("title=fixture"),
+            () -> post("/project/update").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("projectId=1&title=fixture"),
+            () -> delete("/project/1/delete"));
+    }
+
+    @Test
+    public void clientAndProjectWritesRequireValidIapForEitherConfiguredAudienceInEveryMode() throws Exception {
+        var cloudRun = clientProjectMvc(UserOwnership.resolve("true", "cloud-service"));
+        var dc = clientProjectMvc(UserOwnership.resolve("false", null));
+        var wrongKey = new ECKeyGenerator(Curve.P_256).keyID(signingKey.getKeyID()).generate();
+        String wrongSignature = assertion(OWNER, AUDIENCE, ISSUER, Instant.now(), wrongKey);
+        String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
+        for (var app : List.of(cloudRun, dc)) {
+            for (var write : clientProjectWrites()) {
+                app.perform(write.get()).andExpect(status().isUnauthorized());
+                for (String token : List.of("invalid", wrongSignature, wrongAudience)) {
+                    app.perform(write.get().header(ASSERTION_HEADER, token)).andExpect(status().isUnauthorized());
+                }
+            }
+        }
+        verifyNoInteractions(clientService, projectService);
+
+        for (String audience : List.of(AUDIENCE, DC_VERIFICATION_AUDIENCE)) {
+            String nonAdmin = assertion(OTHER_SUBJECT, "writer@example.test", audience, ISSUER, Instant.now(), signingKey);
+            for (var app : List.of(cloudRun, dc)) {
+                for (var write : clientProjectWrites()) {
+                    app.perform(write.get().header(ASSERTION_HEADER, nonAdmin)).andExpect(status().isOk());
+                }
+            }
+        }
+        verify(clientService, times(4)).createClient(any(Client.class));
+        verify(clientService, times(4)).updateClient(any(Client.class));
+        verify(clientService, times(4)).deleteClient(1);
+        verify(projectService, times(4)).createProject(any(Project.class));
+        verify(projectService, times(4)).updateProject(any(Project.class));
+        verify(projectService, times(4)).deleteProject(1);
+    }
+
+    @Test
+    public void clientAndProjectReadsDoNotRequireAnIapAssertion() throws Exception {
+        var app = clientProjectMvc(true);
+        var client = new Client();
+        client.setProjects(Set.of());
+        when(clientService.getClient(1)).thenReturn(client);
+        when(projectService.getProject(1)).thenReturn(new Project());
+        for (String path : List.of("/client/1", "/project/1")) {
+            app.perform(get(path)).andExpect(status().isOk());
+            app.perform(head(path)).andExpect(status().isOk());
+            app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
+        }
     }
 
     @Test
