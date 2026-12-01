@@ -114,11 +114,15 @@ image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value
   { echo "The verified Ready revision does not match the approved image digest." >&2; exit 1; }
 
 backends=(snowman)
-if jq -e '
-  [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
-    (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique | length > 1
-' <<< "$service" > /dev/null; then
+predns_missing="ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:"$'\n'" - The resource 'projects/$GCP_PROJECT_ID/global/backendServices/snowman-predns' was not found"
+if predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
+  --project "$GCP_PROJECT_ID" --format=json 2>&1); then
+  jq -se 'length == 1 and .[0].name == "snowman-predns"' <<< "$predns_backend" > /dev/null ||
+    { echo "Unexpected snowman-predns backend response." >&2; exit 1; }
   backends+=(snowman-predns)
+elif [[ "$predns_backend" != "$predns_missing" ]]; then
+  echo "Cannot establish whether snowman-predns exists; verify the backend reader binding." >&2
+  exit 1
 fi
 method_match="request.method != 'GET' && request.method != 'HEAD'"
 for backend in "${backends[@]}"; do

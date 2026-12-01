@@ -400,11 +400,25 @@ jobs:
               (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique
           ' <<< "$service")
           predns_audience=
+          predns_backend=
           backends=(snowman)
-          if [[ "$FIRST_CUTOVER" == true ]] || jq -e 'length > 1' <<< "$audiences" > /dev/null; then
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            predns_missing="ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:"$'\n'" - The resource 'projects/$GCP_PROJECT_ID/global/backendServices/snowman-predns' was not found"
+            if ! predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
+              --project "$GCP_PROJECT_ID" --format=json 2>&1); then
+              [[ "$predns_backend" == "$predns_missing" ]] ||
+                { echo "::error::Cannot establish whether snowman-predns exists; verify the backend reader binding." >&2; exit 1; }
+              predns_backend=
+            else
+              jq -se 'length == 1 and .[0].name == "snowman-predns"' <<< "$predns_backend" > /dev/null ||
+                { echo "::error::Unexpected snowman-predns backend response." >&2; exit 1; }
+            fi
+          elif [[ "$FIRST_CUTOVER" == true ]] || jq -e 'length > 1' <<< "$audiences" > /dev/null; then
             predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
               { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
+          fi
+          if [[ -n "$predns_backend" ]]; then
             predns_id=$(jq -r 'select(.iap.enabled == true) | .id' <<< "$predns_backend")
             [[ "$predns_id" =~ ^[1-9][0-9]*$ && "$predns_id" != "$backend_id" ]] ||
               { echo "::error::Enable IAP on snowman-predns and verify its distinct numeric backend ID." >&2; exit 1; }

@@ -235,7 +235,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
-                      serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True):
+                      serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
+                      return_predns="absent"):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -279,7 +280,17 @@ class CloudRunPreflightTest(unittest.TestCase):
               case "$4 $8" in
                 "snowman --format=json(id,iap.enabled)") [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
                 "snowman-predns --format=json(id,iap.enabled)") [[ -n "$MOCK_PREDNS" ]] && printf '%s\\n' "$MOCK_PREDNS" ;;
-                "snowman --format=json"|"snowman-predns --format=json")
+                "snowman-predns --format=json")
+                  case "$MOCK_RETURN_PREDNS" in
+                    absent)
+                      printf '%s\\n' 'ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:' \
+                        " - The resource 'projects/snowman-test/global/backendServices/snowman-predns' was not found" >&2
+                      return 1 ;;
+                    denied) echo 'Permission denied (or it may not exist)' >&2; return 1 ;;
+                    present) jq -ec '. + {name:"snowman-predns", securityPolicy:"projects/snowman-test/global/securityPolicies/snowman-predns"}' <<< "$MOCK_PREDNS" ;;
+                    *) printf '%s\\n' '{}' ;;
+                  esac ;;
+                "snowman --format=json")
                   jq -nc --arg path "projects/snowman-test/global/securityPolicies/$4" '{securityPolicy:$path}' ;;
                 *) return 1 ;;
               esac ;;
@@ -300,6 +311,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                      "MOCK_PREDNS": json.dumps({"id": predns_id, "iap": {"enabled": predns_iap}}) if predns_id else "",
                      "MOCK_PREDNS_FENCE": str(predns_fence).lower(),
+                     "MOCK_RETURN_PREDNS": return_predns,
                      "MOCK_POLICY": json.dumps({"rules": [{"priority": 10, "action": "deny(502)", "match": {
                          "expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}]}),
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
@@ -383,16 +395,23 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(not success), result.stderr)
 
     def test_return_requires_the_write_fence_on_the_pre_dns_backend(self):
-        audiences = "/projects/1/global/backendServices/2,/projects/1/global/backendServices/3"
-        for fenced in (True, False):
-            with self.subTest(fenced=fenced):
+        main = "/projects/1/global/backendServices/2"
+        dual = main + ",/projects/1/global/backendServices/3"
+        for audiences, state, fenced, error in (
+            (dual, "present", True, ""),
+            (dual, "present", False, "write block on snowman-predns"),
+            (main, "present", True, "IAP_AUDIENCE must match"),
+            (main, "absent", True, ""),
+            (main, "denied", True, "Cannot establish whether snowman-predns exists"),
+            (main, "malformed", True, "Unexpected snowman-predns backend response"),
+        ):
+            with self.subTest(audiences=audiences, state=state, fenced=fenced):
                 result = self.run_preflight("ssl://host:61617", audience=audiences, prepare=True,
-                                            maintenance="false", quartz="true", predns_fence=fenced,
+                                            maintenance="false", quartz="true", predns_fence=fenced, return_predns=state,
                                             traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
                                             serving_modes={"snowman-maintenance": "true"})
-                self.assertEqual(result.returncode, int(not fenced), result.stderr)
-                if not fenced:
-                    self.assertIn("write block on snowman-predns", result.stderr)
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                self.assertIn(error, result.stderr)
 
     def test_maintenance_mode_blocks_releases(self):
         url = "ssl://host:61617"
@@ -948,8 +967,13 @@ class CloudRunPreflightTest(unittest.TestCase):
               else printf '%s\\n' "$MOCK_SERVICE"; fi ;;
             "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
             "compute backend-services describe")
-              if [[ "$4" == snowman-predns ]]; then printf '%s\\n' "$MOCK_PREDNS_BACKEND"
-              else printf '%s\\n' "$MOCK_BACKEND"; fi ;;
+              if [[ "$4" != snowman-predns ]]; then printf '%s\\n' "$MOCK_BACKEND"
+              elif [[ "$MOCK_PREDNS_STATUS" == present ]]; then printf '%s\\n' "$MOCK_PREDNS_BACKEND"
+              elif [[ "$MOCK_PREDNS_STATUS" == absent ]]; then
+                printf '%s\\n' 'ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:' \
+                  " - The resource 'projects/snowman-test/global/backendServices/snowman-predns' was not found" >&2
+                return 1
+              else echo 'Permission denied (or it may not exist)' >&2; return 1; fi ;;
             "compute security-policies describe")
               if [[ "$4" == snowman-predns ]]; then printf '%s\\n' "$MOCK_PREDNS_POLICY"
               else printf '%s\\n' "$MOCK_POLICY"; fi ;;
@@ -1010,6 +1034,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"predns": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"predns": True, "predns_rules": []}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"predns": True, "single_audience": True, "predns_rules": []}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"predns_status": "denied"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "CONDITION_FAILED"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_tag": "https://wrong.run.app"}),
@@ -1027,7 +1053,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       "traffic": overrides.get("traffic", [pin, tag])}
             annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "false")}
             audience = "/projects/1234/global/backendServices/2"
-            if overrides.get("predns"):
+            if overrides.get("predns") and not overrides.get("single_audience"):
                 audience += ",/projects/1234/global/backendServices/3"
             spec = {"template": {"spec": {"containers": [{"env": [{"name": "IAP_AUDIENCE", "value": audience}]}]}}}
             execution_name = VERIFIER_EXECUTION.replace("snowman-test", "1234") if overrides.get("numeric") else VERIFIER_EXECUTION
@@ -1060,7 +1086,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
                          "MOCK_PREDNS_BACKEND": json.dumps({
+                             "name": "snowman-predns",
                              "securityPolicy": "projects/snowman-test/global/securityPolicies/snowman-predns"}),
+                         "MOCK_PREDNS_STATUS": overrides.get("predns_status", "present" if overrides.get("predns") else "absent"),
                          "MOCK_PREDNS_POLICY": json.dumps({"rules": overrides.get("predns_rules", [rule])}),
                          "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
