@@ -128,7 +128,8 @@ def check_user_ownership():
         check("password" not in owner and "iapSubject" not in owner,
               "Owner response exposed private fields")
         expect("GET", path, 403, assertion=sign_iap_assertion(f"smoke-non-owner:{fixture.hex}"))
-        print("Compose IAP smoke passed (owner 200, non-owner 403, unauthenticated 401)", flush=True)
+        expect("GET", path, 200, assertion=sign_iap_assertion("smoke-admin"))
+        print("Compose IAP smoke passed (owner 200, non-owner 403, unauthenticated 401, admin 200)", flush=True)
 
 
 def main():
