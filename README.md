@@ -265,6 +265,11 @@ the local default). Redirects must stay on the configured scheme, host, and port
 Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 
+On IAP-protected API hostnames, the approved IAP group is the only access
+gate for `/client` and `/project` in this rollout. This is a scope decision:
+`GET /client/{id}` can return projects from client-system that the local
+`GET /project/{id}` cannot return.
+
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
 broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
@@ -1239,16 +1244,35 @@ cutover set. Reuse the version-specific channel setup, GTID
 auto-positioning, and verified TLS above. Start the channel and verify
 it applies through the return boundary.
 
-If any return check fails, keep the denies active and follow #86's
-rollback steps. Before clearing `return_api_read_only`, recheck within
-the rollback window that DC reverse replication is running with zero lag
-and no replication errors. If rebuilding or verification fails, keep
-the denies active and routine writes frozen. After the routes are on
+Before clearing `return_api_read_only` on an in-window return, have the DBA
+prove that the rebuilt channel applies new writes. Use a dedicated probe
+table outside the app schema that exists on both databases and is not
+filtered by reverse replication. Confirm a run-specific marker is absent
+on both databases, insert it on Cloud SQL in one committed transaction,
+and record that transaction's GTID. On DC, require
+`GTID_SUBSET('<INSERT_GTID>', @@GLOBAL.gtid_executed) = 1` and the exact
+marker row. Delete only that marker on Cloud SQL in a separate committed
+transaction and record its GTID. On DC, require
+`GTID_SUBSET('<DELETE_GTID>', @@GLOBAL.gtid_executed) = 1`, and confirm the
+marker is gone on both databases. Recheck both replication threads, zero
+lag and no replication errors.
+
+If any return check fails, including either marker check, keep the
+denies active and routine writes frozen and follow #86's rollback steps.
+After the routes are on
 Cloud Run, drain and stop the DC app, confirm its JVM has exited and
 verify that DC MySQL is still write-fenced. Require the recorded final
 DC boundary and both Cloud SQL application checks before clearing
 `return_api_read_only`. Verify the lift on both configured Cloud Run API
 backends before resuming writes and CI.
+
+When the rollback window closes with Cloud Run authoritative, retire
+any active DC reverse replica before permanent DC shutdown, including a
+replica rebuilt after a return. Use the version-specific stop and reset
+commands above on only the channel that uses `snowman_reverse_replica`
+(its configured name, or the default channel if configured that way).
+Verify the channel and its channel-specific filters are gone and that
+they will not be recreated on restart.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
