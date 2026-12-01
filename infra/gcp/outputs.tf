@@ -18,6 +18,14 @@ output "cloud_sql_connection_name" {
   value       = google_sql_database_instance.snowman.connection_name
 }
 
+output "data_access_audit_log_types" {
+  description = "Project IAM audit log types configured for Cloud SQL and Secret Manager."
+  value = {
+    for service, config in google_project_iam_audit_config.data_access :
+    service => toset(config.audit_log_config[*].log_type)
+  }
+}
+
 output "load_balancer_ip" {
   description = "IPv4 address to publish as the HTTPS hostname's DNS A record."
   value       = google_compute_global_address.app.address

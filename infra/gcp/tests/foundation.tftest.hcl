@@ -138,6 +138,7 @@ run "bootstrap_dms_without_app_inputs" {
       google_compute_network_peering_routes_config.private_services,
       module.ha_vpn,
       google_sql_database_instance.snowman,
+      google_project_iam_audit_config.data_access,
     ]
   }
 
@@ -176,6 +177,16 @@ run "bootstrap_dms_without_app_inputs" {
       contains(output.vpn_advertised_cidrs, "10.91.0.0/20")
     )
     error_message = "The targeted DMS bootstrap must reserve the pinned PSA range, include both HA VPN tunnels, and advertise that range from the VPN Cloud Router."
+  }
+
+  assert {
+    condition = alltrue([
+      for service in ["cloudsql.googleapis.com", "secretmanager.googleapis.com"] : try(
+        output.data_access_audit_log_types[service] == toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"]),
+        false
+      )
+    ])
+    error_message = "The targeted DMS bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
   }
 }
 
@@ -451,7 +462,13 @@ run "bootstrap_without_broker_secret_versions" {
   command = plan
 
   plan_options {
-    target = [google_secret_manager_secret.app]
+    target = [
+      google_artifact_registry_repository.snowman,
+      google_secret_manager_secret.app,
+      google_sql_database_instance.snowman,
+      google_service_account.run,
+      google_project_iam_audit_config.data_access,
+    ]
   }
 
   variables {
@@ -461,6 +478,16 @@ run "bootstrap_without_broker_secret_versions" {
   assert {
     condition     = length(google_secret_manager_secret.app) == 2
     error_message = "Bootstrap must create both secret containers before their versions exist."
+  }
+
+  assert {
+    condition = alltrue([
+      for service in ["cloudsql.googleapis.com", "secretmanager.googleapis.com"] : try(
+        output.data_access_audit_log_types[service] == toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"]),
+        false
+      )
+    ])
+    error_message = "The targeted staging bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
   }
 }
 
