@@ -439,7 +439,7 @@ that is missing from the inventory or not yet confirmed blocks every consumer sw
 queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
 consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
 subscription (one per consumer application: instances that share a JMS queue to divide its work
-share one subscription, since every subscription receives every publish; created before the harness run and before any bridge first publishes to the topic; a
+share one subscription, since every subscription receives every publish; created before the harness run and before any bridge or direct publisher first publishes to the topic; a
 subscription created afterward never receives those messages, and seeking cannot recover them), decode the JSON body and match every field of the printed fixture (nested projects
 and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
 confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
