@@ -1588,9 +1588,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    not successful writes or cutover regressions. Apply the evidence and
    notification requirements above before marking either operation unsupported.
 
-   Each cross-user delete writer must send `DELETE /user/{id}/delete`
+   Each programmatic cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
-   Require HTTP 200 and confirm deletion. For each owner-only `/user`
+   Require HTTP 200 and confirm deletion. For each programmatic owner-only `/user`
    writer, require both a signed-in `GET /user/{id}` returning HTTP 200
    and its real row, and a valid signed-in `POST /user/update` targeting
    another user's approved disposable row returning HTTP 403. The
@@ -1699,7 +1699,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    approved disposable data to pass from the same real origin and
    identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
-   unauthorized operations. For an owner-only browser writer of
+   unauthorized operations. Each browser-based cross-user delete writer
+   must send `DELETE /user/{id}/delete` here, on the final primary hostname,
+   for a separate approved disposable row not bound to that writer.
+   Require HTTP 200 and confirm deletion. For an owner-only browser writer of
    `DELETE /user/{id}/delete`, do not attempt a production self-delete:
    its IAP subject cannot be bound to a second row while it owns a live row.
    Require a signed authorized GET of its live row (HTTP 200), then a
