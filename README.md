@@ -141,6 +141,83 @@ And to rollback those particular patches:
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
+#### MySQL → Cloud SQL data parity
+
+Use the read-only checker for ticket 6 of the [GCP migration plan](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
+The pinned connector requires Python 3.10 or newer. Install it in a virtual environment:
+
+```sh
+python -m pip install -r scripts/migration/requirements.txt
+python scripts/migration/mysql_parity.py --json --max-lag-seconds 0
+```
+
+Set `SOURCE_MYSQL_*` (DC) and `TARGET_MYSQL_*` (Cloud SQL) independently:
+`USER` and `PASSWORD` are required; `HOST`, `PORT`, and `DATABASE` default to
+`127.0.0.1`, `3306`, and `snowman`. Inject passwords from the scheduler's secret store.
+
+When using Cloud SQL Auth Proxy, run the checker and proxy on the same dedicated host
+with no untrusted local users. Bind the proxy to `127.0.0.1` and point the checker at
+that address and the proxy's local port. The proxy encrypts its connection to Cloud SQL;
+without a CA, the checker relies on the dedicated host to protect the local connection.
+
+For extra hardening on either endpoint, set `SOURCE_MYSQL_SSL_CA` or
+`TARGET_MYSQL_SSL_CA` to a PEM CA file for MySQL TLS. When set, the checker verifies
+both the server certificate and its identity, even on loopback. The certificate
+must match the configured host and chain to the supplied bundle, not the system
+trust store. A CA is optional for literal loopback addresses
+(`127.0.0.0/8` or `::1`). Other hosts, including `localhost`, require a CA unless their
+`ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not for cutover).
+Grant schema-wide `SELECT` on both databases. Also grant the target account
+`REPLICATION CLIENT`, even on a standalone target: without replica status the checker
+cannot distinguish a standalone server from a replica and will not confirm a mismatch.
+For DMS, grant the source account `REPLICATION CLIENT` to read its binlog position.
+
+The checker streams every visible base table, including tables without primary keys.
+It counts rows and sums length-framed SHA-256 row hashes modulo 2²⁵⁶, so row order does
+not matter and duplicates still contribute. It reports missing tables, column-name
+differences, and data drift; it does not compare DDL or publish row values. Use
+`--exclude-table NAME` (repeatable) only for tables explicitly left out of migration.
+Omit `--json` for the human-readable report.
+
+During replication the checker captures a source binlog position with the first
+source snapshot. On a mismatch it waits for the target channel from that source
+to **apply** through that position, not just receive it. It then rechecks all
+selected tables using fresh snapshots, so it never mixes old and new results.
+A mismatch first seen on the recheck is `UNCONFIRMED`, not drift.
+Set `--catch-up-timeout-seconds`
+to change the 30-second wait, including the catch-up connection setup
+(0 makes one poll without waiting for replica apply). If a repeated
+mismatch cannot be attributed to the captured position because the source advanced
+before the fresh snapshots aligned, the report marks it `UNCONFIRMED`, not drift.
+The source must have `gtid_mode=ON` to confirm drift during replication. A binlog
+position can advance before a commit becomes visible to a source snapshot. If
+the checker cannot verify that no GTIDs are still owned before the recheck, a
+remaining mismatch is `UNCONFIRMED` even when the binlog position did not change.
+A positively identified standalone target is compared without this wait.
+
+Exit codes are **0** for match (including any lag gate), **1** for confirmed drift,
+**2** for an unconfirmed mismatch (including catch-up timeout or unavailable
+position) or a failed lag gate without confirmed drift, and **3** for an execution
+or usage error. Confirmed drift takes precedence over a failed lag gate; the report
+shows both. With a lag limit,
+missing permissions, an unhealthy replica, or a standalone target fails the gate;
+omit the limit to compare data on two standalone databases. The tool reads MySQL's
+`Seconds_Behind_Source` (the maximum over channels from the configured source)
+before and after the scans, with
+UTC timestamps. Both samples must be available and within any configured limit.
+Lag and binlog metadata use separate connections so a failed metadata query does
+not interrupt table scans. The checker verifies that each metadata connection
+reaches the same MySQL server UUID as its scan connection. Lag from a different
+replica fails the check even without a lag limit.
+This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
+its source UUID and applied binlog position as well as the lag metric before
+configuring the bot.
+Snapshots are consistent per InnoDB database, not across servers: ongoing writes
+can produce transient drift. The scan holds metadata locks until its transactions
+end, so run during the schema freeze, with no Liquibase changes mid-scan. Freeze
+writes and drain DMS before using this as a cutover gate. Full scans are best run
+in a low-traffic window.
+
 ### <a name="scalability"></a>Scalability
 
 1. Horizonantal Scalability
