@@ -396,6 +396,10 @@ covers exceptions and errors thrown by the Pub/Sub path. Only a `VirtualMachineE
 such as `OutOfMemoryError` still propagates, and it is logged first. On Cloud Run, count these for the rehearsal's
 zero-failure gate with a log-based metric on
 `jsonPayload.loggerName="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" AND severity=ERROR`.
+This logger stays at ERROR even when `LOG_LEVEL` lowers or turns off the root logger.
+Zero counts as a pass only after a positive control: in the rehearsal environment, run one
+`both` revision whose `PUBSUB_INVOICE_TOPIC` names a topic that does not exist, send one
+harness message, and confirm the deployed metric rises by exactly one before the rehearsal starts.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
