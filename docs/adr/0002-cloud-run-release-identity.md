@@ -127,6 +127,10 @@ using an image from #89 commit `b3b6c95` or later that retains the Quartz switch
 and wait for older instances and in-flight Quartz runs to drain before starting
 the DC app. Keep public `/health` on Cloud Run until the DC app passes its direct
 health check, canary write, and IAP checks.
+If a post-switch check fails, restore public `/health` to Cloud Run immediately.
+On return, restore and verify public `/health` and any moved API routes on
+Cloud Run before stopping the DC app. A staging rehearsal must pass before
+production failback.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,
@@ -139,6 +143,10 @@ known-good:
 gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
   --project "$GCP_PROJECT_ID" --region "$GCP_REGION"
 ```
+
+Do not carry a rollback pin into failback, return, or broker credential
+rotation. Follow the linked runbook checks to verify the intended latest ready
+revision and route 100% of traffic to the latest revision.
 
 ## Policy exceptions requested
 

@@ -142,6 +142,8 @@ account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
+Before production failback, pass the staging rehearsal in
+[#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -439,8 +441,9 @@ stop Quartz on older revisions. During failback:
 
 1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
    serving HTTP without creating a scheduler or accessing the Quartz tables.
-2. Route 100% of Cloud Run traffic to that revision. Confirm older revisions
-   have no instances running (set their minimum instances to zero if needed).
+2. Confirm that revision is the latest ready revision and send 100% of Cloud Run
+   traffic to the latest revision. Confirm older revisions have no instances
+   running (set their minimum instances to zero if needed).
    Zero traffic alone does not stop a scheduler on a live instance.
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its

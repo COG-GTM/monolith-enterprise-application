@@ -131,11 +131,11 @@ required ingress through GCP policy.
    failback backend or a different revision cannot pass. The check
    is not a test of IAP, broker delivery or client-system connectivity, and
    runs after the database and routing changes. Pause releases during
-   [DC failback](#dc-failback); do not rely on the probe to prevent those changes. After
-   the probe passes, the workflow restores latest-revision routing so future
-   Terraform changes such as secret rotations can roll out. If the tested
-   revision is no longer the latest ready revision, the release fails and
-   leaves traffic pinned. Avoid concurrent Terraform applies during releases.
+   [DC failback](#dc-failback); do not rely on the probe to prevent those changes.
+   After the probe passes, the workflow restores 100% latest-revision routing
+   so subsequent Terraform revisions can receive traffic. If the tested revision
+   is no longer the latest ready revision, the release fails and leaves traffic
+   pinned. Avoid concurrent Terraform applies during releases.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Before the next Terraform apply, check each environment's deploy
@@ -147,9 +147,17 @@ required ingress through GCP policy.
    An unsuccessful health check fails the workflow and blocks promotion; it
    does not roll back a revision or a completed schema change.
 
+Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
+verify 100% of traffic follows the latest ready revision, not a pin left by a
+failed release or rollback. Restore latest-revision routing only after verifying
+the latest ready revision is the one intended to serve. After the Terraform
+apply, confirm the new revision receives 100% of traffic.
+
 ## DC failback
 
 Follow [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Before production failback, pass and record the staging rehearsal with a
+stranded Quartz trigger as described there.
 Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
 changes before starting failback. The ordinary release workflow does not
 detect active failback: it can run migrations, update the service and change
@@ -157,13 +165,20 @@ revision routing before its health probe.
 
 Use a Snowman image built from #89 commit `b3b6c95` or a later commit that
 retains the Quartz switch. Use Terraform's `quartz_enabled = false` to deploy
-the Cloud Run failback revision with `QUARTZ_ENABLED=false`. Send all Cloud Run
-traffic to it and wait until no older instance or in-flight Quartz run remains before
-starting the DC app. Keep public `/health` on Cloud Run until the DC app
+the Cloud Run failback revision with `QUARTZ_ENABLED=false`. Verify it is the
+latest ready revision, send 100% of traffic to the latest revision, and wait
+until no older instance or in-flight Quartz run remains before starting the DC app.
+Keep public `/health` on Cloud Run until the DC app
 passes its direct health check, canary write, and IAP checks. Only then move
-public `/health` to the DC backend.
-Normal CI releases neither set nor clear `QUARTZ_ENABLED`. Resume them only
-after the failback runbook's return-to-Cloud-Run checks pass.
+public `/health` to the DC backend. If any post-switch check fails, immediately
+restore public `/health` to Cloud Run and stop the cutover.
+
+On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
+restore public `/health` and any moved API routes to Cloud Run and verify them
+before stopping the DC app. After the DC app and scheduler stop, verify the
+Quartz-enabled Cloud Run revision is the latest ready revision and restore
+100% latest-revision routing. Normal CI releases neither set nor clear
+`QUARTZ_ENABLED`; resume them only after #86's return checks pass.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the Cloud Run API backend
