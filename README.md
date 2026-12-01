@@ -717,8 +717,10 @@ hostname is read-only, pre-DNS Cloud Run returns 503 while pinned to
 maintenance, and `dc_writer_replacement` is a temporary canary route, not
 a production handoff destination. Do not enable writes on the hardened app while
 legacy writers still use the shared database, or reopen the legacy listener
-as a fallback after the freeze. During normal cutover, run programmatic
-canaries pre-DNS and browser canaries on the final hostname. Run browser writer
+as a fallback after the freeze. During normal cutover, run only programmatic
+writer canaries pre-DNS. Run browser writer canaries on the final hostname
+after DNS, with the primary write block temporarily lifted and routine
+writes paused. Restore the block if any check fails. Run browser writer
 canaries from the real application origin with the browser-generated
 `Sec-Fetch-Site` unchanged. A 403 or a canary requiring a different origin
 or modified header blocks writer sign-off. Headerless CLI canaries count
@@ -1006,8 +1008,8 @@ backends cannot be fenced independently.
 Inventory employee readers alongside `/user` readers. Before moving
 production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Before DNS, require HTTP 200 for an authorized
-`GET /user/{userId}` on `predns_hostname` from approved write-canary
-principals only; this verifies app acceptance of the assertion. Also
+`GET /user/{userId}` on `predns_hostname` from approved programmatic
+writer-canary principals only; this verifies app acceptance of the assertion. Also
 require every production employee reader to use its own IAP credential
 for a signed `GET /employee/{id}` through the primary hostname pinned to
 the Terraform load balancer IP with `--resolve` and `--noproxy '*'`, with

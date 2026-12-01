@@ -534,7 +534,9 @@ probes, never evidence of health.
    hostname is read-only, the pre-DNS Cloud Run maintenance pin returns
    503 for writes, and `dc_writer_replacement` is a temporary canary route,
    not a production handoff. Run production canaries during normal cutover:
-   programmatic writers pre-DNS and browser writers on the final hostname.
+   only programmatic writers pre-DNS; browser writers canary on the final
+   hostname after DNS and after lifting the primary write block while
+   routine writes are paused. If a browser canary fails, restore the block.
    Do not enable writes on the hardened app while legacy writers still use
    the shared database, or reopen the legacy listener as a fallback after the freeze.
    Before freezing production writes, require evidence from
@@ -1026,8 +1028,9 @@ probes, never evidence of health.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification).
-   Before DNS, verify signed-in reads on the isolated pre-DNS backend
-   only from approved write-canary principals. After DNS, require a
+   Before DNS, verify programmatically authenticated reads on the isolated
+   pre-DNS backend only from approved programmatic writer-canary principals.
+   After DNS, require a
    successful primary Cloud Run IAP read per reader, including each
    migrated DC reader, using a signed-in `GET /user/{id}` for user rows.
    End the announced read outage only after those per-reader checks pass
@@ -1068,8 +1071,9 @@ probes, never evidence of health.
    `/user` canary are not substitutes. Do not
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
-   Do not send browser writer canaries to pre-DNS. On the final primary
-   hostname, run each from the real application origin with the browser-generated
+   Do not send browser writer canaries to pre-DNS. After DNS and after
+   temporarily lifting the primary write block as described below, run
+   each on the final primary hostname from the real application origin with the browser-generated
    `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
    origin or header blocks writer sign-off. Headerless CLI canaries
    (omit `Sec-Fetch-Site`) qualify only for programmatic writers.

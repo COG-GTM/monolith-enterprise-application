@@ -173,8 +173,14 @@ Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-bloc
 Route 100% of Cloud Run traffic to the verified API revision before DNS
 moves. Confirm an ordinary user's write through the primary load balancer
 gets HTTP 502 with matching deny logs and no database change before any
-writer canary. Keep the block until every writer canary and post-DNS check
-passes. Verify pre-DNS reads only with approved write-canary principals.
+writer canary. Before DNS, allow only approved programmatic writer canaries
+and their reads on the isolated pre-DNS backend. Keep the primary block
+through the DNS change, post-DNS health and authenticated reads, and
+the write-deny probes on the final hostname. Then lift
+`cutover_api_read_only` for the approved disposable browser-write canaries
+on that hostname, with routine writes and CI still paused. If a canary
+fails, immediately restore and verify the primary block and keep writes
+paused. Resume routine writes only after the canaries pass.
 Before DNS moves, require each production employee reader to use its
 own IAP credential for a signed `GET /employee/{id}` on the primary
 hostname with `--resolve` pinned to the Terraform load balancer IP and
@@ -185,8 +191,7 @@ allows only those approved canary principals; its IAP denial check gates the fre
 and writer canaries. There is no early production writer handoff or early
 writer-canary gate on the freeze. Legacy writers, including `/user` writers,
 stay on DC until the freeze and drain there. Rehearse each IAP-backed writer
-replacement in staging before cutover. At normal cutover, programmatic
-writers canary pre-DNS and browser writers on the final hostname.
+replacement in staging before cutover.
 `dc_writer_replacement` is a temporary canary route, not a handoff target.
 For Cloud Run cutover, remove any such route before fencing DC MySQL. For
 failback to DC, use the separate canary procedure and remove the route
@@ -359,8 +364,8 @@ after Cloud SQL restarts.
 #86 pre-provisions `iap_access_members` access on the production main and DC
 API backends before routing changes, not on the separate DC verification
 backend. Before DNS cutover, verify every intended caller's grants and
-run signed-in reads on the isolated pre-DNS backend only as approved
-write-canary principals. After DNS cutover, require the load balancer IPv4
+run programmatically authenticated reads on the isolated pre-DNS backend
+only as approved programmatic writer-canary principals. After DNS cutover, require the load balancer IPv4
 as the only A answer from authoritative and client-side DNS, with no
 authoritative AAAA answers. A client AAAA passes only if it uses the
 NAT64 prefix recorded for that resolver before the freeze and embeds
