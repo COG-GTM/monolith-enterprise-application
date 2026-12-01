@@ -271,19 +271,22 @@ use `gce_instance` for a VM exporting structured logs with the Ops Agent).
 Before starting the dual-publish rehearsal, deploy the counters and alert
 in that project and run a positive control with the same harness and log
 export. Set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a
-nonexistent topic. Send exactly one invoice harness message and verify
+nonexistent topic. Use disposable IDs reserved for the control, never for a
+rehearsal run. Send exactly one invoice harness message and verify
 the deployed counter rises by exactly one for the invoice port. Wait for the
 alert to fire and record the matching incident as control evidence. If
 the increment or incident is missing or wrong, stop; a zero count cannot
-pass. Restore the valid invoice topic and record the rehearsal start
-after the control, so the control event is outside the measured window.
+pass. Restore the valid invoice topic before beginning the rehearsal.
 Before switching production
 consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
 requires **exactly one confirmation per harness payroll and invoice message and
 zero unconfirmed copies over the entire rehearsal**. In the measured runs use
-`MESSAGING_PROVIDER=both` and a configured broker URL. Record the rehearsal
-start and end and the payroll and invoice messages printed by the harness; an
-empty message list does not pass. After log ingestion catches up, match each
+`MESSAGING_PROVIDER=both` and configure `HARNESS_JMS_BROKER_URL`. A run counts
+only if it prints `Pub/Sub target: Google Cloud project <rehearsal project>`
+with the actual rehearsal project ID and both payroll and invoice fixtures.
+Emulator, skipped and JMS-only runs do not count. Record the fixtures and
+measure from the start of the first qualifying run to the end of the last.
+After log ingestion catches up, exclude the control IDs and match each
 printed message to exactly one `DualPublishConfirmed` entry in Cloud Logging
 by port and `correlationId`, and record the unconfirmed counter total across
 all ports and harness instances in that window. Aggregate confirmation counts

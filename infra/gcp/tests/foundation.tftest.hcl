@@ -4383,7 +4383,7 @@ run "cloud_run_observability" {
   assert {
     condition = (
       google_project_service.foundation["logging.googleapis.com"].service == "logging.googleapis.com" &&
-      length(google_logging_metric.integration_events) == 4 &&
+      length(google_logging_metric.integration_events) == 5 &&
       alltrue([
         for key, event in {
           jms_transport_interrupted = "activemq_transport_interrupted"

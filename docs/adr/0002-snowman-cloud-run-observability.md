@@ -698,11 +698,16 @@ rehearsal project's Cloud Logging, and set
 `dual_publish_harness_resource_type` to match those entries.
 First, run a positive control through that same harness and log export:
 set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a nonexistent
-topic, and send one invoice harness message. Require the deployed counter to
+topic, and send one invoice harness message with disposable IDs reserved for
+the control. Require the deployed counter to
 rise by exactly one and record the alert incident. If either check fails,
-the rehearsal cannot pass. Restore the valid topic and start the measured
-window after the control, with `MESSAGING_PROVIDER=both` and the broker URL
-configured. After log ingestion catches up, match every payroll and invoice
+the rehearsal cannot pass. Restore the valid topic and run with
+`MESSAGING_PROVIDER=both` and `HARNESS_JMS_BROKER_URL` configured. Count only
+runs that print the rehearsal Google Cloud project as the Pub/Sub target
+and both payroll and invoice fixtures, not emulator, skipped or JMS-only
+runs. Measure from the start of the first qualifying run through the end
+of the last. After log ingestion catches up, exclude the control IDs and
+match every payroll and invoice
 message printed by the harness to exactly one `DualPublishConfirmed` entry
 in Cloud Logging by port and `correlationId`. Require exercised traffic and
 zero unconfirmed entries across every port and harness instance over the
