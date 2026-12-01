@@ -211,6 +211,10 @@ required ingress through GCP policy.
    on and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the new revision's digest and both settings, then routes to it
    and checks exact-revision health before restoring latest routing.
+   If bootstrap failed after moving traffic, rerun the same dispatch.
+   CI also accepts a sole serving revision pinned to a Snowman digest in
+   the staging repository with maintenance on and Quartz off, as long as
+   the service template still has both settings and no traffic tags exist.
    When staging is ready for regular traffic, turn off maintenance through
    Terraform and verify the serving revision before normal releases.
    Bootstrap does not count as the staging release required for production.

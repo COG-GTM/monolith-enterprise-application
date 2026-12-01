@@ -105,7 +105,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
-                      drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None):
+                      drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
+                      serving_quartz="false"):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -126,7 +127,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         revisions = {
             name: {"metadata": {"name": name}, "spec": {"containers": [{"env": [
                 {"name": "MAINTENANCE_MODE", "value": mode},
-                {"name": "QUARTZ_ENABLED", "value": "false"},
+                {"name": "QUARTZ_ENABLED", "value": serving_quartz},
             ]}]}}
             for name, mode in serving_modes.items()
         }
@@ -155,6 +156,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
+                     "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
@@ -287,6 +289,24 @@ class CloudRunPreflightTest(unittest.TestCase):
                     "ssl://mq.example.test:61617", target="staging", staging_bootstrap=True,
                     maintenance=maintenance, quartz=quartz, serving_image=image, drain_verified="",
                     traffic=[{"revisionName": "snowman-active", "percent": 100, "latestRevision": True}],
+                )
+                self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_staging_bootstrap_retries_only_on_a_safe_digest_pinned_snowman_revision(self):
+        app = "us-central1-docker.pkg.dev/snowman-test/snowman/snowman"
+        for image, maintenance, quartz, success in (
+            (f"{app}@{APP_DIGEST}", "true", "false", True),
+            (f"{app}@{APP_DIGEST}", "false", "false", False),
+            (f"{app}@{APP_DIGEST}", "true", "true", False),
+            (f"{app}:latest", "true", "false", False),
+            (f"{app}-other@{APP_DIGEST}", "true", "false", False),
+        ):
+            with self.subTest(image=image, maintenance=maintenance, quartz=quartz):
+                result = self.run_preflight(
+                    "ssl://mq.example.test:61617", target="staging", staging_bootstrap=True,
+                    maintenance="true", quartz="false", serving_image=image, drain_verified="",
+                    serving_modes={"snowman-active": maintenance}, serving_quartz=quartz,
+                    traffic=[{"revisionName": "snowman-active", "percent": 100}],
                 )
                 self.assertEqual(result.returncode, int(not success), result.stderr)
 

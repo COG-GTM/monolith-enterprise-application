@@ -267,14 +267,20 @@ jobs:
               --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
               { echo "::error::Cannot inspect serving Cloud Run revision $revision (requires run.revisions.get)." >&2; exit 1; }
             jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" --arg cutover "$FIRST_CUTOVER" \
-              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg bootstrap_image "${BOOTSTRAP_IMAGE:-}" '
+              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg bootstrap_image "${BOOTSTRAP_IMAGE:-}" \
+              --arg app_prefix "${ARTIFACT_REGISTRY_REPOSITORY:-}/snowman@sha256:" '
+              def safe_maintenance:
+                [.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE") | .value] == ["true"] and
+                [.spec.containers[0].env[]? | select(.name == "QUARTZ_ENABLED") | .value] == ["false"];
               .metadata.name == $revision and
               (.spec.containers[0] | type == "object") and
               (if $bootstrap == "true" then
-                .spec.containers[0].image == $bootstrap_image
+                .spec.containers[0].image == $bootstrap_image or
+                (safe_maintenance and
+                  (.spec.containers[0].image | strings | select(startswith($app_prefix)) |
+                    ltrimstr($app_prefix) | test("^[0-9a-f]{64}\\z")))
               elif $prepare == "true" or $cutover == "true" then
-                any(.spec.containers[0].env[]?; .name == "MAINTENANCE_MODE" and .value == "true") and
-                any(.spec.containers[0].env[]?; .name == "QUARTZ_ENABLED" and .value == "false")
+                safe_maintenance
               else
                 all(.spec.containers[0].env[]?; .name != "MAINTENANCE_MODE" or .value == "false")
               end)
