@@ -553,10 +553,12 @@ and pre-DNS assertion audiences (`iap_audience` and the
 If production serves Snowman in maintenance, require a signed-in
 `GET /user/{userId}` from an approved canary principal to return HTTP 503 and
 match the revision's request log. That is routing evidence, not app JWT
-acceptance. The placeholder can also prove IAP routing only. Prove that Snowman accepts both
-JWT audiences in staging before the production freeze if the placeholder
-still serves production; repeat the check on the first production Snowman
-API revision before writer canaries or DNS cutover.
+acceptance. The placeholder can also prove IAP routing only. If either
+serves production, prove both JWT audiences before the freeze using
+the approved production candidate digest in staging with maintenance
+off and the exact staging backend audiences. Repeat with the exact
+production audiences after production maintenance lifts and before
+writer canaries or DNS cutover.
 
 Before freezing production writes, record the DC app and Liquibase accounts,
 hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
