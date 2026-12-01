@@ -646,7 +646,10 @@ do not lift any database or write fence to restore reads.
 
 Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
-for the approved cutover app image.
+for the approved cutover app image and the
+[staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+for the approved Liquibase digest. Do not freeze writes if either check
+fails or the candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1574,6 +1577,30 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    attestation and explicitly enable normal mode and Quartz in staging.
    Do not run these staging bootstrap steps
    against the reserved DMS destination.
+
+### Rehearse the Liquibase status job in staging
+
+After staging CI publishes the approved Liquibase digest, set
+`liquibase_image` in the staging Terraform inputs to that exact image
+reference by digest. Set `liquibase_status_operator_member` to the approved
+cutover operator, distinct from CI, and apply in staging with deploys paused.
+Verify that `snowman-liquibase-status` no longer uses the placeholder, has
+fixed args `["status", "--verbose"]`, and targets staging Cloud SQL.
+
+As the cutover operator, run the job without overrides and wait for its
+execution to succeed:
+
+```sh
+gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID" \
+  --region="$REGION" --wait
+```
+
+Read that execution's logs as the same operator and verify the status
+output against the staging changeset manifest. Record the operator,
+digest, execution and result. A denied execution, polling failure,
+unreadable logs or unexpected changeset blocks the production freeze.
+Repeat for a changed digest. This rehearsal does not replace the status
+check on the promoted production database.
 
 ### Verify DC failback before shifting API traffic
 
