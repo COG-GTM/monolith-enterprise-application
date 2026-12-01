@@ -878,9 +878,30 @@ run "cloud_run_observability" {
         one(google_logging_metric.integration_events[key].metric_descriptor).value_type == "INT64" &&
         strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${google_logging_metric.integration_events[key].name}")
       ]) &&
-      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 8
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 11
     )
     error_message = "The dashboard must present uptime, request health and all three scoped integration event counters."
+  }
+
+  assert {
+    condition = alltrue([
+      for scope in ["monitored_resource=\"https_lb_rule\", project_id=\"snowman-test\", backend_target_name=\"${google_compute_backend_service.app.name}\""] :
+      alltrue([
+        for rate in ["sum(rate({\"loadbalancing.googleapis.com/https/backend_request_count\", ${scope}}[5m] offset 4m))"] :
+        alltrue([
+          for title, query in {
+            "API backend request rate (req/s)" = rate
+            "API backend 5xx fraction"         = "(sum(rate({\"loadbalancing.googleapis.com/https/backend_request_count\", ${scope}, response_code_class=\"500\"}[5m] offset 4m)) or 0 * ${rate}) / (${rate} > 0)"
+            "API backend p95 latency (ms)"     = "histogram_quantile(0.95, sum by (le) (rate({\"loadbalancing.googleapis.com/https/backend_latencies_bucket\", ${scope}}[5m] offset 4m)))"
+          } :
+          one([
+            for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+            widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery if widget.title == title
+          ]) == query
+        ])
+      ])
+    ])
+    error_message = "The dashboard must chart request rate, zero-filled 5xx fraction, and p95 latency for the Cloud Run API backend only."
   }
 
   assert {

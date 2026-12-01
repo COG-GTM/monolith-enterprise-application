@@ -49,9 +49,12 @@ A separate Cloud Run container alert covers p95 over the same latency target
 for five minutes. Its input and the Cloud Run request charts cover traffic
 reaching the container across revisions, including `/health` when served by
 Cloud Run. They are diagnostic signals, not the SLO measurements.
-The **Snowman Cloud Run observability** dashboard shows
-uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
-the client-system retry and JMS transport event counts.
+The **Snowman Cloud Run observability** dashboard shows the API backend's
+request rate, 5xx fraction, and p95 latency over five-minute windows, with the
+same four-minute ingestion offset as the burn alerts. Compare them with the
+Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
+The dashboard also shows uptime and client-system retry and JMS transport
+event counts.
 
 The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a

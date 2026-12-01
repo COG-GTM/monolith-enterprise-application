@@ -44,6 +44,15 @@ locals {
     "Cloud Run 5xx fraction" = {
       prometheusQuery = format(local.server_error_ratio, "5m", "5m", "5m")
     }
+    "API backend request rate (req/s)" = {
+      prometheusQuery = format(local.api_request_rate, "5m")
+    }
+    "API backend 5xx fraction" = {
+      prometheusQuery = format(local.api_error_ratio, "5m", "5m", "5m")
+    }
+    "API backend p95 latency (ms)" = {
+      prometheusQuery = "histogram_quantile(0.95, ${format(local.api_latency_histogram, "5m")})"
+    }
     }, {
     for metric, title in {
       jms_transport_interrupted = "JMS transport interruptions (5m count)"

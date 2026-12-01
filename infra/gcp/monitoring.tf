@@ -32,11 +32,12 @@ locals {
   api_requests             = "metric.type = \"${local.api_request_count_metric}\" AND ${local.api_backend_scope}"
   api_latencies            = "metric.type = \"${local.api_latency_metric}\" AND ${local.api_backend_scope}"
 
-  api_promql_scope     = "monitored_resource=\"https_lb_rule\", project_id=\"${var.project_id}\", backend_target_name=\"${google_compute_backend_service.app.name}\""
-  api_ingestion_offset = "4m"
-  api_request_rate     = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}}[%s] offset ${local.api_ingestion_offset}))"
-  api_error_rate       = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}, response_code_class=\"500\"}[%s] offset ${local.api_ingestion_offset}))"
-  api_error_ratio      = "(${local.api_error_rate} or 0 * ${local.api_request_rate}) / (${local.api_request_rate} > 0)"
+  api_promql_scope      = "monitored_resource=\"https_lb_rule\", project_id=\"${var.project_id}\", backend_target_name=\"${google_compute_backend_service.app.name}\""
+  api_ingestion_offset  = "4m"
+  api_request_rate      = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}}[%s] offset ${local.api_ingestion_offset}))"
+  api_error_rate        = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}, response_code_class=\"500\"}[%s] offset ${local.api_ingestion_offset}))"
+  api_error_ratio       = "(${local.api_error_rate} or 0 * ${local.api_request_rate}) / (${local.api_request_rate} > 0)"
+  api_latency_histogram = "sum by (le) (rate({\"${local.api_latency_metric}_bucket\", ${local.api_promql_scope}}[%s] offset ${local.api_ingestion_offset}))"
 
   latency_aggregation = {
     alignment_period     = "300s"
@@ -178,12 +179,9 @@ resource "google_monitoring_alert_policy" "slo_burn" {
           format(local.api_error_ratio, window, window, window),
           (1 - each.value.goal) * each.value.windows.threshold,
           ) : format(
-          "histogram_quantile(%.8f, sum by (le) (rate({\"%s_bucket\", %s}[%s] offset %s))) > %g",
+          "histogram_quantile(%.8f, %s) > %g",
           1 - (1 - each.value.goal) * each.value.windows.threshold,
-          local.api_latency_metric,
-          local.api_promql_scope,
-          window,
-          local.api_ingestion_offset,
+          format(local.api_latency_histogram, window),
           var.request_latency_threshold_ms,
         )
       ])
