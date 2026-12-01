@@ -521,12 +521,17 @@ the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
 API hostname; the DC verification hostname is not a fallback for reads
 while DC is in maintenance.
 
-At the same DNS move, switch the legacy writers from the hardened DC
-private endpoint to the primary Cloud Run IAP API hostname. Make sure
-they have Cloud Run IAP access and sign in (or use their approved
-programmatic IAP credentials) before sending writes. Cloud Run enforces
-the endpoint's owner-or-admin or admin requirements; direct unauthenticated
-writes cannot continue there.
+At the same DNS move, switch every caller of the hardened DC private writer
+listener to the primary Cloud Run IAP API hostname, including readers and
+callers of non-`/user` routes. Inventory the routes each caller uses and
+verify that each caller, using its intended production identity, completes
+an authorized call to every one of those routes on Cloud Run. Use browser
+sign-in or approved programmatic IAP credentials. Cloud Run enforces
+endpoint authorization; direct unauthenticated writes cannot continue there.
+Any unverified caller or route blocks cutover sign-off and closure of the
+private writer port. Keep DC in maintenance while resolving failures; do
+not reopen the listener for writes as a fallback. Close that port only
+after every caller passes and the old DNS TTL has expired.
 
 Before handing off routine writes, have each non-admin writer sign in on
 the Cloud Run hostname as itself and verify that `GET /user/{id}` returns
