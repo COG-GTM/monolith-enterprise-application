@@ -945,7 +945,9 @@ probe gets HTTP 502 with the matching priority-10 Cloud Armor deny log.
 Record every writer's result. Pre-DNS access does not count and missing
 primary access blocks the freeze. Run separate production
 writer canaries only once the writable Cloud Run API is serving after
-promotion, through the isolated pre-DNS hostname before moving DNS.
+promotion. Use the isolated pre-DNS hostname before moving DNS for
+programmatic canaries only. Run browser write canaries on the final
+hostname after DNS moves, through the isolated browser listener.
 Do not send writes to the read-only DC verification hostname.
 
 In the hardened DC app, every `GET /client/{id}` requires a verified IAP
@@ -1024,7 +1026,7 @@ reverse-replication sign-off.
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
-`predns_iap_access_members` to only individually approved **writer**
+`predns_iap_access_members` to only individually approved **programmatic writer**
 canary principals or a vetted group containing only those principals. Do not
 grant access to read-only testers, copy `iap_access_members`, or reuse
 general access groups. This IAP grant is not method-scoped. On this global
@@ -1061,7 +1063,7 @@ certificate, maps only this hostname's API to the dedicated
 backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. The temporary `cutover_api_read_only`
-deny applies only to the primary policy so pre-DNS writer canaries can
+deny applies only to the primary policy so pre-DNS programmatic writer canaries can
 run. Install it before promotion and keep it, and the canary-only
 pre-DNS IAP policy, through all post-promotion checks. The
 `return_api_read_only` deny applies to both policies. First cutover
@@ -1131,7 +1133,7 @@ HTTP 302 to Google sign-in. Rely on #89's maintenance tests for the
 app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
-pre-DNS API. From an approved write-canary identity, send a signed-in
+pre-DNS API. From an approved programmatic write-canary identity, send a signed-in
 `GET /user/{userId}` on pre-DNS without following redirects. Require
 HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
@@ -1876,19 +1878,17 @@ writes fenced; do not grant execution back to CI.
    Verify zero rows with that client name in Cloud SQL before and after.
    If any result is missing or fails, keep the deny in place, re-pin
    maintenance, and stop before writer canaries or DNS.
-   Immediately before any writer canary, repeat the
+   Immediately before any pre-DNS programmatic writer canary, repeat the
    ordinary signed-in user's IAP-generated HTTP 403 check on the
    pre-DNS API; stop if it does not pass. Keep DC in maintenance and
-   allow only approved writer canaries on the writable pre-DNS Cloud Run
-   API. Each writer must use its own
+   allow only approved programmatic writer canaries on the writable
+   pre-DNS Cloud Run API. Each programmatic writer must use its own
    production credential on the verified `predns_hostname` HTTPS endpoint
    through the dedicated pre-DNS IAP backend, not the tag, and verify
    an authorized call for each supported method and route it uses.
-   For browser writers, use the actual browser from the writer's real
-   origin with the browser-generated `Sec-Fetch-Site` unchanged. Verify
-   before freezing that the writer can use this isolated endpoint from
-   that origin; if it cannot pass the origin check, stop rather than
-   lift the primary fence, change the origin, or substitute a CLI.
+   Do not send browser writers to pre-DNS. Their pre-freeze primary IAP
+   sign-off and passing staged browser-write rehearsal are required before
+   DNS; run their live writes after DNS via the isolated final-hostname listener.
    Use approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
@@ -1902,9 +1902,9 @@ writes fenced; do not grant execution back to CI.
    not successful writes or cutover regressions. Apply the evidence and
    notification requirements above before marking either operation unsupported.
 
-   Each cross-user delete writer must send `DELETE /user/{id}/delete`
+   Each programmatic cross-user delete writer must send `DELETE /user/{id}/delete`
    for a separate approved disposable row not bound to that writer.
-   Require HTTP 200 and confirm deletion. For each owner-only `/user`
+   Require HTTP 200 and confirm deletion. For each programmatic owner-only `/user`
    writer, require both a signed-in `GET /user/{id}` returning HTTP 200
    and its real row, and a valid signed-in `POST /user/update` targeting
    another user's approved disposable row returning HTTP 403. The
@@ -1923,13 +1923,13 @@ writes fenced; do not grant execution back to CI.
    The live writer canaries have not been exercised.
 
 6. Keep legacy writers paused after the freeze. Before moving DNS, require
-   every writer in the inventory to have verified an authorized call under
-   its production identity on the Cloud Run IAP API for every supported
-   method and route it uses, not just `/user`. The pre-DNS
-   writer canaries count for the operations they cover. Mark an operation
+   the primary IAP sign-off for every writer, the staging rehearsal for
+   each browser writer, and an authorized pre-DNS call under each
+   programmatic writer's production identity for every supported
+   method and route it uses, not just `/user`. Mark an operation
    not applicable only when the record above proves both builds lack
    support and documents the limitation and notification.
-   For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
+   For a programmatic owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
    the pre-DNS owner-only checks satisfy the production gate; the writer
    must never delete its live row. Exercise the delete route with cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
@@ -1966,7 +1966,8 @@ writes fenced; do not grant execution back to CI.
    canary-only pre-DNS backend.
 
    Submit the prepared production DNS change as soon as all required
-   post-promotion gates and production writer canaries pass. Do not schedule
+   pre-DNS post-promotion gates and programmatic writer canaries pass.
+   Keep the write deny active for post-DNS browser canaries. Do not schedule
    unrelated work between sign-off and DNS submission. In that DNS change,
    replace the primary A record with the load balancer's `load_balancer_ip`
    IPv4 address and remove all legacy AAAA records for the primary hostname.
