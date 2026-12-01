@@ -37,6 +37,12 @@ mock_provider "google-beta" {}
 mock_provider "external" {}
 
 override_resource {
+  target          = google_project_service_identity.iap
+  override_during = plan
+  values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
+}
+
+override_resource {
   target          = google_compute_backend_service.dc_api
   override_during = plan
   values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-api", generated_id = 987654324 }
@@ -1080,12 +1086,6 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     }
   }
 
-  override_resource {
-    target          = google_project_service_identity.iap
-    override_during = plan
-    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
-  }
-
   override_data {
     target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
     override_during = plan
@@ -1128,12 +1128,6 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
     }
   }
 
-  override_resource {
-    target          = google_project_service_identity.iap
-    override_during = plan
-    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
-  }
-
   override_data {
     target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
     override_during = plan
@@ -1147,20 +1141,20 @@ run "reject_private_return_tag_with_unapproved_service_invoker" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "private"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
     }
-  }
-
-  override_resource {
-    target          = google_project_service_identity.iap
-    override_during = plan
-    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
   }
 
   override_data {
