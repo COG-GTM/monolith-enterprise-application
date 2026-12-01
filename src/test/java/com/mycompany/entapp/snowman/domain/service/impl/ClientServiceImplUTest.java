@@ -16,6 +16,8 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -440,7 +442,9 @@ public class ClientServiceImplUTest {
             });
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
+            .build();
         var callers = Executors.newFixedThreadPool(limit);
         try {
             var admitted = new ArrayList<Future<Integer>>();
@@ -556,7 +560,9 @@ public class ClientServiceImplUTest {
             .thenReturn(stalled);
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
+            .build();
         var callers = Executors.newFixedThreadPool(limit + 1);
         try {
             var admitted = new ArrayList<Future<Client>>();
