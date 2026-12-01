@@ -81,7 +81,9 @@ or test real service behavior.
   on an existing destination. Pause Terraform applies to that destination during
   migration. After promotion, run the targeted plan below to reconcile the
   backup settings and ensure workload service accounts and Cloud SQL IAM
-  grants are in place without deploying Cloud Run or supplying app inputs:
+  grants are in place without deploying Cloud Run or supplying app images
+  or broker secrets. Use the same required `domain` and `iap_access_members`
+  inputs as in the DMS bootstrap below:
 
   ```sh
   terraform plan -out=cloudsql-backups.tfplan \
@@ -178,6 +180,14 @@ or test real service behavior.
 In the DMS destination project and state, use this targeted plan before the
 Cloud Run images and broker secret versions are available. Leave
 `enable_liquibase_job = false` and supply the VPN inputs as above.
+Terraform still requires `domain` and `iap_access_members` for both this plan
+and the post-promotion backup-reconciliation plan, even though neither targets
+Cloud Run or IAP. For example, include these in `terraform.tfvars`:
+
+```hcl
+domain             = "snowman.example.org"
+iap_access_members = ["group:snowman-operators@example.org"]
+```
 
 ```sh
 terraform plan -out=dms-bootstrap.tfplan \
