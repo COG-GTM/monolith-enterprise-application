@@ -221,6 +221,10 @@ To leave time for the database read, pool acquisition is capped at 3000 ms:
 `JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout, but a higher
 value or zero uses the 3000 ms cap. A checkout timeout fails the lookup
 without calling client-system.
+The caller also stops waiting at the six-second deadline, including if a
+transaction stalls while starting or committing. The app interrupts the
+read-only lookup; if JDBC is still blocked, the driver timeout limits
+cleanup. The lookup workers are limited to the JDBC pool size.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must

@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -300,13 +302,18 @@ public class ClientServiceImplUTest {
     @Test
     public void skipsClientSystemWhenTheDatabaseReadConsumesTheLookupBudget() {
         Client client = getClient();
+        var releaseDatabase = new CountDownLatch(1);
         Mockito.when(clientRepository.getClient(client.getId())).thenAnswer(invocation -> {
-            TimeUnit.SECONDS.sleep(6);
+            releaseDatabase.await();
             return client;
         });
 
-        assertSame(client, classUnderTest.getClient(client.getId()));
-        Mockito.verifyNoInteractions(clientSystemHttpClient);
+        try {
+            assertThrows(QueryTimeoutException.class, () -> classUnderTest.getClient(client.getId()));
+            Mockito.verifyNoInteractions(clientSystemHttpClient);
+        } finally {
+            releaseDatabase.countDown();
+        }
     }
 
     @Test

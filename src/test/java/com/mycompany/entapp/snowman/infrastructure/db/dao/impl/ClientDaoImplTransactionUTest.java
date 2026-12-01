@@ -18,8 +18,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.net.URI;
@@ -31,6 +33,8 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -51,6 +55,23 @@ public class ClientDaoImplTransactionUTest {
     private ProjectDao projectDao;
     private ClientService clientService;
     private JdbcTemplate jdbcTemplate;
+
+    static class CommitStall {
+        private volatile boolean enabled;
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+
+        void awaitRelease() {
+            entered.countDown();
+            try {
+                released.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
 
     @Configuration
     @ImportResource("classpath:META-INF/application-context-db.xml")
@@ -80,8 +101,27 @@ public class ClientDaoImplTransactionUTest {
         }
 
         @Bean
-        ClientDao clientDao() {
-            return new ClientDaoImpl();
+        CommitStall commitStall() {
+            return new CommitStall();
+        }
+
+        @Bean
+        ClientDao clientDao(CommitStall commitStall) {
+            return new ClientDaoImpl() {
+                @Override
+                public Client getClient(int clientId) {
+                    Client client = super.getClient(clientId);
+                    if (commitStall.enabled) {
+                        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                            @Override
+                            public void beforeCommit(boolean readOnly) {
+                                commitStall.awaitRelease();
+                            }
+                        });
+                    }
+                    return client;
+                }
+            };
         }
 
         @Bean
@@ -198,6 +238,24 @@ public class ClientDaoImplTransactionUTest {
             assertTrue("Pool acquisition exceeded the six-second budget: " + elapsed,
                 elapsed.compareTo(Duration.ofSeconds(6)) < 0);
             verifyNoInteractions(context.getBean(HttpClient.class));
+        }
+    }
+
+    @Test
+    public void clientLookupDeadlineIncludesTransactionCommit() throws Exception {
+        var stall = context.getBean(CommitStall.class);
+        stall.enabled = true;
+        long started = System.nanoTime();
+        try {
+            assertThrows(QueryTimeoutException.class, () -> clientService.getClient(1));
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+            assertEquals("Lookup must have reached the transaction commit phase", 0, stall.entered.getCount());
+            assertTrue("Lookup did not stop at its six-second deadline: " + elapsed,
+                elapsed.compareTo(Duration.ofSeconds(7)) < 0);
+            assertTrue("Timed out lookup was not interrupted", stall.interrupted.await(1, TimeUnit.SECONDS));
+            verifyNoInteractions(context.getBean(HttpClient.class));
+        } finally {
+            stall.released.countDown();
         }
     }
 
