@@ -10,7 +10,7 @@
          Databases that already ran the original changeSet have the table, so this one is skipped (CONTINUE, not MARK_RAN,
          so a rollback on an upgraded database never drops tables this changeSet did not create). -->
     <changeSet id="client-schema-1" author="snowman-modularization">
-        <preConditions onFail="CONTINUE">
+        <preConditions onFail="CONTINUE" onSqlOutput="TEST">
             <not><tableExists tableName="client"/></not>
         </preConditions>
         <comment>Create client bounded context tables</comment>
