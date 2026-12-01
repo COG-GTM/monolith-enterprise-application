@@ -336,9 +336,12 @@ write-canary principals. After DNS cutover, require the load balancer IPv4
 as the only A answer from authoritative and client-side DNS, with no
 authoritative AAAA answers. A client AAAA passes only if it uses that
 resolver's NAT64 prefix and embeds exactly the load balancer IPv4 per
-RFC 6052. Any other AAAA blocks the IAP probe. Once DNS passes, require
-a successful primary Cloud Run IAP read per reader, including ordinary
-and migrated DC readers.
+RFC 6052. Any other AAAA blocks the IAP probe. Before the production
+freeze, verify a signed-in staging read from an IPv6-only DNS64 network
+over NAT64. Once production DNS passes, require a successful primary
+Cloud Run IAP read per reader, including ordinary and migrated DC readers.
+From each affected production DNS64 client network, verify the authorized
+read over NAT64 with a connected peer matching the validated synthesized AAAA.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a planned failback post-switch check fails, freeze DC writes and end

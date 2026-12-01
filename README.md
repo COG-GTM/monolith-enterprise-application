@@ -665,7 +665,12 @@ only A answer from both authoritative and client-side DNS, and no
 authoritative AAAA answers. A client AAAA is acceptable only if it uses
 that resolver's NAT64 prefix and embeds exactly that IPv4 per RFC 6052.
 Any other AAAA answer blocks the IAP probe. Wait out cached legacy
-answers and recheck. Do not widen pre-DNS
+answers and recheck. Before freezing production writes, record a
+successful signed-in staging read from an IPv6-only DNS64 network that
+uses NAT64 to reach the staging load balancer, including the connected
+peer address. After production DNS moves, require the authorized read
+from each affected DNS64 client network over NAT64, with the connected
+peer matching a validated synthesized AAAA answer. Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this

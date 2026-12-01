@@ -7,6 +7,9 @@ before merging or deploying this migration (ADR 0001 in [#85](https://github.com
 
 ## GitHub and GCP configuration
 
+Use curl 7.82.0 or later for the deploy workflow and linked GCP runbooks:
+the workflow uses `--json`, and the runbooks also use `--fail-with-body`.
+
 Create `staging` and `production` GitHub environments restricted to the
 `master` branch. Configure required reviewers on `production` and prevent
    self-review before enabling releases. Do not run a production release until
@@ -391,6 +394,10 @@ probes, never evidence of health.
    freezing writes and leave production awaiting approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
    Pass the [production paging preflight](#production-paging-preflight).
+   Before freezing production writes, rehearse the post-DNS signed-in
+   probe on the staging primary hostname from an IPv6-only DNS64 network
+   that needs NAT64 to reach the IPv4-only staging load balancer. Record
+   the verified NAT64 peer address and successful authorized read.
    Require both [timed staging PITR rehearsals](#timed-staging-pitr-rehearsals)
    to meet the recovery point and recovery time limits.
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
@@ -928,7 +935,7 @@ probes, never evidence of health.
    production IAP credential for `GET /employee/{id}` through the primary
    IAP backend on the new load balancer. With `PRIMARY_HOST` set to
    Terraform's `domain`, reuse the new `LB_IP` from the probe above.
-   Use Bash and curl 7.55+ to read the header from stdin, not argv:
+   Use Bash and curl to read the header from stdin, not argv:
 
    ```bash
    (
@@ -1033,6 +1040,13 @@ probes, never evidence of health.
    and recheck; do not send IAP credentials to the DNS-resolved hostname
    or end the read outage until these checks pass.
    Then recheck public health and signed-in IAP on the production host.
+   From each affected production DNS64 client network, run the signed-in
+   probe over NAT64. Use `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'`
+   with the signed request to the primary hostname, without `--resolve`
+   or redirects. Require trusted TLS, HTTP 200 with the expected authorized
+   record, and a connected peer matching a validated synthesized AAAA
+   answer. An IPv4 or proxied success does not count. Keep the read outage
+   open until these checks pass.
    Keep CI and Terraform changes paused. Restore
    latest-revision routing with the verified API revision and production
    `HEALTH_HOST` set to Terraform's `domain`:
