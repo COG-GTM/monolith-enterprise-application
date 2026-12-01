@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: QRTZ tables must use InnoDB and have SCHED_NAME-leading primary keys"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, SCHED_NAME-leading primary keys, and VARCHAR widths from changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -67,6 +67,33 @@
                     SCHED_NAME, LOCK_NAME
                     FROM QRTZ_LOCKS WHERE 1 = 0) AS required_columns
             </sqlCheck>
+            <sqlCheck expectedResult="0"><![CDATA[
+                SELECT COUNT(*) FROM (
+                    SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
+                        CASE
+                            WHEN COLUMN_NAME IN ('JOB_CLASS_NAME', 'DESCRIPTION') THEN 250
+                            WHEN COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP', 'TRIGGER_NAME', 'TRIGGER_GROUP',
+                                'CALENDAR_NAME', 'INSTANCE_NAME') THEN 190
+                            WHEN COLUMN_NAME IN ('SCHED_NAME', 'CRON_EXPRESSION') THEN 120
+                            WHEN COLUMN_NAME = 'ENTRY_ID' THEN 95
+                            WHEN COLUMN_NAME = 'TIME_ZONE_ID' THEN 80
+                            WHEN COLUMN_NAME = 'LOCK_NAME' THEN 40
+                            WHEN COLUMN_NAME IN ('TRIGGER_STATE', 'STATE') THEN 16
+                            WHEN COLUMN_NAME = 'TRIGGER_TYPE' THEN 8
+                            WHEN COLUMN_NAME IN ('STR_PROP_1', 'STR_PROP_2', 'STR_PROP_3') THEN 512
+                            WHEN COLUMN_NAME IN ('IS_DURABLE', 'IS_NONCONCURRENT', 'IS_UPDATE_DATA',
+                                'REQUESTS_RECOVERY', 'BOOL_PROP_1', 'BOOL_PROP_2') THEN 1
+                            ELSE 0
+                        END AS required_width
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                        AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS',
+                            'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS',
+                            'QRTZ_PAUSED_TRIGGER_GRPS', 'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
+                ) AS quartz_columns
+                WHERE required_width > 0
+                    AND (DATA_TYPE <> 'varchar' OR CHARACTER_MAXIMUM_LENGTH < required_width)
+            ]]></sqlCheck>
             <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM information_schema.STATISTICS
                 WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'
