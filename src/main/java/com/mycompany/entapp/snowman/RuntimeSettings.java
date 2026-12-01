@@ -1,17 +1,22 @@
 package com.mycompany.entapp.snowman;
 
 import org.apache.activemq.ActiveMQConnectionFactory;
+import org.apache.activemq.util.URISupport;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 public record RuntimeSettings(int port, Database database, Broker broker, Map<String, Object> properties) {
 
     private static final int DEFAULT_PORT = 8090;
+    private static final Set<String> BROKER_TRANSPORTS = Set.of("tcp", "ssl", "nio", "nio+ssl");
 
     static RuntimeSettings load(Map<String, String> env, String localPort) {
         int port = port(env.getOrDefault("PORT", localPort));
@@ -54,10 +59,27 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
     private static String brokerUrl(Map<String, String> env) {
         String value = required(env, "JMS_BROKER_URL");
         URI uri = uri("JMS_BROKER_URL", value);
-        if (uri.getScheme() == null || uri.getRawSchemeSpecificPart().isBlank()) {
-            throw new InvalidSetting("JMS_BROKER_URL must be an absolute ActiveMQ broker URL");
+        if (!isBrokerTransport(uri) && !isFailoverTransport(uri)) {
+            throw new InvalidSetting("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with those transports");
         }
         return value;
+    }
+
+    private static boolean isBrokerTransport(URI uri) {
+        return uri.getScheme() != null && BROKER_TRANSPORTS.contains(uri.getScheme())
+                && uri.getHost() != null && uri.getUserInfo() == null;
+    }
+
+    private static boolean isFailoverTransport(URI uri) {
+        if (!"failover".equals(uri.getScheme())) {
+            return false;
+        }
+        try {
+            URI[] endpoints = URISupport.parseComposite(uri).getComponents();
+            return endpoints.length > 0 && Arrays.stream(endpoints).allMatch(RuntimeSettings::isBrokerTransport);
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     private static String clientUrl(Map<String, String> env) {

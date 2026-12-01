@@ -58,7 +58,7 @@ after confirming the mirror has that digest.
 | --- | --- | --- |
 | `JDBC_URL` | API and migrate | MySQL JDBC URL. For a local fixture: `jdbc:mysql://localhost:3306/snowman?connectTimeout=2000&socketTimeout=3000`; configure TLS for non-local endpoints. Set bounded connection and socket timeouts so health checks fail promptly if SQL is unreachable. |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | API and migrate | Inject application credentials at runtime; use a separate release identity for `migrate`. No defaults. Do not place credentials inside the URL. |
-| `JMS_BROKER_URL` | API | ActiveMQ OpenWire URL, e.g. `tcp://localhost:61616` for an isolated local broker or private TLS in staging. |
+| `JMS_BROKER_URL` | API | ActiveMQ OpenWire URL: `tcp`, `ssl`, `nio`, `nio+ssl`, or `failover` over those transports. Use `tcp://localhost:61616` only for an isolated local fixture. |
 | `JMS_USERNAME`, `JMS_PASSWORD` | If broker requires credentials | Inject through runtime configuration; never bake into a Dockerfile or pass as build arguments. |
 | `CLIENT_SYSTEM_URL` | API | HTTP(S) base URL including the service's base path, e.g. `http://localhost:8080/client-system`. Snowman appends `/client/{clientId}/projects`. The smoke test does not exercise a live Client System. |
 | `PORT` | Supplied in Cloud Run | Integer 1–65535. Precedence: environment `PORT`, local JVM `-Dport=<port>`, then 8090. Jetty binds to `0.0.0.0`. |

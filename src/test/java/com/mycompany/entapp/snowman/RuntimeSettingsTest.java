@@ -66,4 +66,20 @@ public class RuntimeSettingsTest {
         assertEquals("broker-${x}", settings.brokerConnectionFactory().getUserName());
         assertEquals("broker-password-${x}", settings.brokerConnectionFactory().getPassword());
     }
+
+    @Test
+    public void acceptsOnlySupportedOpenWireTransportSchemes() {
+        var env = new HashMap<>(SETTINGS);
+        for (String url : new String[]{"tcp://broker:61616", "ssl://broker:61617", "nio://broker:61616",
+                "nio+ssl://broker:61617", "failover:(ssl://primary:61617,tcp://secondary:61616)"}) {
+            env.put("JMS_BROKER_URL", url);
+            assertEquals(url, RuntimeSettings.load(env, null).broker().url());
+        }
+        for (String url : new String[]{"http://broker", "vm://broker", "tcp:broker", "failover:(tcp://broker,http://broker)"}) {
+            env.put("JMS_BROKER_URL", url);
+            var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
+            assertEquals("JMS_BROKER_URL must use tcp, ssl, nio, nio+ssl or failover with those transports",
+                    error.getMessage());
+        }
+    }
 }
