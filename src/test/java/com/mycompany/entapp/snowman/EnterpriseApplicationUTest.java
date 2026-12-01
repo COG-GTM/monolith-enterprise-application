@@ -12,6 +12,7 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.sun.net.httpserver.HttpServer;
 import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserHttpUTest;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServlet;
@@ -386,9 +387,11 @@ public class EnterpriseApplicationUTest {
         var fixture = UserHttpUTest.signedFixture();
         var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:client_error"));
         var service = mock(ClientService.class);
-        when(service.getClient(1)).thenAnswer(call ->
+        when(service.getClient(1, "accounts.google.com:1001")).thenAnswer(call ->
             jdbc.queryForObject("SELECT id FROM fixture_missing_client_table", Integer.class));
         var spring = new GenericWebApplicationContext();
+        spring.registerBean(MappedInterceptor.class,
+            () -> new MappedInterceptor(null, new UserIapInterceptor(null)));
         spring.registerBean(ClientRestEndpoint.class, () -> {
             var endpoint = new ClientRestEndpoint();
             ReflectionTestUtils.setField(endpoint, "clientService", service);

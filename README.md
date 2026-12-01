@@ -418,8 +418,9 @@ listener, including each reader's and writer's methods, routes, and intended
 replacement credentials. Keep the existing listener running through the
 parallel rollout. At the production freeze, stop legacy Jetty only after
 each writer's IAP-backed replacement passes pre-freeze verification and
-legacy writes have drained. The production writer canary gate follows
-promotion and does not block stopping legacy Jetty.
+legacy writes have drained. Production writer canary calls follow
+promotion, but any programmatic writer also requires a separately
+approved and rehearsed production write-canary path before the freeze.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
@@ -661,16 +662,22 @@ backend or DC. Do not proceed until #86 provides that separate backend
 and IAP policy; a distinct hostname or URL-map matcher alone is not
 isolation. #86 provides this backend as `snowman-predns`.
 
-Set `predns_iap_access_members` to only approved programmatic read-probe
-principals or vetted groups containing only those principals. For a
-browser-only inventory, include only #86's designated, individually
-approved read-only verifier; no programmatic write-canary principal is
-required. Set `predns_read_probe_paths` to the exact numeric fixture
-paths, including the `/user/{userId}` used below. Do not add ordinary
-readers, copy the primary backend's `iap_access_members`, or allow
-equivalent access through project-level or inherited grants or groups.
-IAP access is not method-scoped, and Cloud Armor evaluates the request
-before IAP, so an email header is not a trusted way to restrict writes.
+Set `predns_iap_access_members` to the approved programmatic writer-canary
+identities plus the individually approved read-only verifier.
+In a browser-only inventory, include only the verifier;
+no programmatic write-canary identity is required. These grants are for
+reads only; primary grants do not carry over, and pre-DNS cannot be used
+for writes. Set `predns_read_probe_paths` to the exact numeric fixture
+paths, including the `/user/{userId}` used below. Verify #86's IAP
+condition restricts the host and exact paths, and require a pre-DNS
+Cloud Armor rule that permits only GET on those business routes. #86's
+current permanent priority-10 write deny allows HEAD as well as GET;
+require GET-only enforcement before relying on the verifier. Do not use
+an email header as a substitute: Cloud Armor runs before IAP. Exclude the
+verifier from primary backend IAP access and app-admin privileges. Check
+effective grants (including groups and inheritance) on both backends
+using [#86's IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/f4c62396935c0ef847ad2d0f95c137e52de9d67d/infra/gcp/README.md#iap-inheritance-preflight);
+do not copy the primary policy or add ordinary readers.
 Wait for the certificate to become `ACTIVE` and verify HTTPS hostname
 validation, the live URL map, and the effective IAP policy. Verify the
 live revision's `IAP_AUDIENCE` contains the exact primary and pre-DNS
@@ -692,7 +699,13 @@ correlate it with that revision's request log. A request that reaches
 that revision without a valid IAP assertion returns 401 instead. The 503
 proves routing and acceptance of the assertion, not authorization for the
 user row or a successful API read. Record hostname, TLS, routing, audience and
-allow/deny evidence; do not freeze writes until these checks pass.
+allow/deny evidence. Before the freeze, use the verifier to send a valid
+write with disposable fixture data and an off-path business GET on pre-DNS.
+Require the logged Cloud Armor deny for the write and for HEAD of an
+allowed fixture path, and IAP denial for the off-path GET (not a
+maintenance or application error). Verify the verifier also
+gets an IAP denial on the primary business endpoint. Do not freeze
+writes until these checks pass.
 
 Before the initial DMS load, have the DBA create
 `snowman_replication_probe.markers` on DC outside the app schema and
@@ -756,6 +769,10 @@ Do not substitute the pre-DNS hostname, a CLI, or a modified header.
 If this gate fails for any writer, stop before freeze until its
 replacement passes. Separate-origin browser writes are unsupported;
 `ALLOWED_WRITE_ORIGINS` does not override browser Fetch Metadata checks.
+If headerless clients require trusted origins, set Terraform's
+`allowed_write_origins` before staging the revision and verify the
+serving environment has the reviewed value (or omits it for an empty
+list). Do not edit it on the live revision by hand.
 
 If there are browser writers, provision and rehearse #86's isolated browser
 canary path before production freeze. Provision the `snowman-browser-canary`
@@ -773,6 +790,44 @@ against the live backend; setting Terraform alone does not update GitHub.
 Verify it is in the serving revision's `IAP_AUDIENCE` alongside the
 primary and configured pre-DNS audiences before opening the listener.
 If the control cannot be verified, do not start cutover.
+
+**Per-subject capacity gate (staging and production):** Code defaults
+both caps to `0` (off); deployment requires positive values on both
+environments. Set `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` to an
+integer from 1 to one less than the smaller of the global enrichment
+limit (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default 4) and the
+shared waiter limit (8 per project flight). This single value caps
+enrichments and shared waiters separately; waiters have no third knob.
+Set `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` to an integer from 1 to one less
+than the combined shared running and queued capacity: the smaller of
+`JDBC_MAXIMUM_POOL_SIZE` (default 10) and 16, plus 4 queue slots. With
+defaults the ranges are 1–3 and 1–13 respectively; 2 is an example for
+both. Zero disables only the per-subject cap, not the shared limits.
+Set #86's Terraform inputs `client_system_max_project_slots_per_caller`
+and `client_max_lookup_slots_per_caller`, which map to these environment
+names. Do not set the env manually; the next Terraform apply can remove it.
+Before the freeze, record both values and the shared limits from the
+actual serving revision in each environment (identify it from traffic,
+then inspect its container env with `gcloud run revisions describe`).
+Recheck before shifting traffic to any replacement revision. Fail the
+gate on missing or out-of-range values. Do not load-test production.
+In isolated staging, if you can control concurrent requests on one
+instance, hold requests up to each
+per-subject cap, confirm the next read from that signed subject gets a
+503 before taking another slot, and confirm another approved subject
+is admitted while shared capacity remains and succeeds when released.
+Record results or why the probe was not feasible.
+
+The #90 and #92 `check_project_enrichment_capacity` smokes test the
+global four-enrichment limit with one subject. Set
+`CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER=0` and
+`CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER=0` explicitly in their disposable
+app processes, not in staging or production deployment configuration.
+
+**DNS readiness before freeze:** Inventory the DNS64 client networks and
+record each resolver's NAT64 prefix, or record that there are no DNS64 clients.
+Rehearse the signed read over NAT64 from a representative IPv6-only
+network against staging when DNS64 clients are in scope.
 
 **Production freeze (stop legacy Jetty):** Before freezing, require every
 writer principal to pass the primary-host production IAP gate above.
@@ -851,7 +906,15 @@ minimum cannot be changed in place; changing the template creates a new
 revision. Deploy a safe replacement first. Remove all traffic and tags
 from unsafe revisions, then delete those revisions. Verify the live
 revision list and instance counts show no unsafe revision or running
-instance remains. Only then complete the migration and promote Cloud SQL.
+instance remains. Verify the exact-commit staging-verified image on the
+named, Ready maintenance pin. Check the live Cloud Run health route and
+correlate the response naming that revision with its request log.
+Expect 503/DOWN if the destination app IAM user is not registered yet;
+otherwise require 200/UP. Record the pin in the protected production
+environment's `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` and clear it if the
+inventory becomes unverified. Only then complete the migration and
+promote Cloud SQL. Use an authorized operator, not CI, to list or delete
+revisions; CI verifies the pin but does not promote DMS.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
 application traffic, recheck the exact MySQL versions; keep writes frozen
@@ -890,10 +953,18 @@ as `EXECUTED` or `RERAN`; status does not execute the checks. Stop with
 writes frozen if the manifest is missing or differs, status fails, or any
 other changeset is pending.
 
-Follow [#92's publication and resume procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1cc69dcb049f7477a1a148bd08a0d5c9dcf2e402/docs/migration/cloud-run-releases.md#liquibase-publication-and-resume).
-After the status gate, approve the production publication with
-`promote_to_production`, `first_cutover` and the same-commit
-`staging_release_run`. The named operator runs
+Follow [#92's publication and resume procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/4ed361653ed2ce8ff60ceae4884fe24104b4ee8c/docs/migration/cloud-run-releases.md#liquibase-publication-and-resume).
+Set protected production's `CLOUD_SQL_INSTANCE_NAME` to the promoted
+instance and `APPROVED_LIQUIBASE_DIGEST` to the digest from the verified
+same-commit staging resume summary. Follow #92's guard settings for
+`LIQUIBASE_GUARD_STAGING_VERIFIED` and `LIQUIBASE_REVIEWED_JOB_JSON`.
+Use `predns_hostname` as production `HEALTH_HOST` until verifying
+primary DNS points to the production load balancer, then switch it to
+Terraform's `domain`. Before Liquibase the health probe must reach Cloud Run.
+Start the production publication dispatch before the freeze with
+`promote_to_production`, `first_cutover` and the successful same-commit
+`staging_release_run`; leave it awaiting approval. Approve it after the
+status gate. The named operator runs
 `scripts/cloud-run-execute-liquibase.sh` against the fixed
 `snowman-liquibase` update job with the independently reviewed baseline
 and the published digest. Require the guarded execution to succeed and
@@ -1074,6 +1145,9 @@ is out of maintenance, require HTTP 200 on a programmatically authenticated
 Use the approved programmatic read-probe principal, including the
 designated read-only verifier for a browser-only inventory. The 200
 proves the app accepts the pre-DNS assertion and authorizes the fixture read.
+Also read the approved exact `/client/{id}` fixture with no local
+projects and require the expected upstream project ID. Recheck the
+path-scoped IAP and permanent Cloud Armor denial after promotion.
 Poll the freshness query against `QRTZ_SCHEDULER_STATE` for up to
 20 seconds (two 7.5-second check-in intervals plus a 5-second margin).
 Require exactly one fresh `snowman` row per serving Quartz-enabled
@@ -1122,21 +1196,19 @@ the primary write block in place through these checks and the post-tag
 Quartz check. Keep routine writes and CI paused and retain the
 maintenance revision until the post-DNS browser writer gate below passes.
 
-**Programmatic writer canary gate (after promotion, before DNS):** Run
-this gate once the writable Cloud Run API is serving.
-It is not a prerequisite to stopping legacy Jetty during the freeze. If it
-fails, follow the production cutover abort below; after DNS, use the failback
-procedure. Inventory every production writer and its methods and routes,
-including non-`/user` routes, and distinguish programmatic and browser
-writers. Keep routine writers paused on both sides and DC in maintenance;
-only approved programmatic canary calls may reach the writable API on
-the separate pre-DNS HTTPS hostname. Browser writers wait for the final
-hostname after DNS.
-Neither the DC verification hostname nor the private `return-check` tag
-counts. The primary Cloud Run fence probe below applies to Cloud Run cutover.
-Recheck the canary-only IAP policy and the ordinary production user's IAP
-403 before sending any writer canary. Keep the isolated policy in place
-until routine writes resume.
+**Programmatic writer canary gate (after promotion, before DNS):**
+Inventory every writer and method/route, including non-`/user` routes.
+If there are programmatic writers, stop before the freeze unless a
+separate, fail-closed production write-canary path has been approved
+and rehearsed. Pre-DNS, the DC verification hostname, the private
+`return-check` tag, and lifting the primary deny are not substitutes.
+Run the approved programmatic canaries once the writable API is serving
+on that separate path. Keep routine writers paused and DC in maintenance.
+Browser writers wait for the isolated final-hostname listener after DNS.
+Before any writer canary, recheck the pre-DNS path-scoped read-only
+policy and the ordinary production user's IAP 403. Keep that policy
+read-only after routine writes resume. If a gate fails, follow the
+production cutover abort below; after DNS, use failback.
 
 After the writable revision gets traffic but **before any writer
 canary**, have an ordinary signed-in production user who is allowed on
@@ -1168,8 +1240,10 @@ and reconcile them rather than deleting by name. Repeat the lookup and
 require zero matches before retrying the gate.
 
 Each programmatic writer must use its own production IAP client
-credential on the pre-DNS hostname, without browser cookies or
-`Sec-Fetch-Site`. Verify an authorized call for each route it uses.
+credential on the separately approved write-canary path, without browser
+cookies or `Sec-Fetch-Site`. Verify an authorized call for each route it uses.
+For separately approved pre-DNS fixture reads, the writer's identity
+must also be in `predns_iap_access_members`; those grants never allow writes.
 For both canary gates, use approved disposable data for writes and
 confirm the expected result in Cloud SQL. A direct `return-check`
 invocation does not prove production IAP access.
@@ -1198,14 +1272,25 @@ maintenance revision if already switched, and keep DC in maintenance. Do
 not reopen the legacy listener for writes as a fallback. Resolve the
 failure and pass the checks before moving DNS or resuming routine writes.
 
-At the DNS move, switch callers to the primary Cloud Run IAP API hostname,
+At the DNS move, set the primary A record to Terraform's
+`load_balancer_ip` and remove legacy AAAA records. Check authoritative
+and affected client resolvers before sending IAP credentials to the
+DNS-resolved hostname. Require that IP as the only A answer and no
+authoritative AAAA answers. Accept a client AAAA record only if it
+embeds that IPv4 address in the recorded DNS64 resolver's NAT64 prefix
+as specified by RFC 6052. Wait out stale answers and repeat the check.
+Require an authorized signed NAT64 read from each affected network with
+trusted TLS, no redirects or proxy, and a peer IP matching a verified
+synthesized AAAA answer (`curl --ipv6 --noproxy '*'`, no `--resolve`).
+Then switch callers to the primary Cloud Run IAP API hostname,
 including readers and callers of non-`/user` routes. Keep routine writers
 paused. Before cutover sign-off, verify
 that every caller has completed an authorized Cloud Run IAP call with its
-production identity for every route it uses. Pre-DNS programmatic
-canaries count as route evidence only for writers that separately passed
-the primary IAP pre-freeze gate; `predns_iap_access_members` proves no
-primary access. For an owner-only delete
+production identity for every route it uses. Programmatic write canaries
+on the approved separate path count as route evidence only for writers
+that separately passed the primary IAP pre-freeze gate. Pre-DNS reads
+and `predns_iap_access_members` prove no primary access or write access.
+For an owner-only delete
 writer, accept the same signed-in production checks (`GET` of its own
 row returns HTTP 200 and `POST /user/update` targeting another user's ID
 returns HTTP 403) plus the staging-only self-delete rehearsal. No live
