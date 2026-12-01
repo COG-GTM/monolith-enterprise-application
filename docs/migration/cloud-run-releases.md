@@ -1193,8 +1193,10 @@ preflight plan, which must not be applied.
    as removing priority 0, or changes IAM, routing, or anything else.
    After applying, verify priority 0 is absent and priority 10 is unchanged.
 
-In both the staging rehearsal and production, once each applicable API
-hostname reaches the Cloud Run policy and serves the verified
+For a return from DC, run the canaries on each applicable Cloud Run API
+hostname. For [PITR recovery](#pitr-during-the-rollback-window), run them
+only on the primary IAP API hostname. In both the staging rehearsal and
+production, once the hostname reaches the Cloud Run policy and serves the verified
 non-maintenance revision, send a signed non-GET/HEAD write canary on a
 harmless path and a signed `GET /user/{id}` for a known authorized
 record. Require HTTP 502 from `return_api_read_only` for the write and
