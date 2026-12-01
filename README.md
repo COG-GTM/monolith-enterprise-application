@@ -422,6 +422,18 @@ changeset other than 008, any missing record, or any filename mismatch before
 freezing writes. This check does not replace the Cloud SQL check after DMS
 catches up.
 
+**Before the write freeze**, provision a separate pre-cutover HTTPS
+hostname for the production Cloud Run IAP API. Point its DNS A record at
+the production `load_balancer_ip` and add it to
+`additional_certificate_domains`. Leave `domain` and live production DNS
+unchanged. With `dc_failback.route_api = false`, verify that the
+retained-host URL map routes API requests on that hostname to the
+production Cloud Run backend (`snowman`), not DC. Wait for the managed
+certificate to become `ACTIVE`, verify HTTPS hostname validation, and
+verify browser sign-in and approved service-token access using the
+production backend's OAuth client ID. Record the hostname and TLS,
+routing, and IAP evidence. Do not freeze writes until these checks pass.
+
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
@@ -600,9 +612,10 @@ Keep routine writes and CI paused until all these checks pass.
 production writer and the methods and routes it uses, including non-`/user`
 routes. Keep DC in maintenance and keep routine writers paused on both
 sides; only approved canary calls may reach the writable API during the
-check. Use #86's approved pre-cutover HTTPS endpoint with a valid
-certificate on the **production Cloud Run API IAP backend**, without
-changing live DNS. Each writer must use its own intended production
+check. Use the separate pre-cutover HTTPS hostname verified before the
+write freeze for both writer canaries and pre-DNS IAP reads; neither the
+DC verification hostname nor the private `return-check` tag counts.
+Each writer must use its own intended production
 credential (browser sign-in or approved programmatic IAP credentials) and
 verify an authorized call for each route it uses. Use approved disposable
 data for write canaries and confirm the expected result. A direct
