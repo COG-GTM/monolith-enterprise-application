@@ -148,6 +148,12 @@ DNS/TLS, app, database and Slack destination are ready:
   non-loopback MySQL JDBC URL, such as for DC staging, set
   `sslMode=VERIFY_IDENTITY` and configure Connector/J to trust the database CA.
   This verifies both the CA and the hostname; `VERIFY_CA` is not accepted.
+  The generated app and Liquibase URLs both set `socketTimeout=30000`
+  (30 seconds, matching the app's default read timeout). For an operator-supplied
+  direct MySQL URL, set `socketTimeout` exactly once in the URL query
+  (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
+  Do not set it in individual host entries, including in multi-host URLs:
+  the app rejects per-host timeouts at startup.
   Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
   unset. Terraform provisions
@@ -222,8 +228,12 @@ DNS/TLS, app, database and Slack destination are ready:
   ```
 
   Replace the temporary audience, review and apply a full plan, then verify
-  IAP access before admitting traffic. Recheck the audience after any backend
-  replacement. The load balancer uses Google's managed
+  IAP access before admitting traffic. Terraform's `iap_audience` check warns
+  (it does not block apply) if the configured value differs from the API backend.
+  A replacement's numeric ID is available only after creation. If the API
+  backend is replaced, keep traffic off it while you look up the new ID, update
+  `iap_audience` and apply the Cloud Run change in the same rollout, then verify
+  IAP access before restoring traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective

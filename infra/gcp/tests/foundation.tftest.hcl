@@ -1,4 +1,14 @@
-mock_provider "google" {}
+mock_provider "google" {
+  mock_data "google_project" {
+    override_during = plan
+    defaults        = { number = "123456789012" }
+  }
+
+  mock_resource "google_compute_backend_service" {
+    override_during = plan
+    defaults        = { generated_id = 987654321 }
+  }
+}
 mock_provider "google-beta" {}
 
 variables {
@@ -120,10 +130,11 @@ run "protected_foundation" {
         startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
-        length(regexall("[?&]password=", lower(url))) == 0
+        length(regexall("[?&]password=", lower(url))) == 0 &&
+        join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=30000"
       )
     ])
-    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter."
+    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set socketTimeout=30000 once in the query, with no per-host settings."
   }
 
   assert {
@@ -472,7 +483,8 @@ run "monitoring_only_health_route" {
     target          = google_compute_backend_service.app
     override_during = plan
     values = {
-      id = "projects/snowman-test/global/backendServices/snowman"
+      id           = "projects/snowman-test/global/backendServices/snowman"
+      generated_id = 987654321
     }
   }
 
@@ -756,7 +768,8 @@ run "failback_switches_only_the_existing_uptime_route" {
     target          = google_compute_backend_service.app
     override_during = plan
     values = {
-      id = "projects/snowman-test/global/backendServices/snowman"
+      id           = "projects/snowman-test/global/backendServices/snowman"
+      generated_id = 987654321
     }
   }
 
@@ -884,6 +897,18 @@ run "reject_iap_audience_with_backend_name" {
   }
 
   expect_failures = [var.iap_audience]
+}
+
+run "warn_when_iap_backend_replacement_makes_audience_stale" {
+  command = plan
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  expect_failures = [check.iap_audience]
 }
 
 run "reject_app_without_iap_audience" {
