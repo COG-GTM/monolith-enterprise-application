@@ -67,6 +67,11 @@ override_resource {
   }
 }
 
+override_resource {
+  target = google_compute_backend_service.predns[0]
+  values = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+}
+
 variables {
   deployment_environment      = "staging"
   project_id                  = "snowman-test"
@@ -94,6 +99,9 @@ variables {
   iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
   manage_app_iap_settings                   = true
   manage_dc_iap_settings                    = true
+  predns_hostname                           = "preflight.snowman.example.org"
+  predns_iap_access_members                 = ["user:snowman-canary@example.org"]
+  predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
   dc_failback = {
     ip_address              = "10.80.2.25"
     port                    = 8090
@@ -164,7 +172,7 @@ run "apply_forced_api_deny_only" {
   state_key = "cloud_run_only_pitr_health"
 
   plan_options {
-    target = [google_compute_security_policy.app["app"]]
+    target = [google_compute_security_policy.app["app"], google_compute_security_policy.app["predns"]]
   }
 
   variables {

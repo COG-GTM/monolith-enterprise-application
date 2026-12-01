@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 class PitrHealthPlanTest(unittest.TestCase):
-    def test_health_reroute_only_updates_url_map(self):
+    def test_health_reroute_only_updates_health_services(self):
         with TemporaryDirectory() as directory:
             config = Path(directory)
             for source in ROOT.glob("*.tf"):
@@ -74,25 +75,58 @@ class PitrHealthPlanTest(unittest.TestCase):
             ]
             self.assertEqual(len(plans), 1)
             return {
-                resource["address"]: resource["change"]["actions"]
+                resource["address"]: resource["change"]
                 for resource in plans[0]["resource_changes"]
                 if resource["mode"] == "managed"
             }
 
         pending = managed_changes("inspect_pending_workload_grant_removals")
         self.assertEqual(
-            {address: actions for address, actions in pending.items() if actions != ["no-op"]},
+            {
+                address: change["actions"]
+                for address, change in pending.items()
+                if change["actions"] != ["no-op"]
+            },
             {
                 f'google_project_iam_member.cloud_sql["{role}"]': ["delete"]
                 for role in ("app_connect", "app_login", "liquibase_connect", "liquibase_login")
             },
         )
         changes = managed_changes("return_health_to_cloud_run_before_enabling_cloud_run_only_pitr")
-        self.assertEqual(changes.get("google_cloud_run_v2_service.app"), ["no-op"])
+        self.assertEqual(changes["google_cloud_run_v2_service.app"]["actions"], ["no-op"])
         self.assertEqual(
-            {address: actions for address, actions in changes.items() if actions != ["no-op"]},
+            {
+                address: change["actions"]
+                for address, change in changes.items()
+                if change["actions"] != ["no-op"]
+            },
             {"google_compute_url_map.app": ["update"]},
         )
+
+        url_map = changes["google_compute_url_map.app"]
+        dc_health = changes["google_compute_backend_service.dc_health[0]"]["before"]["id"]
+        cloud_run_health = changes["google_compute_backend_service.health"]["after"]["id"]
+        self.assertNotEqual(dc_health, cloud_run_health)
+
+        expected = deepcopy(url_map["before"])
+        for host, matcher_name in (
+            ("snowman.example.org", "snowman"),
+            ("preflight.snowman.example.org", "snowman-predns"),
+        ):
+            with self.subTest(host=host):
+                self.assertEqual(
+                    [rule["path_matcher"] for rule in expected["host_rule"] if host in rule["hosts"]],
+                    [matcher_name],
+                )
+                [matcher] = [m for m in expected["path_matcher"] if m["name"] == matcher_name]
+                [health_rule] = [rule for rule in matcher["path_rule"] if rule["paths"] == ["/health"]]
+                [health_test] = [
+                    case for case in expected["test"] if case["host"] == host and case["path"] == "/health"
+                ]
+                for entry in (health_rule, health_test):
+                    self.assertEqual(entry["service"], dc_health)
+                    entry["service"] = cloud_run_health
+        self.assertEqual(url_map["after"], expected)
 
     def read_test_events(self, result):
         events = [json.loads(line) for line in result.stdout.splitlines()]
