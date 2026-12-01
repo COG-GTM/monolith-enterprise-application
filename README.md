@@ -463,8 +463,10 @@ using `SHOW GRANTS`. Rehearse the exact forward grant revokes with
 equivalent accounts and the same DMS configuration in staging. Record
 their source binlog positions and GTIDs and verify DMS either applies the
 statements or filters them as configured while still advancing to the
-recorded boundary. Stop if the staging destination GTID or applied
-position cannot be verified.
+recorded boundary. Rehearse both destination checks below: require the
+complete captured source GTID set to have executed on the destination and
+destination-side evidence of application through the captured source
+binlog file and position. Stop if either check cannot be verified.
 
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
@@ -475,10 +477,26 @@ privileges, preserving the read access needed for health. Enable
 `super_read_only` on DC MySQL or verify an equivalent fence for operator
 and other writes. Drain and disconnect all non-replication sessions and verify
 there are no unresolved transactions and no remaining non-replication
-sessions except the DBA's fence-check session. Keep the fence active.
-Record the final DC GTID set and binlog position, wait for DMS to reach
-that boundary, and verify that the source boundary has not changed
-before promotion. Stop if the fence, drain or catch-up cannot be verified.
+sessions except the DBA's fence-check session. Stop if the fence or
+drain cannot be verified. Keep the fence active.
+Record the final DC GTID set and binlog file and position. Immediately
+before promotion, verify the correct DMS job is in CDC with fresh zero
+lag and no replication errors. Require both destination checks from the
+staging rehearsal:
+
+- On the unpromoted Cloud SQL destination, require
+  `GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`.
+  Cloud SQL can have its own GTIDs, so do not require set equality there.
+- Obtain destination-side evidence that DMS applied events through the
+  captured DC binlog file and position. The source coordinates,
+  replication read position, or zero DMS lag alone do not prove application.
+
+Separately reread the DC GTID set and require exact equality with the
+captured set using `GTID_SUBSET` in both directions. Record the DMS job,
+sample time, applied binlog position evidence and GTID check results.
+Keep the fence in place and stop before promotion if either destination
+check fails or cannot be verified, if the source boundary changed, or
+if DMS shows errors or lacks fresh zero lag.
 With the JDBC settings targeting Cloud SQL, run
 `mvn compile liquibase:status`; the only expected entry is changeset 008,
 which Liquibase lists because it always reruns. Separately confirm that 008
