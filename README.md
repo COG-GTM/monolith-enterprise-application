@@ -408,7 +408,9 @@ when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
 ```
 docker run -d -p 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
   gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
-docker run -d -p 127.0.0.1:61616:61616 apache/activemq-classic:6.1.8
+# No apache/activemq-classic image is published for 6.3.3; run the Apache distribution
+# (verify the download against its .sha512 file).
+apache-activemq-6.3.3/bin/activemq start
 PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
 ```
 
@@ -431,7 +433,7 @@ in database-loaded projects, so consumers must accept that class. `JMS_USERNAME`
 `GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
 because it sends nothing to the DC broker.
 Run the same harness, pointed at the deployed broker, to produce the fixtures for the
-owner-run live gate before moving writers: it sends through Snowman's 6.1.8 client,
+owner-run live gate before moving writers: it sends through Snowman's 6.3.3 client,
 with nested projects in both fixtures.
 Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
 broker certificate:
