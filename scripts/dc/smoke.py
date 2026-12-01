@@ -57,16 +57,17 @@ def expect(method, path, expected, *, retry_after=None, **kwargs):
     return body
 
 
-def expect_body_read_timeout(method, path, partial_body, content_type=None):
-    with closing(HTTPConnection(urlsplit(BASE_URL).netloc, timeout=20)) as connection:
+def expect_incomplete_body(method, path, partial_body, expected, *, timeout, content_type=None):
+    with closing(HTTPConnection(urlsplit(BASE_URL).netloc, timeout=timeout)) as connection:
         connection.putrequest(method, path)
         connection.putheader("Content-Length", "64")
         if content_type is not None:
             connection.putheader("Content-Type", content_type)
         connection.endheaders(partial_body)
         with connection.getresponse() as response:
-            check(response.status == 408, f"{method} {path}: expected slow body to return 408, got {response.status}")
-    print(f"{method} {path} with an incomplete body -> 408", flush=True)
+            check(response.status == expected,
+                  f"{method} {path}: expected incomplete body to return {expected}, got {response.status}")
+    print(f"{method} {path} with an incomplete body -> {expected}", flush=True)
 
 
 def wait_for_snowman():
@@ -116,42 +117,49 @@ def check_database_lookup_timeout():
     print(f"Paused-MySQL lookup returned 503 in {elapsed:.2f}s", flush=True)
 
 
-def check_project_enrichment_capacity(client_id):
-    path = f"/client/{client_id}"
-    gate = f"/tmp/snowman-smoke-enrichment-{client_id}"
+def check_project_enrichment_capacity(admitted_ids, overflow_id):
+    overflow_path = f"/client/{overflow_id}"
 
-    def control_gate(script):
+    def control_gates(script, client_ids):
+        gates = [f"/tmp/snowman-smoke-enrichment-{client_id}" for client_id in client_ids]
         return subprocess.run(
             ["docker", "compose", "exec", "-T", "client-system", "sh", "-ec",
-             script, "smoke-gate", gate],
+             script, "smoke-gates", *gates],
             check=True, stdout=subprocess.PIPE, text=True,
         ).stdout
 
-    control_gate('mkdir "$1"')
+    all_ids = [*admitted_ids, overflow_id]
+    control_gates('mkdir "$@"', all_ids)
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
             try:
-                admitted = [executor.submit(expect, "GET", path, 200) for _ in range(4)]
-                control_gate('for i in $(seq 1 125); do '
-                             'set -- "$1" "$1"/arrival-*; [ "$#" -eq 5 ] && exit 0; sleep 0.01; '
-                             'done; echo "Four client requests did not reach the stub" >&2; exit 1')
+                admitted = {client_id: executor.submit(expect, "GET", f"/client/{client_id}", 200)
+                            for client_id in admitted_ids}
+                control_gates('for i in $(seq 1 125); do '
+                              'ready=0; for gate; do for arrival in "$gate"/arrival-*; do '
+                              'if [ -f "$arrival" ]; then ready=$((ready + 1)); break; fi; done; done; '
+                              '[ "$ready" -eq 4 ] && exit 0; sleep 0.01; '
+                              'done; echo "Four distinct clients did not reach the stub" >&2; exit 1', admitted_ids)
                 overflow_started = time.monotonic()
-                expect("GET", path, 503, timeout=0.75)
+                expect("GET", overflow_path, 503, timeout=0.75)
                 elapsed = time.monotonic() - overflow_started
             finally:
-                control_gate('touch "$1/release"')
+                control_gates('for gate; do touch "$gate/release"; done', all_ids)
             check(elapsed < 0.75, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
-            for response in admitted:
+            for client_id, response in admitted.items():
                 expect_stub_project(json.loads(response.result()), client_id)
-            holds = control_gate('set -- "$1"/arrival-*; '
-                                 '[ "$#" -eq 4 ] || { echo "Expected four upstream calls without retries, saw $#" >&2; exit 1; }; '
-                                 'cat -- "$@"').splitlines()
+            holds = control_gates('for gate; do set -- "$gate"/arrival-*; '
+                                  '[ "$#" -eq 1 ] && [ -f "$1" ] || '
+                                  '{ echo "Expected one upstream call without retries for $gate" >&2; exit 1; }; '
+                                  'cat -- "$1"; done', admitted_ids).splitlines()
+            control_gates('for arrival in "$1"/arrival-*; do if [ -f "$arrival" ]; then '
+                          'echo "Overflow client reached the stub" >&2; exit 1; fi; done', [overflow_id])
             check(len(holds) == 4, f"Expected each of four upstream calls to report its hold time; got {holds!r}")
             hold = max(map(float, holds))
             check(hold < 2.5, f"Stub held requests for up to {hold:.2f}s (expected under 2.5s)")
     finally:
-        control_gate('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"')
-    expect_stub_project(json.loads(expect("GET", path, 200)), client_id)
+        control_gates('for gate; do rm -f -- "$gate"/arrival-* "$gate/release"; rmdir "$gate"; done', all_ids)
+    expect_stub_project(json.loads(expect("GET", overflow_path, 200)), overflow_id)
     print(f"Client enrichment admitted four calls without retries, rejected the fifth in {elapsed:.2f}s, "
           f"and recovered (stub held requests for up to {hold:.2f}s)", flush=True)
 
@@ -351,7 +359,14 @@ def main():
         updated_client = json.loads(expect("GET", client_path, 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
-        check_project_enrichment_capacity(client_id)
+        enrichment_names = [f"'{client_name}-enrich-{i}'" for i in range(4)]
+        enrichment_predicate = f"client_name IN ({', '.join(enrichment_names)})"
+        with clean_up_row("client", enrichment_predicate):
+            values = ", ".join(f"({name})" for name in enrichment_names)
+            sql(f"INSERT INTO client (client_name) VALUES {values}")
+            enrichment_ids = list(map(int, sql(f"SELECT id FROM client WHERE {enrichment_predicate}").split()))
+            check(len(enrichment_ids) == 4, f"Expected four enrichment fixtures, got {enrichment_ids}")
+            check_project_enrichment_capacity(enrichment_ids, client_id)
         expect("DELETE", f"/client/{client_id}", 200)
         expect_deleted("client", client_id)
 
@@ -381,8 +396,9 @@ def main():
         expect("DELETE", delete_path, 200)
         expect_deleted("project", project_id)
 
-    expect_body_read_timeout("GET", "/project/1", b"x")
-    expect_body_read_timeout("POST", "/project/update", b"title=Smoke", "application/x-www-form-urlencoded")
+    expect_incomplete_body("GET", "/project/1", b"x", 400, timeout=2)
+    expect_incomplete_body("POST", "/project/update", b"title=Smoke", 408, timeout=20,
+                           content_type="application/x-www-form-urlencoded")
     check_legacy_user_access()
     print("Simulated DC smoke test passed (19 endpoints)")
 
