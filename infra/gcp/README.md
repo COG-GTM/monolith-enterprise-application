@@ -192,11 +192,10 @@ or test real service behavior.
   uses Google's managed OAuth client for internal users.
 
   For service callers using Google-signed OIDC ID tokens, create a custom
-  OAuth client in Google Auth Platform and pass only its ID as
+  OAuth client in Google Auth Platform in ticket 0 and pass only its ID as
   `iap_programmatic_client_id`. The IAP OAuth Admin API is shut down; this
   Terraform root registers the pre-created ID on the main API backend and
-  does not take or store the client secret. Update the migration plan's
-  provisioning checklist to include this out-of-band creation step.
+  does not take or store the client secret.
   **Terraform owns all IAP settings on the main API backend when this client
   is configured.** The Google provider does not send an update mask, so
   omitted backend settings can be reset. Before setting
@@ -212,8 +211,8 @@ or test real service behavior.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
-  Cloud Run. The programmatic client is not registered on the DC verification
-  backend and does not change the public health route.
+  Cloud Run. The same client is registered on the DC verification backend
+  when enabled; it does not change the public health route.
 
   Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
@@ -447,7 +446,13 @@ traffic switch to provision the verification hostname.
    when enabled it can reach only `GET /user/{numeric userId}` and that exact
    POST on the separate IAP-protected DC backend when explicitly enabled.
    Set `dc_verification_iap_members` to the migration operators' user or group
-   principals; the application IAP allowlist does not grant access here.
+   principals and explicitly include the failback test caller as
+   `serviceAccount:EMAIL`; the application IAP allowlist does not grant
+   access here. Set the shared `iap_programmatic_client_id` and
+   `manage_dc_iap_settings = true` after reviewing the DC backend's existing
+   settings. As with the main API backend, declare any non-default settings
+   that must survive in Terraform (`google_iap_settings.dc_programmatic_access`)
+   instead of editing them out of band. The same destruction guard applies.
    Before publishing DNS or enabling the canary, list project-level
    IAP-Secured Web App User bindings:
 
@@ -496,8 +501,14 @@ traffic switch to provision the verification hostname.
    the ops host, verify that exact `/health` succeeds and a
    non-health API request is denied. Through the verification hostname,
    sign in with IAP, confirm the canary write succeeds and is recorded,
-   and confirm `GET /user/USER_ID` succeeds for a permitted account. Stop
-   if any check fails. Keep the main API on Cloud Run throughout.
+   and confirm `GET /user/USER_ID` succeeds for a permitted account. Separately,
+   use the allowed test service account to mint a Google-signed OIDC ID token
+   with its email included and the `iap_programmatic_client_id` Terraform
+   output as the audience. Send the token in the Authorization bearer header
+   to `GET /user/USER_ID` through the verification hostname, using a user
+   that the service caller is authorized to read. Require HTTP 200 from the
+   DC app, not a redirect to IAP sign-in. Stop if any check fails.
+   Keep the main API on Cloud Run throughout.
 5. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
@@ -521,9 +532,10 @@ traffic switch to provision the verification hostname.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
-6. **Do not shift API traffic** until the signed-in DC checks and the public
-   uptime probe have passed.
+6. **Do not shift API traffic** until the browser and service-caller DC checks,
+   the canary write, and the public uptime probe have passed.
    To reuse the verified backend ID for the separate API switch, replace
    its verification-only Cloud Armor policy with the API policy during
    that rollout. If the switch uses a different DC backend ID, update
-   the audience allowlist and repeat the signed-in check against that backend.
+   the audience allowlist, register the programmatic client on that backend,
+   and repeat the browser and service-caller checks against it.
