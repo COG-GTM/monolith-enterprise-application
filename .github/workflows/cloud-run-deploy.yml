@@ -435,9 +435,9 @@ jobs:
           jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
               .name == "CLIENT_SYSTEM_PROJECTS_URL" and
-              ((.value // "") | test("\\A[^:/?#{}]+://[^/?#{}]*[/?][^#{}]*\\{clientId\\}[^{}]*(?:\\{clientId\\}[^{}]*)*\\z")))
+              ((.value // "") | test("\\A[^:/?#{}]+://[^/?#{}]*[/?][^#{}]*\\{clientId\\}[^{}]*\\z")))
           ' <<< "$service" > /dev/null ||
-            { echo "::error::Set the Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with at least one literal {clientId} in its path or query and no other braces before releasing." >&2; exit 1; }
+            { echo "::error::Set the Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId} in its path or query and no other braces before releasing." >&2; exit 1; }
           jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
               .name == "JMS_BROKER_URL" and ((.value // "") | test("\\S")))

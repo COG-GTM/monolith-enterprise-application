@@ -614,14 +614,13 @@ class CloudRunPreflightTest(unittest.TestCase):
                 capture_output=True, text=True,
             )
 
-    def test_client_url_requires_literal_client_id_and_no_other_braces(self):
+    def test_client_url_requires_exactly_one_literal_placeholder(self):
         for url, accepted in (
             ("https://example.test/projects/{clientId}", True),
             ("https://example.test/projects?client={clientId}", True),
             ("https://example.test/projects/{clientId:digits}", False),
             ("https://example.test/projects/{clientId}?other={clientId:digits}", False),
-            ("https://example.test/projects/{clientId}?other={clientId}", True),
-            ("https://example.test/projects?client={clientId}&filter={clientId}", True),
+            ("https://example.test/projects/{clientId}?other={clientId}", False),
             ("https://example.test/projects/{clientId}#}", False),
             ("https://example.test/projects/{/{clientId}", False),
             ("https://example.test/projects#{clientId}", False),
@@ -630,7 +629,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 result = self.run_preflight("ssl://host:61617", client_url=url)
                 self.assertEqual(result.returncode, 0 if accepted else 1, result.stderr)
                 if not accepted:
-                    self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with at least one literal {clientId}", result.stderr)
+                    self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
 
     def test_broker_url(self):
         for url, error in [
