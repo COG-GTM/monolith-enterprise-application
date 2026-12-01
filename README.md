@@ -288,8 +288,9 @@ Resolve any mismatch before allowing Cloud Run writes.
 
 Before deploying the hardened build on DC, apply the Liquibase changesets on
 DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
-schema validation (008). Resolve any incompatible Quartz tables before
-proceeding. Backfill
+schema validation (008). It validates the eleven named Quartz JobStore
+base tables; other `QRTZ_`-prefixed tables and views do not block it.
+Resolve any incompatibilities in those JobStore tables before proceeding. Backfill
 `user.iap_subject` for verified owner mappings as described below before
 deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
