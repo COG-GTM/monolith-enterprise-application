@@ -115,9 +115,9 @@ To remove the local MySQL data and TLS files, run `docker compose down --volumes
 
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
-IAP routes. It verifies that seeded client 6 (which has no local projects)
-receives the stub's project via the bound client-system path. GitHub Actions
-runs the same smoke test on pull requests.
+IAP routes. It verifies that seeded client 6 and a newly created client, both
+without local projects, receive distinct stub projects via their bound
+client-system paths. GitHub Actions runs the same smoke test on pull requests.
 
 ### <a name="architecture"></a>Software Architecture
 
