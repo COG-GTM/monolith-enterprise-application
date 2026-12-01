@@ -377,10 +377,15 @@ Terraform includes the VPC, private services range and peering, and required
 APIs as dependencies. Supply the VPN secrets for this invocation and review
 the plan at the approval prompt to configure Cloud SQL and Secret Manager data access
 audit logging before migration. The plan grants both workload service accounts
-`roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
-but does not register IAM database users on the instance. Only after promotion,
+`roles/cloudsql.client` and `roles/cloudsql.instanceUser` in the project IAM
+policy, with both roles conditioned on the exact managed instance name.
+The plan does not register IAM database users on the instance. Only after promotion,
 register them with the post-promotion Terraform apply above, then apply the
 MySQL grants before testing workload logins or running Liquibase.
+If an earlier state has unconditional workload grants, replace them in a
+separately reviewed IAM-only apply before using the reverse-replication
+saved-plan procedure, which rejects workload grant replacement. Allow for
+IAM propagation and verify both connector and login access after the change.
 Verify the VPN and routes in both directions before starting DMS. Confirm
 the destination and DC run the same MySQL 8.0 line, and that the
 destination runs at least 8.0.30 and uses Terraform's
@@ -2205,8 +2210,12 @@ frozen and the databases reconciled, have the DBA restore the recorded workload
 MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
 Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive
 `terraform apply -target=google_project_iam_member.cloud_sql` to restore only
-the four workload IAM grants; the edge deny stays in place. Wait for IAM
-propagation. Keep Liquibase runs and client writes paused. Do not run an
+the four workload IAM grants; the edge deny stays in place. Verify all four
+grant conditions name only the promoted instance. Wait for IAM propagation
+and verify both workloads can connect and log in to the promoted instance
+but neither retains effective connector or login access to the former
+primary through another direct, inherited, or group grant. Keep Liquibase
+runs and client writes paused. Do not run an
 unrestricted apply until the maintenance revision has been verified.
 
 Verify the Cloud Run maintenance revision targets the intended database

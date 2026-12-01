@@ -137,6 +137,11 @@ resource "google_project_iam_member" "cloud_sql" {
   project  = var.project_id
   role     = each.value.role
   member   = google_service_account.run[each.value.workload].member
+
+  condition {
+    title      = "snowman-active-cloud-sql-instance"
+    expression = "resource.name == 'projects/${var.project_id}/instances/${google_sql_database_instance.snowman.name}'"
+  }
 }
 
 resource "google_secret_manager_secret" "app" {

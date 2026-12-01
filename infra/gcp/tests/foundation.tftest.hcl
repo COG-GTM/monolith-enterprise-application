@@ -613,6 +613,14 @@ run "adopt_named_return_database" {
   }
 
   assert {
+    condition = length(google_project_iam_member.cloud_sql) == 4 && alltrue([
+      for grant in google_project_iam_member.cloud_sql :
+      one(grant.condition).expression == "resource.name == 'projects/snowman-test/instances/snowman-return'"
+    ])
+    error_message = "Both workloads' connector and IAM login grants must be scoped to the adopted instance."
+  }
+
+  assert {
     condition = alltrue([
       for url in [
         one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
