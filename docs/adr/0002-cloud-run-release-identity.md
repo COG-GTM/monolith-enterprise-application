@@ -175,8 +175,12 @@ moves. Confirm an ordinary user's write through the primary load balancer
 gets HTTP 502 with matching deny logs and no database change before any
 writer canary. Keep the block until every writer canary and post-DNS check
 passes. Verify pre-DNS reads only with approved write-canary principals.
-Other readers verify their read on the primary Cloud Run IAP hostname
-after DNS moves. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
+Before DNS moves, require each production employee reader to use its
+own IAP credential for a signed `GET /employee/{id}` on the primary
+hostname with `--resolve` pinned to the Terraform load balancer IP and
+`--noproxy '*'`. Missing or failed reads block DNS cutover and legacy
+listener retirement. After DNS moves, readers verify on the primary
+Cloud Run IAP hostname. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
 allows only those approved canary principals; its IAP denial check gates the freeze
 and writer canaries. There is no early production writer handoff or early
 writer-canary gate on the freeze. Legacy writers, including `/user` writers,

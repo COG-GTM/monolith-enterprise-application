@@ -1059,7 +1059,9 @@ probes, never evidence of health.
    ```
 
    Require trusted TLS, HTTP 200 without redirects, and the expected
-   authorized employee record. Missing or failed checks block DNS. Do not
+   authorized employee record. Missing or failed checks block DNS cutover
+   and legacy listener retirement; post-DNS reads and the pre-DNS
+   `/user` canary are not substitutes. Do not
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
    Do not send browser writer canaries to pre-DNS. On the final primary
@@ -1067,6 +1069,12 @@ probes, never evidence of health.
    `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
    origin or header blocks writer sign-off. Headerless CLI canaries
    (omit `Sec-Fetch-Site`) qualify only for programmatic writers.
+   Set any required trusted origins on Cloud Run through Terraform's
+   `allowed_write_origins` before staging the cutover revision; never set
+   `ALLOWED_WRITE_ORIGINS` by hand. Before browser canaries, verify the
+   serving revision has the reviewed value or omits it for an empty list.
+   The allowlist applies only when `Sec-Fetch-Site` is absent; `same-site`
+   and `cross-site` writes still return HTTP 403 for allowlisted origins.
    The hardened build with #89 `5479dc1` returns HTTP 403 for signed writes
    with `cross-site` or `same-site` before the write handler. Signed
    `/employee` create and update return HTTP 500 on legacy main too; record
@@ -1508,6 +1516,9 @@ live policy after step 2 with priority 0 present and again after step 3
 with priority 0 absent. Both captures must show the same non-preview
 priority-10 `deny(502)` with the exact expression below. It blocks
 non-GET/HEAD requests and the project delete path on all methods.
+Cloud Armor can return HTTP 502 or 403 for TRACE or TRACK before Jetty
+returns HTTP 405. Those methods do not substitute for the priority-10
+evidence below.
 
 ```text
 (request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')

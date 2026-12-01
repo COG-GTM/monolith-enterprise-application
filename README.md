@@ -486,7 +486,7 @@ environment variables with these local development defaults:
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared unsigned read limit for DC `/project` and `/app/info`, capped at one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
-| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins without paths, consulted only when `Sec-Fetch-Site` is absent |
+| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins without paths. Consulted only when `Sec-Fetch-Site` is absent; `same-site` and `cross-site` writes still return HTTP 403 even for an allowlisted origin. On Cloud Run, configure only through Terraform's `allowed_write_origins`. |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before route and method matching; DC matches first. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
@@ -1006,10 +1006,11 @@ verified API revision. Before DNS, require HTTP 200 for an authorized
 principals only; this verifies app acceptance of the assertion. Also
 require every production employee reader to use its own IAP credential
 for a signed `GET /employee/{id}` through the primary hostname pinned to
-the new load balancer IP, with TLS verification intact. Keep DNS
+the Terraform load balancer IP with `--resolve` and `--noproxy '*'`, with
+TLS verification intact. Keep DNS
 unchanged and the primary write deny active for these probes. Missing HTTP 200
-with the expected record blocks DNS; keep those readers out of the
-canary allowlist. After DNS,
+with the expected record blocks DNS cutover and legacy listener retirement;
+keep those readers out of the pre-DNS canary allowlist. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the verified writer replacements to the primary Cloud Run
