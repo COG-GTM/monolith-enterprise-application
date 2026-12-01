@@ -541,11 +541,26 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
-Stop application and operator writes before rolling back changeset 007. If no
-user has a subject binding, the rollback removes `user.iap_subject` and its
-unique index, so the original 004 seed inserts can run again. If any binding
-exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran
-when reapplied to that retained schema. Both paths keep the wider email column.
+Roll back changeset 007 in this order:
+
+1. Freeze application and operator writes and let in-flight requests finish.
+   Stop all upgraded instances against this database, replace them with the
+   pre-007 build while keeping writes frozen, or restart them with
+   `MAINTENANCE_MODE=true` and confirm no upgraded normal-mode instance
+   remains. Pausing writes alone is not enough: both the upgraded
+   `findUser` and the database-backed health probe read `user.iap_subject`.
+2. Only then roll back 007. If no user has a subject binding, the rollback
+   removes `user.iap_subject` and its unique index, so the original 004 seed
+   inserts can run again. If any binding exists, 007 retains the column,
+   index, and bindings; Liquibase marks 007 as ran when reapplied to that
+   retained schema. Both paths keep the wider email column.
+3. Verify the resulting schema before reopening traffic. If the column was
+   removed, an upgraded instance left in maintenance still rejects
+   application requests and its `/health` and `/health/` are expected to
+   return 503 after the one-second health cache expires. Reopen only on a
+   build compatible with the rolled-back schema; reapply and verify 007
+   before returning the upgraded build to normal mode.
+
 Do not roll back through the 004 seed migration on a live database: its rollback
 truncates the user table, including all subject bindings. If you intentionally
 roll back through 004 on a disposable database with bindings, roll back 007
