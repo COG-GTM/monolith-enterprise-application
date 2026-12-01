@@ -530,22 +530,18 @@ writes in flight and the DC endpoint now rejects application writes before
 stopping DMS replication, promoting Cloud SQL, or changing DNS.
 Before capturing the final DC GTID and binlog
 position, have the DBA revoke the recorded DC app and Liquibase write
-privileges, preserving the read access needed for health. Enable
-`super_read_only` on DC MySQL or verify an equivalent fence for operator
-and other writes. For this initial cutover only, pause DC health probes
-and stop the hardened DC maintenance process before draining sessions:
-its one-connection health pool can reconnect even if probes are paused.
-Expect a brief DC health interruption; do not redirect to unverified
-Cloud Run. Drain and disconnect all non-replication sessions and verify
-there are no unresolved transactions and no remaining non-replication
-sessions except the DBA's fence-check session, including no sessions
-from the health pool. Keep the process stopped until the final DC GTID
-set and binlog file and position are recorded. Stop if the fence or
-drain cannot be verified. Then restart only the hardened DC app in
-maintenance with Quartz off and the database write fence still active.
-Verify DB-backed DC health is restored before resuming the probes and
-before continuing to promotion. The separate failback procedure keeps
-public health on DC throughout its drain. Immediately
+privileges, preserving the read access needed for health, and terminate
+sessions with open write transactions. Set and verify
+`@@GLOBAL.super_read_only = ON` on DC MySQL to fence operator and other
+writes. Inspect the process list and `information_schema.innodb_trx` and
+verify no write transactions remain. Keep the hardened DC maintenance
+process and its health probes running. Identify its read-only health
+connections by the configured database account and maintenance instance
+source, and verify that account's write grants were revoked. Those
+connections may stay open; the gate is no write transactions, not zero
+sessions. Do not interrupt replication. Stop if the fence or drain
+cannot be verified. With the fence still active, record the final DC
+GTID set and binlog file and position. Immediately
 before promotion, verify the correct DMS job is in CDC with fresh zero
 lag and no replication errors. Require both destination checks from the
 staging rehearsal:
