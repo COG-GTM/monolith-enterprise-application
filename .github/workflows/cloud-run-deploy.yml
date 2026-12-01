@@ -6,6 +6,15 @@ on:
       target:
         type: string
         required: true
+      staging_app_digest:
+        type: string
+      staging_liquibase_digest:
+        type: string
+    outputs:
+      app_digest:
+        value: ${{ jobs.deploy.outputs.app_digest }}
+      liquibase_digest:
+        value: ${{ jobs.deploy.outputs.liquibase_digest }}
 
 jobs:
   deploy:
@@ -13,6 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ inputs.target }}
+    outputs:
+      app_digest: ${{ steps.publish.outputs.app_digest }}
+      liquibase_digest: ${{ steps.publish.outputs.liquibase_digest }}
     concurrency:
       group: cloud-run-${{ inputs.target }}
       cancel-in-progress: false
@@ -74,6 +86,10 @@ jobs:
       - name: Push the tested images to Artifact Registry
         id: publish
         shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_APP_DIGEST: ${{ inputs.staging_app_digest }}
+          STAGING_LIQUIBASE_DIGEST: ${{ inputs.staging_liquibase_digest }}
         run: |
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
           for image in app liquibase; do
@@ -81,11 +97,23 @@ jobs:
             if [[ "$image" == liquibase ]]; then name+="-liquibase"; fi
             tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             docker tag "snowman-ci-$image" "$tag"
-            docker push "$tag"
-            digest_ref=$(gcloud artifacts docker images describe "$tag" \
-              --format='value(image_summary.fully_qualified_digest)')
-            [[ "${digest_ref%@*}" == "$name" && "${digest_ref##*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker push "$tag" | tee push.log
+            digest=$(awk '$2 == "digest:" && $4 == "size:" { print $3 }' push.log)
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Docker did not report a unique digest for $image"
+              exit 1
+            fi
+            if [[ "$TARGET" == production ]]; then
+              expected="$STAGING_APP_DIGEST"
+              if [[ "$image" == liquibase ]]; then expected="$STAGING_LIQUIBASE_DIGEST"; fi
+              if [[ "$digest" != "$expected" ]]; then
+                echo "::error::The pushed production $image digest does not match staging"
+                exit 1
+              fi
+            fi
+            digest_ref="$name@$digest"
             printf '%s=%s\n' "$image" "$digest_ref" >> "$GITHUB_OUTPUT"
+            printf '%s_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
             printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Run the Liquibase job before deploying the app

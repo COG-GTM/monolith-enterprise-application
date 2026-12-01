@@ -51,9 +51,11 @@ does not change ingress; enforce the required ingress through GCP policy.
    run with production promotion disabled can also deploy staging. If a newer
    commit has reached `master` before staging starts, the stale run stops before
    making cloud changes. Start a new run from current `master` to promote.
-3. Each release pushes the tested images, updates and executes the existing
-   Liquibase job by digest, waits for it to succeed, then updates the app
-   by digest. The post-deploy check requires HTTP 200 and JSON
+3. Each release pins the digests returned by pushing the tested images.
+   Production must match both staging digests before making any Cloud Run
+   changes. The release updates and executes the existing Liquibase job by
+   digest, waits for it to succeed, then updates the app by digest. The
+   post-deploy check requires HTTP 200 and JSON
    `"status": "UP"` from the load balancer’s public `/health`. Do not run
    releases while `/health` is routed to the DC failback backend. The check
    is not a test of IAP, broker delivery or client-system connectivity.

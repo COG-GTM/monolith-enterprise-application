@@ -81,3 +81,5 @@ jobs:
     uses: ./.github/workflows/cloud-run-deploy.yml
     with:
       target: production
+      staging_app_digest: ${{ needs.staging.outputs.app_digest }}
+      staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}
