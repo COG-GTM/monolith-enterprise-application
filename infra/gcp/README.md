@@ -761,7 +761,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `26433f5` or later: changeset 008
+Use the changelog from PR #89 commit `c721291` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -1017,7 +1017,7 @@ production writes if any required check fails or a candidate digest changes.
 
 **Cutover with browser or programmatic writers is blocked until the staging
 rehearsal passes for each writer type and supported operation.** Use the
-[isolated final-hostname listener](#isolated-final-hostname-browser-writer-canaries)
+[isolated final-hostname listener](#isolated-final-hostname-writer-canaries)
 for both. Pre-DNS never takes writes. Do not use pre-DNS, the private tag,
 or a lift of the primary write fence as a substitute.
 
@@ -1067,7 +1067,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `26433f5` or later with
+Use a Cloud Run image containing PR #89 commit `c721291` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -2155,7 +2155,7 @@ writes fenced; do not grant execution back to CI.
    Permanently retire it only after all callers pass these checks and the
    old DNS TTL has expired. Resume CI after the cutover checks pass.
 
-#### Isolated final-hostname browser writer canaries
+#### Isolated final-hostname writer canaries
 
 Keep public DNS pointed at the ordinary load balancer after the switch.
 Its priority-10 policy remains unchanged; Cloud Armor evaluates before
@@ -2184,7 +2184,9 @@ Application IAP JWT and route authorization checks still apply.
    `browser_writer_canary_iap_audience` to that value through Terraform
    before verifying the serving revision; confirm its `IAP_AUDIENCE`
    contains exactly the configured audiences. Keep the listener closed.
-2. After the writable revision is serving, DNS and public read checks pass,
+2. Keep `cutover_api_read_only = true` for first cutover (or
+   `return_api_read_only = true` for return from DC) throughout the canaries.
+   After the writable revision is serving, DNS and public read checks pass,
    and the ordinary priority-10 fence is live, apply a saved plan that sets
    `browser_writer_canary_enabled = true` without changing public routing,
    IAP grants, the serving revision, or any public policy. Do not open it
@@ -2439,26 +2441,34 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/26433f556d83ab6493f6bf4d84d2e20cd42e10fe/README.md)
-using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
-ADC file for the rehearsal migration identity. It must be readable by the
-container user and usable without host-only paths. Use the socket-factory
-JDBC URL, leave `LIQUIBASE_COMMAND_PASSWORD` unset, and use the same
-read-only bind mount for both `status --verbose` and `update`:
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md),
+choose authentication per JDBC URL for both `status --verbose` and `update`.
+For the Cloud SQL IAM socket-factory URL, set `LIQUIBASE_ADC_FILE` to an
+absolute path readable by the container user and usable without host-only
+paths. Mount it read-only and do not pass a password. For a password-authenticated
+rehearsal URL, export `LIQUIBASE_COMMAND_PASSWORD`; do not mount ADC:
 
 ```bash
-release_liquibase() {
+release_liquibase() (
   local url=$1
+  local -a auth_args=()
   shift
-  [[ "${LIQUIBASE_ADC_FILE:-}" == /* && -r "$LIQUIBASE_ADC_FILE" ]] || return 1
-  docker run --rm \
-    --mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly" \
-    -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json \
+  shopt -s nocasematch
+  if [[ "$url" =~ [\?\&]enableIamAuth=true(\&|$) ]]; then
+    [[ "${LIQUIBASE_ADC_FILE:-}" == /* && -r "$LIQUIBASE_ADC_FILE" ]] || return 1
+    unset LIQUIBASE_COMMAND_PASSWORD
+    auth_args=(--mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly"
+      -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json)
+  else
+    : "${LIQUIBASE_COMMAND_PASSWORD:?Export the rehearsal database password}"
+    auth_args=(-e LIQUIBASE_COMMAND_PASSWORD)
+  fi
+  docker run --rm "${auth_args[@]}" \
     -e "LIQUIBASE_COMMAND_URL=$url" -e LIQUIBASE_COMMAND_USERNAME \
     -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
     -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
     "$LIQUIBASE_IMAGE" "$@"
-}
+)
 ```
 
 Use the digest-pinned release image and dedicated rehearsal schemas, never
@@ -2806,7 +2816,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `26433f5` or later that retains the maintenance and
+   from PR #89 commit `c721291` or later that retains the maintenance and
    Quartz switches.
    Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
    the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
@@ -3400,7 +3410,7 @@ With the write deny still live, require public health to report the
 recovered revision as UP and require fresh Quartz check-ins from only
 that revision. Run the PITR canaries through the **primary IAP API
 hostname only**: use the normal public listener for reads and deny probes,
-and the [isolated listener](#isolated-final-hostname-browser-writer-canaries)
+and the [isolated listener](#isolated-final-hostname-writer-canaries)
 for writes. Do not use pre-DNS or the DC verification hostname.
 Keep routine writers and CI paused throughout:
 
@@ -3873,7 +3883,7 @@ window outside migration or failback.
 
 Rehearse the `return-check` sequence below in staging before production
 return. For a return with browser or programmatic writers, also require the passing
-[isolated listener rehearsal](#isolated-final-hostname-browser-writer-canaries)
+[isolated listener rehearsal](#isolated-final-hostname-writer-canaries)
 before pausing production writes. Do not start an outage-forced return until Cloud Run can create
 revisions again. While waiting, leave both public routes on DC and keep
 the Cloud Run API and former database fences in place. After verifying
@@ -4275,7 +4285,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `26433f5` or its equivalent: on Cloud
+tags. Use a build containing #89 at `c721291` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
