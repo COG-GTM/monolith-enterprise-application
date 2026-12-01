@@ -2252,6 +2252,10 @@ reconciled Cloud SQL instance. Do not reuse the former primary's channel
 or evidence. Require both replication threads healthy,
 the new boundary applied, and zero lag as in the
 [return replication checks](#rebuild-reverse-replication-for-the-return-target).
+With routine writes still fenced, run the
+[reverse-replication marker check](#verify-live-reverse-replication)
+from the restored instance. Require DC to execute both the insert and
+delete GTIDs and verify the corresponding row changes before re-attesting.
 Verify the DC scheduler is stopped and the restored instance has no Quartz
 check-ins newer than 22.5 seconds. Only then set
 `cutover_reverse_replication_verified = true` with
@@ -2263,7 +2267,7 @@ After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
 place, verify the restored workload IAM and MySQL grants and establish
 the live `return_api_read_only` deny before replacing any unconditional
-Cloud Armor deny. Adapt the [return candidate checks](#rebuild-reverse-replication-for-the-return-target)
+Cloud Armor deny. Adapt the [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
 Verify the exact revision, database target and Quartz startup through the
@@ -3060,7 +3064,9 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    and the write deny before ending both snoozes. Then drain and stop
    the DC app and confirm its JVM has exited.
 
-With `return_api_read_only = true` and routine writes still frozen, use
+#### Verify live reverse replication
+
+For either return or PITR, keep routine writes frozen and use
 `snowman_replication_probe.markers`. Verify it is present on both Cloud
 SQL and DC MySQL and is not excluded by the live reverse channel's
 filters using the version-specific status command above.
@@ -3074,9 +3080,11 @@ its GTID, verify DC executed both GTIDs with `GTID_SUBSET` against
 Do not treat GTID execution alone as proof that the row change replicated.
 
 Recheck that both reverse-replication threads are running without errors,
-DC still contains the return GTID boundary, and lag is zero. Keep writes
+DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
-Only then set
+
+For a return from DC, keep `return_api_read_only = true` through this
+check. Only after it passes, set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
