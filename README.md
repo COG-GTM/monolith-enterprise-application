@@ -262,8 +262,27 @@ pool. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
 stay within Cloud Run's 10-second shutdown window.
 
+Well before the cutover write freeze, verify the DC MySQL source is ready
+for GTID replication:
+
+```sql
+SELECT @@GLOBAL.gtid_mode, @@GLOBAL.enforce_gtid_consistency;
+```
+
+Both values must be `ON`. If either is not, complete the MySQL GTID
+transition and verify DMS is healthy before scheduling cutover. For the
+reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
+and binary logging enabled, with retention long enough for DC to catch up.
+Verify DC can reach Cloud SQL over TLS using the replication account and
+that the servers have distinct replication identities. Before using GTID
+auto-positioning for DC, verify that its executed GTID set matches the
+cutover baseline and that Cloud SQL retains any transactions DC needs.
+Resolve any mismatch before allowing Cloud Run writes.
+
 Before deploying the hardened build on DC, apply the Liquibase changesets on
-DC MySQL, including Quartz (006) and `user.iap_subject` (007). Backfill
+DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
+schema validation (008). Resolve any incompatible Quartz tables before
+proceeding. Backfill
 `user.iap_subject` for verified owner mappings as described below before
 deploying that build. Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
 pre-cutover DC deploy so existing callers can still reach `/user` directly
