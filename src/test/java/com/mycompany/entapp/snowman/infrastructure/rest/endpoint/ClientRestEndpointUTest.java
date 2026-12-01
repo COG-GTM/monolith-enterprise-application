@@ -1,9 +1,7 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.endpoint;
 
 import com.mycompany.entapp.snowman.domain.service.ClientService;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
@@ -79,12 +77,11 @@ public class ClientRestEndpointUTest {
     }
 
     @Test
-    public void clientWritesDoNotUseTheUserOwnershipInterceptor() throws Exception {
-        var identity = mock(IapIdentity.class);
+    public void clientWritesEnforceMethodAndBodyRules() throws Exception {
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
             .addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
-                new UserIapInterceptor(identity), new RequestBodyLimitFilter.Enforce()).build();
+                new RequestBodyLimitFilter.Enforce()).build();
         String json = "{\"clientId\":1,\"clientName\":\"fixture\",\"projects\":[]}";
 
         for (String path : new String[]{"/client/new", "/client/update"}) {
@@ -97,7 +94,7 @@ public class ClientRestEndpointUTest {
             .andExpect(status().isBadRequest()).andExpect(header().string("Connection", "close"));
         mvc.perform(delete("/client/1").header("Transfer-Encoding", "chunked"))
             .andExpect(status().isBadRequest()).andExpect(header().string("Connection", "close"));
-        verifyNoInteractions(service, identity);
+        verifyNoInteractions(service);
 
         mvc.perform(post("/client/new").contentType(MediaType.APPLICATION_JSON).content(json))
             .andExpect(status().isOk());
@@ -107,7 +104,6 @@ public class ClientRestEndpointUTest {
         verify(service).createClient(argThat(client -> client.getId() == 1));
         verify(service).updateClient(argThat(client -> client.getId() == 1));
         verify(service).deleteClient(1);
-        verifyNoInteractions(identity);
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.security;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -35,13 +37,20 @@ public class UserIapInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-        if (handler instanceof HandlerMethod method && UserRestEndpoint.class.isAssignableFrom(method.getBeanType())) {
-            String assertion = request.getHeader(IAP_ASSERTION);
-            boolean legacyWrite = !ownershipEnforced
-                && assertion == null
-                && (HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod()));
-            request.setAttribute(CALLER_ATTRIBUTE, legacyWrite
+        if (!(handler instanceof HandlerMethod method)) {
+            return true;
+        }
+        Class<?> controller = method.getBeanType();
+        String assertion = request.getHeader(IAP_ASSERTION);
+        boolean postOrDelete = HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod());
+        boolean write = postOrDelete || HttpMethod.PUT.matches(request.getMethod()) || HttpMethod.PATCH.matches(request.getMethod());
+        if (UserRestEndpoint.class.isAssignableFrom(controller)) {
+            boolean legacyUserWrite = !ownershipEnforced && assertion == null && postOrDelete;
+            request.setAttribute(CALLER_ATTRIBUTE, legacyUserWrite
                 ? LEGACY_DC_ACCESS : identity.authenticate(assertion));
+        } else if (write && (ClientRestEndpoint.class.isAssignableFrom(controller)
+                || ProjectRestEndpoint.class.isAssignableFrom(controller))) {
+            identity.authenticate(assertion);
         }
         return true;
     }
