@@ -471,6 +471,14 @@ DNS/TLS, app, database and Slack destination are ready:
    the new GTID boundary, zero lag and the pre-start Quartz checks before
    reattesting for that instance. Do not fail back to DC before that
    attestation is restored.
+   After reattestation and successful recovery checks, if
+   `forced_failback_fence` is still active, set it to `false` in a separate
+   reviewed apply. Require that the plan removes only the forced deny
+   from the primary and any pre-DNS Cloud Run API policies; keep the API
+   on Cloud Run and leave DC read-only. Before stopping the timer, verify
+   that an approved signed-in `GET /app/info` through each applicable API
+   hostname no longer receives the fence's HTTP 502 and returns HTTP 200
+   with app-info JSON from Cloud Run in normal mode.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
