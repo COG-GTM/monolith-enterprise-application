@@ -28,7 +28,9 @@ production environment approval gate is passed.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
 executing the job. For the first cutover, the approver records the digest of
-the exact image that passed `liquibase status` against the promoted DMS database.
+the exact image whose `liquibase status` showed no pending changesets against
+the promoted DMS database. If anything is pending, stop the cutover without
+running `update`.
 
 ## Alternatives considered
 
@@ -134,11 +136,13 @@ for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
-pause normal releases and confirm the authenticated synthetic probe's
+pause CI releases and manual Liquibase executions against Cloud SQL, and
+confirm the authenticated synthetic probe's
 `GET /app/info` returns HTTP 200 and app-info JSON on the main API host.
 Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
 route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
-drain and DC replication catches up, reopen the DC app for direct health, the
+drain and DC replication catches up, drop the Cloud SQL replication channel
+from DC before reopening the DC app for direct health, the
 signed-in canary, IAP checks, and the same synthetic probe on the DC verification
 host. After the freeze, the main API probe must return HTTP 503 with
 `{"status":"DRAINED"}`. Move public `/health` only after these checks pass.

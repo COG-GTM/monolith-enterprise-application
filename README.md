@@ -131,7 +131,8 @@ and is never uploaded as a release artifact.
 For every production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment.
 For the first cutover, use the digest of the image that passed
-`liquibase status` against the promoted DMS database.
+`liquibase status` with no pending changesets against the promoted DMS database.
+Stop the cutover if anything is pending; do not run `update`.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
@@ -151,6 +152,7 @@ ID check.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Pause CI releases and manual Liquibase job executions against Cloud SQL during failback.
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated

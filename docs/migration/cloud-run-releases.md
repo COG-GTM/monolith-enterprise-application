@@ -139,9 +139,14 @@ required ingress through GCP policy.
    Production must match both staging digests before making any Cloud Run
    changes. For the first production cutover, follow [#86's promoted DMS
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion).
-   The approver records the digest of the exact image whose `liquibase status`
-   output passed those checks in `APPROVED_LIQUIBASE_DIGEST` before approving
-   the deployment. Define it only at the production environment level, not at
+   [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
+   applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
+   on DC MySQL before deploying the hardened DC build. DMS copies those changes.
+   Require `liquibase status` on the promoted database to show **no pending
+   changesets**. If status fails or anything is pending, stop the cutover;
+   do not run `update`. Before approving the deployment, the approver records
+   the digest of the exact image that produced the clean status output in
+   `APPROVED_LIQUIBASE_DIGEST`. Define it only at the production environment level, not at
    the repository or organization level. CI cannot distinguish the first
    cutover from a later release, so the approver must verify the value for
    every production release and update it when the approved image changes.
@@ -193,8 +198,9 @@ Before freezing writes, verify the probe has access and the shared client is
 registered on both IAP backends, as described by #86. Require the authenticated
 synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
 app-info JSON without redirects before freezing writes.
-Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
-changes before starting failback. Preflight blocks normal releases when the
+Pause all Liquibase job runs against Cloud SQL during failback: pause CI
+deployments, ensure queued or in-flight deploy jobs cannot make changes, and
+do not execute the job manually. Preflight blocks normal releases when the
 service is in maintenance, but does not coordinate with concurrent Terraform
 applies or detect every stage of failback.
 
@@ -208,6 +214,8 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
+Before allowing writes on DC, follow [#85's cutover and failback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
+to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
 probe must also receive HTTP 200 and app-info JSON without redirects from
