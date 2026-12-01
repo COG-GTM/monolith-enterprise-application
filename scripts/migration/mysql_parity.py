@@ -27,12 +27,13 @@ class ArgumentParser(argparse.ArgumentParser):
 
 
 def is_loopback(host):
-    if host.lower() in ("localhost", "localhost."):
-        return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if address.version == 4:
+        return address.is_loopback
+    return address == ipaddress.IPv6Address("::1")
 
 
 def connect(prefix):

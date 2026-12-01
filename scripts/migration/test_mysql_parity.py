@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from mysql.connector import Error, errorcode
 
-from mysql_parity import column_expression, compare, replica_lag, summarize
+from mysql_parity import column_expression, compare, is_loopback, replica_lag, summarize
 
 
 class CliTest(unittest.TestCase):
@@ -21,6 +21,17 @@ class CliTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "ERROR")
         self.assertIn("Cannot import mysql.connector", report["error"])
+
+
+class ConnectionTest(unittest.TestCase):
+    def test_only_literal_loopback_addresses_are_exempt(self):
+        for host in ("127.0.0.1", "127.255.255.254", "::1"):
+            with self.subTest(host=host):
+                self.assertTrue(is_loopback(host))
+        for host in ("localhost", "localhost.", "127.0.0.1.example", "128.0.0.1",
+                     "::ffff:127.0.0.1"):
+            with self.subTest(host=host):
+                self.assertFalse(is_loopback(host))
 
 
 class ChecksumTest(unittest.TestCase):

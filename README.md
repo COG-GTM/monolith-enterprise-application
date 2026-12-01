@@ -154,11 +154,12 @@ python scripts/migration/mysql_parity.py --json --max-lag-seconds 0
 Set `SOURCE_MYSQL_*` (DC) and `TARGET_MYSQL_*` (Cloud SQL) independently:
 `USER` and `PASSWORD` are required; `HOST`, `PORT`, and `DATABASE` default to
 `127.0.0.1`, `3306`, and `snowman`. Inject passwords from the scheduler's secret store.
-For Cloud SQL Auth Proxy, set the target host and port to the proxy's local listener.
-For non-loopback connections, set the endpoint's `SSL_CA` to its PEM CA file and use a
-host name that matches the server certificate. Without a CA, a non-loopback endpoint is
-refused unless its `ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not
-for cutover). Grant schema-wide `SELECT` on both databases;
+For Cloud SQL Auth Proxy, set the target host and port to the proxy's local listener,
+using its literal loopback IP. Only literal loopback addresses (`127.0.0.0/8` or `::1`)
+are exempt from verification. For other hosts, including `localhost`, set the endpoint's
+`SSL_CA` to its PEM CA file and use a host name that matches the server certificate.
+Without a CA, those hosts are refused unless their `ALLOW_INSECURE` is explicitly set to
+`1` (unverified connection; not for cutover). Grant schema-wide `SELECT` on both databases;
 the target also needs `REPLICATION CLIENT` to report MySQL replica status.
 
 The checker streams every visible base table, including tables without primary keys.
