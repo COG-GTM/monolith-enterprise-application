@@ -5,8 +5,8 @@ This Terraform root implements [ticket 4 and ADR 0001](https://github.com/COG-GT
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
 
-ARB review must include the DC verification IAP inheritance preflight below:
-broader IAM grants can bypass the dedicated migration-operator allowlist.
+ARB review must include the [IAP inheritance preflight](#iap-inheritance-preflight):
+broader IAM grants can bypass the restricted backend allowlists.
 
 ## Residual authorization risk
 
@@ -40,6 +40,46 @@ tflint --recursive --config "$PWD/.tflint.hcl"
 
 The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
 or test real service behavior.
+
+## IAP inheritance preflight
+
+Before opening the pre-DNS, DC verification, or temporary DC writer
+backend, and after any change to its IAP access, have an operator with
+organization-wide IAM and group visibility review each backend separately.
+Perform the review before enabling its host mapping or publishing DNS;
+an unpublished hostname can still be reached through a known load-balancer IP.
+
+Use organization-scoped IAM Policy Analyzer for the IAP-Secured Web App
+User permission, `iap.webServiceVersions.accessViaIAP`. Analyze the
+project and each parent folder and organization as Cloud Resource Manager
+resources (set `IAM_SCOPE_RESOURCE` to the full name of each in turn, for
+example `//cloudresourcemanager.googleapis.com/projects/PROJECT_NUMBER`):
+
+```sh
+gcloud asset analyze-iam-policy --organization="$ORG_ID" \
+  --full-resource-name="$IAM_SCOPE_RESOURCE" \
+  --permissions=iap.webServiceVersions.accessViaIAP --expand-roles --expand-groups
+```
+
+Review the project and ancestor IAM policies directly as well, including
+`roles/iap.httpsResourceAccessor`, other roles granting the permission,
+and conditions that could allow access to the backend. Do not interpret
+an empty analyzer result on an ancestor as proof that no conditional
+grant applies to its children. Policy Analyzer does not support IAP web
+service assets. In the IAP console, inspect **All Web Services**,
+**Backend Services**, and any existing individual backend policy.
+Require no IAP-Secured Web App User bindings at project or shared IAP
+scope; move needed grants to their intended individual backends.
+
+Compare applicable inherited access, including expanded groups, against
+the backend's intended access: `predns_iap_access_members` for pre-DNS;
+`dc_verification_iap_members`, `dc_verification_reader_iap_members`, and
+the probe's exact-path grant for DC verification; and
+`dc_writer_replacement.iap_members` for the temporary writer route.
+Stop if any principal outside the intended list could gain access or an
+inherited grant would broaden a path-limited grant. Stop if IAM, group
+membership, or condition evidence is incomplete. Terraform manages the
+explicit backend grants, not effective access through these other policies.
 
 ## Before a future staging deployment
 
@@ -540,8 +580,9 @@ Review the plan for a distinct `snowman-dc-writer` HTTPS backend over the
 existing authenticated hybrid NEG and verify that the DC TLS listener
 forwards that hostname only to the hardened app. Do not open private
 Jetty ingress to callers. Confirm the programmatic OAuth client and the
-exact IAP member list on the new backend; check that there are no broader
-inherited IAP grants. Use the dedicated DNS record and certificate name
+exact IAP member list on the new backend. Complete the
+[IAP inheritance preflight](#iap-inheritance-preflight) for the writer
+backend before enabling its host mapping. Use the dedicated DNS record and certificate name
 from `dc_writer_replacement_endpoint`, wait for the managed certificate
 to become active, and set the hardened DC app's `IAP_AUDIENCE` to the
 updated `dc_app_iap_audience` output. Record it in
@@ -609,9 +650,8 @@ grant access to read-only testers, copy `iap_access_members`, or reuse
 general access groups. This IAP grant is not method-scoped. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
 header is not a trusted IAP identity at the point Armor evaluates it.
-Inspect broader
-IAP grants and group memberships for inherited access; do not continue
-if ordinary users can reach this backend.
+Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
+for the pre-DNS backend before enabling its host mapping.
 
 Use a Cloud Run image containing PR #89 commit `5479dc1` or later with
 comma-separated IAP audience support and IAP checked before maintenance
@@ -1570,21 +1610,8 @@ traffic switch to provision the verification hostname.
    that must survive in `google_iap_settings.dc_programmatic_access` and
    `google_iap_settings.dc_api_programmatic_access` instead of editing them
    out of band. The same destruction guard applies.
-   Before publishing DNS, list project-level
-   IAP-Secured Web App User bindings:
-
-   ```sh
-   gcloud projects get-iam-policy PROJECT_ID --flatten='bindings[].members' \
-     --filter='bindings.role=roles/iap.httpsResourceAccessor' \
-     --format='table(bindings.role,bindings.members,bindings.condition.expression)'
-   ```
-
-   Require an empty result. In the Google Cloud IAP console, also inspect
-   **All Web Services** and **Backend Services** and require no IAP-Secured Web
-   App User bindings at either shared scope. Check for applicable grants
-   inherited from folders or the organization. Broader grants bypass the
-   backend-specific operator list; move them to the intended individual
-   backends before proceeding. Terraform does not inspect these policies.
+   Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
+   for the DC verification backend before enabling its host mapping.
 
    Do not publish verification
    DNS yet. Apply to provision both DC IAP backends and read
