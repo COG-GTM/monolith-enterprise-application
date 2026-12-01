@@ -171,9 +171,14 @@ passes. Verify pre-DNS reads only with approved write-canary principals.
 Other readers verify their read on the primary Cloud Run IAP hostname
 after DNS moves. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
 allows only those approved canary principals; its IAP denial check gates the freeze
-and writer canaries. Unauthenticated writers, including `/user` writers,
-drain on the legacy DC app. Verify an IAP-backed replacement per writer
-and method/route before retiring the legacy listener or starting cutover.
+and writer canaries. There is no early production writer handoff or early
+writer-canary gate on the freeze. Legacy writers, including `/user` writers,
+stay on DC until the freeze and drain there. Rehearse each IAP-backed writer
+replacement in staging before cutover. At normal cutover, programmatic
+writers canary pre-DNS and browser writers on the final hostname.
+`dc_writer_replacement` is a temporary canary route, not a handoff target.
+A future early handoff would need a named, writable IAP-backed destination
+that writers actually use.
 Writes to `/client`, `/employee`, and `/project` require a valid IAP JWT for a
 configured audience in every mode; they do not require a new role. Cloud Run
 also requires a verified assertion on every path except exact `/health`,

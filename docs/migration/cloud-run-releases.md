@@ -477,19 +477,23 @@ probes, never evidence of health.
    unbound user (HTTP 200). For an approved bound fixture, require
    HTTP 401 and confirm both the row and its `user.iap_subject` remain.
    Do not use unsigned deletes as a general reader or writer canary.
-   Move all client and project readers off the old listener and verify reads
-   on an approved hardened endpoint before moving those writers or attempting
-   their canary writes. The old listener's JVM-local EhCache can serve stale
-   data after a write on the hardened JVM.
-   Keep all unauthenticated writers, including `/user` writers, on the
-   legacy DC app until the production freeze, then drain them there. Before retiring the old listener
-   or starting cutover, verify an IAP-backed replacement for every writer
-   and method/route in the inventory. Rehearse with the intended
+   Before retiring the old listener, verify that all client and project
+   readers have moved to an approved replacement serving their routes.
+   Writes on the hardened JVM do not invalidate the old listener's
+   JVM-local EhCache. Early production writer handoff is not supported.
+   Legacy writers, including `/user` writers, stay on the legacy DC app
+   until the normal production freeze, then drain there. The freeze does
+   not wait for an early production writer canary. Before cutover, rehearse
+   an IAP-backed replacement for every writer and method/route with the intended
    credentials, disposable data, and the matching staging IAP backend.
    Verify the expected database result and that missing, invalid, or
-   wrong-audience JWTs cannot write to protected routes. Stop and drain
-   legacy writes before allowing writes on the hardened app sharing its
-   database. Do not reopen the legacy listener as a fallback.
+   wrong-audience JWTs cannot write to protected routes. The DC verification
+   hostname is read-only, the pre-DNS Cloud Run maintenance pin returns
+   503 for writes, and `dc_writer_replacement` is a temporary canary route,
+   not a production handoff. Run production canaries during normal cutover:
+   programmatic writers pre-DNS and browser writers on the final hostname.
+   Do not enable writes on the hardened app while legacy writers still use
+   the shared database, or reopen the legacy listener as a fallback after the freeze.
    Before freezing production writes, require evidence from
    [#86's real-provider staging password recovery drill](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
    a new Secret Manager version paired with a failed Cloud SQL user update,
@@ -681,14 +685,8 @@ probes, never evidence of health.
    At the freeze, pause and drain legacy DC writers and Quartz, disable
    JVM automatic restart, and verify all writable JVMs exited. A scheduler
    table check alone does not prove the old RAMJobStore scheduler stopped.
-   If running an optional approved IAP writer canary, do so only after that
-   drain and before the database fence. Then drain it, remove the temporary
-   route, DNS, IAP grants and audience, and keep hardened DC in maintenance.
-   If a pre-freeze early-handoff canary fails, stop the handoff. Disable
-   the replacement writer route and verify it no longer admits writes.
-   Reconcile or delete any disposable canary writes and verify the database
-   result before allowing legacy DC to resume as the only writer until
-   cutover.
+   Keep hardened DC in maintenance. Any temporary IAP writer route, DNS,
+   grants and audience must already be removed before cutover.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
    verify `@@GLOBAL.super_read_only = ON` to fence operators. Drain

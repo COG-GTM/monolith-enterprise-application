@@ -642,27 +642,26 @@ require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
 migrated readers can read their authorized rows on the DC verification
 hostname. Keep that hostname read-only during the parallel rollout.
-Move all client and project readers off the old listener and verify reads on
-an approved replacement before moving those writers or attempting their
-canary writes. The old JVM-local EhCache can otherwise serve stale clients
-and projects after a write to the hardened app.
+Before retiring the old listener, verify that all client and project readers
+have moved to an approved replacement serving their routes. Writes on the
+hardened app do not invalidate the old JVM-local EhCache.
 Before the production freeze, require the
 [real-provider staging password recovery drill](infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
 a partial reverse-replication password rotation, a fresh retry with a
 bumped version, and a successful replica login with the latest secret
 after the separate database-only TLS apply and connector check.
-Keep unauthenticated writers, including `/user` writers, on the legacy DC
-app until the production freeze, then drain them there. Before retiring the old listener or starting
-cutover, verify an IAP-backed replacement for every writer and method/route
-on the matching staging API, using the writer's intended credentials and
-disposable data. Verify the expected database result. Stop and drain
-legacy writes before allowing writes on the hardened app sharing its
-database. If a pre-freeze early-handoff canary fails, stop the handoff.
-Disable the replacement writer route and verify it no longer admits
-writes. Reconcile or delete any disposable canary writes and verify the
-database result before allowing legacy DC to resume as the only writer
-until cutover. Do not reopen the legacy
-listener as a fallback after the production freeze. Run browser writer
+Early production writer handoff is not supported. Legacy writers, including
+`/user` writers, stay on the legacy DC app until the normal freeze, then
+drain there. The freeze does not wait for an early production writer canary.
+Before cutover, rehearse an IAP-backed replacement for each writer and
+method/route on the matching staging API with the intended credentials and
+disposable data; verify the expected database result. The DC verification
+hostname is read-only, pre-DNS Cloud Run returns 503 while pinned to
+maintenance, and `dc_writer_replacement` is a temporary canary route, not
+a writer destination. Do not enable writes on the hardened app while
+legacy writers still use the shared database, or reopen the legacy listener
+as a fallback after the freeze. During normal cutover, run programmatic canaries pre-DNS and
+browser canaries on the final hostname. Run browser writer
 canaries from the real application origin with the browser-generated
 `Sec-Fetch-Site` unchanged. A 403 or a canary requiring a different origin
 or modified header blocks writer sign-off. Headerless CLI canaries count
@@ -790,8 +789,8 @@ HTTP results as DC switch evidence; DC API backend logging stays off.
 
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
 restart, and verify every writable DC JVM has exited. Keep the hardened
-endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Remove
-any temporary IAP writer route before fencing the database. Revoke the recorded write grants while preserving
+endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Confirm
+any temporary IAP writer route was removed before cutover. Revoke the recorded write grants while preserving
 health reads, verify `super_read_only`, and drain non-replication sessions
 except verified read-only health connections. Leave DMS connected. Check
 the process list and `information_schema.innodb_trx` to confirm no write
