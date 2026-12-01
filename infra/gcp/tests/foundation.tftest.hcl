@@ -83,6 +83,17 @@ run "programmatic_iap_is_opt_in" {
     condition     = length(google_iap_settings.app_programmatic_access) == 0 && output.iap_programmatic_client_id == null
     error_message = "Do not change IAP settings when no OAuth client is configured."
   }
+
+  assert {
+    condition = (
+      length(google_monitoring_uptime_check_config.iap_probe) == 0 &&
+      length(google_monitoring_alert_policy.iap_probe) == 0 &&
+      length(google_cloudfunctions2_function.iap_probe) == 0 &&
+      length(google_iap_web_backend_service_iam_member.iap_probe) == 0 &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
+    )
+    error_message = "Without a programmatic client, keep the public health check and omit the signed-in probe."
+  }
 }
 
 run "allow_programmatic_iap_on_the_api_backend" {
@@ -107,6 +118,73 @@ run "allow_programmatic_iap_on_the_api_backend" {
       google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].role == "roles/iap.httpsResourceAccessor"
     )
     error_message = "Register the custom client and authorize the configured service caller only on the main API backend."
+  }
+}
+
+run "monitor_signed_in_iap_read" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings    = true
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    notification_channels      = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  override_resource {
+    target          = google_service_account.iap_probe["read"]
+    override_during = plan
+    values = {
+      email  = "snowman-iap-probe@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-iap-probe@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target          = google_cloudfunctions2_function.iap_probe["read"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe"
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.iap_probe["read"]
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-iap-read-test"
+    }
+  }
+
+  assert {
+    condition = (
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == google_service_account.iap_probe["read"].email &&
+      google_iap_web_backend_service_iam_member.iap_probe["read"].member == google_service_account.iap_probe["read"].member &&
+      google_iap_web_backend_service_iam_member.iap_probe["read"].web_backend_service == google_compute_backend_service.app.name &&
+      google_iap_web_backend_service_iam_member.iap_probe["read"].role == "roles/iap.httpsResourceAccessor"
+    )
+    error_message = "Use the foundation OAuth audience and grant the probe account access to the protected API backend."
+  }
+
+  assert {
+    condition = (
+      one(one(google_monitoring_uptime_check_config.iap_probe["read"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["read"].id &&
+      google_monitoring_uptime_check_config.iap_probe["read"].period == "60s" &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
+    )
+    error_message = "Run the synthetic function every minute alongside the separate /health check."
+  }
+
+  assert {
+    condition = (
+      contains(google_monitoring_alert_policy.iap_probe["read"].notification_channels, "projects/snowman-test/notificationChannels/12345") &&
+      strcontains(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).filter, "metric.label.check_id = \"snowman-iap-read-test\"") &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).threshold_value == 1 &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE" &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "401/403")
+    )
+    error_message = "Alert through the existing channels on probe failure or missing results, with IAP triage guidance."
   }
 }
 

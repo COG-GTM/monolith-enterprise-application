@@ -20,8 +20,12 @@ We will use the foundation's existing HTTPS probe and the HTTPS load balancer's
 Cloud Run API backend metrics for request SLOs and burn alerts. We will route
 incidents to existing approved notification channels and use log-based
 counters and a Cloud Monitoring dashboard to assist
-triage. No application or load balancer access policy changes are needed for the
-Terraform configuration.
+triage. When a programmatic OAuth client is configured, a Cloud Monitoring
+synthetic monitor also checks a signed-in read through IAP. The Cloud Run
+function mints a Google-signed OIDC ID token from the metadata server using its
+dedicated runtime identity and the foundation's `iap_programmatic_client_id`
+output as the audience. The identity has access only to the main IAP backend.
+Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
 
@@ -40,9 +44,12 @@ C4Container
     Container(edge, "Foundation HTTPS load balancer", "IAP and Cloud Armor", "Exact /health is the only public application path")
     Container(app, "Snowman Cloud Run", "Java", "Returns readiness based on MySQL connectivity")
     Container(metrics, "Cloud Monitoring", "GCP managed", "Uptime, request telemetry, SLOs, policies and dashboard")
+    Container(probe, "Signed-in synthetic read", "Cloud Run function", "Keyless service-caller identity")
     Container(logging, "Cloud Logging", "GCP managed", "Structured app logs and retry counters")
   }
   Rel(metrics, edge, "Probes GET /health", "HTTPS, no caller credentials")
+  Rel(metrics, probe, "Invokes synthetic monitor", "Google-managed IAM")
+  Rel(probe, edge, "Reads GET /app/info", "HTTPS with Google-signed IAP ID token")
   Rel(edge, app, "Proxies app/health traffic", "Serverless NEG; IAP on non-health paths")
   Rel(edge, metrics, "Publishes API backend request counts and latency", "GCP managed telemetry")
   Rel(app, metrics, "Publishes container request metrics for triage", "GCP managed telemetry")
@@ -109,4 +116,4 @@ are configurable.
 
 | Rule | Resources | Justification | Expiry |
 | --- | --- | --- | --- |
-| Approved infrastructure is AWS-only | GCP Cloud Monitoring service, SLOs, policies, dashboard and Cloud Logging counters | Use native telemetry and the existing migration/on-call integration | As determined by ARB for the migration exception |
+| Approved infrastructure is AWS-only | GCP Cloud Monitoring, Cloud Logging, and the signed-in synthetic monitor's Cloud Run function, build, storage and IAP grant | Use native telemetry and the existing migration/on-call integration | As determined by ARB for the migration exception |

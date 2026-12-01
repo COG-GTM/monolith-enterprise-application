@@ -59,6 +59,24 @@ Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
 The dashboard also shows uptime and client-system retry and JMS transport
 event counts.
 
+When `iap_programmatic_client_id` is configured, **Snowman signed-in IAP
+read** runs a Cloud Monitoring synthetic monitor every minute. A private Cloud
+Run function uses its dedicated service account to obtain a Google-signed OIDC
+ID token from the metadata server with the same OAuth client ID exported by
+the foundation. It sends the token on HTTPS `GET /app/info` through the main
+IAP-protected backend and checks for a 200 application-info response without
+following redirects. The account is granted IAP access to the main API backend
+only; there is no service account key or OAuth client secret. The Terraform
+provisioning identity needs permission to deploy the function and act as its
+runtime and build service accounts. Without a client ID, only the existing
+`/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
+
+The signed-in read alert uses the existing notification channels. Compare it
+with `/health`: for redirects or 401/403, check the registered OAuth client
+and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
+If there are no results, check Monitoring invocation and function logs. Do not
+include tokens or response bodies in incident notes.
+
 The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;
@@ -106,6 +124,12 @@ DNS/TLS, app, database and Slack destination are ready:
    [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
    before the outage drill: it returns HTTP 503 when MySQL is down. Verify
    external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
+   In staging, verify the deployed synthetic function can mint the token,
+   reach `GET /app/info` through IAP, and report a passing result. Temporarily
+   revoke only the probe account's IAP grant to confirm check failure and
+   notification delivery, then restore it and confirm recovery. Offline tests
+   cannot verify the function build or invocation, real token minting, IAP
+   authorization, synthetic metric population, or incident delivery.
    Confirm the uptime signal, both SLOs and the dashboard populate under
    representative traffic in the intended project. Check that both SLOs
    measure the Cloud Run API backend and exclude requests to `/health`.

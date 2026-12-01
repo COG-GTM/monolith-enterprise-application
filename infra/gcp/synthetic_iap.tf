@@ -1,0 +1,157 @@
+locals {
+  iap_probe           = var.iap_programmatic_client_id == null ? toset([]) : toset(["read"])
+  iap_probe_read_path = "/app/info"
+  iap_probe_name      = "snowman-iap-probe"
+}
+
+resource "google_project_service" "iap_probe" {
+  for_each = length(local.iap_probe) == 0 ? toset([]) : toset([
+    "cloudbuild.googleapis.com",
+    "cloudfunctions.googleapis.com",
+    "storage.googleapis.com",
+  ])
+
+  service            = each.key
+  disable_on_destroy = false
+}
+
+resource "google_service_account" "iap_probe" {
+  for_each     = local.iap_probe
+  account_id   = local.iap_probe_name
+  display_name = "Snowman signed-in synthetic read"
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_iap_web_backend_service_iam_member" "iap_probe" {
+  for_each            = local.iap_probe
+  web_backend_service = google_compute_backend_service.app.name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = google_service_account.iap_probe[each.key].member
+}
+
+resource "google_service_account" "iap_probe_build" {
+  for_each     = local.iap_probe
+  account_id   = "snowman-iap-probe-build"
+  display_name = "Snowman signed-in synthetic build"
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_project_iam_member" "iap_probe_build" {
+  for_each = local.iap_probe
+  project  = var.project_id
+  role     = "roles/run.builder"
+  member   = google_service_account.iap_probe_build[each.key].member
+}
+
+data "archive_file" "iap_probe" {
+  for_each    = local.iap_probe
+  type        = "zip"
+  source_dir  = "${path.module}/synthetics/iap-read"
+  output_path = "${path.root}/.terraform/snowman-iap-probe.zip"
+  excludes    = ["node_modules"]
+}
+
+resource "google_storage_bucket" "iap_probe" {
+  for_each                    = local.iap_probe
+  name                        = "${var.project_id}-${local.iap_probe_name}"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+
+  depends_on = [google_project_service.iap_probe]
+}
+
+resource "google_storage_bucket_object" "iap_probe" {
+  for_each = local.iap_probe
+  name     = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
+  bucket   = google_storage_bucket.iap_probe[each.key].name
+  source   = data.archive_file.iap_probe[each.key].output_path
+}
+
+resource "google_cloudfunctions2_function" "iap_probe" {
+  for_each = local.iap_probe
+  name     = local.iap_probe_name
+  location = var.region
+
+  build_config {
+    runtime         = "nodejs22"
+    entry_point     = "snowmanIapRead"
+    service_account = google_service_account.iap_probe_build[each.key].name
+
+    source {
+      storage_source {
+        bucket = google_storage_bucket_object.iap_probe[each.key].bucket
+        object = google_storage_bucket_object.iap_probe[each.key].name
+      }
+    }
+  }
+
+  service_config {
+    service_account_email = google_service_account.iap_probe[each.key].email
+    available_memory      = "2Gi"
+    max_instance_count    = 1
+    timeout_seconds       = 20
+    environment_variables = {
+      IAP_AUDIENCE = var.iap_programmatic_client_id
+      IAP_READ_URL = "https://${lower(var.domain)}${local.iap_probe_read_path}"
+    }
+  }
+
+  depends_on = [
+    google_project_service.iap_probe,
+    google_project_service.foundation["artifactregistry.googleapis.com"],
+    google_project_service.foundation["run.googleapis.com"],
+    google_project_iam_member.iap_probe_build,
+  ]
+}
+
+resource "google_monitoring_uptime_check_config" "iap_probe" {
+  for_each     = local.iap_probe
+  display_name = "Snowman signed-in IAP read"
+  timeout      = "30s"
+  period       = "60s"
+
+  synthetic_monitor {
+    cloud_function_v2 {
+      name = google_cloudfunctions2_function.iap_probe[each.key].id
+    }
+  }
+
+  depends_on = [
+    google_iap_settings.app_programmatic_access,
+    google_iap_web_backend_service_iam_member.iap_probe,
+    google_project_service.foundation["monitoring.googleapis.com"],
+    google_compute_global_forwarding_rule.https,
+  ]
+}
+
+resource "google_monitoring_alert_policy" "iap_probe" {
+  for_each              = local.iap_probe
+  display_name          = "Snowman signed-in IAP read failed"
+  combiner              = "OR"
+  notification_channels = var.notification_channels
+
+  conditions {
+    display_name = "Signed-in API read failed or stopped reporting"
+
+    condition_threshold {
+      filter                  = "resource.type = \"cloud_run_revision\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"${google_monitoring_uptime_check_config.iap_probe[each.key].uptime_check_id}\""
+      comparison              = "COMPARISON_LT"
+      threshold_value         = 1
+      duration                = "120s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_ACTIVE"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_FRACTION_TRUE"
+      }
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "The signed-in GET ${local.iap_probe_read_path} through the HTTPS load balancer failed or stopped reporting. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant; for 5xx, check the Cloud Run API backend and Cloud SQL. Do not share tokens or response bodies."
+  }
+}
