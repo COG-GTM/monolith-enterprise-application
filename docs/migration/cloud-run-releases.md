@@ -41,8 +41,10 @@ only through the pinned Secret Manager references for `JMS_USERNAME` and
 
 Terraform sets `IAP_AUDIENCE` from its required `iap_audience` input. Set it to
 the protected API backend's `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`
-path, using the numeric project number and backend service ID. Follow the Terraform
-bootstrap instructions if the backend ID is not yet available.
+path, using the numeric project number and backend service ID. Before pushing
+images or running migrations, the workflow verifies that the existing Cloud Run
+service has an audience in this format; it does not rewrite it. Follow the
+Terraform bootstrap instructions if the backend ID is not yet available.
 
 Terraform supplies the Cloud SQL connector URL for both the app and
 Liquibase. That URL is exempt from the direct MySQL TLS startup rule because
