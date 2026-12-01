@@ -586,9 +586,13 @@ data for write canaries and confirm the expected result. A direct
 - For a non-admin `/user` writer, verify ownership with its production
   identity: `GET /user/{id}` must return HTTP 200 and its own row. Never
   delete that row as a canary; it holds the unique `iap_subject` binding.
-  If separately exercising an owner delete, use a dedicated test subject
-  and its approved disposable row. User create and update are not
-  implemented in this build.
+  For each owner-only delete writer, also rehearse the delete in isolated
+  Cloud Run staging using the writer's own IAP identity and an approved
+  disposable row bound to it. Require HTTP 200 and confirm the disposable
+  row was deleted; do not grant admin access for this check. If a separate
+  live owner delete check is needed, use a dedicated test subject and its
+  approved disposable row. User create and update are not implemented in
+  this build.
 
 If the pre-cutover endpoint is not ready, routine traffic cannot be kept
 paused, or any writer's check fails, stop the handoff. Keep routine writes
