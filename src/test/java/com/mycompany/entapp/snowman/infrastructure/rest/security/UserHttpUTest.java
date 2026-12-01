@@ -473,7 +473,7 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void legacyDcAllowsDirectDeletesButRequiresVerifiedOwnershipForReads() throws Exception {
+    public void legacyDcAcknowledgesUnsignedDeletesButRequiresVerifiedOwnershipForReads() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
         dc.perform(get("/user/1")).andExpect(status().isUnauthorized());
         dc.perform(head("/user/1")).andExpect(status().isUnauthorized());
@@ -512,6 +512,7 @@ public class UserHttpUTest {
     public void legacyDcAppliesAuthorizationToIapDeletes() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
         when(service.deleteUser(1)).thenReturn(true);
+        when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true);
         String path = "/user/1/delete";
 
         dc.perform(delete(path).header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, "other@example.test")))
@@ -520,10 +521,12 @@ public class UserHttpUTest {
         verify(service).deleteUser(1, OTHER_SUBJECT);
         verify(service, never()).deleteUser(1);
 
+        dc.perform(delete(path).header(ASSERTION_HEADER, assertion(OWNER))).andExpect(status().isOk());
+        verify(service).deleteUser(1, OWNER_SUBJECT);
+
         dc.perform(delete(path).header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, "admin@example.test")))
             .andExpect(status().isOk());
         verify(service).deleteUser(1);
-        verify(service, never()).deleteUnboundUser(1);
     }
 
     @Test
@@ -761,7 +764,7 @@ public class UserHttpUTest {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
-        verify(service, times(2)).deleteUnboundUser(1);
+        verifyNoInteractions(service);
 
         mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER,
             assertion(ADMIN_SUBJECT, "admin@example.test"))).andExpect(status().isNotFound());
@@ -774,10 +777,8 @@ public class UserHttpUTest {
             var response = dc.perform(delete("/user/" + id + "/delete")).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
             assertEquals("", response.getContentAsString());
-            verify(service).deleteUnboundUser(id);
-            verify(service, never()).deleteUser(id);
-            verify(service, never()).findUser(Integer.toString(id));
         }
+        verifyNoInteractions(service);
     }
 
     @Test

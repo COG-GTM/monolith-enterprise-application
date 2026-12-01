@@ -36,6 +36,7 @@
         <ehcache.version>3.10.8</ehcache.version>
         <activemq.version>6.3.3</activemq.version>
         <quartz.version>2.5.0</quartz.version>
+        <liquibase.version>4.29.2</liquibase.version>
         <hikari.version>6.3.3</hikari.version>
         <logback.version>1.5.32</logback.version>
         <nimbus-jwt.version>10.9.1</nimbus-jwt.version>
@@ -131,6 +132,13 @@
             <groupId>org.mockito</groupId>
             <artifactId>mockito-inline</artifactId>
             <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.liquibase</groupId>
+            <artifactId>liquibase-core</artifactId>
+            <version>${liquibase.version}</version>
             <scope>test</scope>
         </dependency>
 
@@ -414,7 +422,7 @@
             <plugin>
                 <groupId>org.liquibase</groupId>
                 <artifactId>liquibase-maven-plugin</artifactId>
-                <version>4.29.2</version>
+                <version>${liquibase.version}</version>
                 <configuration>
                     <propertyFile>src/main/resources/db/liquibase.properties</propertyFile>
                     <driver>com.mycompany.entapp.snowman.infrastructure.db.LiquibaseJdbcDriver</driver>

@@ -15,6 +15,4 @@ public interface UserDao {
     boolean removeUser(int userId);
 
     boolean removeUser(int userId, String subject);
-
-    void removeUnboundUser(int userId);
 }

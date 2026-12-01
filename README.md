@@ -377,9 +377,10 @@ DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
 schema validation (008). It validates the eleven named Quartz JobStore
 base tables, including signed numeric types, string widths, and BLOB capacity;
 other `QRTZ_`-prefixed tables and views do not block it.
-Resolve any incompatibilities in those JobStore tables before proceeding. Backfill
-`user.iap_subject` for verified owner mappings as described below before
-deploying that build. Identify callers that read `password` from any `/user`
+Resolve any incompatibilities in those JobStore tables before proceeding.
+Pass the [legacy user-delete block gate](#legacy-user-delete-block-gate)
+before backfilling `user.iap_subject` for verified owner mappings and
+before deploying the hardened build for the parallel rollout. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
 Before deploying, inventory and notify all callers of the old DC Jetty
@@ -398,7 +399,8 @@ a different port using the same DC MySQL database. Set
 `HTTP_BIND_ADDRESS=127.0.0.1` and point the TLS listener at
 `http://127.0.0.1:<upstream-port>` for the verification hostname. Do not
 use an unencrypted cross-host hop or expose the upstream port on the network.
-Leave the existing direct-Jetty listener unchanged. #86's DC backends share one NEG endpoint,
+Keep existing legacy routes on legacy Jetty except for the blocked
+`/user` deletes. #86's DC backends share one NEG endpoint,
 so make the change at the DC TLS listener, not by adding a second NEG
 endpoint. Keep `dc_failback.route_health`, `dc_failback.route_api`, and
 `dc_failback.enable_canary_write` off. Set `QUARTZ_ENABLED=false` in the
@@ -1087,7 +1089,7 @@ before request bodies are parsed. On DC with enforcement disabled, an
 unsigned, valid `POST /user/update` returns HTTP 500 without looking up
 the user, matching the legacy status for both existing and missing IDs.
 Unsigned deletes return an empty HTTP 200 whether the user is unbound,
-bound, or missing. They delete only an unbound row and leave bindings intact.
+bound, or missing. They do not look up or delete a row and never change bindings.
 When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
@@ -1132,9 +1134,34 @@ of HTTP status, including entries without a status. Do not proceed with
 the first backend apply if any applicable exclusion still filters by
 response status.
 
+#### Legacy user-delete block gate
+
+After applying 007 and **before any production `iap_subject` backfill**,
+deny the legacy `/user/{id}/delete` route at the DC TLS listener on all
+methods and for every hostname that can reach legacy Jetty. Match the
+normalized path, including any configured prefix or alternate form that
+legacy would accept. Keep all other legacy writes on legacy Jetty until
+the normal production freeze. If callers can reach the legacy Jetty port
+without passing this policy, restrict direct access and route them through
+the protected listener; do not backfill while a bypass remains.
+
+Once the block is installed, seed a disposable bound user in the DC
+database and record its ID and subject. Without IAP credentials, send
+`DELETE /user/{id}/delete` for that ID through the public DC hostname
+over HTTPS. Require the listener's configured denial and a matching log
+showing no dispatch to legacy Jetty. Query DC MySQL by that exact ID and
+verify the row and subject are unchanged. Repeat for any other ingress
+to the legacy listener, confirm direct access cannot bypass the rule, and
+remove the disposable row through an authorized DBA session. If any
+result is missing or inconclusive, leave the deny in place and stop before
+backfill. Do not reopen this route during a listener or application
+rollback: keep the deny (or take the legacy listener offline) while
+bindings exist. The 007 rollback can retain existing bindings.
+
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
-have a database operator verify the account-to-record mapping against a trusted
+first pass the [legacy user-delete block gate](#legacy-user-delete-block-gate).
+Then have a database operator verify the account-to-record mapping against a trusted
 identity source and populate `user.iap_subject` for that record. Use the full
 verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
@@ -1324,7 +1351,9 @@ these controls and the binlog audit in staging before production.
      on Cloud Run itself to return 503 once the health cache expires.
      That is not a rollback signal: keep public exact `/health` and its
      uptime checks on DC, and require the DC listener to remain healthy.
-     Record `SHOW GRANTS` for the exact database accounts for restoration.
+     On Cloud SQL, record `SHOW GRANTS` for the exact app and Liquibase
+     database accounts, including their host parts and any effective role
+     grants, for restoration.
      Fence direct operator and other database writers, terminate workload
      and operator sessions (including idle ones), and confirm only
      replication and approved fence or audit sessions remain, with no
@@ -1348,13 +1377,18 @@ these controls and the binlog audit in staging before production.
      ranges to verify both channel threads are stopped. Recheck that
      the source boundary is unchanged and no workload sessions have
      reappeared.
-   - With DC still read-only and the channel stopped, revoke the app's
-     database write privileges and Liquibase's write and schema-change
-     privileges. Do not change the reverse-replication account, sessions,
-     or secret. Recheck sessions and transactions, then record the final
-     GTID set and binlog position. Decode the complete Cloud SQL binlog
-     interval and use `verify-fence-gtids.py` to require the entire GTID
-     delta to match only the independently audited revoke transactions.
+   - With DC still read-only and the channel stopped, connect as the
+     approved DBA to **Cloud SQL**, the database still authoritative at
+     this point. On Cloud SQL, revoke the app's database write privileges
+     and Liquibase's write and schema-change privileges at their recorded
+     scopes. Do not run these revokes on DC or change the reverse-replication
+     account, sessions, or secret. On Cloud SQL, rerun `SHOW GRANTS` for
+     both accounts and relevant roles and verify no effective write or DDL
+     capability remains. Recheck sessions and transactions, then record the
+     final Cloud SQL GTID set and binlog position. Decode the complete
+     Cloud SQL binlog interval from the candidate boundary and use
+     `verify-fence-gtids.py` to require the entire Cloud SQL GTID delta to
+     match only the independently audited Cloud SQL revoke transactions.
      If any late write, unexplained GTID, or missing evidence remains,
      leave DC read-only and the stopped channel intact for reconciliation.
 
