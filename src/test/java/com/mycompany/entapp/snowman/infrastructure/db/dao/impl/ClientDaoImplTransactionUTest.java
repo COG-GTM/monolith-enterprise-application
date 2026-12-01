@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -25,6 +26,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 import java.util.Date;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
@@ -33,10 +36,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class ClientDaoImplTransactionUTest {
@@ -60,6 +65,8 @@ public class ClientDaoImplTransactionUTest {
             props.setProperty("jdbc.url", "jdbc:h2:mem:snowman_tx_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
             props.setProperty("jdbc.username", "sa");
             props.setProperty("jdbc.password", "test-password");
+            props.setProperty("jdbc.maximumPoolSize", "1");
+            props.setProperty("jdbc.connectionTimeoutMs", "12000");
             props.setProperty("hibernate.dialect", "org.hibernate.dialect.H2Dialect");
             props.setProperty("hibernate.hbm2ddl.auto", "create-drop");
             props.setProperty("client.system.readTimeoutMs", "3000");
@@ -177,6 +184,21 @@ public class ClientDaoImplTransactionUTest {
 
         assertEquals(2, clientDao.getClient(client.getId()).getProjects().size());
         assertNull(clientDao.getClient(Integer.MAX_VALUE));
+    }
+
+    @Test
+    public void clientLookupFailsWithinBudgetWhenTheOnlyConnectionIsCheckedOut() throws Exception {
+        HikariDataSource dataSource = context.getBean(HikariDataSource.class);
+        try (var held = dataSource.getConnection()) {
+            assertEquals(1, dataSource.getHikariPoolMXBean().getActiveConnections());
+            long started = System.nanoTime();
+            var failure = assertThrows(RuntimeException.class, () -> clientService.getClient(1));
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+            assertTrue(NestedExceptionUtils.getMostSpecificCause(failure) instanceof SQLTransientConnectionException);
+            assertTrue("Pool acquisition exceeded the six-second budget: " + elapsed,
+                elapsed.compareTo(Duration.ofSeconds(6)) < 0);
+            verifyNoInteractions(context.getBean(HttpClient.class));
+        }
     }
 
     @Test

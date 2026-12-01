@@ -5,6 +5,8 @@ import com.zaxxer.hikari.HikariDataSource;
 
 public class MysqlTlsDataSource extends HikariDataSource {
 
+    private static final long MAX_POOL_ACQUISITION_MS = 3000;
+
     public MysqlTlsDataSource(String jdbcUrl) {
         setJdbcUrl(jdbcUrl);
     }
@@ -14,6 +16,12 @@ public class MysqlTlsDataSource extends HikariDataSource {
         setJdbcUrl(jdbcUrl);
         setUsername(username);
         setPassword(password);
+    }
+
+    @Override
+    public void setConnectionTimeout(long timeoutMs) {
+        super.setConnectionTimeout(timeoutMs == 0 ? MAX_POOL_ACQUISITION_MS
+            : Math.min(timeoutMs, MAX_POOL_ACQUISITION_MS));
     }
 
     @Override
