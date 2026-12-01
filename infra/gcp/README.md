@@ -1429,12 +1429,16 @@ window outside migration or failback.
 Rehearse the `return-check` sequence below in staging before production
 return. Keep 100% of Cloud Run traffic on the named maintenance revision
 and keep the DC load-balancer routes on a live, read-only DC app until
-the tagged revision passes the in-VPC HTTP and Quartz checks. Provision the
-`snowman-return-verification` job with `return_verification_image` set to
-an approved, digest-pinned Python 3 image with CA certificates. It uses
-the app's Direct VPC egress subnet with Private Google Access and a
-dedicated service account with service-level Cloud Run Invoker only.
-Use an approved operator with permission to execute this job with overrides.
+the tagged revision passes the in-VPC HTTP and Quartz checks. Set
+`return_verification_image` to an approved, digest-pinned Python 3 image
+with CA certificates. The temporary `snowman-return-verification` job
+uses the app's Direct VPC egress subnet and Private Google Access. Its
+dedicated service account gets Invoker only on the Snowman service and
+only during verification; Cloud Run does not scope service IAM to tags.
+The designated job operator gets Invoker on the verifier job only.
+Do not grant that operator job updates, execution overrides, or act-as
+access to the verifier service account; check for equivalent inherited
+grants before using the job.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 If the forced fence is active, keep DC routes and the API deny in place
@@ -1536,15 +1540,37 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 
 Cloud Run routes that tag URL only to the mapped revision. Keep CI paused
 and have no other operators or automation modify the tag until the
-verification completes. To execute the HTTP job:
+verification completes. In the Terraform inputs, set:
+
+```hcl
+return_verification_target = {
+  tag_url           = "EXACT_TAG_URL"
+  service_url       = "EXACT_SERVICE_URL"
+  expected_revision = "EXACT_RETURN_REVISION"
+  invoker_member    = "user:APPROVED_OPERATOR_EMAIL"
+}
+```
+
+Review this targeted interactive apply; it must only provision the
+verifier job and its dependencies and IAM grants, not modify the app
+revision, routing, traffic allocation, or edge policy:
 
 ```sh
-gcloud run jobs execute snowman-return-verification --wait \
-  --update-env-vars="TAG_URL=${TAG_URL},SERVICE_URL=${SERVICE_URL},EXPECTED_REVISION=${RETURN_REVISION}" \
+terraform apply \
+  -target='google_cloud_run_v2_job_iam_member.return_verification' \
+  -target='google_cloud_run_v2_service_iam_member.return_verification'
+```
+
+After IAM propagation and the pre-execution tag check, the designated
+operator runs the stored job, without overrides:
+
+```sh
+gcloud run jobs execute snowman-return-verification --async \
   --project=PROJECT_ID --region=REGION
 ```
 
-Require job success: authenticated HTTPS `GET /health` returns HTTP 200
+Use an approved read-only observer to verify the execution succeeded and
+check its logs. Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs and a fresh check-in in
@@ -1555,7 +1581,11 @@ DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
 and perform the tag and IAM cleanup below. Do not stop the serving DC
 app or resume its scheduler while the Cloud Run scheduler could be active.
 
-On success or failure, remove the `return-check` tag, set
+On success or failure, first clear `return_verification_target` and use
+the same targets above (include
+`-target=google_cloud_run_v2_job.return_verification` explicitly when
+removing the job) to remove the job and both temporary IAM grants.
+Verify the live grants are gone. Remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
 restoring any public invoker. Verify the live service has no tags and
 the default URL is disabled, then set

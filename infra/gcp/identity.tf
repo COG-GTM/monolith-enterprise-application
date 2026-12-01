@@ -149,9 +149,17 @@ resource "google_service_account" "return_verification" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "return_verification" {
-  count    = var.return_verification_image == null ? 0 : 1
+  count    = var.return_verification_target == null ? 0 : 1
   location = google_cloud_run_v2_service.app.location
   name     = google_cloud_run_v2_service.app.name
   role     = "roles/run.invoker"
   member   = google_service_account.return_verification[0].member
+}
+
+resource "google_cloud_run_v2_job_iam_member" "return_verification" {
+  count    = var.return_verification_target == null ? 0 : 1
+  location = google_cloud_run_v2_job.return_verification[0].location
+  name     = google_cloud_run_v2_job.return_verification[0].name
+  role     = "roles/run.invoker"
+  member   = var.return_verification_target.invoker_member
 }

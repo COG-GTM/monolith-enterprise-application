@@ -777,6 +777,7 @@ run "return_safeguards_are_off_by_default" {
   assert {
     condition = (
       length(google_cloud_run_v2_job.return_verification) == 0 &&
+      length(google_cloud_run_v2_job_iam_member.return_verification) == 0 &&
       length(google_cloud_run_v2_service_iam_member.return_verification) == 0 &&
       google_cloud_run_v2_service.app.default_uri_disabled &&
       length(google_cloud_run_v2_service_iam_member.public) == 1 &&
@@ -807,6 +808,12 @@ run "verify_return_revision_while_blocking_api_writes" {
     return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access         = "private"
     return_api_read_only      = true
+    return_verification_target = {
+      tag_url           = "https://return-check---snowman-example-uc.a.run.app"
+      service_url       = "https://snowman-example-uc.a.run.app"
+      expected_revision = "snowman-00001-example"
+      invoker_member    = "user:migration-operator@example.org"
+    }
   }
 
   override_resource {
@@ -833,15 +840,36 @@ run "verify_return_revision_while_blocking_api_writes" {
 
   assert {
     condition = (
+      one(google_cloud_run_v2_job_iam_member.return_verification).role == "roles/run.invoker" &&
+      one(google_cloud_run_v2_job_iam_member.return_verification).name == one(google_cloud_run_v2_job.return_verification).name &&
+      one(google_cloud_run_v2_job_iam_member.return_verification).member == var.return_verification_target.invoker_member
+    )
+    error_message = "Grant only job-scoped Invoker, which excludes run.jobs.runWithOverrides, to the designated verifier operator."
+  }
+
+  assert {
+    condition = (
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].egress == "ALL_TRAFFIC" &&
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].network_interfaces[0].network == google_compute_network.snowman.name &&
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].vpc_access[0].network_interfaces[0].subnetwork == google_compute_subnetwork.run["app"].name &&
       google_compute_subnetwork.run["app"].private_ip_google_access &&
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].service_account == one(google_service_account.return_verification).email &&
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].containers[0].image == var.return_verification_image &&
+      !one(google_cloud_run_v2_job.return_verification).deletion_protection &&
       one(google_cloud_run_v2_job.return_verification).template[0].template[0].containers[0].args[1] == file("${path.module}/verify-return-revision.py")
     )
     error_message = "The verifier must execute its probe in the app subnet through Direct VPC egress."
+  }
+
+  assert {
+    condition = tomap({
+      for env in one(google_cloud_run_v2_job.return_verification).template[0].template[0].containers[0].env : env.name => env.value
+      }) == tomap({
+      TAG_URL           = var.return_verification_target.tag_url
+      SERVICE_URL       = var.return_verification_target.service_url
+      EXPECTED_REVISION = var.return_verification_target.expected_revision
+    })
+    error_message = "Store all verifier inputs on the job so execution does not require overrides."
   }
 
   assert {

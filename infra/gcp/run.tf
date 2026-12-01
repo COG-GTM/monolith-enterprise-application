@@ -199,9 +199,10 @@ resource "google_cloud_run_v2_job" "liquibase" {
 }
 
 resource "google_cloud_run_v2_job" "return_verification" {
-  count    = var.return_verification_image == null ? 0 : 1
-  name     = "snowman-return-verification"
-  location = var.region
+  count               = var.return_verification_target == null ? 0 : 1
+  name                = "snowman-return-verification"
+  location            = var.region
+  deletion_protection = false
 
   template {
     task_count  = 1
@@ -224,6 +225,21 @@ resource "google_cloud_run_v2_job" "return_verification" {
         image   = var.return_verification_image
         command = ["python3"]
         args    = ["-c", file("${path.module}/verify-return-revision.py")]
+
+        env {
+          name  = "TAG_URL"
+          value = var.return_verification_target.tag_url
+        }
+
+        env {
+          name  = "SERVICE_URL"
+          value = var.return_verification_target.service_url
+        }
+
+        env {
+          name  = "EXPECTED_REVISION"
+          value = var.return_verification_target.expected_revision
+        }
       }
     }
   }
