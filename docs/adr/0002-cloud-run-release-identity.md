@@ -272,8 +272,10 @@ pass. Use a separate database-only apply and verify IAM connector access
 after Cloud SQL restarts.
 #86 pre-provisions `iap_access_members` access on the production main and DC
 API backends before routing changes, not on the separate DC verification
-backend. Each caller must complete one read through production main IAP
-before DNS cutover.
+backend. Before DNS cutover, verify every intended caller's grants and
+run signed-in reads on the isolated pre-DNS backend only as approved
+write-canary principals. After DNS cutover, require a successful primary
+Cloud Run IAP read per reader, including ordinary and migrated DC readers.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a planned failback post-switch check fails, freeze DC writes and end
