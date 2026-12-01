@@ -74,6 +74,21 @@ variable "jms_broker_url" {
   }
 
   validation {
+    condition = var.jms_broker_url == null ? true : (
+      !startswith(var.jms_broker_url, "failover:") || try(one([
+        for options in [split("&", regex("^failover:\\([^()]*\\)\\?([^#]*)(?:#.*)?$", var.jms_broker_url)[0])] : (
+          one([for option in options : option if split("=", option)[0] == "updateURIsSupported"]) == "updateURIsSupported=false" &&
+          alltrue([
+            for option in options : option == "rebalanceUpdateURIs=false"
+            if split("=", option)[0] == "rebalanceUpdateURIs"
+          ])
+        )
+      ]), false)
+    )
+    error_message = "Failover URLs must set updateURIsSupported=false once in the outer query, and must omit rebalanceUpdateURIs or set it to false."
+  }
+
+  validation {
     condition = var.jms_broker_url == null ? true : alltrue([
       for option in regexall("(?i)[?&](?:nested\\.)?(?:(?:socket|transport)\\.)?verifyHostName=([^&#),]*)", var.jms_broker_url) :
       option[0] == "true"
@@ -108,10 +123,7 @@ variable "client_system_projects_url" {
       alltrue([
         for parameter in regexall("[^&;]+", try(regex("^[^?#]*\\?([^#]*)", var.client_system_projects_url)[0], "")) :
         !strcontains(split("=", parameter)[0], "%") &&
-        !contains(
-          ["password", "passwd", "pwd", "token", "secret", "apikey", "api_key", "key", "user", "username"],
-          lower(trimspace(split("=", parameter)[0]))
-        )
+        !can(regex("(?i)token|secret|password|passwd|pwd|apikey|api_key|key|auth|credential|signature|sig|^(user|username)$", trimspace(split("=", parameter)[0])))
       ])
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must not contain userinfo, credential query parameters, or percent-encoded parameter names."
@@ -176,8 +188,12 @@ variable "app_backend_5xx_duration_seconds" {
   nullable    = false
 
   validation {
-    condition     = var.app_backend_5xx_duration_seconds >= 60 && var.app_backend_5xx_duration_seconds % 60 == 0
-    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds."
+    condition = (
+      var.app_backend_5xx_duration_seconds >= 60 &&
+      var.app_backend_5xx_duration_seconds % 60 == 0 &&
+      var.app_backend_5xx_duration_seconds + local.app_backend_5xx_alignment_seconds <= 25 * 60 * 60
+    )
+    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds, and the duration plus the alignment period cannot exceed 25 hours."
   }
 }
 

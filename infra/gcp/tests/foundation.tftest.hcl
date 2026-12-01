@@ -7,7 +7,7 @@ variables {
   liquibase_image            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain                     = "snowman.example.org"
   iap_access_members         = ["group:snowman@example.org"]
-  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?maxReconnectAttempts=3"
+  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&maxReconnectAttempts=3"
   client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
@@ -807,6 +807,29 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 }
 
+run "accept_maximum_backend_5xx_duration" {
+  command = plan
+
+  variables {
+    app_backend_5xx_duration_seconds = 89940
+  }
+
+  assert {
+    condition     = one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "89940s"
+    error_message = "The retest window may use all but one minute of the 25-hour evaluation period."
+  }
+}
+
+run "reject_backend_5xx_duration_above_limit" {
+  command = plan
+
+  variables {
+    app_backend_5xx_duration_seconds = 90000
+  }
+
+  expect_failures = [var.app_backend_5xx_duration_seconds]
+}
+
 run "reject_public_iap_grant" {
   command = plan
 
@@ -918,7 +941,7 @@ run "reject_broker_url_userinfo" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)"
+    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -928,7 +951,7 @@ run "reject_broker_url_password_parameter" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?jms.Password=fixture"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&jms.Password=fixture"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -948,7 +971,7 @@ run "reject_broker_url_encoded_parameter" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?%70assword=fixture"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&%70assword=fixture"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -984,7 +1007,7 @@ run "reject_uppercase_broker_failover_scheme" {
   command = plan
 
   variables {
-    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)"
+    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -994,7 +1017,7 @@ run "reject_uppercase_broker_failover_member_scheme" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1014,7 +1037,7 @@ run "reject_broker_failover_member_hostname_verification_disabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1024,7 +1047,7 @@ run "reject_broker_nested_hostname_verification_disabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?nested.socket.verifyHostName=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&nested.socket.verifyHostName=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1034,7 +1057,7 @@ run "reject_broker_failover_member_hostname_verification_non_boolean" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617?transport.verifyHostName=truex)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?transport.verifyHostName=truex)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1044,7 +1067,7 @@ run "reject_broker_nested_hostname_verification_empty" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?nested.transport.VERIFYHOSTNAME="
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&nested.transport.VERIFYHOSTNAME="
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1074,7 +1097,7 @@ run "accept_broker_hostname_verification_enabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?nested.verifyHostName=true"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?updateURIsSupported=false&rebalanceUpdateURIs=false&nested.verifyHostName=true"
   }
 }
 
@@ -1092,7 +1115,7 @@ run "reject_broker_mixed_failover_transports" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,tcp://backup.example.org:61616)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,tcp://backup.example.org:61616)?updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1102,7 +1125,47 @@ run "reject_broker_dynamic_failover_endpoints" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsURL=file:/broker-list"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&updateURIsURL=file:/broker-list"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_without_uri_updates_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_member_option_instead_of_disabling_uri_updates" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?updateURIsSupported=false)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_with_uri_updates_enabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&updateURIsSupported=true"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_with_uri_update_rebalancing" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&rebalanceUpdateURIs=TrUe"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1146,7 +1209,7 @@ run "accept_client_system_https_with_noncredential_query" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2"
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2&clientId={clientId}"
   }
 }
 
@@ -1185,6 +1248,56 @@ run "reject_client_system_url_encoded_credential_query" {
 
   variables {
     client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?%74oken=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_access_token_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?access_token=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_authentication_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?request_AuTh=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_signature_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-SiGnAtUrE=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_short_signature_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-sIg=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_credential_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-CrEdEnTiAl=fixture"
   }
 
   expect_failures = [var.client_system_projects_url]

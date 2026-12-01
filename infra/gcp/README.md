@@ -106,7 +106,10 @@ DNS/TLS, app, database and Slack destination are ready:
   (enabled by default in ActiveMQ Classic 5.15.6 and later). Use a hostname
   valid for the certificate and do not disable hostname verification.
   For failover, list the endpoints explicitly and use `ssl://` for every
-  remote member. The app permits non-TLS brokers only on loopback.
+  remote member. Set `updateURIsSupported=false` in the outer failover query
+  (for example, `failover:(ssl://broker.example.org:61617)?updateURIsSupported=false`)
+  and omit `rebalanceUpdateURIs` or set it to `false`. This keeps failover on
+  the configured endpoints. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
@@ -142,7 +145,9 @@ DNS/TLS, app, database and Slack destination are ready:
   on an existing destination. Pause Terraform applies to that destination during
   migration. After promotion, run the targeted plan below to reconcile the
   backup settings and ensure workload service accounts and Cloud SQL IAM
-  grants are in place without deploying Cloud Run or supplying app inputs:
+  grants are in place without deploying Cloud Run or supplying app images
+  or broker secrets. Use the same required `domain` and `iap_access_members`
+  inputs as in the DMS bootstrap below:
 
   ```sh
   terraform plan -out=cloudsql-backups.tfplan \
@@ -154,8 +159,10 @@ DNS/TLS, app, database and Slack destination are ready:
   Review and apply the saved plan, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
-  For staging or after DMS promotion, create the two IAM database users out of band
-  and grant only the required runtime DML or Liquibase DDL/changelog permissions.
+  For staging or after DMS promotion, create the two IAM database users out of band.
+  Grant the app user only the required runtime DML. Grant the Liquibase user the
+  required DDL and changelog-table permissions, plus `INSERT`, `UPDATE`, `DELETE`,
+  and `SELECT` on application tables so changesets can seed and update data.
   Create the database out of band for standalone staging and enable the job.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
   `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
@@ -237,6 +244,14 @@ DNS/TLS, app, database and Slack destination are ready:
 In the DMS destination project and state, use this targeted plan before the
 Cloud Run images and broker secret versions are available. Leave
 `enable_liquibase_job = false` and supply the VPN inputs as above.
+Terraform still requires `domain` and `iap_access_members` for both this plan
+and the post-promotion backup-reconciliation plan, even though neither targets
+Cloud Run or IAP. For example, include these in `terraform.tfvars`:
+
+```hcl
+domain             = "snowman.example.org"
+iap_access_members = ["group:snowman-operators@example.org"]
+```
 
 ```sh
 terraform plan -out=dms-bootstrap.tfplan \
@@ -324,10 +339,15 @@ before starting DMS. Do not run a full apply during migration.
    by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
    `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
    uses live load-balancer traffic, so it does not detect outages with no
-   requests. Review incidents in Cloud Monitoring. Before cutover, set
+   requests. Load-balancer request metrics can take up to 210 seconds to
+   appear after sampling. Time to page is roughly the configured duration
+   plus metric lag, with additional time possible for evaluation and
+   notification delivery. Review incidents in Cloud Monitoring. Before cutover, set
    `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
    and apply the configuration; the default empty list sends no notifications.
+   In staging, generate a sustained 5xx rate above the threshold and measure
+   time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
