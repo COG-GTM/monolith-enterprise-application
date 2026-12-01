@@ -51,6 +51,28 @@ variable "cloud_sql_database_version" {
   }
 }
 
+variable "deny_maintenance_period" {
+  description = "Optional Cloud SQL maintenance blackout using UTC dates and time. Cover the cutover and rollback window."
+  type = object({
+    start_date = string
+    end_date   = string
+    time       = string
+  })
+  default = null
+
+  validation {
+    condition = var.deny_maintenance_period == null ? true : try(
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.deny_maintenance_period.start_date)) &&
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.deny_maintenance_period.end_date)) &&
+      can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$", var.deny_maintenance_period.time)) &&
+      timecmp("${var.deny_maintenance_period.start_date}T00:00:00Z", "${var.deny_maintenance_period.end_date}T00:00:00Z") < 0 &&
+      timecmp("${var.deny_maintenance_period.end_date}T00:00:00Z", timeadd("${var.deny_maintenance_period.start_date}T00:00:00Z", "2160h")) <= 0,
+      false
+    )
+    error_message = "Use valid YYYY-MM-DD dates and an HH:MM:SS UTC time, with the end date after the start and no more than 90 days later."
+  }
+}
+
 variable "require_cloud_sql_connector" {
   description = "Require Cloud SQL connectors. Disable only while the DC MySQL external replica needs a direct TLS connection during the failback window."
   type        = bool
@@ -126,6 +148,11 @@ variable "return_tag_access" {
     condition     = var.return_tag_access == "disabled" || var.return_verification_image != null
     error_message = "Configure the return verification image before opening tag access."
   }
+
+  validation {
+    condition     = var.return_tag_access == "disabled" || try(var.dc_failback.route_health, false)
+    error_message = "Route public health to DC before preparing or enabling private return tag access."
+  }
 }
 
 variable "return_verification_target" {
@@ -147,6 +174,11 @@ variable "return_verification_target" {
       can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", var.return_verification_target.invoker_member))
     )
     error_message = "Set a verifier target only in private tag access, with the exact run.app origins, a Snowman revision, and one named user or service account."
+  }
+
+  validation {
+    condition     = var.return_verification_target == null ? true : lower(var.return_verification_target.invoker_member) != local.return_verifier_member
+    error_message = "Do not reuse the dedicated return verifier as the job operator."
   }
 }
 
@@ -442,6 +474,11 @@ variable "predns_iap_access_members" {
     )
     error_message = "Set explicit user:, group:, or serviceAccount: canary principals only when the pre-DNS hostname is enabled."
   }
+
+  validation {
+    condition     = !contains([for member in var.predns_iap_access_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier pre-DNS write-canary access."
+  }
 }
 
 variable "predns_iap_audience" {
@@ -484,6 +521,11 @@ variable "iap_access_members" {
     condition     = length(var.iap_access_members) > 0 && alltrue([for member in var.iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     error_message = "At least one IAP principal is required; use user:, group:, or serviceAccount: followed by the corresponding email address."
   }
+
+  validation {
+    condition     = !contains([for member in var.iap_access_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier main API IAP access."
+  }
 }
 
 variable "iap_synthetic_probe_service_account_email" {
@@ -509,6 +551,11 @@ variable "iap_synthetic_probe_service_account_email" {
   validation {
     condition     = try(var.dc_failback.verification_domain, null) == null || var.iap_synthetic_probe_service_account_email != null
     error_message = "Set iap_synthetic_probe_service_account_email when enabling the DC verification hostname."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : lower(var.iap_synthetic_probe_service_account_email) != local.return_verifier_email
+    error_message = "Do not reuse the dedicated return verifier as the synthetic probe."
   }
 }
 
@@ -629,6 +676,19 @@ variable "dc_vpn" {
     ])
     error_message = "Supply explicit canonical IPv4 prefixes covering DC MySQL, ActiveMQ and client-system; the default route is not allowed."
   }
+
+  validation {
+    condition = alltrue(flatten([
+      for route in var.dc_vpn.route_cidrs : [
+        for subnet in values(var.subnet_cidrs) : try(
+          tonumber(split("/", route)[1]) < tonumber(split("/", subnet)[1]) ||
+          cidrhost("${cidrhost(route, 0)}/${split("/", subnet)[1]}", 0) != cidrhost(subnet, 0),
+          true
+        )
+      ]
+    ]))
+    error_message = "DC VPN routes must not equal or fall inside a workload subnet."
+  }
 }
 
 variable "dc_writer_source_cidrs" {
@@ -740,6 +800,11 @@ variable "dc_verification_iap_members" {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
   }
+
+  validation {
+    condition     = !contains([for member in var.dc_verification_iap_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier DC write-canary access."
+  }
 }
 
 variable "dc_verification_reader_iap_members" {
@@ -769,6 +834,11 @@ variable "dc_verification_reader_iap_members" {
       (var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_reader_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}"))
     )
     error_message = "Do not include migration operators or the synthetic probe in the temporary DC verification reader grants."
+  }
+
+  validation {
+    condition     = !contains([for member in var.dc_verification_reader_iap_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier DC verification reader access."
   }
 }
 
@@ -835,6 +905,11 @@ variable "ci_deploy_service_account_email" {
   validation {
     condition     = var.ci_deploy_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.ci_deploy_service_account_email))
     error_message = "Set ci_deploy_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+
+  validation {
+    condition     = var.ci_deploy_service_account_email == null ? true : lower(var.ci_deploy_service_account_email) != local.return_verifier_email
+    error_message = "Do not reuse the dedicated return verifier as the CI deployer."
   }
 }
 

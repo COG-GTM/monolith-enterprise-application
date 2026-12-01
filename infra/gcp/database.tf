@@ -17,6 +17,16 @@ resource "google_sql_database_instance" "snowman" {
     connector_enforcement       = var.require_cloud_sql_connector ? "REQUIRED" : "NOT_REQUIRED"
     deletion_protection_enabled = true
 
+    dynamic "deny_maintenance_period" {
+      for_each = var.deny_maintenance_period[*]
+
+      content {
+        start_date = deny_maintenance_period.value.start_date
+        end_date   = deny_maintenance_period.value.end_date
+        time       = deny_maintenance_period.value.time
+      }
+    }
+
     ip_configuration {
       ipv4_enabled    = false
       private_network = google_compute_network.snowman.id

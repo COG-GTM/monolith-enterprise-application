@@ -716,27 +716,24 @@ DNS/TLS, app, database and Slack destination are ready:
   Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the primary or configured
-  pre-DNS hostname bypasses IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
-  at 10 requests per minute per source IP. Excess requests receive HTTP 429;
+  pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
+  backends, Cloud Armor allows only GET and HEAD on exact `/health`, with
+  an aggregate throttle of 60 requests per minute per backend instead of
+  a separate quota per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on
-  its first apply. Before the first foundation apply, confirm the
-  `_Default` sink exclusion below is included and configure the equivalent
-  exclusion on any other sink that can retain these entries. If needed,
-  apply only `google_logging_project_exclusion.password_query_requests`
-  first, and verify exclusions before applying the rest of the foundation.
-  The project excludes
-  request entries for the Snowman URL map and Cloud Run service from the
-  `_Default` sink only
-  when the response is HTTP 4xx or 5xx and the URL on any path contains a
-  non-empty `password` query value, including mixed-case or percent-encoded
-  key names. Bare keys and empty values do not suppress logs. A caller can
-  still suppress a matching failed request log by supplying a non-empty
-  value, but cannot hide a successful request this way. The exclusion relies on deploying the app
-  from #89 with rejection of the password query key on every route, so those
-  requests are rejected before the app acts. HTTP 2xx and 3xx entries and
-  entries without a status are not excluded by this rule. The 5xx alert uses
+  its first apply. Before that apply, verify that
+  `google_logging_project_exclusion.password_query_requests` is live on
+  `_Default` and that equivalent exclusions are live on any custom or
+  aggregated sink that can retain these entries. Apply that exclusion
+  separately first if needed. Stop if any applicable exclusion still
+  filters by status. The exclusion covers Snowman load-balancer and Cloud
+  Run request entries with a non-empty `password` query value, regardless
+  of response status or whether status is recorded. It matches mixed-case,
+  single-, double-, and mixed-encoded key names. Bare keys and empty
+  values do not suppress logs. Deploy the app from #89, which rejects
+  password query keys on every route. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
@@ -824,6 +821,12 @@ caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
+Before the initial load, have the DBA create the dedicated
+`snowman_replication_probe.markers` table on DC in staging and production.
+Use an InnoDB table with a unique marker key, outside the application
+schema, and grant neither the app nor Liquibase access. Include the probe
+schema in the DMS initial load and CDC and in later application-data
+seeds. Do not add it to the source binlog or reverse-channel exclusions.
 
 If rolling back changeset 007, freeze changes to IAP bindings and record
 `SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
@@ -969,10 +972,13 @@ Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. The temporary `cutover_api_read_only`
 deny applies only to the primary policy so pre-DNS writer canaries can
 run. The `return_api_read_only` deny applies to both policies.
-After the apply, compare `predns_iap_audience` with
-`terraform output -raw predns_backend_iap_audience`.
-Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
-by the pre-DNS audience and that existing hostnames are unchanged. If
+After the apply, read the live global `snowman` and `snowman-predns`
+backend IDs and confirm both have IAP enabled. Construct each assertion
+audience using the live project number and backend ID. Require the main
+audience to match `iap_audience` and the pre-DNS audience to match both
+`predns_iap_audience` and `terraform output -raw predns_backend_iap_audience`.
+Verify the serving revision's `IAP_AUDIENCE` is those two audiences in
+that order, and that existing hostnames are unchanged. If
 traffic is pinned, the template update alone will not update the serving
 revision; verify the actual traffic target before continuing.
 
@@ -981,8 +987,12 @@ wait for the certificate to be active. Verify trusted HTTPS, that an
 unauthenticated API request is rejected or sent to sign-in, and that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
-pre-DNS API. Verify that an approved production identity reaches Cloud
-Run through IAP (maintenance is acceptable before the writable revision).
+pre-DNS API. From an approved write-canary identity, send a signed-in
+`GET /user/{userId}` on pre-DNS. Require HTTP 503 and correlate the request
+with a 503 in the intended Cloud Run maintenance revision's request log.
+This proves routing, not application acceptance of the assertion.
+Require the signed-in HTTP 200 with the expected authorized row after
+promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
 through the pre-DNS canaries. To retire it, remove its DNS record, wait
 for traffic and the TTL to drain, and clear `predns_iap_access_members` and
@@ -1022,7 +1032,23 @@ Use an approved read-only MySQL login profile for the DC query:
 ```
 
 Stop before freezing writes if status fails, any other changeset is pending,
-or the comparison fails. Before the freeze, require
+or the comparison fails. Before freezing DC writes for either cutover or
+return, run `SELECT VERSION();` on DC and the unpromoted Cloud SQL target.
+Require a replication-compatible MySQL 8.0 pair and compare the numeric
+major, minor and patch: Cloud SQL must be no newer than DC. If it is,
+upgrade and recheck DC or reschedule. Verify the Cloud SQL maintenance
+deny period is live and covers cutover (or return) through the end of
+the rollback window. For a Terraform-managed target, set
+`deny_maintenance_period = { start_date = "YYYY-MM-DD", end_date = "YYYY-MM-DD", time = "HH:MM:SS" }`
+before starting DMS; the dates and time are UTC and the interval may not
+exceed 90 days. Schedule planned maintenance outside that
+period. Reschedule if this protection cannot be secured or recheck the
+versions if maintenance occurs. Confirm
+`snowman_replication_probe.markers` exists on both DC and the target
+with the same definition, using read-only checks. Stop before freezing
+writes if any of those checks fails.
+
+Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
 on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
@@ -1505,6 +1531,9 @@ If failback is aborted, end it before the route rollback. A later
    `dc_failback.route_health = false` in a separate apply. Verify the live
    URL map points exact `/health` at the Cloud Run health backend, then
    repeat the pinned pre-DNS health request and require HTTP 200 and `UP`.
+   Require exactly one `X-Snowman-Health-Origin: cloud-run` response
+   header. Only the Cloud Run health backend sets it, so a healthy DC
+   response cannot pass the legacy status-only first-cutover check.
    If that check
    fails, restore the DC health route while resolving the failure; keep
    `dc_failback.route_api = false` throughout.
@@ -1516,7 +1545,8 @@ If failback is aborted, end it before the route rollback. A later
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
    Before switching production DNS, require each approved write-canary principal to make one successful
-   read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
+   read-only HTTP 200 call through the **dedicated pre-DNS IAP backend**,
+   returning the expected authorized data: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that backend as its audience. Use the verified
    `predns_hostname` HTTPS endpoint with explicitly approved principals;
@@ -1707,6 +1737,11 @@ If failback is aborted, end it before the route rollback. A later
    gcloud iam service-accounts get-iam-policy \
      snowman-liquibase@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    ```
+
+   If pre-DNS is configured, also run
+   `gcloud compute backend-services get-iam-policy snowman-predns --global --project=PROJECT_ID`
+   and verify that `projects/PROJECT_ID/roles/snowmanCiBackendReader` is
+   bound to the exact `serviceAccount:CI_DEPLOY_EMAIL`.
 
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
    and job name. Stop if any grant is missing.
@@ -2067,19 +2102,26 @@ image digests before resuming CI.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. With public health verified on DC in step 4, complete the [Cloud SQL database
+5. With public health verified on DC in step 4 and all DC workloads except
+   read-only health still stopped or blocked, have the DBA re-grant the
+   exact app and Liquibase write privileges recorded at cutover to the same
+   accounts and scopes. If MySQL requires lifting `super_read_only` for the
+   grant statements, keep `read_only = ON` and restrict writes to the
+   authorized DBA for that operation only, then restore `super_read_only = ON`
+   immediately. Compare `SHOW GRANTS` for both accounts with the cutover
+   record and stop if any grant is missing or broader than recorded.
+   Do not change the replication user's grants. With the DC write fence
+   active, complete the [Cloud SQL database
    fence](#cloud-sql-database-fence-for-both-failback-paths), including the
    binlog/GTID audit before channel removal and the final Cloud SQL recheck.
    Keep the applicable API fence active throughout: the named maintenance
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
-   Only then, in either path, make DC MySQL writable. Keep DC API traffic
-   and the verification write canary disabled. Have the DBA re-grant the
-   exact DC app and Liquibase write privileges recorded at cutover, to
-   the same accounts and scopes. Compare `SHOW GRANTS` for both accounts
-   with that record. If any privilege is missing or broader than recorded,
-   stop before starting Quartz or enabling the write canary. After the
-   grants match, start or restart the DC app with `MAINTENANCE_MODE=false`
+   Confirm Cloud SQL remains fenced and the stopped DC reverse channel
+   was reset. Keep DC API traffic and the write canary disabled. Only then
+   set DC MySQL `super_read_only = OFF` and `read_only = OFF`, and verify
+   `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
+   either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
    and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
    In both paths, keep the Quartz-disabled DC instance serving
    health while starting the Quartz-enabled instance on a separate
@@ -2441,9 +2483,16 @@ when no reverse-replication account is configured yet. Terraform blocks
 replication is configured. It does not inspect DC's live MySQL version.
 
 After formally closing the rollback window, confirm Cloud SQL remains
-authoritative and API and health routes point to Cloud Run. If the DC
-reverse-replication channel still exists, use the channel-scoped stop and
-reset commands above to remove it. If connector enforcement was
+authoritative and API and health routes point to Cloud Run. Retire any DC
+reverse replica before permanent DC shutdown, including one rebuilt after
+a return to Cloud Run. For any remaining Snowman channel, stop it, verify
+both threads are stopped, and remove it. On DC MySQL 8.0.17–8.0.21, use
+`STOP SLAVE FOR CHANNEL '';` and `RESET SLAVE ALL FOR CHANNEL '';`.
+On 8.0.22+, use `STOP REPLICA FOR CHANNEL '';` and
+`RESET REPLICA ALL FOR CHANNEL '';`. Substitute the configured Snowman
+channel name if it is not the default. Verify that the channel is absent
+using the version-specific status command above; do not shut down DC
+until retirement is verified. If connector enforcement was
 relaxed, restore it in a database-only maintenance apply and verify that
 Cloud SQL recovers; the SSL mode change can restart the active database.
 Then remove the replication account and secret by clearing
@@ -2539,7 +2588,66 @@ Do not grant that operator job updates, execution overrides, or act-as
 access to the verifier service account; check for equivalent inherited
 grants before using the job.
 
-Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Provision a fresh Cloud SQL destination for a new continuous DMS job from
+DC. Leave the former Cloud SQL primary fenced and out of service. Let the
+new job complete the initial load and enter CDC. Apply the same pre-freeze
+MySQL version, maintenance and probe-table checks from the cutover above.
+The foundation manages one active instance and does not provision the
+second target or the DMS job. Before the return, agree on and rehearse
+the Terraform state handoff with the database owner: preserve the former
+instance and use the promoted target's actual instance identity for the
+managed resource and its dependents. Do not approve any plan to replace or
+delete either database. Verify that the app and Liquibase IAM users,
+connector URLs and all new Cloud Run revisions will target the new
+instance before restoring workload access. Keep the old target fenced.
+
+Pause routine writers and Liquibase and block direct DC writers. Keep the
+public DC listener serving only health and reads. If its app has Quartz enabled, start a
+separate hardened DC instance on a private upstream port with
+`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=false` with read-only
+database access. Verify its health and signed-in reads, switch the
+existing TLS listener's upstream to it without changing the listener or
+NEG, and verify public health and signed-in reads again. Drain and stop
+only the former scheduler-enabled JVM. Confirm it exited, cannot restart
+with Quartz enabled, and no DC Quartz run is in flight. Stop the return
+if DC cannot keep serving without its scheduler.
+
+After DC Quartz is stopped and drained, have the DBA set and verify
+`@@GLOBAL.read_only = ON` and `@@GLOBAL.super_read_only = ON`.
+Drain all in-flight DC writes and confirm no write transactions remain.
+Then capture the complete DC `Executed_Gtid_Set` and binlog file and
+position with `SHOW MASTER STATUS;`. Keep DC fenced against local
+writes through the return, including the final DC app drain.
+
+Wait for the new DMS job to apply DC's final writes to the fresh target.
+Rehearse how to obtain its destination applier coordinates before the
+production freeze. Use the SQL applier's
+`Relay_Master_Log_File` and `Exec_Master_Log_Pos` fields (or
+`Relay_Source_Log_File` and `Exec_Source_Log_Pos` on newer MySQL) from
+the destination replication channel status if exposed. Before promotion,
+and therefore before taking the Cloud SQL seed, rebuilding reverse
+replication, or moving either public route to Cloud Run, record all of
+the following against the same final DC boundary:
+
+- Require the new DMS job to be in CDC, with fresh zero lag and no
+  replication errors.
+- On Cloud SQL, require
+  `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
+  to return `1`. Cloud SQL may have additional GTIDs.
+- Require destination-side evidence that Cloud SQL applied through the
+  recorded DC binlog file and position. Source or receiver read positions,
+  zero lag, and GTID containment alone do not prove application through
+  those coordinates.
+
+Recheck that the DC source boundary has not moved before promoting the
+new DMS destination. If any check fails, the evidence is unavailable,
+or the DC boundary has changed, keep writes frozen and do not proceed.
+
+A logical copy alone cannot satisfy the applied-position gate. If a logical
+copy is used to prepare a new replication baseline, verify destination
+GTID containment and capture a fresh fenced DC boundary for the replication
+applier to prove before proceeding. Do not mark unapplied GTIDs as executed.
+
 Before any maintenance revision apply or route change that can expose
 maintenance on the main API, [create a time-bounded maintenance snooze](#create-a-maintenance-snooze)
 for every policy in `maintenance_snooze_policy_names`: Cloud Run API
@@ -2573,6 +2681,21 @@ even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+
+While both API write denies are live and before starting Cloud Run Quartz,
+rebuild DC reverse replication. Confirm DC local and operator writes
+remain frozen and DC Quartz is still off. Recreate or verify the
+dedicated Cloud SQL replication account, Secret Manager version and grants,
+using the reverse-replication procedure under
+[Before cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
+After reconciliation and account grant changes, capture the executed GTID
+set of a consistent Cloud SQL application-data seed as the return boundary.
+Restore or reconcile DC to that seed and verify the baseline; do not reuse
+the previous cutover GTIDs or mark unreconciled GTIDs as executed. Use the
+same version-specific channel configuration, system-schema filter, GTID
+auto-position and verified TLS. Require both threads running without
+errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
+and zero lag. If any evidence is missing, stop and keep writes frozen.
 When a CI deploy account is configured, this apply also grants it
 `compute.securityPolicies.get` while the return write block is enabled.
 Cloud Armor policies do not expose resource-level IAM or a supported
@@ -2581,7 +2704,10 @@ bound at project scope. CI can describe the `snowman` policy and check for
 the non-preview priority-10 `deny(502)`; it cannot list or modify policies.
 
 The return job calls a tagged `run.app` URL; do not assume it works with
-the default URL disabled. Set `return_tag_access = "prepared"` in a
+the default URL disabled. First verify `dc_failback.route_health = true`
+and that public health reaches DC. Keep that route until tag access is
+`disabled` and the public Cloud Run invoker is restored. Set
+`return_tag_access = "prepared"` in a
 separate interactive apply. This removes the `allUsers` invoker used by
 Cloud Run's public health route while leaving its default URL disabled.
 Verify live service IAM has no unauthenticated or broad invoker access,
@@ -2589,22 +2715,30 @@ including inherited grants, and that only approved identities have
 invocation access. Keep public health routed to DC during this interval.
 Do not set `return_tag_access = "private"` until that IAM check passes.
 
-Do not stop the DC listener serving public traffic. If the serving DC
-instance has Quartz enabled, start a separate hardened DC instance on a
-private upstream port with `MAINTENANCE_MODE=false` and
-`QUARTZ_ENABLED=false`, against the same read-only DC database. Keep the
-TLS listener and NEG unchanged. Verify health and signed-in reads on the
-replacement, switch the TLS listener's upstream to it, and verify public
-health and signed-in reads again. Drain and stop only the former
-scheduler-enabled JVM. Confirm it exited, cannot restart with Quartz
-enabled, and no DC Quartz run is in flight. Before starting Cloud Run
-with Quartz enabled, record the stopped DC scheduler's `INSTANCE_NAME`
-and use the cutover freshness query on Cloud SQL above. Require zero
-check-ins newer than 22.5 seconds; leave stale DC rows for Quartz recovery.
-If DC cannot
-continue serving without its scheduler, stop the return before opening
-tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
-not configured by Terraform. Before the Terraform apply, pin 100% of
+The fixed verifier job sends only `GET /health` and `GET /app/info` to
+the exact `return-check` origin, without following redirects. Run it
+without execution overrides. Never put the dedicated verifier account
+in any IAP, admin or writer allowlist, directly or through a group or
+inherited grant. Keep it separate from CI, the job operator and the
+synthetic probe. Do not issue service account keys or grant anyone
+token creation or impersonation for the verifier except the platform
+access required to run the fixed job. Verify these restrictions before
+opening tag access.
+
+The verifier connects directly from the VPC and bypasses Cloud Armor.
+Cloud Run Invoker is service-wide and cannot restrict methods, paths,
+or tags. A holder of the verifier's credentials could send a POST
+directly to the writable revision; the fixed job's GET-only behavior is
+not an IAM guarantee. Remove the temporary verifier invocation grant
+and disable private tag access after verification and promotion as
+described below.
+
+Keep the read-only DC listener serving public traffic. Before starting
+Cloud Run with Quartz enabled, record the stopped DC scheduler's
+`INSTANCE_NAME` and use the cutover freshness query on Cloud SQL above.
+Require zero check-ins newer than 22.5 seconds; leave stale DC rows for
+Quartz recovery. Keep CI and client writes paused. Terraform does not
+configure Cloud Run traffic allocation. Before the Terraform apply, pin 100% of
 traffic to the exact, verified maintenance revision (not `LATEST`) and
 clear revision tags so the next revision is deployed with no serving traffic:
 
@@ -2824,7 +2958,23 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    restoring the maintenance pin. Only after all final checks pass, drain
    and stop the DC app and confirm its JVM has exited.
 
-Then set
+With `return_api_read_only = true` and routine writes still frozen, use
+`snowman_replication_probe.markers`. Verify it is present on both Cloud
+SQL and DC MySQL and is not excluded by the live reverse channel's
+filters using the version-specific status command above.
+Confirm a run-specific marker is absent
+on both databases. In one transaction, insert and commit just that marker
+on Cloud SQL. Record the transaction's GTID from the source binlog and require
+DC MySQL to have executed it and contain the exact marker row. Then delete
+only that marker on Cloud SQL in a separate committed transaction. Record
+its GTID, verify DC executed both GTIDs with `GTID_SUBSET` against
+`@@GLOBAL.gtid_executed`, and confirm the marker is absent on both databases.
+Do not treat GTID execution alone as proof that the row change replicated.
+
+Recheck that both reverse-replication threads are running without errors,
+DC still contains the return GTID boundary, and lag is zero. Keep writes
+frozen and the write denies on if any marker or replication check fails.
+Only then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant.

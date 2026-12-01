@@ -4,6 +4,11 @@ mock_provider "google" {
     defaults        = { number = "123456789012" }
   }
 
+  mock_data "google_cloud_run_v2_service_iam_policy" {
+    override_during = plan
+    defaults        = { policy_data = "{\"bindings\":[]}" }
+  }
+
   mock_resource "google_compute_backend_service" {
     override_during = plan
     defaults        = { generated_id = 987654321 }
@@ -81,13 +86,11 @@ run "exclude_request_logs_with_password_query" {
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
-        AND httpRequest.status >= 400
-        AND httpRequest.status < 600
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude matching Snowman 4xx and 5xx request logs, but keep 2xx and 3xx logs."
+    error_message = "Exclude matching Snowman request logs regardless of response status."
   }
 
   assert {
@@ -99,6 +102,11 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64=example",
         "https://snowman.example.org/user/1?pa%C5%BFsword=example&other=value",
         "https://snowman.example.org/projects?password=&password=example",
+        "https://snowman.example.org/projects?password=;example",
+        "https://snowman.example.org/projects?password=%26example",
+        "https://snowman.example.org/projects?%2570assword=example",
+        "https://snowman.example.org/projects?pass%2577ord=example",
+        "https://snowman.example.org/projects?%2570a%73s%2557%6Fr%2564=example",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -111,8 +119,9 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
         "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
         "https://snowman.example.org/projects?password=&other=value",
-        "https://snowman.example.org/projects?password=;other=value",
         "https://snowman.example.org/projects?password=#fragment",
+        "https://snowman.example.org/projects?%2570assword=",
+        "https://snowman.example.org/projects?old_%2570assword=example",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
@@ -1063,12 +1072,53 @@ run "return_safeguards_are_off_by_default" {
   }
 }
 
-run "prepare_private_return_tag_access" {
+run "reject_return_tag_preparation_without_dc_health" {
   command = plan
 
   variables {
     return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access         = "prepared"
+  }
+
+  expect_failures = [var.return_tag_access]
+}
+
+run "reject_private_return_tag_with_dc_health_off" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "private"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = false
+    }
+  }
+
+  expect_failures = [var.return_tag_access]
+}
+
+run "prepare_private_return_tag_access" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
   }
 
   assert {
@@ -1216,8 +1266,21 @@ run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "prepared"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -1233,9 +1296,22 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
   command = plan
 
   variables {
-    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access               = "private"
-    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -1253,14 +1329,122 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
   }
 }
 
+run "reject_private_return_tag_while_live_public_invoker_exists" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"allUsers\"]}]}" }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "reject_return_verifier_in_main_iap" {
+  command = plan
+
+  variables {
+    iap_access_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_access_members]
+}
+
+run "reject_return_verifier_in_predns_iap" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  expect_failures = [var.predns_iap_access_members]
+}
+
+run "reject_return_verifier_in_dc_writers" {
+  command = plan
+
+  variables {
+    dc_verification_iap_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.dc_verification_iap_members]
+}
+
+run "reject_return_verifier_in_ci_deployer" {
+  command = plan
+
+  variables {
+    ci_deploy_service_account_email = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.ci_deploy_service_account_email]
+}
+
+run "reject_return_verifier_as_iap_admin" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    iap_admin_subjects        = ["accounts.google.com:123456789012345678901"]
+  }
+
+  override_resource {
+    target          = google_service_account.return_verification[0]
+    override_during = plan
+    values          = { unique_id = "123456789012345678901" }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
 run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 
   variables {
-    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access               = "private"
-    return_api_read_only            = true
-    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "private"
+    return_api_read_only                      = true
+    ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/client/new"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -1655,7 +1839,8 @@ run "private_dms_routes" {
       google_compute_network_peering_routes_config.private_services.network == google_compute_network.snowman.name &&
       google_compute_network_peering_routes_config.private_services.peering == google_service_networking_connection.private_services.peering &&
       google_compute_network_peering_routes_config.private_services.export_custom_routes &&
-      !google_compute_network_peering_routes_config.private_services.import_custom_routes
+      !google_compute_network_peering_routes_config.private_services.import_custom_routes &&
+      !google_compute_network_peering_routes_config.private_services.import_subnet_routes_with_public_ip
     )
     error_message = "Private services access must export custom routes to the Cloud SQL producer without importing custom routes."
   }
@@ -1664,6 +1849,36 @@ run "private_dms_routes" {
     condition     = module.ha_vpn.advertised_cidrs == setunion(toset(values(var.subnet_cidrs)), toset(["10.90.0.0/16"]))
     error_message = "The HA VPN Cloud Router must advertise the allocated private services range alongside the workload subnets."
   }
+}
+
+run "reject_dc_route_equal_to_app_subnet" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn    = 64515
+      route_cidrs = ["10.72.0.0/24"]
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_route_inside_liquibase_subnet" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn    = 64515
+      route_cidrs = ["10.72.1.128/25"]
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
 }
 
 run "bootstrap_vpn_peer_gateway_after_compute_api" {
@@ -1878,6 +2093,56 @@ run "pinned_private_services_range" {
   }
 }
 
+run "deny_cloud_sql_maintenance_through_rollback_window" {
+  command = plan
+
+  variables {
+    deny_maintenance_period = {
+      start_date = "2030-01-01"
+      end_date   = "2030-04-01"
+      time       = "02:00:00"
+    }
+  }
+
+  assert {
+    condition     = one(google_sql_database_instance.snowman.settings[0].deny_maintenance_period) == var.deny_maintenance_period
+    error_message = "Apply the exact UTC maintenance blackout to the Cloud SQL instance."
+  }
+}
+
+run "reject_cloud_sql_maintenance_blackout_over_90_days" {
+  command = plan
+
+  variables {
+    deny_maintenance_period = {
+      start_date = "2030-01-01"
+      end_date   = "2030-04-02"
+      time       = "02:00:00"
+    }
+  }
+
+  expect_failures = [var.deny_maintenance_period]
+}
+
+run "import_privately_used_public_service_subnet_routes" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "11.0.0.0"
+      prefix_length = 24
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_network_peering_routes_config.private_services.import_subnet_routes_with_public_ip &&
+      !google_compute_network_peering_routes_config.private_services.import_custom_routes
+    )
+    error_message = "Import privately used public subnet routes from the Cloud SQL producer without importing custom routes."
+  }
+}
+
 run "reject_unaligned_private_services_range" {
   command = plan
 
@@ -2045,9 +2310,9 @@ run "monitoring_only_health_route" {
         if rule.action == "throttle" &&
         try(one(one(rule.match).expr).expression == "request.path == '/health' && (request.method == 'GET' || request.method == 'HEAD')", false) &&
         try(one(rule.rate_limit_options).conform_action == "allow", false) &&
-        try(one(rule.rate_limit_options).enforce_on_key == "IP", false) &&
+        try(one(rule.rate_limit_options).enforce_on_key == "ALL", false) &&
         try(one(rule.rate_limit_options).exceed_action == "deny(429)", false) &&
-        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 10, false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 60, false) &&
         try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ]) == 1
     )
@@ -2388,9 +2653,12 @@ run "failback_switches_only_the_existing_uptime_route" {
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman"]) == lower(var.domain) &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_security_policy.app["health"].id &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_backend_service.health.security_policy &&
+      length(google_compute_backend_service.health.custom_response_headers) == 1 &&
+      one(google_compute_backend_service.health.custom_response_headers) == "X-Snowman-Health-Origin: cloud-run" &&
+      length(coalesce(google_compute_backend_service.dc_health[0].custom_response_headers, [])) == 0 &&
       google_monitoring_uptime_check_config.health.http_check[0].path == "/health"
     )
-    error_message = "Failback must move the single IAP-free, rate-limited uptime route to the DC without moving other traffic."
+    error_message = "Failback must move the IAP-free, rate-limited uptime route to DC without moving other traffic or sending the Cloud Run health-origin header."
   }
 
   assert {
@@ -4197,10 +4465,12 @@ run "fence_predns_and_primary_for_return" {
   assert {
     condition = alltrue([
       for key in ["app", "predns"] :
-      length([for rule in google_compute_security_policy.app[key].rule : rule
-      if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1
+      try(one([
+        for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
+      ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
     ])
-    error_message = "Both Cloud Run API policies must deny writes during return, including after the primary route moves off DC."
+    error_message = "Both Cloud Run API policies must deny only non-GET/HEAD methods during return."
   }
 }
 

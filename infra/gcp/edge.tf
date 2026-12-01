@@ -178,7 +178,7 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "throttle"
       priority    = 1020
-      description = "Limit unauthenticated health requests per source IP"
+      description = "Limit aggregate unauthenticated health requests"
 
       match {
         expr {
@@ -189,10 +189,10 @@ resource "google_compute_security_policy" "app" {
       rate_limit_options {
         conform_action = "allow"
         exceed_action  = "deny(429)"
-        enforce_on_key = "IP"
+        enforce_on_key = "ALL"
 
         rate_limit_threshold {
-          count        = 10
+          count        = 60
           interval_sec = 60
         }
       }
@@ -226,7 +226,10 @@ resource "google_compute_backend_service" "app" {
     sample_rate = 1.0
   }
 
-  depends_on = [google_cloud_run_v2_service_iam_member.iap]
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.iap,
+    google_logging_project_exclusion.password_query_requests,
+  ]
 }
 
 resource "google_iap_web_backend_service_iam_member" "access" {
@@ -340,6 +343,9 @@ resource "google_compute_backend_service" "health" {
   protocol              = "HTTP"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["health"].id
+  custom_response_headers = [
+    "X-Snowman-Health-Origin: cloud-run",
+  ]
 
   backend {
     group = google_compute_region_network_endpoint_group.health.id
