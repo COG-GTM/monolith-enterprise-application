@@ -1,10 +1,12 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import Mock, patch
 
 APP_DIGEST = "sha256:" + "a" * 64
 BOOTSTRAP_IMAGE = ("us-docker.pkg.dev/cloudrun/container/hello@"
@@ -66,7 +68,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             *) return 1 ;;
           esac
         }
-        python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance" ]]; }
+        python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance --expected-revision snowman-ci-maintenance-probe" ]]; }
         """
         health = {"status": "UP", "revision": "snowman-ci-release-probe"}
         for body, info, fail_probe, success in (
@@ -86,7 +88,32 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, int(not success), result.stdout + result.stderr)
                 self.assertIn("mode=false revision=snowman-ci-release-probe", result.stdout)
-                self.assertEqual("mode=true revision=" in result.stdout, success)
+                self.assertEqual("mode=true revision=snowman-ci-maintenance-probe" in result.stdout, success)
+
+    def test_maintenance_smoke_checks_the_exact_revision_at_both_health_paths(self):
+        root = Path(__file__).resolve().parents[3]
+        check_maintenance = runpy.run_path(str(root / "scripts/dc/smoke.py"))["check_maintenance"]
+        revision = "snowman-ci-maintenance-probe"
+        current = {"status": "UP", "revision": revision}
+        for expected, root_health, slash_health, success in (
+            (None, {"status": "UP"}, {"status": "UP"}, True),
+            (revision, current, current, True),
+            (revision, {"status": "UP"}, current, False),
+            (revision, current, dict(current, revision="stale"), False),
+            (revision, dict(current, status="DOWN"), current, False),
+        ):
+            with self.subTest(expected=expected, root=root_health, slash=slash_health):
+                responses = {"/health": root_health, "/health/": slash_health}
+                expect = Mock(side_effect=lambda method, path, code, **kwargs: json.dumps(responses.get(path, {})))
+                with patch.dict(check_maintenance.__globals__,
+                                {"expect": expect, "wait_for_snowman": Mock(), "print": Mock()}):
+                    if success:
+                        check_maintenance(expected)
+                        expect.assert_any_call("GET", "/health", 200)
+                        expect.assert_any_call("GET", "/health/", 200)
+                    else:
+                        with self.assertRaisesRegex(AssertionError, "expected"):
+                            check_maintenance(expected)
 
     def test_release_approval_scope_audit_fails_closed(self):
         script = self.workflow_script("Audit release approval variable scopes")

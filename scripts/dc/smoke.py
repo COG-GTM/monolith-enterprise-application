@@ -273,19 +273,24 @@ def check_user_ownership():
               "admin read 200 before delete and 404 after)", flush=True)
 
 
-def check_health(path="/health"):
+def check_health(path="/health", *, expected_revision=None):
     health = json.loads(expect("GET", path, 200))
-    check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
+    expected = {"status": "UP"}
+    if expected_revision is not None:
+        expected["revision"] = expected_revision
+    check(health == expected, f"{path}: expected {expected!r}, got {health!r}")
 
 
-def check_maintenance():
+def check_maintenance(expected_revision=None):
     wait_for_snowman()
-    check_health()
-    check_health("/health/")
+    check_health(expected_revision=expected_revision)
+    check_health("/health/", expected_revision=expected_revision)
     expect("GET", "/app/info?password=smoke-placeholder", 400)
     expect("GET", "/app/info", 503, retry_after="60")
     print("Maintenance smoke passed (/health and /health/ 200, password query 400, "
           "app info 503 with Retry-After: 60)", flush=True)
+    if expected_revision is not None:
+        print(f"Production image maintenance health reported revision {expected_revision}", flush=True)
 
 
 def check_gtid_settings():
@@ -408,9 +413,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--maintenance", action="store_true", help="Check a stack started in maintenance mode")
     mode.add_argument("--user-ownership", action="store_true", help="Check a stack with user ownership enforced")
+    parser.add_argument("--expected-revision", help="Require this revision in maintenance health responses")
     args = parser.parse_args()
+    if args.expected_revision is not None and not args.maintenance:
+        parser.error("--expected-revision requires --maintenance")
     if args.maintenance:
-        check_maintenance()
+        check_maintenance(args.expected_revision)
     elif args.user_ownership:
         check_user_ownership()
     else:
