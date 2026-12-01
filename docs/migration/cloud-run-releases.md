@@ -148,8 +148,11 @@ required ingress through GCP policy.
    changesets**. If status fails or anything is pending, stop the cutover;
    do not run `update`. Before approving the deployment, the approver records
    the digest of the exact image that produced the clean status output in
-   `APPROVED_LIQUIBASE_DIGEST`. Define it only at the production environment level, not at
-   the repository or organization level. CI cannot distinguish the first
+   `APPROVED_LIQUIBASE_DIGEST`. The workflow token cannot verify which scope
+   supplied the value. Before approving production, have a GitHub admin
+   confirm the variable exists in the protected `production` environment
+   and that no repository or organization variable of the same name is
+   available to this repository. CI cannot distinguish the first
    cutover from a later release, so the approver must verify the value for
    every production release and update it when the approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
