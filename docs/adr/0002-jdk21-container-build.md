@@ -134,28 +134,15 @@ None for AB-659; ADR 0001 tracks the epic's GCP exceptions.
 
 ## Rollback to Liquibase 3.0.5
 
-AB-659 upgrades stored Liquibase checksums from version 7 to version 9.
-Liquibase 3.0.5 successfully ran `update` against that history in disposable
-MySQL with no checksum reset or changeset rerun. It rewrote the checksums
-from v9 to v7 in `DATABASECHANGELOG`, so it still writes migration history.
-
-After taking the rollback snapshot and confirming schema compatibility, use
-a private, disposable checkout of the legacy release under JDK 8. Restrict
-`src/main/resources/db/liquibase.properties` to owner-only access
-(`chmod 600`). Set that file's `url` to the intended rollback database and
-its `username` and `password` to the release identity; do not put credentials
-on the command line or commit the file. Confirm the database in `url` before
-running the configured legacy plugin:
-
-```bash
-mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
-  -Dliquibase.promptOnNonLocalDatabase=false \
-  -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
-```
-
-Use the changelog for the rollback target (the legacy local-demo changelog
-only for a disposable demo database, if that release provides it). Dispose
-of the credential-bearing checkout after the operation.
+Follow the [fixture-free rollback procedure](../migration/ab-659-container-build.md#rollback-to-liquibase-305)
+only after taking a snapshot and confirming that all four shared changesets
+are already applied. Do not run the legacy build lifecycle or use the
+unmodified AB-658 changelog: they can apply demo fixtures. In a disposable
+legacy checkout, restrict the changelog to `001_Create_Schema.xml` and
+`003_Insert_App_Info.xml` at their existing paths. The headless Liquibase
+3.0.5 `update` rewrites the four `DATABASECHANGELOG` checksums from v9 to
+v7 without rerunning changesets or adding demo data, as verified in
+disposable MySQL. No `clearCheckSums` step is required.
 
 ## Open questions
 

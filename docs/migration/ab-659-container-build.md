@@ -123,19 +123,23 @@ initialization. AB-659 uses lowercase table mappings, but the legacy app
 depends on case-insensitive lookup for its `Client` mapping against
 the `client` table.
 
-No `clearCheckSums` step is required: a local Liquibase 3.0.5 `update`
-succeeded on a MySQL database with all 10 checksums already at version 9,
-without rerunning changesets. The legacy update rewrote the checksums from
-v9 to v7 in `DATABASECHANGELOG`; it writes migration history even when no
-changesets run.
+Use this procedure only for an already-migrated, schema-compatible database.
+Verify that all four shared changesets are recorded in `DATABASECHANGELOG`;
+if any are missing, stop and use the approved restore procedure instead.
+Do not run the legacy build lifecycle or point `update` at the unmodified
+AB-658 changelog: both can apply demo fixtures.
 
 After taking the rollback snapshot and confirming schema compatibility, use
 a private, disposable checkout of the legacy release under JDK 8. Restrict
 `src/main/resources/db/liquibase.properties` to owner-only access
 (`chmod 600`). Set that file's `url` to the intended rollback database and
 its `username` and `password` to the release identity; do not put credentials
-on the command line or commit the file. Confirm the database in `url` before
-running the configured legacy plugin:
+on the command line or commit the file. Set `changeLogFile` to the relative
+path below and confirm the database in `url`. In that disposable checkout,
+edit `src/main/resources/db/liquibase-changelog-schema.xml` to keep only the
+`001_Create_Schema.xml` and `003_Insert_App_Info.xml` includes. Remove the
+`002_Insert_Initial_Data.xml` and `004_Insert_Dummy_Users.xml` includes; do not
+move or rename the changelog files. Then invoke the plugin goal directly:
 
 ```bash
 mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
@@ -143,9 +147,11 @@ mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:update \
   -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
 ```
 
-Use the changelog for the rollback target (the legacy local-demo changelog
-only for a disposable demo database, if that release provides it). Dispose
-of the credential-bearing checkout after the operation.
+No `clearCheckSums` step is required. In disposable MySQL, this restricted
+Liquibase 3.0.5 `update` rewrote the four checksums from v9 to v7 without
+running changesets or adding demo data. Verify that only checksums changed
+in the migration history and no fixture changesets ran. Dispose of the
+credential-bearing checkout after the operation.
 
 ## Cloud Run validation (not executed: requires GCP project)
 
