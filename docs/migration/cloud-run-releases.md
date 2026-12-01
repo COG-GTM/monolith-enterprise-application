@@ -176,6 +176,10 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
+   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   verify that every production `iap_access_members` caller has access on
+   both the production main and DC IAP backends, and require one successful
+   read per caller through the production main IAP backend before switching DNS.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in
@@ -229,7 +233,10 @@ Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-ent
 to create the built-in `snowman_reverse_replica` user after promotion. A DBA
 must revoke `cloudsqlsuperuser` and confirm only the required replication
 privileges before the temporary `require_cloud_sql_connector = false` opt-out.
-Verify any in-flight Liquibase executions have finished before recording the final Cloud SQL GTID set and
+Start the reverse channel from the verified Cloud SQL GTID set after the DBA
+checks. #86 provisions the password through write-only inputs without storing
+new passwords in Terraform state. Verify any in-flight Liquibase executions
+have finished before recording the final Cloud SQL GTID set and
 confirm DC has applied it. Before allowing writes on DC, follow #86's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
@@ -238,29 +245,30 @@ probe must also receive HTTP 200 and app-info JSON without redirects from
 `GET /app/info` on the DC verification host only. Keep Cloud Run in
 maintenance during the switch.
 
-After the DC checks pass, follow #86 to set `dc_failback.route_health = true`,
+After the DC checks pass, follow #86 to set `dc_failback.route_health = true`
+with `dc_failback.route_api = false`,
 restore `require_cloud_sql_connector = true`,
 and clear `reverse_replication_host` to remove the user and its secret now
 that the channel is gone. #86 pre-provisions the `iap_access_members` grants
 on the DC backend for requests to the primary hostname only; those grants do
 not move API routes or grant access through the verification hostname.
-The Terraform apply must not change API
-routing. Before moving API routes separately through Ticket 9, require
+The first Terraform apply must not change API routing. Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
-entry. A passing uptime check alone does not prove DC served it.
-If post-switch verification fails, freeze DC writes and restore any moved
-API routes to the Cloud Run maintenance revision through Ticket 9 first.
-Immediately apply `dc_failback.route_health = false` to restore public
-health; the apply must not change API routing. Verify
+entry. A passing uptime check alone does not prove DC served it. Then set
+`dc_failback.route_api = true` and apply through Terraform to move only the
+primary API route; follow #86 for disabling the verification canary.
+If post-switch verification fails, freeze DC writes and immediately apply
+`dc_failback.route_health = false` and `dc_failback.route_api = false`
+to restore both routes to Cloud Run. Verify
 public health and the maintenance response on restored API routes, then
 stop the cutover. Do not reopen Cloud Run writes.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
-configured for the intended database before routing traffic. Restore any
-moved API routes to Cloud Run first, then apply `dc_failback.route_health = false`
-to restore public health. Verify public health and,
+configured for the intended database before routing traffic. Apply
+`dc_failback.route_health = false` and `dc_failback.route_api = false`
+to restore both routes to Cloud Run. Verify public health and,
 if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored route before stopping the DC app.
 After the DC app and scheduler stop, set `maintenance_mode = false` and

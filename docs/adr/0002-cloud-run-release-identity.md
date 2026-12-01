@@ -149,18 +149,19 @@ route Cloud Run to the resulting revision to freeze writes. After older instance
 drain and DC replication catches up, drop the Cloud SQL replication channel
 from DC before reopening the DC app for direct health, the
 signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host only. After these checks pass, set `dc_failback.route_health = true`.
-#86 pre-provisions normal IAP callers' DC grants for the primary hostname
-without opening the verification hostname or moving traffic. Require a matching DC
-listener access log entry for the public `GET /health` before moving API
-routes separately.
+host only. After these checks pass, set `dc_failback.route_health = true`
+and leave `dc_failback.route_api = false`. Require a matching DC listener
+access log entry for the public `GET /health` before setting
+`dc_failback.route_api = true` to move only the primary API route.
+#86 pre-provisions `iap_access_members` access on both production backends
+before routing changes, without opening the verification hostname. Each
+caller must complete one read through production main IAP before DNS cutover.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
-If a post-switch check fails, freeze DC writes and restore any moved API
-routes separately to Cloud Run in maintenance mode using the Ticket 9
-runbook, then immediately apply `dc_failback.route_health = false`. On return,
-likewise restore any moved API routes first, then apply
-`dc_failback.route_health = false`. Verify public health and require
+If a post-switch check fails, freeze DC writes and immediately apply
+`dc_failback.route_health = false` and `dc_failback.route_api = false`.
+Use the same flags on return to restore both routes to Cloud Run in
+maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before

@@ -166,6 +166,9 @@ Before moving API routes, match a public `GET /health` to a fresh entry in
 the DC listener access log. #86 pre-provisions normal IAP callers' DC access
 for the primary hostname only; this grant neither moves API routes nor
 opens the DC verification hostname.
+Use Terraform's `dc_failback.route_api` to move only the primary API route
+after that proof. On return or failed verification, restore both routes via
+`dc_failback.route_api = false` and `dc_failback.route_health = false`.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -391,6 +394,9 @@ to require **no pending changesets** from `liquibase status` on the promoted
 database and record the approved image digest. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
 [Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/81de6b2/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+Before any routing change, verify each `iap_access_members` caller has
+access on both production backends and completes a read through production
+main IAP before switching DNS.
 Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
