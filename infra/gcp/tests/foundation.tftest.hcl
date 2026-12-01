@@ -819,7 +819,7 @@ run "reject_quartz_before_reverse_replication_is_verified" {
     quartz_enabled = true
   }
 
-  expect_failures = [var.cutover_reverse_replication_verified]
+  expect_failures = [var.maintenance_mode]
 }
 
 run "reject_open_api_before_reverse_replication_is_verified" {
@@ -829,7 +829,7 @@ run "reject_open_api_before_reverse_replication_is_verified" {
     maintenance_mode = false
   }
 
-  expect_failures = [var.cutover_reverse_replication_verified]
+  expect_failures = [var.maintenance_mode]
 }
 
 run "enable_cloud_run_after_reverse_replication_is_verified" {

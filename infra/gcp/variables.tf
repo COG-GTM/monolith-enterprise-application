@@ -738,6 +738,10 @@ variable "maintenance_mode" {
   type        = bool
   default     = true
   nullable    = false
+  validation {
+    condition     = var.cutover_reverse_replication_verified || (var.maintenance_mode && !var.quartz_enabled)
+    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and the empty Quartz scheduler table have been verified at cutover."
+  }
 }
 
 variable "cutover_reverse_replication_verified" {
@@ -745,11 +749,6 @@ variable "cutover_reverse_replication_verified" {
   type        = bool
   default     = false
   nullable    = false
-
-  validation {
-    condition     = var.cutover_reverse_replication_verified || (var.maintenance_mode && !var.quartz_enabled)
-    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and the empty Quartz scheduler table have been verified at cutover."
-  }
 }
 
 variable "enable_liquibase_job" {
