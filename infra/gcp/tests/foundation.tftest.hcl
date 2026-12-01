@@ -622,6 +622,11 @@ run "protected_foundation" {
   }
 
   assert {
+    condition     = !contains(google_cloud_run_v2_service.app.template[0].containers[0].env[*].name, "ALLOWED_WRITE_ORIGINS")
+    error_message = "Leave ALLOWED_WRITE_ORIGINS unset with the default empty allowlist."
+  }
+
+  assert {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "USER_OWNERSHIP_ENFORCED"
@@ -1287,6 +1292,133 @@ run "reject_open_api_before_reverse_replication_is_verified" {
   expect_failures = [var.maintenance_mode]
 }
 
+run "configure_allowed_write_origins_in_maintenance" {
+  command = plan
+
+  variables {
+    allowed_write_origins = [" https://browser.example.org ", "HTTPS://WRITER.example.org:8443", "https://127.0.0.1:443", "https://[::1]", "https://[fe80::1%eth0]:443", "https://[::ffff:192.0.2.1]"]
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "ALLOWED_WRITE_ORIGINS"
+    ]) == "https://browser.example.org,HTTPS://WRITER.example.org:8443,https://127.0.0.1:443,https://[::1],https://[fe80::1%eth0]:443,https://[::ffff:192.0.2.1]"
+    error_message = "Serialize the configured HTTPS origins as one comma-separated environment variable in maintenance."
+  }
+}
+
+run "reject_write_origin_with_http" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["http://browser.example.org"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_userinfo" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://operator@browser.example.org"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_path" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org/"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_query" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org?"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_fragment" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org#"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_port_zero" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org:0"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_port_out_of_range" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org:65536"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_invalid_host" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser_example.org"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_invalid_ipv4" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://256.0.0.1"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_invalid_ipv6" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://[2001:::1]"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+run "reject_write_origin_with_comma_list" {
+  command = plan
+
+  variables {
+    allowed_write_origins = ["https://browser.example.org,https://other.example.org"]
+  }
+
+  expect_failures = [var.allowed_write_origins]
+}
+
+
 run "cloud_run_only_pitr_keeps_public_health_and_restores_iam_under_forced_deny" {
   command = plan
 
@@ -1313,11 +1445,12 @@ run "cloud_run_only_pitr_can_enable_quartz_without_dc_attestation" {
   command = plan
 
   variables {
-    pitr_cloud_run_only  = true
-    api_rate_limit       = { count = 1200, interval_sec = 60 }
-    return_api_read_only = true
-    maintenance_mode     = false
-    quartz_enabled       = true
+    pitr_cloud_run_only   = true
+    api_rate_limit        = { count = 1200, interval_sec = 60 }
+    return_api_read_only  = true
+    maintenance_mode      = false
+    quartz_enabled        = true
+    allowed_write_origins = ["https://browser.example.org:8443"]
   }
 
   assert {
@@ -1328,6 +1461,14 @@ run "cloud_run_only_pitr_can_enable_quartz_without_dc_attestation" {
       toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
     )
     error_message = "Cloud Run-only PITR must allow the normal Quartz configuration while DC replication is unattested and writes remain fenced during verification."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "ALLOWED_WRITE_ORIGINS"
+    ]) == "https://browser.example.org:8443"
+    error_message = "Keep the Terraform-managed allowlist on the normal-mode recovery revision."
   }
 }
 
