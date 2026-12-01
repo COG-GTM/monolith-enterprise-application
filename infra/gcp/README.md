@@ -149,8 +149,12 @@ or test real service behavior.
   ```
 
   Replace the temporary audience, review and apply a full plan, then verify
-  IAP access before admitting traffic. Recheck the audience after any backend
-  replacement. The load balancer uses Google's managed
+  IAP access before admitting traffic. Terraform's `iap_audience` check warns
+  (it does not block apply) if the configured value differs from the API backend.
+  A replacement's numeric ID is available only after creation. If the API
+  backend is replaced, keep traffic off it while you look up the new ID, update
+  `iap_audience` and apply the Cloud Run change in the same rollout, then verify
+  IAP access before restoring traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective

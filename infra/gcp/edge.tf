@@ -118,6 +118,19 @@ resource "google_iap_web_backend_service_iam_member" "access" {
   member              = each.value
 }
 
+check "iap_audience" {
+  data "google_project" "deployment" {
+    project_id = var.project_id
+  }
+
+  assert {
+    condition = var.iap_audience == null || var.iap_audience == (
+      "/projects/${data.google_project.deployment.number}/global/backendServices/${google_compute_backend_service.app.generated_id}"
+    )
+    error_message = "iap_audience does not match the IAP-protected API backend. Update it to the current project number and numeric backend ID before admitting traffic."
+  }
+}
+
 resource "google_compute_backend_service" "health" {
   name                  = "snowman-health"
   protocol              = "HTTP"
