@@ -500,7 +500,8 @@ probes, never evidence of health.
    treat a successful Liquibase status as proof of the column types.
    DMS copies those changes. Follow [#89's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
    deploy the hardened build behind the verification hostname alongside the
-   old listener, using the exact production foundation `dc_app_iap_audience`
+   old listener. Pass the [DC Jetty listener checks](#dc-jetty-listener-checks)
+   before admitting traffic. Use the exact production foundation `dc_app_iap_audience`
    output. Keep `QUARTZ_ENABLED=false` on hardened DC throughout cutover,
    including through restarts. Before retiring the old listener,
    require a signed-in owner/admin `GET /user/{id}` canary that returns
@@ -1262,6 +1263,23 @@ See [#86 at `8cf128aa`](../../infra/gcp/README.md#production-paging-preflight).
 
 ## DC failback
 
+<a id="dc-jetty-listener-checks"></a>
+For cutover, failback, and return to Cloud Run, run hardened Jetty and
+every replacement on the DC TLS listener's host. Set
+`HTTP_BIND_ADDRESS=127.0.0.1` explicitly and use
+`http://127.0.0.1:<upstream-port>` as the upstream. Use a separate loopback
+port for a replacement and leave the hybrid NEG pointed at the TLS listener.
+For each public hostname routed to Jetty, the listener must overwrite, not
+append to, `X-Forwarded-Proto` with `https` and `X-Forwarded-Host` with the
+validated public authority, including the port if non-default.
+Before admitting traffic, use `ss -ltn` on the listener host to verify that
+Jetty's upstream port listens only on `127.0.0.1`, and confirm a connection
+to that port on a non-loopback address fails. In staging, send a request
+with incorrect values for both headers through the listener. Verify at
+the upstream that each header appears once with the expected value and
+neither client-supplied value was forwarded. Repeat the bind and header
+checks when switching the upstream.
+
 Follow the [password-query logging gate](../../README.md#password-query-log-exclusion).
 This exclusion does not replace the app's password-query rejection.
 
@@ -1929,11 +1947,13 @@ the Cloud SQL fence holds, the source GTIDs and workload sessions are
 unchanged, and the reverse channel is stopped and reset. Only then clear
 both DC read-only flags and verify both global values are 0 before starting
 Quartz or the canary.
-Start the Quartz-enabled DC app on a separate upstream with
+Start the Quartz-enabled DC app on a separate loopback port on the
+TLS listener host with `HTTP_BIND_ADDRESS=127.0.0.1`,
 `MAINTENANCE_MODE=false` and `USER_OWNERSHIP_ENFORCED=true`. Keep the
-Quartz-off instance serving health until the new upstream is healthy, then
-switch the existing TLS listener without changing the NEG and recheck
-public health. Keep Cloud Run in maintenance during the switch.
+Quartz-off instance serving health until the new upstream is healthy and
+its loopback bind is verified. Switch the existing TLS listener without
+changing the NEG, then recheck the header overwrite and public health.
+Keep Cloud Run in maintenance during the switch.
 Before routing, verify the running DC process's `IAP_ADMIN_SUBJECTS` exactly
 matches the applied production Terraform `iap_admin_subjects` list (empty
 means empty). Repeat the check if the process or list changes.
@@ -2105,10 +2125,15 @@ update was needed. Record the live template digest and passing plan check
 with the approval. The plan is evidence only; keep it secure and do not
 apply it. Stop if either digest differs or cannot be checked.
 
-Pause routine writers and Liquibase and block direct DC writers. Switch the
-existing DC listener to a verified read-only, Quartz-disabled app, then drain
-and stop the old Quartz JVM and verify it cannot restart and has no work in
-flight. Keep the replacement serving. Only then set and verify DC MySQL
+Pause routine writers and Liquibase and block direct DC writers. If the
+DC app still runs Quartz, start a read-only, Quartz-disabled replacement
+on a separate loopback port on the TLS listener host with
+`HTTP_BIND_ADDRESS=127.0.0.1`. Verify its health, signed-in reads, and
+loopback bind, then switch the existing DC listener to it without changing
+the NEG. Recheck the forwarded-header overwrite, public health, and
+signed-in reads. Drain and stop the old Quartz JVM and verify it cannot
+restart and has no work in flight. Keep the read-only, Quartz-disabled
+app serving. Only then set and verify DC MySQL
 `read_only = ON` and `super_read_only = ON`. Drain remaining write
 transactions and record the full final DC `@@GLOBAL.gtid_executed` set
 and binlog file and position.

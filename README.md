@@ -269,7 +269,11 @@ and those checks pass, restore connector enforcement in a separate
 database-only apply and verify IAM connector access. While
 `dc_failback.route_api` is on, #86's separate DC 5xx policy watches the DC
 API backend. Follow the [return procedure](docs/migration/cloud-run-releases.md#dc-failback):
-keep traffic pinned to the exact maintenance revision until the zero-traffic
+if the DC app still runs Quartz, use a read-only, Quartz-disabled replacement on a separate
+loopback port on the TLS listener host with `HTTP_BIND_ADDRESS=127.0.0.1`.
+Repeat the [bind and forwarded-header checks](docs/migration/cloud-run-releases.md#dc-jetty-listener-checks)
+when switching to it. Keep Cloud Run traffic pinned to the exact
+maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
 and an operator verifies a fresh Quartz check-in. The temporary `return-check`
 tag maps to the candidate at 0% with a revision-level minimum of one instance.
@@ -642,7 +646,14 @@ exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
 run the hardened build behind the verification hostname alongside the
-old listener. Use the exact production foundation `dc_app_iap_audience`
+old listener. On the DC TLS listener host, set
+`HTTP_BIND_ADDRESS=127.0.0.1` and forward to the Jetty loopback port.
+The listener must overwrite `X-Forwarded-Proto` with `https` and
+`X-Forwarded-Host` with the validated public authority, including any
+non-default port. Before admitting traffic, verify the bind is loopback
+only and client-supplied values do not reach Jetty, per the
+[listener checks](docs/migration/cloud-run-releases.md#dc-jetty-listener-checks).
+Use the exact production foundation `dc_app_iap_audience`
 output and keep `QUARTZ_ENABLED=false` on hardened DC throughout cutover,
 including through restarts. Before retiring the old listener,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
@@ -1299,13 +1310,15 @@ leave public uptime and DC alerts active.
    and the stopped and reset DC channel. Only then clear both DC read-only
    flags, verify their global values are 0, and start Quartz or the canary.
    Keep the Quartz-disabled DC listener serving health while starting a
-   replacement on a separate upstream port against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   replacement on a separate loopback port on the TLS listener host
+   against writable DC MySQL with `HTTP_BIND_ADDRESS=127.0.0.1`, `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
    value (Cloud Run API, DC verification, and DC API, comma-separated),
    and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
-   listener only after the replacement is healthy, and verify public health
-   on DC again. Record the deployed
+   listener only after the replacement is healthy and its loopback bind
+   is verified. Recheck the forwarded-header overwrite and public health
+   on DC before routing API traffic. Record the deployed
    audience list in `dc_failback.configured_iap_audience`; refresh both if any
    backend is replaced.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.

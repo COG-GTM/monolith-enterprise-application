@@ -160,6 +160,13 @@ keep Quartz off on the hardened instance until the old listener is retired,
 its auto-restart is disabled, and every old JVM has exited. Migrated readers
 use the DC IAP verification hostname until the production DNS move;
 that hostname is read-only during the parallel rollout.
+For DC cutover, failback, and return, hardened Jetty and its replacements
+run on the TLS listener host with `HTTP_BIND_ADDRESS=127.0.0.1`. The listener
+overwrites `X-Forwarded-Proto` and `X-Forwarded-Host` with the validated
+public HTTPS origin. Before routing, the
+[listener checks](../migration/cloud-run-releases.md#dc-jetty-listener-checks)
+verify the loopback-only bind and that client-provided values do not reach
+Jetty. Repeat the checks when switching to a replacement.
 Before routing to the writable API revision, enable `cutover_api_read_only`,
 the [primary Cloud
 Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-block).
