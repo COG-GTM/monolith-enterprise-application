@@ -2112,6 +2112,24 @@ including inherited grants, and that only approved identities have
 invocation access. Keep public health routed to DC during this interval.
 Do not set `return_tag_access = "private"` until that IAM check passes.
 
+The fixed verifier job sends only `GET /health` and `GET /app/info` to
+the exact `return-check` origin, without following redirects. Run it
+without execution overrides. Never put the dedicated verifier account
+in any IAP, admin or writer allowlist, directly or through a group or
+inherited grant. Keep it separate from CI, the job operator and the
+synthetic probe. Do not issue service account keys or grant anyone
+token creation or impersonation for the verifier except the platform
+access required to run the fixed job. Verify these restrictions before
+opening tag access.
+
+The verifier connects directly from the VPC and bypasses Cloud Armor.
+Cloud Run Invoker is service-wide and cannot restrict methods, paths,
+or tags. A holder of the verifier's credentials could send a POST
+directly to the writable revision; the fixed job's GET-only behavior is
+not an IAM guarantee. Remove the temporary verifier invocation grant
+and disable private tag access after verification and promotion as
+described below.
+
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
 `INSTANCE_NAME` and use the cutover freshness query on Cloud SQL above.

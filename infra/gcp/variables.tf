@@ -148,6 +148,11 @@ variable "return_verification_target" {
     )
     error_message = "Set a verifier target only in private tag access, with the exact run.app origins, a Snowman revision, and one named user or service account."
   }
+
+  validation {
+    condition     = var.return_verification_target == null ? true : lower(var.return_verification_target.invoker_member) != local.return_verifier_member
+    error_message = "Do not reuse the dedicated return verifier as the job operator."
+  }
 }
 
 variable "reverse_replication_grants_verified" {
@@ -442,6 +447,11 @@ variable "predns_iap_access_members" {
     )
     error_message = "Set explicit user:, group:, or serviceAccount: canary principals only when the pre-DNS hostname is enabled."
   }
+
+  validation {
+    condition     = !contains([for member in var.predns_iap_access_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier pre-DNS write-canary access."
+  }
 }
 
 variable "predns_iap_audience" {
@@ -484,6 +494,11 @@ variable "iap_access_members" {
     condition     = length(var.iap_access_members) > 0 && alltrue([for member in var.iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     error_message = "At least one IAP principal is required; use user:, group:, or serviceAccount: followed by the corresponding email address."
   }
+
+  validation {
+    condition     = !contains([for member in var.iap_access_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier main API IAP access."
+  }
 }
 
 variable "iap_synthetic_probe_service_account_email" {
@@ -509,6 +524,11 @@ variable "iap_synthetic_probe_service_account_email" {
   validation {
     condition     = try(var.dc_failback.verification_domain, null) == null || var.iap_synthetic_probe_service_account_email != null
     error_message = "Set iap_synthetic_probe_service_account_email when enabling the DC verification hostname."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : lower(var.iap_synthetic_probe_service_account_email) != local.return_verifier_email
+    error_message = "Do not reuse the dedicated return verifier as the synthetic probe."
   }
 }
 
@@ -753,6 +773,11 @@ variable "dc_verification_iap_members" {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
   }
+
+  validation {
+    condition     = !contains([for member in var.dc_verification_iap_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier DC write-canary access."
+  }
 }
 
 variable "dc_verification_reader_iap_members" {
@@ -782,6 +807,11 @@ variable "dc_verification_reader_iap_members" {
       (var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_reader_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}"))
     )
     error_message = "Do not include migration operators or the synthetic probe in the temporary DC verification reader grants."
+  }
+
+  validation {
+    condition     = !contains([for member in var.dc_verification_reader_iap_members : lower(member)], local.return_verifier_member)
+    error_message = "Do not grant the dedicated return verifier DC verification reader access."
   }
 }
 
@@ -848,6 +878,11 @@ variable "ci_deploy_service_account_email" {
   validation {
     condition     = var.ci_deploy_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.ci_deploy_service_account_email))
     error_message = "Set ci_deploy_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+
+  validation {
+    condition     = var.ci_deploy_service_account_email == null ? true : lower(var.ci_deploy_service_account_email) != local.return_verifier_email
+    error_message = "Do not reuse the dedicated return verifier as the CI deployer."
   }
 }
 

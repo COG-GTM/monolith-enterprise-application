@@ -981,6 +981,71 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
   expect_failures = [google_cloud_run_v2_service.app]
 }
 
+run "reject_return_verifier_in_main_iap" {
+  command = plan
+
+  variables {
+    iap_access_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_access_members]
+}
+
+run "reject_return_verifier_in_predns_iap" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  expect_failures = [var.predns_iap_access_members]
+}
+
+run "reject_return_verifier_in_dc_writers" {
+  command = plan
+
+  variables {
+    dc_verification_iap_members = ["serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.dc_verification_iap_members]
+}
+
+run "reject_return_verifier_in_ci_deployer" {
+  command = plan
+
+  variables {
+    ci_deploy_service_account_email = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.ci_deploy_service_account_email]
+}
+
+run "reject_return_verifier_as_iap_admin" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    iap_admin_subjects        = ["accounts.google.com:123456789012345678901"]
+  }
+
+  override_resource {
+    target          = google_service_account.return_verification[0]
+    override_during = plan
+    values          = { unique_id = "123456789012345678901" }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
 run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 

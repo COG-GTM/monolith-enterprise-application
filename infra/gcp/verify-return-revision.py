@@ -33,6 +33,7 @@ def verify(tag_url, service_url, revision):
     def get(path):
         request = urllib.request.Request(
             tag_url + path, headers={"X-Serverless-Authorization": f"Bearer {token}"},
+            method="GET",
         )
         with opener.open(request, timeout=10) as response:
             if response.status != 200:

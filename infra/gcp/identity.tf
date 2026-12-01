@@ -14,6 +14,9 @@ locals {
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
   verifier_operator_is_ci                = local.grant_ci_return_verification_access ? try(lower(var.return_verification_target.invoker_member) == "serviceaccount:${var.ci_deploy_service_account_email}", false) : false
+  return_verifier_account_id             = "snowman-return-verifier"
+  return_verifier_email                  = "${local.return_verifier_account_id}@${var.project_id}.iam.gserviceaccount.com"
+  return_verifier_member                 = "serviceaccount:${local.return_verifier_email}"
   grant_ci_return_security_policy_access = (var.return_api_read_only || var.cutover_api_read_only) && local.grant_ci_deploy_access
 
   sql_roles = {
@@ -185,7 +188,7 @@ moved {
 
 resource "google_service_account" "return_verification" {
   count        = var.return_verification_image == null ? 0 : 1
-  account_id   = "snowman-return-verifier"
+  account_id   = local.return_verifier_account_id
   display_name = "Snowman Cloud Run return verification"
 
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]

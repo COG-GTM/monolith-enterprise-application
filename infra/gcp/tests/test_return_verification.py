@@ -34,7 +34,14 @@ class ReturnVerificationTest(unittest.TestCase):
         for request, path in ((health, "/health"), (app_info, "/app/info")):
             self.assertEqual(request.full_url, TAG_URL + path)
             self.assertEqual(request.get_method(), "GET")
+            self.assertIsNone(request.data)
             self.assertEqual(request.get_header("X-serverless-authorization"), "Bearer test-identity-token")
+
+    @patch("urllib.request.build_opener")
+    def test_rejects_path_in_tag_url_before_sending_any_request(self, build_opener):
+        with self.assertRaisesRegex(ValueError, "Expected an HTTPS run.app origin"):
+            PROBE["verify"](TAG_URL + "/client/new", SERVICE_URL, REVISION)
+        build_opener.assert_not_called()
 
     @patch("urllib.request.build_opener")
     def test_accepts_null_app_info_version(self, build_opener):

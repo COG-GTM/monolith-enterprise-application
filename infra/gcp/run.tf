@@ -43,6 +43,17 @@ resource "google_cloud_run_v2_service" "app" {
       condition     = var.iap_audience != null
       error_message = "Set iap_audience before deploying the service."
     }
+
+    precondition {
+      condition = var.return_verification_image == null ? true : length(setintersection(
+        toset(var.iap_admin_subjects),
+        toset([
+          one(google_service_account.return_verification).unique_id,
+          "accounts.google.com:${one(google_service_account.return_verification).unique_id}",
+        ])
+      )) == 0
+      error_message = "Do not include the dedicated return verifier's subject in iap_admin_subjects."
+    }
   }
 
   template {
