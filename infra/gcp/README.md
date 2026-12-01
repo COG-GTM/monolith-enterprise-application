@@ -845,6 +845,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Before closing the unauthenticated DC writer port, require every caller
    using the hardened private listener to make a successful authorized call
    on the Cloud Run IAP API for each route it uses, not just `/user`.
+   For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
+   the signed-in GET of its real row above satisfies that route's gate; it
+   must never delete that row. Exercise the delete route with the cross-user
+   admin canaries on approved disposable rows and in the staging rehearsal.
    An unverified caller blocks port closure and cutover sign-off. Keep DC
    in maintenance with writes blocked while resolving failures; do not
    use the private listener as a write fallback. Close the port only after
