@@ -594,6 +594,28 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
+    def test_prepare_return_workflow_reuses_the_dispatch_digest_without_building(self):
+        workflows = Path(__file__).resolve().parents[3] / ".github/workflows"
+        caller = (workflows / "dc-smoke.yml").read_text()
+        deploy = (workflows / "cloud-run-deploy.yml").read_text()
+        staging = caller.split("\n  staging:\n", 1)[1].split("\n  production:\n", 1)[0]
+        production = caller.split("\n  production:\n", 1)[1]
+        self.assertIn("prepare_dc_return_digest: ${{ !inputs.promote_to_production && inputs.prepare_dc_return_digest || '' }}",
+                      staging)
+        self.assertIn("prepare_dc_return_digest: ${{ inputs.prepare_dc_return_digest }}", production)
+        self.assertIn("PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}", deploy.split("    steps:", 1)[0])
+        for step in ("- uses: actions/download-artifact@", "- run: docker load --input snowman-images.tar.gz",
+                     "- name: Push the release images to Artifact Registry"):
+            with self.subTest(step=step):
+                block = deploy.split(step, 1)[1].split("\n      - ", 1)[0]
+                self.assertIn('if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
+        for step in ("Build the production application image", "Smoke-test the production application entrypoint"):
+            block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+            self.assertIn("if: '!inputs.prepare_dc_return'", block)
+        for step in ("- name: Export the release images", "- uses: actions/upload-artifact@"):
+            block = caller.split(step, 1)[1].split("\n      - ", 1)[0]
+            self.assertRegex(block, r"(?m)^ *if: .*&& !inputs\.prepare_dc_return &&")
+
     def test_prepare_return_requires_the_protected_staging_digest(self):
         script = self.workflow_script("Check rollout configuration")
         for requested, rehearsed, expected in (
