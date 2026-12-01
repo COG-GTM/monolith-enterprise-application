@@ -7,6 +7,7 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
 
@@ -31,6 +32,24 @@ public class LiquibaseJdbcDriverUTest {
         assertTrue(driver.acceptsURL(url));
         try (var connection = driver.connect(url, testCredentials())) {
             assertEquals("H2", connection.getMetaData().getDatabaseProductName());
+        }
+    }
+
+    @Test
+    public void suppliesEnvironmentPasswordWithoutChangingTheCallerProperties() throws SQLException {
+        String url = "jdbc:h2:mem:liquibase_environment_password";
+        var driver = new LiquibaseJdbcDriver(() -> "fixture-password");
+        var info = new Properties();
+        info.setProperty("user", "fixture-user");
+        try (var fixture = DriverManager.getConnection(url, "fixture-user", "fixture-password");
+                var connection = driver.connect(url, info)) {
+            assertTrue(connection.isValid(1));
+            assertFalse(info.containsKey("password"));
+            info.setProperty("password", "");
+            try (var connectionWithEmptyPassword = driver.connect(url, info)) {
+                assertTrue(connectionWithEmptyPassword.isValid(1));
+                assertEquals("", info.getProperty("password"));
+            }
         }
     }
 
@@ -62,7 +81,7 @@ public class LiquibaseJdbcDriverUTest {
 
     @Test
     public void delegatesCloudSqlIamUrlsToTheSocketFactoryWithTheJobTimeout() throws Exception {
-        var driver = new LiquibaseJdbcDriver();
+        var driver = new LiquibaseJdbcDriver(() -> null);
         String url = "jdbc:mysql:///snowman?cloudSqlInstance=project:region:instance"
             + "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true"
             + "&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy";
@@ -143,7 +162,7 @@ public class LiquibaseJdbcDriverUTest {
 
     @Test
     public void rejectsMissingMigrationCredentialsBeforeConnecting() throws SQLException {
-        var driver = new LiquibaseJdbcDriver();
+        var driver = new LiquibaseJdbcDriver(() -> null);
         String url = "jdbc:mysql://localhost/snowman";
         var info = testCredentials();
         info.remove("user");

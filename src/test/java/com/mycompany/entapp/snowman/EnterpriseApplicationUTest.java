@@ -41,6 +41,7 @@ import org.springframework.web.servlet.handler.MappedInterceptor;
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.PrintStream;
 import java.net.ConnectException;
 import java.net.HttpURLConnection;
@@ -63,7 +64,6 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
@@ -94,8 +94,11 @@ public class EnterpriseApplicationUTest {
     public void rejectsDisabledOwnershipOnCloudRunAndInvalidOwnershipAtStartup() throws Exception {
         for (String value : new String[]{"false", "off"}) {
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            Path output = files.newFile().toPath();
+            Path ready = output.resolveSibling(output.getFileName() + ".ready");
             var command = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
-                EnterpriseApplication.class.getName()).redirectErrorStream(true);
+                OwnershipStartupProbe.class.getName(), ready.toString())
+                .redirectErrorStream(true).redirectOutput(output.toFile());
             command.environment().put("PORT", INVALID_PORT);
             command.environment().put("MAINTENANCE_MODE", "true");
             command.environment().put("USER_OWNERSHIP_ENFORCED", value);
@@ -106,10 +109,11 @@ public class EnterpriseApplicationUTest {
             }
             var process = command.start();
             try {
-                assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+                ForkedProbe.awaitReady(process, ready, output, "Ownership startup probe");
+                assertTrue(Files.readString(output), process.waitFor(10, TimeUnit.SECONDS));
                 assertTrue(process.exitValue() != 0);
-                String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                assertTrue(output, output.contains("false".equals(value)
+                String log = Files.readString(output);
+                assertTrue(log, log.contains("false".equals(value)
                     ? "USER_OWNERSHIP_ENFORCED must be true on Cloud Run"
                     : "USER_OWNERSHIP_ENFORCED must be true or false"));
             } finally {
@@ -233,7 +237,6 @@ public class EnterpriseApplicationUTest {
     public void cloudRunMaintenanceRejectsWritesAndServesDatabaseHealth() throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var connector = Pattern.compile("Started ServerConnector[^\n]*\\{[^{}]*:(\\d+)\\}");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table", "blank-revision",
                 "revision-only", "blank-service"}) {
@@ -251,7 +254,9 @@ public class EnterpriseApplicationUTest {
             };
             var signingKey = testAudiences ? new ECKeyGenerator(Curve.P_256).keyID("startup-fixture").generate() : null;
             Path output = files.newFile().toPath();
-            var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName(), scenario)
+            Path ready = output.resolveSibling(output.getFileName() + ".ready");
+            var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName(), scenario,
+                ready.toString())
                 .redirectErrorStream(true).redirectOutput(output.toFile());
             var env = command.environment();
             env.remove("JDK_JAVA_OPTIONS");
@@ -281,17 +286,8 @@ public class EnterpriseApplicationUTest {
             env.put("JDBC_PASSWORD", "fixture");
             var process = command.start();
             try {
-                int port = 0;
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-                while (process.isAlive() && System.nanoTime() < deadline) {
-                    var match = connector.matcher(Files.readString(output));
-                    if (match.find()) {
-                        port = Integer.parseInt(match.group(1));
-                        break;
-                    }
-                    Thread.sleep(25);
-                }
-                assertTrue(Files.readString(output), port > 0);
+                ForkedProbe.awaitReady(process, ready, output, "Maintenance Jetty (" + scenario + ")");
+                int port = Integer.parseInt(Files.readString(ready));
                 String expectedHealth = "{\"status\":\"" + (healthy ? "UP" : "DOWN") + "\""
                     + (service == null || service.isBlank() || revision == null || revision.isBlank()
                         ? "" : ",\"revision\":\"" + revision + "\"") + "}";
@@ -424,12 +420,14 @@ public class EnterpriseApplicationUTest {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var output = files.newFile("project-form-probe.log").toPath();
+        var ready = output.resolveSibling("project-form-probe.ready");
         var command = new ProcessBuilder(java, "-cp", classpath, ProjectFormProbe.class.getName(),
-            files.newFolder().toURI().toString()).redirectErrorStream(true).redirectOutput(output.toFile());
+            files.newFolder().toURI().toString(), ready.toString()).redirectErrorStream(true).redirectOutput(output.toFile());
         command.environment().put("REQUEST_BODY_MAX_BYTES", "210000");
         var process = command.start();
         try {
-            assertTrue("Project form probe timed out", process.waitFor(30, TimeUnit.SECONDS));
+            ForkedProbe.awaitReady(process, ready, output, "Project form Jetty");
+            assertTrue(Files.readString(output), process.waitFor(30, TimeUnit.SECONDS));
             assertEquals(Files.readString(output), 0, process.exitValue());
         } finally {
             process.destroyForcibly();
@@ -438,11 +436,11 @@ public class EnterpriseApplicationUTest {
 
     public static class ProjectFormProbe {
         public static void main(String[] args) throws Exception {
-            verifyProjectForms(args[0]);
+            verifyProjectForms(args[0], Path.of(args[1]));
         }
     }
 
-    private static void verifyProjectForms(String webRoot) throws Exception {
+    private static void verifyProjectForms(String webRoot, Path ready) throws Exception {
         int maxBytes = 210_000;
         var fixture = UserHttpUTest.signedFixture();
         var service = mock(ProjectService.class);
@@ -474,6 +472,7 @@ public class EnterpriseApplicationUTest {
                 manyKeys.append("&unused").append(i).append("=x");
             }
             var client = HttpClient.newHttpClient();
+            ForkedProbe.ready(ready);
             for (var testCase : Map.of(200, form.toString(), 413, form + "xx", 400, manyKeys.toString()).entrySet()) {
                 var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
                     .header("X-Goog-IAP-JWT-Assertion", fixture.token())
@@ -558,7 +557,13 @@ public class EnterpriseApplicationUTest {
                 if (!"missing-probe-table".equals(args[0])) {
                     statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
                 }
-                EnterpriseApplication.main(args);
+                EnterpriseApplication.run(port -> {
+                    try {
+                        ForkedProbe.ready(Path.of(args[1]), port);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
             }
         }
     }
@@ -567,16 +572,20 @@ public class EnterpriseApplicationUTest {
     public void mainDisablesJdkHttpRetriesBeforeSpringStarts() throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Path output = files.newFile().toPath();
+        Path ready = output.resolveSibling(output.getFileName() + ".ready");
         var command = new ProcessBuilder(java, "-Djdk.internal.httpclient.debug=true",
-            "-cp", classpath, EarlyStartupProbe.class.getName()).inheritIO();
+            "-cp", classpath, EarlyStartupProbe.class.getName(), ready.toString())
+            .redirectErrorStream(true).redirectOutput(output.toFile());
         command.environment().put("PORT", INVALID_PORT);
         command.environment().remove("JDK_JAVA_OPTIONS");
         command.environment().remove("JAVA_TOOL_OPTIONS");
         command.environment().remove("_JAVA_OPTIONS");
         var process = command.start();
         try {
-            assertTrue("Startup probe timed out", process.waitFor(15, TimeUnit.SECONDS));
-            assertEquals("Startup probe exited unsuccessfully", 0, process.exitValue());
+            ForkedProbe.awaitReady(process, ready, output, "Early startup probe");
+            assertTrue(Files.readString(output), process.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(Files.readString(output), 0, process.exitValue());
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
@@ -584,20 +593,18 @@ public class EnterpriseApplicationUTest {
         }
     }
 
-    @Test(timeout = 25000)
+    @Test
     public void sigtermBoundsBlockedServerShutdown() throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var folder = files.newFolder().toPath();
+        var output = folder.resolve("shutdown.log");
         var process = new ProcessBuilder(java, "-cp", classpath, ShutdownProbe.class.getName(), folder.toString())
-            .inheritIO().start();
+            .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
             assumeTrue(process.supportsNormalTermination());
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (!Files.exists(folder.resolve("ready")) && process.isAlive() && System.nanoTime() < deadline) {
-                Thread.sleep(25);
-            }
-            assertTrue("Shutdown probe did not start", Files.exists(folder.resolve("ready")) && process.isAlive());
+            ForkedProbe.awaitReady(process, folder.resolve("ready"), output, "Shutdown probe");
+            assertTrue("Shutdown probe exited before SIGTERM", process.isAlive());
 
             process.destroy();
             assertTrue("SIGTERM exceeded the Cloud Run shutdown window", process.waitFor(10, TimeUnit.SECONDS));
@@ -628,8 +635,16 @@ public class EnterpriseApplicationUTest {
         }
     }
 
+    public static class OwnershipStartupProbe {
+        public static void main(String[] args) throws Exception {
+            ForkedProbe.ready(Path.of(args[0]));
+            EnterpriseApplication.main(args);
+        }
+    }
+
     public static class EarlyStartupProbe {
         public static void main(String[] args) throws Exception {
+            ForkedProbe.ready(Path.of(args[0]));
             var startupFailure = assertThrows(NumberFormatException.class, () -> EnterpriseApplication.main(args));
             assertTrue(startupFailure.getMessage().contains(INVALID_PORT));
             assertOneRefusedConnectAttempt();

@@ -37,6 +37,7 @@ import org.springframework.web.servlet.DispatcherServlet;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.EnumSet;
+import java.util.function.IntConsumer;
 
 public class EnterpriseApplication {
 
@@ -48,6 +49,10 @@ public class EnterpriseApplication {
     }
 
     public static void main(String[] args) throws Exception {
+        run(port -> {});
+    }
+
+    static void run(IntConsumer onListening) throws Exception {
         UserOwnership.fromEnvironment();
         ClientSystemHttpConfiguration.disableAutomaticRetries();
 
@@ -63,6 +68,7 @@ public class EnterpriseApplication {
         server.setStopTimeout(8000);
         registerShutdownHook(server);
         server.start();
+        onListening.accept(serverConnector.getLocalPort());
         server.join();
     }
 

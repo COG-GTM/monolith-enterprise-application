@@ -48,33 +48,34 @@ backend web service.
  
  
 1. On a private development machine, start local MySQL and use an
-   administrative account to create the application database and locked
-   development accounts:
-   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
-   script and its loopback-only accounts are for local development only;
-   never run it on a shared host or in a deployment. The grants are limited
-   to the app and Liquibase's required privileges on `snowman`.
-   The numeric loopback grants support local TCP JDBC connections with
-   `skip_name_resolve` enabled. A connection forwarded into a MySQL
-   container may not appear as loopback to the server. Use
-   deployment-specific accounts outside local development.
-2. In an administrative MySQL session, replace the placeholder with your
-   own strong local password before running the statement. Unlock only
-   the account for the host you use. Rotate any old quickstart passwords
-   as well; rerunning the init script does not change existing accounts.
+   administrative account to create the application database:
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
+   Never run this quickstart on a shared host or in a deployment.
+2. In an administrative MySQL session, replace the placeholder below
+   with a password that satisfies your server's password policy.
+   Create only the loopback account you need and grant only the app and
+   Liquibase privileges on `snowman`. If the account already exists,
+   use `ALTER USER` instead of `CREATE USER` with the same
+   `IDENTIFIED BY` clause and add `ACCOUNT UNLOCK` if it is locked.
+   Rotate old quickstart passwords.
 
    ```sql
-   ALTER USER 'username'@'localhost' IDENTIFIED BY '<your-local-password>' ACCOUNT UNLOCK;
+   CREATE USER 'username'@'localhost' IDENTIFIED BY '<your-policy-compliant-local-password>';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES
+       ON snowman.* TO 'username'@'localhost';
    ```
 
-   Use `127.0.0.1` or `::1` instead of `localhost` in the statement if
-   that is how MySQL identifies your connection. Export the corresponding
-   settings in the shell used for Maven and the app:
+   Use `127.0.0.1` or `::1` instead of `localhost` in both statements
+   and in the JDBC URL (bracket IPv6 as `[::1]`) if MySQL identifies
+   your TCP connection by address, e.g. with `skip_name_resolve`.
+   A connection forwarded into a MySQL container may not appear as
+   loopback to the server. Export the corresponding settings for Maven
+   and the app:
 
    ```bash
    export JDBC_URL='jdbc:mysql://localhost:3306/snowman'
    export JDBC_USERNAME=username
-   read -rs -p 'Local MySQL password: ' JDBC_PASSWORD
+   IFS= read -rs -p 'Local MySQL password: ' JDBC_PASSWORD
    export JDBC_PASSWORD
    ```
 
@@ -180,8 +181,10 @@ Do not embed credentials in the JDBC URL. Use a single `JDBC_PASSWORD` or
 the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
 is unsupported; `password1`, `password2`, and `password3` are not accepted
 in the URL.
-Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
-`-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
+Explicit `-Dliquibase.url` and `-Dliquibase.username` take precedence.
+Supply the password only via `JDBC_PASSWORD`: the JDBC driver reads it
+directly. Do not set `liquibase.password`, which Maven can log with `-X`.
+The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
@@ -383,8 +386,11 @@ Both values must be `ON`. If either is not, complete the MySQL GTID
 transition and verify DMS is healthy before scheduling cutover. For the
 reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
 and binary logging enabled, with retention long enough for DC to catch up.
-Verify DC can reach Cloud SQL over TLS using the replication account and
-that the servers have distinct replication identities. Before using GTID
+Rehearse the [authenticated reverse channel](#authenticated-reverse-channel)
+in staging before the production freeze. From DC, verify Cloud SQL's
+certificate chain and hostname with the dedicated replication account;
+confirm the channel metadata shows `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`
+and that the servers have distinct replication identities. Before using GTID
 auto-positioning for DC, verify that its executed GTID set matches the
 cutover baseline and that Cloud SQL retains any transactions DC needs.
 Resolve any mismatch before allowing Cloud Run writes.
@@ -702,9 +708,10 @@ principal-scoped primary write fence before production freeze. If the control is
 unavailable or cannot be verified, keep the full fence and do not start
 cutover; pausing known writers is not an access control.
 
-**Production freeze (stop legacy Jetty):** Before freezing, verify every
-writer's replacement as described above (a read-only production IAP check
-or an IAP-protected staging rehearsal, with pre-DNS evidence where available).
+**Production freeze (stop legacy Jetty):** Before freezing, require every
+writer principal to pass the primary-host production IAP gate above.
+Use IAP-protected staging to rehearse writes where applicable; neither
+staging nor a pre-DNS canary replaces primary-host production proof.
 Pause writers, drain writes and Quartz on all writable DC instances, stop those JVMs, and disable
 automatic restart. Confirm legacy Jetty has exited and takes no traffic;
 the legacy RAMJobStore has no scheduler row to verify. Leave the legacy
@@ -770,10 +777,23 @@ must run only 008. Unlike `status`, the update runs 008's engine, column,
 and primary-key checks without changing the Quartz schema. Stop the cutover
 if the check fails.
 
+<a name="authenticated-reverse-channel"></a>
 Before switching DNS or allowing Cloud Run to take writes, establish reverse
 replication: configure DC MySQL as an external replica of the promoted Cloud
 SQL instance. Verify binary logging is enabled on Cloud SQL and that the
-dedicated replication user can connect from DC over TLS. Configure the DC
+dedicated replication user can connect from DC with authenticated TLS.
+Use the exact Cloud SQL certificate hostname as `SOURCE_HOST` (not an
+IP or alias). Require `SOURCE_SSL=1`, `SOURCE_SSL_VERIFY_SERVER_CERT=1`,
+and `SOURCE_SSL_CA` set to the absolute path of #86's pinned Cloud SQL
+server CA bundle on DC. For `CHANGE MASTER TO`, use the corresponding
+`MASTER_HOST`, `MASTER_SSL=1`, `MASTER_SSL_VERIFY_SERVER_CERT=1`, and
+`MASTER_SSL_CA` options. Use #86's dedicated replication client
+certificate and key as configured for that account. #86 must provide
+the certificate hostname, private DNS mapping, CA bundle, and channel
+setup for both cutover and in-window return. Encryption without server
+identity verification is not sufficient.
+
+Configure the DC
 channel at the Cloud SQL GTID or binlog position that matches the final
 cutover state; do not skip or reapply writes. Use the statement names for
 the DC MySQL version:
@@ -785,7 +805,21 @@ the DC MySQL version:
 | 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `START REPLICA` | `SHOW REPLICA STATUS` |
 
 Use `FOR CHANNEL 'channel_name'` on each statement if the Cloud SQL channel
-is named. Verify the I/O and SQL threads are both
+is named. On DC, run this check for the staged pre-freeze rehearsal,
+the promoted source, and the rebuilt return channel. Use the configured
+channel name instead of `''` for a named channel:
+
+```sql
+SELECT CHANNEL_NAME, HOST, SSL_ALLOWED, SSL_CA_FILE, SSL_VERIFY_SERVER_CERTIFICATE
+FROM performance_schema.replication_connection_configuration
+WHERE CHANNEL_NAME = '';
+```
+
+Require exactly one row for the intended channel, the expected Cloud SQL
+certificate hostname, `SSL_ALLOWED = 'Yes'`, the pinned CA file path,
+and `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`. In staging, confirm a mismatched
+hostname and an unrelated CA both fail to connect. Stop on any
+verification failure; never bypass server verification. Verify the I/O and SQL threads are both
 running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
 channel removal below.
@@ -1630,9 +1664,13 @@ from Cloud SQL before starting Cloud Run Quartz or permitting Cloud Run
 writes. Recreate the dedicated Cloud SQL replication account and secret and
 record the Cloud SQL GTID set for the consistent application-data seed.
 Use DC data verified against that seed and GTID boundary, not the old
-cutover set. Reuse the version-specific channel setup, GTID
-auto-positioning, and verified TLS above. Start the channel and verify
-it applies through the return boundary.
+cutover set. Reuse the version-specific channel setup and GTID
+auto-positioning. Require `SOURCE_SSL=1`, `SOURCE_SSL_VERIFY_SERVER_CERT=1`,
+and the pinned Cloud SQL `SOURCE_SSL_CA` (or the `MASTER_*` equivalents).
+Recheck the exact return channel in
+`performance_schema.replication_connection_configuration` as above,
+including `SSL_VERIFY_SERVER_CERTIFICATE = 'Yes'`. Start the channel and verify
+it applies through the return boundary before clearing the return fence.
 
 If the rollback window is closed and the DC reverse replica has been
 retired, do not rebuild it for this return. The final DC-to-Cloud SQL
