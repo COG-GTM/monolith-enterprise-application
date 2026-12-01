@@ -512,11 +512,13 @@ complete captured source GTID set to have executed on the destination and
 destination-side evidence of application through the captured source
 binlog file and position. Stop if either check cannot be verified.
 
-At the production freeze, pause writers, stop and drain every writable
-DC app instance and its Quartz scheduler, and disable automatic restart
-of those JVMs. Verify they have exited; do not rely on scheduler rows for
-the legacy RAMJobStore. Keep the DC endpoint listening via the hardened
-app with `MAINTENANCE_MODE=true` and Quartz off. Confirm there are no
+**Production freeze (stop legacy Jetty):** Pause writers, drain writes
+and Quartz on all writable DC instances, stop those JVMs, and disable
+automatic restart. Confirm legacy Jetty has exited and takes no traffic;
+the legacy RAMJobStore has no scheduler row to verify. Leave the legacy
+listener, DNS and firewall configuration in place for legacy configuration
+retirement below. Keep the separate hardened DC maintenance endpoint
+listening with `MAINTENANCE_MODE=true` and Quartz off. Confirm there are no
 writes in flight and the DC endpoint now rejects application writes before
 stopping DMS replication, promoting Cloud SQL, or changing DNS.
 Before capturing the final DC GTID and binlog
@@ -836,12 +838,14 @@ writer, accept the same signed-in production checks (`GET` of its own
 row returns HTTP 200 and `POST /user/update` targeting another user's ID
 returns HTTP 403) plus the staging-only self-delete rehearsal. No live
 self-delete or successful self-update is required. An unverified caller or route
-blocks cutover sign-off. Retire the legacy listener only after the writer
-switch and caller verification, and keep the DC maintenance endpoint
-available through the old DNS TTL. Do not reopen legacy writes as a fallback.
+blocks cutover sign-off.
 
-Keep DC in maintenance and listening until the old DNS TTL has expired
-after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
+**Legacy configuration retirement:** After all callers have verified the
+Cloud Run IAP path and the old DNS TTL has expired, remove the legacy
+listener, DNS and firewall entries. Legacy Jetty already stopped at the
+production freeze; do not restart it as a fallback. Keep the separate
+hardened DC maintenance endpoint listening through the old DNS TTL so
+cached-DNS clients cannot write to DC. In maintenance mode all routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
 `Retry-After: 60` for requests without a password query parameter.
 `GET /health` still uses the normal read-only database probe and returns 200
