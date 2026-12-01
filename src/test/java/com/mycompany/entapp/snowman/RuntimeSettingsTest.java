@@ -89,6 +89,17 @@ public class RuntimeSettingsTest {
     }
 
     @Test
+    public void explicitJdbcTimeoutsTakePrecedenceOverDataSourceDefaults() {
+        var env = new HashMap<>(SETTINGS);
+        String url = SETTINGS.get("JDBC_URL") + "?socketTimeout=1000";
+        env.put("JDBC_URL", url);
+        var dataSource = RuntimeSettings.load(env, null).dataSource();
+        assertEquals(url, dataSource.getUrl());
+        assertEquals("2000", dataSource.getConnectionProperties().getProperty("connectTimeout"));
+        assertNull(dataSource.getConnectionProperties().getProperty("socketTimeout"));
+    }
+
+    @Test
     public void clientUrlAndSchedulerArePassedToSpring() {
         var env = new HashMap<>(SETTINGS);
         env.put("SNOWMAN_SCHEDULER_ENABLED", "false");

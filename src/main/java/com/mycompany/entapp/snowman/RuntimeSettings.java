@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman;
 
+import com.mysql.cj.conf.ConnectionUrlParser;
+import com.mysql.cj.conf.PropertyKey;
 import org.apache.activemq.ActiveMQConnectionFactory;
 import org.apache.activemq.util.URISupport;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -44,6 +46,8 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         var defaults = new Properties();
         defaults.setProperty("connectTimeout", "2000");
         defaults.setProperty("socketTimeout", "3000");
+        ConnectionUrlParser.parseConnectionString(database.url()).getProperties().keySet()
+                .forEach(key -> defaults.remove(PropertyKey.normalizeCase(key)));
         dataSource.setConnectionProperties(defaults);
         return dataSource;
     }
