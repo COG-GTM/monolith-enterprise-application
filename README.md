@@ -107,7 +107,11 @@ the HTTPS stub and MySQL on the Compose network. Snowman and Liquibase use
 that CA to verify MySQL's identity.
 ActiveMQ only listens for OpenWire on the Compose network; the web console and
 Jolokia are disabled. Only Snowman is published to the host, at
-`http://127.0.0.1:8090`. The database credentials and seeded records are for
+`http://127.0.0.1:8090`. This local simulator has no TLS listener in front of
+Snowman: the app listens on all interfaces inside its container so Docker can
+publish it on host loopback. For hardened DC and its failback replacement,
+follow the same-host loopback bind and forwarded-header overwrite requirements
+in the runbook below. The database credentials and seeded records are for
 this disposable local setup only. On stack startup, the certs service renews
 the certificates and Java truststore if any certificate expires within 24
 hours. Use `--force-recreate` when bringing up an existing stack so MySQL,
