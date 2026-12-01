@@ -447,6 +447,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 ### Verify DC failback before shifting API traffic
 
+**Production prerequisite:** rehearse failback in staging with a stranded
+Quartz trigger in the staging database. Record that every older Cloud Run
+revision stopped before DC started, and that the DC scheduler removed the old
+fired-trigger row and returned the trigger to `WAITING` as described below.
+Do not run production failback until that rehearsal passes.
+
 Prepare DNS and TLS **before the failback window**; do not wait for the API
 traffic switch to provision the verification hostname.
 
