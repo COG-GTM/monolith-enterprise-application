@@ -391,7 +391,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if expected:
                     self.assertIn("before Liquibase runs", result.stderr)
                 if http_status in ("302", "401", "403"):
-                    self.assertIn("Use Terraform domain, not an IAP-protected additional_certificate_domains alias",
+                    self.assertIn("Use Terraform domain or the configured predns_hostname, "
+                                  "not an IAP-protected additional_certificate_domains alias",
                                   result.stderr)
 
     def test_return_requires_manual_dispatch_and_exact_maintenance_pin(self):

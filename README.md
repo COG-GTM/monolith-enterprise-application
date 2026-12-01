@@ -147,8 +147,10 @@ container changes carrying #89 `45938be`, which makes 008 run on every
 `liquibase update`. After promotion, require the job's `update` to pass
 before rolling out the app or unfreezing writes.
 
-Set `HEALTH_HOST` to the load balancer's Terraform `domain`, not an
-`additional_certificate_domains` alias, which sends `/health` to IAP.
+Set `HEALTH_HOST` to the load balancer's Terraform `domain`, or the
+configured `predns_hostname` for a pre-DNS release. Both route exact
+`/health` without IAP to the active health backend; other paths use IAP.
+Do not use an `additional_certificate_domains` alias for this probe.
 Arrange approved pre-cutover routing to Cloud Run before Liquibase. CI
 requires the public HTTPS endpoint to report a serving Cloud Run revision.
 On bootstrap, it instead requires HTTP 200 and the Cloud Run placeholder
@@ -190,8 +192,10 @@ and the read-only DC verification host. Do not target Cloud Run in maintenance.
 Before Cloud Run enters maintenance, verify the private HTTPS listener,
 health, and signed-in IAP reads while DC MySQL is still read-only.
 Stop before freezing writes if any check fails.
-Before moving API routes, match a public `GET /health` to a fresh entry in
-the DC listener access log. #86 pre-provisions normal IAP callers' access
+For planned failback, verify and move public `/health` to read-only DC
+before revoking Cloud SQL access. Match the public request to a fresh DC
+listener access-log entry; leave health there while Cloud Run is fenced.
+#86 pre-provisions normal IAP callers' access
 on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
 After that proof, follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
@@ -511,8 +515,10 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, fence DC MySQL writes and drain non-replication
-sessions before recording the GTID/binlog boundary. Keep DMS connected and
-verify it has applied that boundary and the source GTID set is unchanged.
+sessions before recording the GTID/binlog boundary. Rehearse the gate in
+staging. Before promotion require fresh zero DMS lag and no errors, prove
+the unpromoted Cloud SQL destination executed the captured DC GTID set,
+and verify the DC source GTID set remains unchanged.
 Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase

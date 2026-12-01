@@ -28,7 +28,7 @@ projects and deployer identities so staging cannot release to production.
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
-| `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
+| `HEALTH_HOST` | The load balancer's Terraform `domain`, or the configured `predns_hostname` for a pre-DNS release, with working DNS and a valid TLS certificate. Both route exact `/health` publicly to the active health backend; `additional_certificate_domains` aliases route it to IAP. For a release, ensure the probe reaches Cloud Run before Liquibase. |
 
 Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
@@ -302,10 +302,16 @@ required ingress through GCP policy.
    non-replication sessions except the DBA's read-only inspection session.
    Verify there are no unresolved transactions or new writer sessions;
    leave DMS connected. Only then record the source GTID set and binlog
-   coordinates with `SHOW MASTER STATUS`. Verify DMS has applied the
-   recorded boundary and the source GTID set is still identical (using
-   `GTID_SUBSET` in both directions) before promotion. Keep the fence active
-   and stop if any check fails.
+   coordinates with `SHOW MASTER STATUS`. Rehearse the boundary checks in
+   staging. Immediately before promotion, require the intended DMS job in
+   CDC with fresh zero lag and no replication errors. On the unpromoted
+   Cloud SQL destination, require
+   `GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
+   from an authorized read-only connection. The destination may have its
+   own GTIDs. Separately require the DC source GTID set still equals the
+   boundary using `GTID_SUBSET` in both directions. Record the job, sample
+   time and both SQL results. Keep the fence active and stop if evidence is
+   missing or any check fails.
    Once DC writes are fenced and DMS has drained, compare the final DC
    `DATABASECHANGELOG` with that manifest again. Re-run the same image's
    `liquibase status --verbose` against a fresh DC snapshot and require no
@@ -433,9 +439,24 @@ required ingress through GCP policy.
    Verify the Ready revision's settings and digest. Before removing the
    public Cloud Run invoker, route only public `/health` to the read-only,
    Quartz-off DC app (`dc_failback.route_health = true`,
-   `dc_failback.route_api = false`). Verify HTTP 200/UP and match a unique
-   User-Agent in the DC listener log. Keep that health route until the tag
-   is gone, the default URL is disabled, and the Cloud Run invoker is restored.
+   `dc_failback.route_api = false`) in a separate apply. Allow the pre-DNS
+   Host header for exact `/health` on the DC TLS listener. Set `PREDNS_HOST`
+   to the certificate-backed `predns_hostname` and pin the request to the
+   new load balancer:
+
+   ```sh
+   LB_IP=$(terraform output -raw load_balancer_ip)
+   HEALTH_PROBE_ID="snowman-predns-health-$(date -u +%Y%m%dT%H%M%S)-$$"
+   curl --silent --show-error --include --noproxy '*' \
+     --resolve "${PREDNS_HOST}:443:${LB_IP}" \
+     --user-agent "$HEALTH_PROBE_ID" "https://${PREDNS_HOST}/health"
+   ```
+
+   Require trusted TLS, HTTP 200/UP and a fresh DC listener log matching
+   the User-Agent, Host and exact path. A response from the old primary
+   frontend does not count. Do not change tag access if this fails. Keep
+   health on DC until the tag is gone, the default URL is disabled, and the
+   Cloud Run invoker is restored.
    Use [#86's private tag
    procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
    at 0% behind `return-check`; do not route a public hostname to the tag.
@@ -448,6 +469,9 @@ required ingress through GCP policy.
    100% before recording the database's current time in epoch milliseconds.
    Disable private URL access before restoring the public invoker and then
    moving public health back to Cloud Run in a separate apply.
+   Verify the live URL map points exact `/health` to Cloud Run, then repeat
+   the pinned pre-DNS probe and require HTTP 200/UP. If it fails, put the
+   health route back on DC while investigating; do not move the API route.
    Confirm the API revision still has 100% and passes exact-revision public
    health and signed-in IAP checks. Rerun the freshness query and require one
    fresh `snowman` check-in per serving instance after the recorded checkpoint,
@@ -478,10 +502,11 @@ required ingress through GCP policy.
    Before changing DNS or resuming routine writes, inventory every production
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; allow only approved canary
-   calls through [#86's optional `predns_hostname`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0166cd9a28a368fa076606cd171152815af2d29f/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
+   calls through [#86's optional `predns_hostname`](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
    on the production Cloud Run API IAP backend. Provision it before the
    freeze, wait for its managed TLS certificate, and verify DNS, IAP
-   enforcement, and signed-in access without moving primary DNS. Each
+   enforcement, and signed-in access without moving primary DNS. Only exact
+   `/health` bypasses IAP, using the active health backend. Each
    writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only
    delete writer, require a signed-in `GET /user/{id}` of its own row to
@@ -637,9 +662,17 @@ replication to catch up through the last Cloud Run write.
 
 Use the reverse-replication channel established at cutover. For planned
 failback the named maintenance pin is the API fence; leave
-`forced_failback_fence = false` (no HTTP 502 rule) and set
-`cloud_sql_failback_fence = true`. With DC still read-only, follow
-[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/0166cd9a28a368fa076606cd171152815af2d29f/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
+`forced_failback_fence = false` (no HTTP 502 rule). While Cloud Run still
+has database access and DC is read-only with Quartz off, confirm the DC
+preflight is current. Apply only `dc_failback.route_health = true` in a
+separate interactive plan, with `dc_failback.route_api = false`. Verify only
+exact `/health` routing and its URL-map tests change. Require HTTP 200/UP
+from an unauthenticated public request on the primary hostname and match
+its unique User-Agent, Host and path in a fresh DC listener log. Stop before
+revoking Cloud SQL access if this fails; restore Cloud Run health routing
+if needed while it still has access. Once it passes, keep health on DC.
+Set `cloud_sql_failback_fence = true` and, with DC still read-only, follow
+[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
 finish Liquibase runs, revoke workload connection and write privileges as
 directed, drain Cloud SQL sessions and verify DC applied the captured
 boundary. Stop the replica channel without resetting it and audit the
@@ -647,8 +680,11 @@ binlog interval and final Cloud SQL state before removing the channel or
 letting DC accept writes. Stop if the fence, catch-up or audit cannot be
 verified. The separate return-to-Cloud-Run path below still uses its own
 write block.
-Reopen the DC app with `MAINTENANCE_MODE=false` and
-`USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
+Start the Quartz-enabled DC app on a separate upstream with
+`MAINTENANCE_MODE=false` and `USER_OWNERSHIP_ENFORCED=true`. Keep the
+Quartz-off instance serving health until the new upstream is healthy, then
+switch the existing TLS listener without changing the NEG and recheck
+public health. Keep Cloud Run in maintenance during the switch.
 Before routing, verify the running DC process's `IAP_ADMIN_SUBJECTS` exactly
 matches the applied production Terraform `iap_admin_subjects` list (empty
 means empty). Repeat the check if the process or list changes.
@@ -661,15 +697,15 @@ Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-
 to verify former readers cannot inherit access. Terraform refuses to enable
 the write canary while `dc_verification_reader_iap_members` is nonempty.
 Run the signed-in canary write after those checks pass.
-After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
-with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
+After the DC checks pass, keep `dc_failback.route_health = true` with
+`dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
 verification backend uses `dc_verification_iap_members` for operator grants
 and `dc_verification_reader_iap_members` for temporary reader grants.
 These grants do not move API routes. Cloud Armor allows `GET` and `HEAD`
 on the verification backend's exact read paths; run the signed-in checks
 as `GET`. The verification canary POST is separately controlled.
-The first Terraform apply must not change API routing. Before the API switch, require
+Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then follow
@@ -680,10 +716,10 @@ keeps the verification canary POST off whenever `route_api` is on.
 While `route_api` is on, a separate 5xx alert policy watches DC API traffic
 without changing the Cloud Run API policy.
 If post-switch verification fails, freeze DC writes and immediately apply
-`dc_failback.route_health = false` and `dc_failback.route_api = false`
-to restore both routes to Cloud Run. Verify
-public health and the maintenance response on restored API routes, then
-stop the cutover. Do not reopen Cloud Run writes.
+`dc_failback.route_api = false` to restore the API route to Cloud Run.
+For planned failback, keep public health on DC: the fenced Cloud Run app
+cannot query Cloud SQL. Verify public health and the maintenance response
+on restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
 
 Only after health and API traffic are on DC and the post-switch checks pass,
 restore `require_cloud_sql_connector = true` in a separate database-only
