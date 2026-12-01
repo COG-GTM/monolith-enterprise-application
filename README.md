@@ -331,6 +331,11 @@ the next scheduled time rather than replaying missed ticks. Existing trigger
 settings are persisted; changing the interval or start delay in the environment
 does not reschedule an already registered trigger.
 
+`QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
+Set `QUARTZ_ENABLED=false` on the Cloud Run failback revision before starting the
+DC scheduler. That revision continues serving HTTP, but does not create a
+Quartz scheduler, run jobs, check in, or access the Quartz tables.
+
 See [Scalability](#scalability) for more info.
 
 ### <a name="resiliency"></a>Resiliency / Fault Tolerance
