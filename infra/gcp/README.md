@@ -1170,9 +1170,11 @@ traffic switch to provision the verification hostname.
 
 ### End the freeze snooze
 
-After successful cutover or rollback, end the snooze immediately once the
-direct signed-in main-host read and a fresh result from the paging signed-in
-monitor pass against the serving API on the main hostname. If the snooze is
+After successful cutover or rollback, end the snooze once the required checks
+pass. When the signed-in monitor is configured, those include a direct
+signed-in main-host read and a fresh passing monitor result against the
+serving API. For a health-only rollback without the monitor, use the direct
+health and public uptime checks instead. If the snooze is
 still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
@@ -1213,8 +1215,12 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
-Verify Cloud Run health, IAP, a direct signed-in `GET /app/info` with HTTP 200
-and valid app-info JSON, and a fresh passing main monitor result on the new
-revision. [End the freeze snooze](#end-the-freeze-snooze) if it is still active.
+Verify Cloud Run health and a fresh passing public uptime result after
+restoring the new revision. If the signed-in monitor is configured, also
+verify IAP with a direct signed-in `GET /app/info` that returns HTTP 200 and
+valid app-info JSON, and require a fresh passing main monitor result. For a
+health-only handoff without probe inputs, use the health and uptime results
+and do not wait for a signed-in monitor. [End the freeze
+snooze](#end-the-freeze-snooze) if it is still active.
 Resume client writes and CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.

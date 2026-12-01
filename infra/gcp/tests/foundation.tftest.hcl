@@ -96,9 +96,10 @@ run "programmatic_iap_is_opt_in" {
       length(google_monitoring_alert_policy.iap_probe) == 0 &&
       length(google_cloudfunctions2_function.iap_probe) == 0 &&
       length(output.maintenance_snooze_policy_names) == 4 &&
+      google_monitoring_alert_policy.uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
-    error_message = "Without a programmatic client, keep the public health check and omit the signed-in probe."
+    error_message = "Without a programmatic client, keep public health monitoring and paging available for health-only rollback without a signed-in probe."
   }
 
   assert {
