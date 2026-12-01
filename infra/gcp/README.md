@@ -20,9 +20,11 @@ cascades to associated projects. This also applies to the temporary DC
 writer route and pre-DNS canary backend when they permit writes. The DC
 verification hostname remains read-only.
 
-The failback write canary's limits are procedural, not enforced by IAP:
-send one recorded disposable `POST /client/new` and clean up only the
-exact row after verifying its identity, as specified in the
+The failback write canary uses a separate DC backend restricted by IAP
+to its dedicated principal while Cloud Armor denies writes on the public
+DC API backend. The one-row limit is procedural: send one recorded
+disposable `POST /client/new` and clean up only the exact row after
+verifying its identity, as specified in the
 [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic).
 
 ## Credential-free verification
@@ -501,10 +503,10 @@ DNS/TLS, app, database and Slack destination are ready:
    decision and has no runbook procedure.
    Before production cutover, run both timed staging PITR rehearsals from the
    [outage-forced failback procedure](#outage-forced-failback-fence).
-   For each, measure RPO from the restore point to the former primary's
-   post-drain final committed write, before reconciliation. If relying on
-   DC, prove its executed GTIDs cover that source boundary. Time from the
-   simulated outage until the primary canaries
+   For each, pause staging writers and verify the drain before writing the
+   last acknowledged marker on the Cloud SQL primary. Measure RPO from the
+   restore point to that marker's acknowledgment, not a replica timestamp.
+   Time from the simulated outage until the primary canaries
    and `LATEST` handoff pass and Cloud Run serves normal traffic. An RPO
    over five minutes, an RTO over one hour, or missing evidence blocks cutover.
    In the rehearsal with a healthy DC listener, before changing maintenance
@@ -527,9 +529,11 @@ DNS/TLS, app, database and Slack destination are ready:
    scheduler drain before the final commit boundary or any Quartz-on rollout.
    Wait for DC to execute through the former primary's final GTID boundary
    within the rehearsal RTO budget. Only then stop the DC reverse channel,
-   verify it is idle, and capture its executed GTID set. Preserve and reconcile DC commits newer
-   than the restore point before reseeding; stop with DC untouched if any
-   difference is unaccounted for. Verify the rebuilt channel at zero lag, both executed
+   verify it is idle, and capture its executed GTID set. Reconcile the DC
+   and former-primary deltas against the final post-drain source boundary
+   before reseeding. Unreadable transactions count as unknown loss; stop
+   with DC untouched if any difference is unaccounted for. Verify the
+   rebuilt channel at zero lag, both executed
    marker GTIDs on DC and the pre-start Quartz checks before reattesting
    for the restored instance.
    Keep the API on Cloud Run and DC read-only. Rehearse the
@@ -553,6 +557,8 @@ DNS/TLS, app, database and Slack destination are ready:
    Terraform does not.
 
    Continue with the [PITR recovery checks](#outage-forced-failback-fence).
+   Stage the Quartz-on recovery revision only after the former-primary drain
+   is verified, even if the revision will receive no traffic.
    Do not stop the timer until the verified normal-mode revision
    passes the foundation's primary-host PITR canaries. Once that revision
    serves, require health, Quartz, a signed GET returning HTTP 200 with
@@ -577,8 +583,9 @@ DNS/TLS, app, database and Slack destination are ready:
    final commit boundary, and reconcile before serving normal traffic.
    Verify primary-host health and the exact pinned maintenance and recovery
    revisions in turn under the forced deny, with signed API reads still
-   returning 502. Stage the recovery revision with maintenance off and
-   Quartz on. Before removing the forced deny, verify the 100% named pin and
+   returning 502. Only after verifying the former-primary drain, stage the
+   recovery revision with maintenance off and Quartz on. Before removing
+   the forced deny, verify the 100% named pin and
    live template and revision against the approved digest, restored connector
    and environment. Reject any Cloud Run change in the saved plan and leave
    the method-specific write deny in place. Run the primary-host recovery
@@ -598,9 +605,11 @@ DNS/TLS, app, database and Slack destination are ready:
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
    as described in the failback procedure. Keep the verification backend
-   read-only. After verifying the primary API route on DC, rehearse the
-   authenticated write canary, exact-row cleanup, and abort path in step 7
-   of that procedure before resuming routine writes. Restore
+   read-only and verify the public DC API's non-GET/HEAD deny before setting
+   `dc_failback.route_api`. After verifying the primary API route on DC,
+   rehearse step 7: use only the dedicated canary principal and temporary
+   writer backend, verify exact-row cleanup, then remove that backend
+   before lifting the public deny. Rehearse the abort path as well. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -699,9 +708,11 @@ DNS/TLS, app, database and Slack destination are ready:
    adoption and use it for the IAM handoff. Keep DC routes, failback fences
    and private tag access disabled. Remove former-primary tags and verify
    the instance and scheduler drain before establishing the final commit
-   boundary and reconciling post-restore commits. If the boundary is unknown,
+   boundary and reconciling post-restore commits. Unreadable transactions
+   require recorded approval for unknown loss. If the boundary is unknown,
    stop unless the data owner explicitly approves the unbounded loss and
-   that approval is recorded. Do not enable Quartz until the checks pass.
+   that approval is recorded. Do not stage the Quartz-on revision, even
+   without traffic, until the drain and reconciliation checks pass.
    If the former primary
    is unreachable, record post-drain metrics and logs and prove there is
    no remaining workload connector path instead of checking live Quartz
@@ -1007,16 +1018,15 @@ respectively; never use those values to bypass the production gate.
   start the real app without a separate Terraform rollout.
   Do not apply saved plans that change Cloud Run or general routing:
   Cloud Run updates can send the whole template and overwrite an image CI
-  deployed after planning. The targeted
-  [reverse-replication database workflow](#reverse-replication-to-dc) and
-  [outage-forced API fence](#apply-the-forced-api-deny) keep their saved-plan
-  procedures. The only routing exceptions are the PITR health-only moves
-  [to healthy DC](#outage-forced-failback-fence) and
-  [back to Cloud Run if DC health is unavailable](#recover-when-dc-cannot-serve-health): pause CI,
-  drain in-flight deployments, then apply a separate saved plan changing
-  only exact `/health` routing and its URL-map tests. Reject any Cloud Run
-  service or revision change or any API route change.
-  For all other Cloud Run or routing changes, pause CI
+  deployed after planning. The only exceptions for applying a saved plan
+  are the targeted reverse-replication database workflow and outage-forced
+  API fence, plus the two rollback-window PITR health-only handoffs
+  [to DC](#outage-forced-failback-fence) or
+  [back to Cloud Run](#recover-when-dc-cannot-serve-health). For either
+  PITR handoff, pause CI and wait for in-flight deploys to finish before
+  planning. Approve only the exact `/health` route and its URL-map tests;
+  reject any Cloud Run service, revision, or API routing change. For all
+  other Cloud Run or routing changes, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
@@ -1849,9 +1859,9 @@ recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
 network or API provisioning separately. Do not include Cloud Run, routing,
-or other resources in these database plans. The only other procedure that
-applies a saved plan is the targeted outage-forced API fence below. Do not use
-`-refresh=false`.
+or other resources in these database plans. The separate exceptions for
+the outage-forced API fence and the PITR health-only handoffs do not apply
+to these database plans. Do not use `-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
 and record the live image digests for the Cloud Run service and both enabled
@@ -2673,23 +2683,24 @@ described below. After the
 staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend
-with Quartz off and writers paused. Require a signed-in API read through
+with `dc_failback.api_read_only = true`, Quartz off, and writers paused.
+Require a signed-in API read through
 the primary and each retained hostname, and the primary-host paging probe,
 all reaching the DC app with HTTP 200. Restore staging API routing to Cloud
 Run after that check, before rehearsing the maintenance and write transition.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
-traffic switch to provision the verification hostname. Use the
-[reverse-replication saved-plan gate](#reverse-replication-to-dc) only for
-the targeted database workflow. Apply Cloud Run and routing changes
-interactively without a plan file, including during failback and rollback.
-The [rollback-window PITR procedure](#outage-forced-failback-fence)
-separately uses saved plans for its health-only moves, with no Cloud Run
-or API route change.
-Keep CI paused through those changes. Before resuming CI, verify the service
-and Liquibase update job still use their recorded image digests and the
-status job uses its intended Terraform digest.
+traffic switch to provision the verification hostname.
+For the write-capable rehearsal and production failback, keep DC read-only
+while preparing the canary. Set `dc_failback.api_read_only = true` with
+`write_canary_verified = false`. Configure `dc_writer_replacement` with a
+distinct hostname, `failback_canary = true`, and exactly one dedicated
+IAP principal in `iap_members`. Use the temporary writer backend setup
+above for DNS, TLS, IAP OAuth client, and the DC app's updated audience
+(do not change Cloud Run's audience). Complete the
+[IAP inheritance preflight](#iap-inheritance-preflight) for the canary
+backend and stop if anyone other than the canary principal has access.
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, all three DC backend services
@@ -3040,7 +3051,11 @@ status job uses its intended Terraform digest.
    `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Recheck the admin subjects if the list or process changed since the
-   health switch. Keep routine writers paused, then set
+   health switch. Keep routine writers paused. Verify the live priority-10
+   HTTP 502 deny for non-GET/HEAD on `snowman-dc-api` before switching.
+   Require the canary principal's signed read to succeed and an ordinary
+   API caller's signed read to receive an IAP-generated 403 on the canary
+   host. Stop if either the fence or the isolation fails. Then set
    `dc_failback.route_api = true` and apply in Terraform.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
@@ -3098,11 +3113,15 @@ status job uses its intended Terraform digest.
    Once the DC API 5xx alert is active and these checks pass,
    [end the freeze snooze](#end-the-freeze-snooze).
    If any post-switch verification fails, freeze DC writes and immediately
-   set `dc_failback.route_api = false`. In both paths, keep public
+   set `dc_failback.route_api = false`, clear
+   `dc_failback.write_canary_verified`, and remove the temporary canary
+   route if present. In both paths, keep public
    `/health` on DC; do not route it to the fenced Cloud SQL workload.
    If the failback snooze is still active,
    [end it](#end-the-freeze-snooze) and verify that paging has resumed
    before applying the route rollback. Apply without restoring Cloud SQL access.
+   Verify the canary route is gone and let in-flight
+   canary writes drain before looking up the exact disposable record.
    Keep the Cloud SQL database fence in place for either path. The restored
    API must return the maintenance response on planned failback or HTTP 502
    on forced failback. Cloud Run health may be down without database access.
@@ -3110,9 +3129,12 @@ status job uses its intended Terraform digest.
    Stop the cutover and investigate before retrying.
 
 7. Once the primary API route is verified on DC, keep routine writers
-   paused and run the write canary through the primary API using an
-   approved programmatic IAP client authorized to create and delete the
-   disposable row. Do not use the verification hostname. Generate and
+   paused. Require a signed harmless non-GET/HEAD request on the primary
+   and every retained API hostname to receive the Cloud Armor HTTP 502,
+   while signed reads still succeed. Recheck that the canary host rejects
+   an ordinary IAP caller. Run the write and exact-row cleanup only on
+   the dedicated canary hostname using its approved programmatic IAP
+   principal. Do not use the primary or verification hostname. Generate and
    record an approved, run-specific name of at most 30 characters; verify
    no row in DC MySQL has that name. Send one `POST /client/new` with
    `Content-Type: application/json` and the exact recorded name:
@@ -3139,6 +3161,15 @@ status job uses its intended Terraform digest.
    rows match or the name differs, stop and reconcile without deleting
    any rows. Repeat the lookup and require zero rows. Do not resume routine
    writes unless the authenticated canary and cleanup both pass.
+
+   After both checks pass, first clear `dc_writer_replacement` and apply
+   removal of the temporary host, backend and grants with the public DC
+   deny still live. Verify the host no longer routes to the canary backend
+   and remove its audience from the DC app and recorded configuration.
+   Then review a separate interactive apply with `dc_failback.api_read_only = false` and
+   `dc_failback.write_canary_verified = true`. Apply only after confirming it
+   removes the priority-10 DC API rule without changing routes or Cloud Run
+   fences. Verify the live policy and signed reads before resuming writers.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
@@ -3221,6 +3252,10 @@ follow step 3 of [post-retirement PITR](#recover-with-pitr-after-dc-retirement)
 to remove former-primary revision tags and verify the revision and
 scheduler drain. This shares only the drain check, not the retirement
 settings. Keep the maintenance pin and denies in place until it passes.
+Do not create a Quartz-on recovery revision before the verified drain,
+even with `--no-traffic`. Cloud Run uses revision-level minimum instances
+and always-allocated CPU; a revision referenced in a traffic split or
+assigned a tag can start without a request and run its scheduler.
 
 In the healthy-DC staging rehearsal, record the former primary's final
 executed GTID set after the drain. Before stopping reverse replication,
@@ -3236,13 +3271,29 @@ apply. Only then capture the executed GTID sets on the fenced DC and on
 the restored Cloud SQL instance. On DC, record
 `GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and take a
 verified backup that preserves the DC data and available binlogs for that
-delta. Review the newer transactions with the DBA and data owner.
-Reconcile or reapply the missing changes to the restored Cloud SQL data
-while application writers remain fenced, then verify the reconciled data
-against the preserved DC copy. Do not mark unapplied GTIDs as executed or
-overwrite the only copy of later commits. If the delta cannot be accounted
-for, stop and preserve DC untouched. Any decision to discard later
-transactions requires explicit owner approval and is outside this runbook.
+delta.
+
+With former-primary writes stopped, if the former Cloud SQL primary is
+reachable, also capture its final executed GTID set. Identify commits
+absent from both the restored instance and DC using
+`GTID_SUBTRACT(GTID_SUBTRACT('<FORMER_PRIMARY_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>'), '<DC_EXECUTED_GTID_SET>')`.
+Preserve available binlogs or exports for that primary-only delta; a DC
+backup cannot account for writes that never replicated. If the former
+primary is unreachable, record what could not be verified and obtain
+explicit, recorded data-owner approval of the unknown loss before
+reseeding DC. Stop if approval is missing.
+
+With application writers fenced, reconcile or reapply valid missing
+changes from both deltas and verify the restored data against the
+preserved evidence. Do not blindly replay the transaction that triggered
+recovery, mark unapplied GTIDs as executed, or overwrite the only copy of
+later commits. Before reseeding, require every missing valid commit to be
+reconciled or covered by explicit, recorded data-owner approval for its
+loss. Even with a known final GTID boundary, any post-restore-point
+transaction that cannot be read and reconciled is an unknown loss.
+Record the affected GTIDs and obtain explicit, recorded data-owner
+approval of that unknown loss before reseeding or continuing recovery.
+If either delta is unaccounted for, stop and preserve DC untouched.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
@@ -3437,20 +3488,18 @@ For each rehearsal, record the recovery time (RTO): start at the
 simulated outage and stop only after the primary-host canaries and
 `LATEST` handoff pass and Cloud Run serves normal traffic. Record the
 start and end times and the route, revision, and fence evidence.
-After verifying the former-primary drain, confirm no other writers can
-still commit there. Before reconciliation, record the restore-point
-timestamp and the former Cloud SQL primary's final executed GTID set or
-committed binlog position and corresponding last committed write timestamp.
-Use preserved logs if they establish that boundary. Measure the recovery
-point gap (RPO) from the restore point to that final source write. If
-using DC as recovery evidence, require
-`GTID_SUBSET('<FORMER_PRIMARY_FINAL_GTID_SET>', '<DC_EXECUTED_GTID_SET>') = 1`
-while the channel is still running, before the stop and idle checks or
-any reseed. A healthy listener or DC's last applied write alone does not
-establish the source boundary or prove DC reached it.
-Missing evidence, an RPO over five minutes, or an RTO over one hour on
-either path blocks production cutover. Recorded data-owner approval for
-loss during actual recovery does not establish the rehearsal RPO.
+Before injecting the outage, pause all other staging writers and verify
+their in-flight writes have drained. Write the rehearsal marker on the
+Cloud SQL primary and record its acknowledgment timestamp. Keep the
+other writers paused through the outage and record evidence that the
+primary acknowledged no later write. Measure the recovery point gap
+(RPO) from the selected restore point to the marker's acknowledgment,
+before any reconciliation. Do not use a DC replica timestamp. Missing
+evidence, an RPO over five minutes, or an RTO over one hour on either path
+blocks production cutover.
+For the healthy-DC rehearsal, also verify coverage of the former
+primary's final GTID boundary before stopping the DC channel, as
+described above. A healthy listener is not evidence of catch-up.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
@@ -3549,7 +3598,11 @@ and verify through the primary hostname.
    blindly replay the transaction that triggered recovery. Reconcile again
    and recheck if coverage is incomplete. Stop unless each identifiable
    valid change is reconciled or covered by recorded data-owner approval
-   for its loss. If the final boundary
+   for its loss. A post-restore-point transaction that cannot be read
+   and reconciled is an unknown loss even with a known final boundary.
+   Record the affected GTIDs or binlog positions and stop until the data
+   owner explicitly approves that unknown loss and the approval is recorded.
+   If the final boundary
    cannot be established, record what could not be verified and stop unless
    the data owner explicitly approves the unbounded loss beyond the verified
    evidence. Record that approval; an approval for a known delta does not
@@ -4427,7 +4480,8 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    default URL is disabled, then apply `return_tag_access = "disabled"`
    to restore the health invoker. If promotion passed and
    `RETURN_REVISION` still has 100%, set both `dc_failback.route_health`
-   and `dc_failback.route_api` to false in an interactive apply. Just before
+   and `dc_failback.route_api` to false and clear
+   `dc_failback.write_canary_verified` in an interactive apply. Just before
    that apply, recheck the [maintenance snooze](#create-a-maintenance-snooze).
    Require an active snooze whose policy list covers every name in the
    current `maintenance_snooze_policy_names` output through the approved
@@ -4449,7 +4503,8 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen. End the
    maintenance snooze before restoring both public routes to the
-   still-running DC app. If the promotion helper has already restored the
+   still-running DC app with `dc_failback.api_read_only = true`. If the
+   promotion helper has already restored the
    maintenance pin automatically, callers can receive 503 until the
    route rollback propagates. Otherwise wait for the rollback to propagate
    and confirm DC health and signed-in reads before restoring the

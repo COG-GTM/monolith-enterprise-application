@@ -1562,8 +1562,89 @@ run "reject_open_api_before_reverse_replication_is_verified" {
   expect_failures = [var.maintenance_mode]
 }
 
+run "seed_dc_health_before_cloud_run_only_pitr" {
+  command   = apply
+  state_key = "cloud_run_only_pitr_health"
+
+  plan_options {
+    target = [google_compute_url_map.app]
+  }
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                     = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = true
+    }
+  }
+
+  override_resource {
+    target = google_compute_network.snowman
+    values = { id = "projects/snowman-test/global/networks/snowman" }
+  }
+
+  override_resource {
+    target = google_service_account.run["app"]
+    values = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.run["liquibase"]
+    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_compute_backend_service.app
+    values = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target = google_compute_backend_service.dc_verification[0]
+    values = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target = google_compute_backend_service.dc_api[0]
+    values = { id = "projects/snowman-test/global/backendServices/snowman-dc-api", generated_id = 987654324 }
+  }
+
+  override_resource {
+    target = google_compute_backend_service.dc_health[0]
+    values = { id = "projects/snowman-test/global/backendServices/snowman-dc-health", generated_id = 987654327 }
+  }
+
+  override_resource {
+    target = google_compute_backend_service.health
+    values = { id = "projects/snowman-test/global/backendServices/snowman-health" }
+  }
+
+  override_resource {
+    target = google_cloud_run_v2_service.app
+    values = { latest_created_revision = "snowman-00001-aaa", latest_ready_revision = "snowman-00001-aaa" }
+  }
+
+  assert {
+    condition     = one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.dc_health[0].id
+    error_message = "The staged PITR starts with the live health route on DC."
+  }
+}
+
 run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
-  command = plan
+  command   = plan
+  state_key = "cloud_run_only_pitr_health"
+
+  plan_options {
+    target = [google_compute_url_map.app]
+  }
 
   variables {
     pitr_cloud_run_only                       = false
@@ -1584,27 +1665,11 @@ run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
     }
   }
 
-  override_resource {
-    target          = google_compute_backend_service.health
-    override_during = plan
-    values          = { id = "projects/snowman-test/global/backendServices/snowman-health" }
-  }
-
-  override_resource {
-    target          = google_compute_backend_service.app
-    override_during = plan
-    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
-  }
-
-  override_resource {
-    target          = google_compute_backend_service.dc_verification[0]
-    override_during = plan
-    values          = { generated_id = 987654322 }
-  }
-
   assert {
     condition = (
       length(google_compute_backend_service.dc_health) == 1 &&
+      google_cloud_run_v2_service.app.latest_created_revision == "snowman-00001-aaa" &&
+      google_cloud_run_v2_service.app.latest_ready_revision == "snowman-00001-aaa" &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
       one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.health.id &&
       toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0])
@@ -1674,6 +1739,7 @@ run "cloud_run_only_pitr_blocks_dc_routing" {
       verification_domain = "verify.snowman.example.org"
       route_health        = true
       route_api           = true
+      api_read_only       = true
     }
   }
 
@@ -4212,8 +4278,37 @@ run "route_primary_api_and_health_to_dc" {
       verification_domain     = "verify.snowman.example.org"
       route_health            = true
       route_api               = true
-      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      api_read_only           = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324,/projects/123456789012/global/backendServices/987654326"
     }
+    dc_writer_replacement = {
+      hostname        = "canary.snowman.example.org"
+      iap_members     = ["serviceAccount:failback-canary@snowman-test.iam.gserviceaccount.com"]
+      failback_canary = true
+    }
+  }
+
+  assert {
+    condition = (
+      one([
+        for rule in google_compute_security_policy.app["dc-api"].rule :
+        rule.action == "deny(502)" && !rule.preview &&
+        one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"
+        if rule.priority == 10
+      ]) &&
+      length([for rule in google_compute_security_policy.app["dc-writer"].rule : rule if rule.priority == 10]) == 0 &&
+      one([for rule in google_compute_url_map.app.host_rule : one(rule.hosts) if rule.path_matcher == "dc-writer"]) == "canary.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "dc-writer"]) == google_compute_backend_service.dc_writer[0].id &&
+      one(google_compute_backend_service.dc_writer[0].iap).enabled &&
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_writer : grant.member]) == var.dc_writer_replacement.iap_members
+    )
+    error_message = "While the public DC API denies writes, only the dedicated IAP canary backend permits them."
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_writer[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-writer", generated_id = 987654326 }
   }
 
   override_resource {
@@ -4507,10 +4602,33 @@ run "reject_dc_api_route_without_api_throttle" {
       verification_domain = "verify.snowman.example.org"
       route_health        = true
       route_api           = true
+      api_read_only       = true
     }
   }
 
   expect_failures = [var.api_rate_limit]
+}
+
+run "reject_dc_api_writes_before_failback_canary_verification" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      route_health        = true
+      route_api           = true
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "reject_dc_health_route_without_verification_backend" {

@@ -70,6 +70,22 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
+    for_each = each.key == "dc-api" && try(var.dc_failback.api_read_only, false) ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 10
+      description = "Keep the public DC API read-only until the failback write canary passes"
+
+      match {
+        expr {
+          expression = "request.method != 'GET' && request.method != 'HEAD'"
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
     for_each = ((each.key == "app" && var.cutover_api_read_only) ||
     (contains(["app", "predns"], each.key) && var.return_api_read_only)) ? [1] : []
 

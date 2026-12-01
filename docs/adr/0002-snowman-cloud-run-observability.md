@@ -255,10 +255,12 @@ Before production cutover, time both rollback-window PITR paths. On the
 healthy-DC path use a restore point behind DC's applied transactions,
 and keep DC fenced and read-only. On both paths, measure RTO from the
 simulated outage until the primary canaries and `LATEST` handoff pass and
-Cloud Run serves normal traffic. Before reconciliation, measure RPO from
-the restore point to the former primary's final committed write after the
-verified drain. For the healthy-DC rehearsal, wait for DC's executed GTID
-set to cover that source boundary before stopping replication. If it
+Cloud Run serves normal traffic. Measure RPO from the restore point to
+the last acknowledged write marker on the Cloud SQL primary. Pause and
+drain other staging writers before writing the marker and verify there
+was no later acknowledged write. For the healthy-DC rehearsal, wait for
+DC's executed GTID set to cover the former primary's final post-drain
+boundary before stopping replication. If it
 cannot catch up within the RTO budget, the rehearsal fails.
 Missing evidence, an RPO over five minutes, or an RTO over one hour blocks
 cutover.
@@ -273,13 +275,17 @@ before applying the forced deny. Verify the live deny on the Cloud Run API
 policies before adoption, even when Cloud Run can roll revisions. Keep the
 API off DC. On every PITR path, remove former-primary tags and verify the
 revision and scheduler drain before establishing the final commit boundary
-and reconciling, and before starting Quartz.
+and reconciling. Stage the Quartz-on recovery revision only after that
+drain is verified, even with no traffic: a tagged revision can start a
+minimum instance with CPU allocated and run its scheduler.
 
 On the healthy-DC path only, keep public health on DC until return tag access
 is disabled and the public Cloud Run invoker is restored. Verify the DC reverse
-channel is stopped and idle before capturing its executed GTIDs. Preserve
-and reconcile later DC commits before any reseed; stop with DC untouched if
-any difference cannot be accounted for. Verify the
+channel is stopped and idle before capturing its executed GTIDs. Reconcile
+both the DC and former-primary deltas against the final post-drain source
+boundary before reseeding. Unreadable transactions count as unknown loss
+and require explicit, recorded data-owner approval. Stop with DC untouched
+if either delta is unaccounted for. Verify the
 rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
 DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. Follow the foundation recovery checks to replace the
@@ -293,8 +299,9 @@ tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
 Start its staging drill with health on DC; when the listener fails, move
 health back with a health-only saved plan and inspect the live URL map.
-Keep the API on Cloud Run and use the same snooze. Stage the recovery
-revision with maintenance off and Quartz on. Verify primary-host health,
+Keep the API on Cloud Run and use the same snooze. Only after the verified
+drain, stage the recovery revision with maintenance off and Quartz on.
+Verify primary-host health,
 Quartz, and the 100% named pin, live template, approved digest, restored
 connector and environment before lifting the forced deny. A signed API
 GET still gets 502 until the deny is removed, and the removal plan must
@@ -426,8 +433,9 @@ before adopting the instance. Keep DC routes, failback fences and private
 tag access disabled; verify through the primary hostname. After the
 former-primary drain, establish its final commit boundary and reconcile
 valid post-restore commits or record the data owner's approval of the
-loss. An unknown boundary requires explicit, recorded approval of
-unbounded loss. If the former primary is unreachable,
+loss. Unreadable transactions require explicit, recorded approval for
+unknown loss; an unknown boundary requires approval for unbounded loss.
+If the former primary is unreachable,
 record post-drain metrics and logs and prove no workload connector path
 remains in lieu of live Quartz table checks.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
@@ -446,7 +454,11 @@ priority, current checker ranges, and use of the shared IP quota. A
 non-checker 429 does not imply uptime failed, and health 429s are not
 API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
-outside the Cloud Run SLOs and burn alerts. The foundation creates a
+outside the Cloud Run SLOs and burn alerts. Verify the public DC API
+non-GET/HEAD deny before switching API routes. Run the writer canary only
+through the temporary backend using its dedicated IAP principal. Verify
+exact-row cleanup and remove that backend before lifting the public deny.
+The foundation creates a
 separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the
 primary hostname, and the non-paging monitor stays on the DC verification
 hostname. Both mint tokens for the shared programmatic OAuth client; each
@@ -467,7 +479,8 @@ the replica verifies the Cloud SQL shared CA chain and the private
 before connector enforcement is relaxed, and the saved-plan gate applies
 only to allowlisted reverse-replication database work and its IAM
 dependencies. The gate blocks replication credential changes while
-enforcement is relaxed. Cloud Run and routing changes stay interactive,
+enforcement is relaxed. Cloud Run and routing changes stay interactive
+except for the reviewed PITR health-only saved plans,
 with CI paused until the service and update job's recorded digests and the
 status job's intended Terraform digest are verified. Restore
 connector enforcement in a separate database-only apply, and verify IAM
@@ -492,8 +505,10 @@ counters, or affect native backend metrics and probe results.
 
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed
-before applying the route rollback. Set `dc_failback.route_api = false` to restore the API to
-Cloud Run. Keep public health on DC on either path. The API returns the
+before applying the route rollback. Set `dc_failback.route_api = false` to
+restore the API to Cloud Run, clear the canary verification flag, and
+remove the temporary canary route. Keep public health on DC on either path.
+The API returns the
 maintenance response on the planned path or HTTP 502 on the forced path;
 leave the applicable fence active. The DC caller grants can
 remain for future failback.
