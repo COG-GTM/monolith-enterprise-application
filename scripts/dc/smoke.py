@@ -27,9 +27,14 @@ def request(method, path, *, payload=None, form=None):
             return response.code, response.read()
 
 
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
 def expect(method, path, expected, **kwargs):
     status, body = request(method, path, **kwargs)
-    assert status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}"
+    check(status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}")
     print(f"{method} {path} -> {status}", flush=True)
     return body
 
@@ -57,9 +62,8 @@ def sql(statement):
 
 
 def expect_deleted(table, row_id):
-    assert sql(f"SELECT COUNT(*) FROM {table} WHERE id = {row_id}") == "0", (
-        f"{table} row {row_id} still exists after DELETE"
-    )
+    remaining = sql(f"SELECT COUNT(*) FROM {table} WHERE id = {row_id}")
+    check(remaining == "0", f"{table} row {row_id} still exists after DELETE")
 
 
 @contextmanager
@@ -72,17 +76,21 @@ def clean_up_row(table, predicate):
 
 def main():
     wait_for_snowman()
-    assert json.loads(expect("GET", "/health", 200)) == {"status": "UP"}
-    assert json.loads(expect("GET", "/app/info", 200))["version"] == "1.0.0"
+    health = json.loads(expect("GET", "/health", 200))
+    check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
+    app_info = json.loads(expect("GET", "/app/info", 200))
+    check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
     expect("GET", "/cache/clientFindCache/clear", 405)
     expect("POST", "/cache/clientFindCache/clear", 401)
 
     client = json.loads(expect("GET", "/client/1", 200))
-    assert client["clientId"] == 1 and client["projects"][0]["title"] == "project 1"
+    check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
+          "Client 1 did not include its seeded project")
     client = json.loads(expect("GET", "/client/6", 200))
-    assert client["clientId"] == 6
+    check(client["clientId"] == 6, "Expected client 6")
     # This project is returned only for the exact /client-system/client/6/projects path.
-    assert [(p["projectId"], p["title"]) for p in client["projects"]] == [(6001, "DC demo project")]
+    projects = [(p["projectId"], p["title"]) for p in client["projects"]]
+    check(projects == [(6001, "DC demo project")], f"Unexpected projects for client 6: {projects!r}")
     print("Client-system received bound client ID 6; Snowman attached the stub project", flush=True)
 
     client_name = f"smoke-{uuid4().hex[:12]}"
@@ -93,12 +101,12 @@ def main():
         expect("POST", "/client/update", 200,
                payload={"clientId": client_id, "clientName": updated_name, "projects": []})
         updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
-        assert updated_client["clientName"] == updated_name
+        check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect("DELETE", f"/client/{client_id}", 200)
         expect_deleted("client", client_id)
 
     employee = json.loads(expect("GET", "/employee/1", 200))
-    assert employee["employeeId"] == 1
+    check(employee["employeeId"] == 1, "Expected employee 1")
     employee_id = int(sql("INSERT INTO employee (firstname, surname, employee_role_id) "
                           "VALUES ('Smoke', 'Employee', 3); SELECT LAST_INSERT_ID()"))
     with clean_up_row("employee", f"id = {employee_id}"):
@@ -109,7 +117,7 @@ def main():
         expect_deleted("employee", employee_id)
 
     project = json.loads(expect("GET", "/project/1", 200))
-    assert project["projectId"] == 1 and project["title"] == "project 1"
+    check(project["projectId"] == 1 and project["title"] == "project 1", "Expected seeded project 1")
     project_id = int(sql("INSERT INTO project (project_title, date_started, client_id) "
                          "VALUES ('Smoke project', '2020-01-01', 1); SELECT LAST_INSERT_ID()"))
     with clean_up_row("project", f"id = {project_id}"):
