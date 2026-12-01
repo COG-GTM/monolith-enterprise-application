@@ -6,6 +6,7 @@ locals {
   dc_verification_read_path  = var.iap_synthetic_probe_service_account_email == null ? "^/user/[0-9]+$" : "^/(user/[0-9]+|${trimprefix(local.synthetic_probe_path, "/")})$"
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
   api_policy_keys            = ["app", "predns", "dc-api", "dc-writer"]
+  api_read_only_expression   = "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
   uptime_check_ip_batches = chunklist(distinct(sort([
     for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
     "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
@@ -75,11 +76,12 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(502)"
       priority    = 10
+      preview     = false
       description = "Keep the public DC API read-only until the failback write canary passes"
 
       match {
         expr {
-          expression = "request.method != 'GET' && request.method != 'HEAD'"
+          expression = local.api_read_only_expression
         }
       }
     }
@@ -92,11 +94,12 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(502)"
       priority    = 10
+      preview     = false
       description = "Keep the Cloud Run API read-only during traffic verification"
 
       match {
         expr {
-          expression = "request.method != 'GET' && request.method != 'HEAD'"
+          expression = local.api_read_only_expression
         }
       }
     }

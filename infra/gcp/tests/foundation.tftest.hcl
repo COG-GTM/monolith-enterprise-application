@@ -73,7 +73,7 @@ variables {
     bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
     peer_asn       = 64515
     route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
-    broker_version = "5.18.7"
+    broker_version = "5.19.11"
   }
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
@@ -149,6 +149,15 @@ run "exclude_request_logs_with_password_query" {
         "https://example.test/user/1?id=1;%25%370%61%2573s%257%37%25%34%46r%256%34=x",
         "https://example.test/user/1?passw%254%66rd=x",
         "https://example.test/user/1?pa%25%635%25b%46sword=x",
+        "https://example.test/user/1?password1=x",
+        "https://example.test/user/1?PASSWORD2=x",
+        "https://example.test/user/1?id=1;password3=x",
+        "https://example.test/user/1?password%31=x",
+        "https://example.test/user/1?password%2531=x",
+        "https://example.test/user/1?p%61ssword%32=x",
+        "https://example.test/user/1?%2570a%73s%2557%6Fr%2564%2532=x",
+        "https://example.test/user/1?pass%2577ord%25%33%33=x",
+        "https://example.test/user/1?%25%37%30asswor%256%34%25%333=x",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -167,6 +176,12 @@ run "exclude_request_logs_with_password_query" {
         "https://example.test/user/1?%25%37%30assword=",
         "https://example.test/user/1?pa%25%37%33sword",
         "https://example.test/user/1?%25%37%31assword=x",
+        "https://example.test/user/1?password4=x",
+        "https://example.test/user/1?password%2534=x",
+        "https://example.test/user/1?passwordx=x",
+        "https://example.test/user/1?password10=x",
+        "https://example.test/user/1?password%31=",
+        "https://example.test/user/1#?password3=x",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
@@ -201,6 +216,10 @@ run "exclude_request_logs_with_password_query" {
         { method = "POST", url = "/client/new?%25%37%30assword=x", referer = "/page", excluded = true },
         { method = "GET", url = "/read", referer = "/page?pa%25%37%33sword=x", excluded = true },
         { method = "POST", url = "/client/new", referer = "/page?pa%25%37%33sword=x", excluded = false },
+        { method = "GET", url = "/read", referer = "/page?password%2531=x", excluded = true },
+        { method = "HEAD", url = "/read", referer = "/page?password%32=x", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?password3=x", excluded = false },
+        { method = "POST", url = "/client/new?password3=x", referer = "/page", excluded = true },
         ] : (
         can(regex(regex(
           "httpRequest[.]requestUrl =~ \"([^\"]+)\"",
@@ -1465,6 +1484,15 @@ run "allow_production_cutover_fence_with_paging_channels" {
     condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
   }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["app"].rule :
+      rule.action == "deny(502)" && !rule.preview && one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+      if rule.priority == 10
+    ])
+    error_message = "The cutover fence must also deny the legacy project-delete path on GET and HEAD."
+  }
 }
 
 run "allow_nonproduction_fence_without_paging_channels" {
@@ -2022,11 +2050,11 @@ run "verify_return_revision_while_blocking_api_writes" {
       length([
         for rule in google_compute_security_policy.app["app"].rule : rule
         if rule.priority == 10 && rule.action == "deny(502)" &&
-        try(one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'", false)
+        try(one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')", false)
       ]) == 1 &&
       alltrue([for rule in google_compute_security_policy.app["health"].rule : rule.priority != 10])
     )
-    error_message = "The return fence must deny non-GET/HEAD only on the Cloud Run API."
+    error_message = "The return fence must deny writes and the legacy project-delete path on the Cloud Run API, not health."
   }
 }
 
@@ -2463,7 +2491,7 @@ run "reject_dc_broker_5_18_6" {
   expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_5_18_7" {
+run "reject_dc_broker_5_18_7" {
   command = plan
 
   variables {
@@ -2475,9 +2503,11 @@ run "accept_dc_broker_5_18_7" {
       broker_version = "5.18.7"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_5_19_0" {
+run "reject_dc_broker_5_19_0" {
   command = plan
 
   variables {
@@ -2489,6 +2519,8 @@ run "accept_dc_broker_5_19_0" {
       broker_version = "5.19.0"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
 run "reject_dc_broker_6_0_1" {
@@ -2523,7 +2555,7 @@ run "reject_dc_broker_6_1_5" {
   expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_6_1_6" {
+run "reject_dc_broker_6_1_6" {
   command = plan
 
   variables {
@@ -2535,9 +2567,11 @@ run "accept_dc_broker_6_1_6" {
       broker_version = "6.1.6"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_6_2_0" {
+run "reject_dc_broker_6_2_0" {
   command = plan
 
   variables {
@@ -2547,6 +2581,84 @@ run "accept_dc_broker_6_2_0" {
       peer_asn       = 64515
       route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
       broker_version = "6.2.0"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_5_19_10" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.19.10"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_5_19_11" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.19.11"
+    }
+  }
+}
+
+run "reject_dc_broker_6_2_7" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.2.7"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_6_3_1" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.3.1"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_6_3_2" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.3.2"
     }
   }
 }
@@ -2567,7 +2679,7 @@ run "reject_dc_broker_7_0_0" {
   expect_failures = [var.dc_vpn]
 }
 
-run "reject_dc_broker_6_1_6_snapshot" {
+run "reject_dc_broker_6_3_2_snapshot" {
   command = plan
 
   variables {
@@ -2576,7 +2688,7 @@ run "reject_dc_broker_6_1_6_snapshot" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
-      broker_version = "6.1.6-SNAPSHOT"
+      broker_version = "6.3.2-SNAPSHOT"
     }
   }
 
@@ -2592,7 +2704,7 @@ run "reject_dc_route_equal_to_app_subnet" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.72.0.0/24"]
-      broker_version = "5.18.7"
+      broker_version = "5.19.11"
     }
   }
 
@@ -2608,7 +2720,7 @@ run "reject_dc_route_inside_liquibase_subnet" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.72.1.128/25"]
-      broker_version = "5.18.7"
+      broker_version = "5.19.11"
     }
   }
 
@@ -3712,7 +3824,7 @@ run "route_primary_api_and_health_to_dc" {
       one([
         for rule in google_compute_security_policy.app["dc-api"].rule :
         rule.action == "deny(502)" && !rule.preview &&
-        one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"
+        one(one(rule.match).expr).expression == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
         if rule.priority == 10
       ]) &&
       length([for rule in google_compute_security_policy.app["dc-writer"].rule : rule if rule.priority == 10]) == 0 &&
@@ -4638,6 +4750,134 @@ run "accept_client_system_url_valid_percent_escapes" {
   }
 }
 
+run "accept_client_system_url_java_query_and_fragment_characters" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/café?filter=[été]?ref#section[1]"
+  }
+}
+
+run "reject_client_system_url_query_pipe" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one|two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_caret" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one^two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_backtick" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one`two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_less_than" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one<two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_greater_than" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one>two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_quote" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\"two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_backslash" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\\two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_path_open_bracket" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects[1"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_path_close_bracket" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects1]"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_non_ascii_space" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\u00a0two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_non_ascii_control" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\u0085two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_extra_fragment_delimiter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects#one#two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
 run "reject_client_system_url_unescaped_space" {
   command = plan
 
@@ -5054,9 +5294,9 @@ run "fence_predns_and_primary_for_return" {
       try(one([
         for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
+      ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
     ])
-    error_message = "Both Cloud Run API policies must deny only non-GET/HEAD methods during return."
+    error_message = "Both Cloud Run API policies must deny writes and the legacy project-delete path during return."
   }
 
   assert {
@@ -5099,7 +5339,7 @@ run "overlap_forced_and_method_specific_api_denies" {
         try(one([
           for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
           if rule.priority == 10
-        ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
+        ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
       ])
     )
     error_message = "Installing the return deny must retain the forced deny and restored IAM on both API hosts."

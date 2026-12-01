@@ -274,8 +274,10 @@ never use those values to bypass the production gate.
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
   Use exactly one literal `{clientId}` placeholder in the path or query,
-  with no other braces. Percent-encode whitespace (for example, `%20`
-  for a space); every percent escape must have two hexadecimal digits.
+  with no other braces. Use Java URI syntax: percent-encode characters
+  not allowed in their URI component (for example, `%20` for a space,
+  `%7C` for a pipe, or `%5B` and `%5D` for brackets in the path).
+  Every percent escape must have two hexadecimal digits.
   HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
@@ -525,7 +527,8 @@ never use those values to bypass the production gate.
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
   filters by status. For Snowman load-balancer and Cloud Run request logs,
-  the exclusion matches a non-empty `password` query value in
+  the exclusion matches a non-empty `password`, `password1`, `password2`,
+  or `password3` query value in
   `httpRequest.requestUrl` for every method and in `httpRequest.referer`
   only for GET and HEAD. Neither match depends on response status or
   whether status is recorded. It matches mixed-case,
@@ -534,7 +537,8 @@ never use those values to bypass the production gate.
   in a write's Referer is retained in request logs unless the request URL
   itself matches the exclusion. This is an accepted risk: callers should
   not send password-bearing page URLs. Deploy the app from #89, which
-  rejects password query parameters on every route. The 5xx alert uses
+  rejects `password` query parameters on every route and rejects all four
+  password keys in MySQL JDBC URLs. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
@@ -549,10 +553,16 @@ never use those values to bypass the production gate.
   delete the detached certificate. The uptime check always targets the
   primary hostname.
 - Before allowing broker access over HA VPN, verify that every configured DC
-  ActiveMQ Classic broker runs a final release patched for both
+  ActiveMQ Classic broker runs a final release patched for
   [CVE-2023-46604](https://activemq.apache.org/security-advisories.data/CVE-2023-46604-announcement.txt)
-  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt):
-  5.18.7 or later in 5.x (including 5.19.0), or 6.1.6 or later in 6.x.
+  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt),
+  the OpenWire advisories
+  [CVE-2026-50734](https://activemq.apache.org/security-advisories.data/CVE-2026-50734-announcement.txt)
+  and [CVE-2026-50750](https://activemq.apache.org/security-advisories.data/CVE-2026-50750-announcement.txt),
+  and [CVE-2026-74761](https://activemq.apache.org/security-advisories.data/CVE-2026-74761-announcement.txt).
+  The latest of these fixes sets the minimum: 5.19.11 in 5.x or 6.3.2 in
+  6.x. Check [Apache's current advisories](https://activemq.apache.org/components/classic/security)
+  for newer fixes before opening broker access.
   Set `dc_vpn.broker_version` to the verified release (the oldest if multiple
   brokers are configured). Terraform validates the declared value; it does not
   inspect the brokers. Also verify that the deployed app image uses a client
@@ -2566,7 +2576,8 @@ backend and stop if anyone other than the canary principal has access.
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Recheck the admin subjects if the list or process changed since the
    health switch. Keep routine writers paused. Verify the live priority-10
-   HTTP 502 deny for non-GET/HEAD on `snowman-dc-api` before switching.
+   HTTP 502 deny for non-GET/HEAD and for the legacy project-delete path on
+   any method on `snowman-dc-api` before switching.
    Stop if the fence is not live. For the write-capable rehearsal and
    production failback only, also require the canary principal's signed
    read to succeed and an ordinary API caller's signed read to receive an
@@ -2598,8 +2609,10 @@ backend and stop if anyone other than the canary principal has access.
    verify that the policy uses the on-call `notification_channels` configured
    before the first production plan. An empty list is allowed only outside
    production and sends no notifications.
-   In staging, generate a sustained 5xx rate above the threshold and measure
-   time to notification before relying on this alert during failback.
+   Before rehearsing in staging, configure and apply at least one staging
+   `notification_channels` entry and verify the live 5xx policy lists it.
+   Generate a sustained 5xx rate above the threshold and measure time to
+   notification before relying on this alert during failback.
    Once the switch has propagated, require passing public uptime and DC
    load-balancer backend health results both timestamped after propagation.
    Through the main hostname, now serving the DC app, run a browser
@@ -3108,7 +3121,7 @@ and verify through the primary hostname.
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
    MySQL grants and narrowly retarget workload IAM with
    [handoff step 1](#hand-off-the-cloud-run-api-fence), using the live
-   method-specific deny instead of the forced deny. Repoint both
+   priority-10 write deny instead of the forced deny. Repoint both
    connectors, verify the exact target and workload logins, and verify and
    pin a Quartz-off maintenance revision against the restored instance.
    Verify primary `GET /health` reports `UP` and that exact revision.
@@ -3157,6 +3170,13 @@ and verify through the primary hostname.
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
    The primary API can now serve reads; routine writers and CI stay paused.
+   Before any full apply, set `maintenance_mode = false` and
+   `quartz_enabled = true` in the Terraform inputs to match the pinned
+   recovery revision. Save an untargeted plan with `terraform plan -out=FILE`
+   and inspect it with `terraform show FILE`. Stop unless Cloud Run is a
+   no-op. Review only; do not apply the saved plan. For the full interactive
+   apply that removes the recovery deny below, again stop unless the plan
+   leaves Cloud Run unchanged.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
    verify the exact serving revision and Quartz before lifting the deny,
    then require the signed checks and cleanup before resuming. If a check
@@ -3610,7 +3630,9 @@ rehearsal, enter step 2 with `forced_failback_fence = true`,
 `cutover_reverse_replication_instance_name = null`. Record live policy
 evidence from both policies after step 2 and again after step 3: each must
 show a non-preview priority-10 `deny(502)` with the exact expression
-`request.method != 'GET' && request.method != 'HEAD'`. Confirm priority 0
+`(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')`.
+The path clause also denies legacy project deletes sent with GET or HEAD;
+it does not affect ordinary reads. Confirm priority 0
 is present in the first check and absent in the second, with priority 10
 unchanged. Do not proceed in production without passing staging evidence.
 
@@ -3630,7 +3652,7 @@ if a plan or live check does not match the step.
    and after the IAM apply. Save a plan with
    `-target=google_project_iam_member.cloud_sql`. The only permitted
    resource changes are creating missing grants or, with maintenance on,
-   Quartz off and the forced deny live (or the method-specific write deny
+   Quartz off and the forced deny live (or the priority-10 write deny
    live after DC retirement), replacing any of the four grants
    still scoped to the former instance. Such replacements may change only
    the condition's instance name, not the project, member, role, condition
@@ -3647,7 +3669,7 @@ if a plan or live check does not match the step.
    Stop if the gate fails. After IAM propagates, verify all four grant
    conditions name only the adopted instance, with no effective access
    to the former primary through any direct, inherited or group grant.
-2. **Install and verify the method-specific deny.** After verifying the
+2. **Install and verify the priority-10 write deny.** After verifying the
    new maintenance pin and both workloads' login to the adopted instance, set
    `return_api_read_only = true` without changing the forced fence or
    IAM restoration input. The only permitted changes are adding the
@@ -3655,8 +3677,8 @@ if a plan or live check does not match the step.
    adding the temporary CI policy-read access if configured. Describe
    each live policy, confirm any forced deny is unchanged, and record the
    non-preview `deny(502)` with
-   `request.method != 'GET' && request.method != 'HEAD'`. Verify it
-   matches writes and leaves GET/HEAD to the normal policy; while the
+   the exact expression above. Verify it matches writes and legacy project
+   deletes and leaves ordinary GET/HEAD reads to the normal policy; while the
    priority-0 rule is present it still denies all methods, so a request
    cannot prove enforcement of priority 10 yet.
 3. **Remove only the forced edge deny, if active.** After recording step
@@ -3683,7 +3705,7 @@ if a plan or live check does not match the step.
 
 #### Rebuild reverse replication for the return target
 
-While the method-specific API deny is live on each configured Cloud Run
+While the priority-10 API deny is live on each configured Cloud Run
 API policy and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Confirm DC local and operator writes
 remain frozen and DC Quartz is still off. Recreate or verify the
@@ -3698,7 +3720,7 @@ same version-specific channel configuration, system-schema filter, GTID
 auto-position and verified TLS. Require both threads running without
 errors, DC `GTID_SUBSET('<RETURN_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1`,
 and zero lag. If any evidence is missing, stop and keep writes frozen.
-When a CI deploy account is configured, installing the method-specific deny grants it
+When a CI deploy account is configured, installing the priority-10 deny grants it
 `compute.securityPolicies.get` while the return write block is enabled.
 Cloud Armor policies do not expose resource-level IAM or a supported
 resource-name condition for policy gets, so this one read permission is

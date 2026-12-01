@@ -52,13 +52,16 @@ locals {
     { for index, digit in split("", "abcdef") : digit => "(?:${digit}|%[46]${index + 1})" }
   )
   password_key_character_encodings = {
-    p = ["50", "70"]
-    a = ["41", "61"]
-    s = ["53", "73", "c5 bf"]
-    w = ["57", "77"]
-    o = ["4f", "6f"]
-    r = ["52", "72"]
-    d = ["44", "64"]
+    p   = ["50", "70"]
+    a   = ["41", "61"]
+    s   = ["53", "73", "c5 bf"]
+    w   = ["57", "77"]
+    o   = ["4f", "6f"]
+    r   = ["52", "72"]
+    d   = ["44", "64"]
+    "1" = ["31"]
+    "2" = ["32"]
+    "3" = ["33"]
   }
   password_key_character_patterns = {
     for character, encodings in local.password_key_character_encodings : character => "(?:${join("|", concat([character], [
@@ -68,7 +71,9 @@ locals {
       ])
     ]))})"
   }
-  password_key_pattern       = join("", [for character in split("", "password") : local.password_key_character_patterns[character]])
+  password_key_prefix        = join("", [for character in split("", "password") : local.password_key_character_patterns[character]])
+  password_key_suffix        = join("|", [for digit in ["1", "2", "3"] : local.password_key_character_patterns[digit]])
+  password_key_pattern       = "${local.password_key_prefix}(?:${local.password_key_suffix})?"
   password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?${local.password_key_pattern}=[^&#]+"
   audit_log_services         = toset(["secretmanager.googleapis.com", "cloudsql.googleapis.com"])
   audit_log_types            = toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"])
