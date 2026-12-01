@@ -103,6 +103,15 @@ jobs:
         run: |
           MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
           python3 scripts/dc/smoke.py --maintenance
+      - name: Smoke-test the production application entrypoint
+        run: |
+          MAINTENANCE_MODE=true docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
+          services:
+            app:
+              image: snowman-ci-release-app
+          YAML
+          test "$(docker inspect --format='{{.Image}}' "$(docker compose ps --quiet app)")" = "$(docker image inspect --format='{{.Id}}' snowman-ci-release-app)"
+          python3 scripts/dc/smoke.py --maintenance
       - name: Show stack logs on failure
         if: failure()
         shell: bash
