@@ -1007,9 +1007,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
-   database connection intended for releases. Override the args for this
-   execution only, then read the execution logs. Require **no pending
-   changesets apart from repeatable 008**:
+   database connection intended for releases. Use an approved cutover
+   operator identity with `run.jobs.runWithOverrides` on this Liquibase
+   job and access to monitor the execution and read its logs. Do not use
+   the CI deploy identity or grant it overrides. Override the args for
+   this execution only, then read the logs. Require **no pending changesets
+   apart from repeatable 008**:
 
    ```sh
    gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
@@ -1023,12 +1026,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    drift. Reconcile the discrepancy and rerun status. Do not run
    `liquibase update` to work around an unexpected pending changeset or
    backfill `user.iap_subject` on Cloud SQL at cutover. Once the checks pass,
-   run the same job's `update` against promoted Cloud SQL while writes remain
-   frozen so repeatable 008 validates Quartz JobStore:
+   verify the same job still has `["update"]` as its configured args, then
+   execute it without overrides against promoted Cloud SQL while writes
+   remain frozen so repeatable 008 validates Quartz JobStore:
 
    ```sh
-   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
-     --args=update --wait
+   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION --wait
    ```
 
    Require a successful execution, including repeatable 008's JobStore
