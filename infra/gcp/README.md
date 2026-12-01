@@ -518,7 +518,7 @@ Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
-rows there. They use that hostname until the production DNS move.
+rows there. They use that hostname until the planned read outage begins.
 Before retiring the legacy listener, inventory client and project readers on the old
 listener and verify that each has moved to an approved replacement
 serving its routes. The verification hostname does not serve these routes.
@@ -566,6 +566,18 @@ Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
 read-only DC verification hostname.
+
+**Plan a first-cutover API read outage.** Before the freeze, announce the
+window to affected readers and agree on the abort criteria. Reads on the
+DC verification hostname stop when its hardened app enters maintenance
+to serve DC health during candidate verification. Any remaining reads on
+the legacy app stop when it is shut down. Do not keep either app serving
+reads, grant ordinary readers access to the pre-DNS canary backend, or
+use the private tag to avoid the outage. For affected readers, the window
+ends only after production DNS moves and their signed-in checks pass on
+the primary Cloud Run API. If the cutover is blocked or aborted, notify
+readers that the outage continues until a safe read path is verified;
+do not lift any database or write fence to restore reads.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1108,8 +1120,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    health backend using the [DC failback
    preparation](#verify-dc-failback-before-shifting-api-traffic),
    and confirm its listener serves `/health` from a maintenance-mode,
-   Quartz-disabled DC app against the read-only DC database. Allow the
-   pre-DNS Host header for exact `/health` on the DC TLS listener. In a
+   Quartz-disabled DC app against the read-only DC database. At this
+   point the DC verification hostname no longer serves API reads, even
+   though health is up. Confirm that affected readers were notified of
+   the planned outage. Allow the pre-DNS Host header for exact `/health`
+   on the DC TLS listener. In a
    separate interactive apply, set only `dc_failback.route_health = true`;
    leave `dc_failback.route_api = false` and tag access `disabled`.
    Use the certificate-backed `predns_hostname` and pin the connection to
@@ -1275,13 +1290,14 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Any failed or missing check blocks DNS cutover and retirement. Keep DC
    in maintenance with writes blocked while resolving failures.
 
-   At the production DNS move, switch migrated readers from the DC IAP
-   verification hostname to the **primary IAP-protected API hostname backed
-   by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
-   returns the expected authorized record. Do not use the DC verification
+   At the production DNS move, direct migrated readers to the **primary
+   IAP-protected API hostname backed by Cloud Run**. Verify a signed-in
+   `GET /user/{id}` on the primary hostname returns the expected
+   authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
    Other production readers verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
+   End the announced read outage only after these signed-in checks pass.
    Configure writers to use their verified programmatic IAP clients on the
    primary hostname, but keep routine writes paused until step 7 lifts the
    primary write deny. Do not reopen the legacy writer listener.
