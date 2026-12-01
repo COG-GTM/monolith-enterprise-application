@@ -394,6 +394,11 @@ instance can still reach the database, including instances serving probes
 or direct requests, and prevent their restart. Pausing writes is not
 enough: health checks and `findUser` read the column.
 
+Confirm 008 and 007 are the two most recently applied changesets, in that
+rollback order. Use `rollbackCount=2` to reach 007: a count of one runs
+only 008's no-op rollback. If the applied order differs, stop and verify
+the rollback plan rather than increasing the count.
+
 With bindings present, 007 retains the column, its unique index, and its
 bindings. Verify the retained schema and rerun the binding count; it must
 be unchanged before reopening traffic. If the initial count was zero and
@@ -727,6 +732,8 @@ an operator from bypassing the saved-plan workflow.
    GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
    of the installed server CA bundle, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
+   Before MySQL 8.0.23, use `CHANGE MASTER TO` and the corresponding
+   `MASTER_*` options.
    MySQL must verify both the CA chain and the certificate hostname. In
    staging, confirm the channel connects with the PSA name and shared CA
    bundle and rejects a mismatching hostname (resolving to the same private
@@ -753,10 +760,22 @@ an operator from bypassing the saved-plan workflow.
    post-grant GTID baseline; statement filters depend on the default
    database, so do not make account changes while reverse replication is
    active. The runtime filter does not persist across a MySQL server restart.
-   Configure `skip_replica_start=ON` on the DC replica to disable automatic
-   startup, and reapply and verify the filter before starting the channel
+   Disable automatic replica startup on DC using the setting for the
+   running MySQL version from
+   `SELECT VERSION();`:
+
+   | DC MySQL version | Startup setting and verification |
+   | --- | --- |
+   | 8.0.17–8.0.23 | Verify `skip-slave-start` in the effective MySQL server configuration or `--skip-slave-start` in the running server's launch arguments. These versions do not expose it as a system variable. |
+   | 8.0.24–8.0.25 | Set `skip_slave_start=ON` at startup and require `SHOW GLOBAL VARIABLES LIKE 'skip_slave_start';` to return `ON`. |
+   | 8.0.26+ | Set `skip_replica_start=ON` at startup and require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
+
+   Rehearse a DC MySQL restart in staging and verify the channel stays
+   stopped. Reapply and verify the filter before starting the channel
    again after any restart. Once verified, run `START REPLICA FOR CHANNEL '';`
-   (substitute the channel name if configured).
+   (substitute the channel name if configured). On 8.0.17–8.0.21, use
+   `SHOW SLAVE STATUS` and `START SLAVE` in place of the corresponding
+   `REPLICA` commands.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
@@ -1603,8 +1622,11 @@ SQL control or audit evidence is unavailable.
 
    Substitute the configured channel name if it is not the default.
    Use `SHOW REPLICA STATUS FOR CHANNEL '';` (or the configured name) to
-   confirm both threads are stopped, and verify the DC server still has
-   `skip_replica_start=ON`. Recheck that DC contains the boundary,
+   confirm both threads are stopped. On 8.0.17–8.0.21, use `STOP SLAVE` and
+   `SHOW SLAVE STATUS` instead. Recheck the version-specific startup setting
+   from reverse-replication setup; stop if you cannot verify that automatic
+   startup is disabled. Do not restart production MySQL for this check.
+   Recheck that DC contains the boundary,
    Cloud SQL's executed set still equals the boundary, and the workload
    processlist is still empty. If any check fails, do not proceed to
    revokes. **Do not reset the channel yet.** Retain its configuration for
@@ -1662,7 +1684,8 @@ SQL control or audit evidence is unavailable.
    RESET REPLICA ALL FOR CHANNEL '';
    ```
 
-   Substitute the configured channel name if needed. Repeat the source
+   Use `RESET SLAVE ALL` on 8.0.17–8.0.21. Substitute the configured
+   channel name if needed. Repeat the source
    executed-set and processlist checks immediately before making DC
    writable in step 5 of the failback section. If either has changed, do
    not promote; reconcile before proceeding. Keep the fence active while
