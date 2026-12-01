@@ -162,6 +162,12 @@ MySQL Quartz tables. The app uses environment variables with these local develop
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
+Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
+scheduler data intact: the migration cannot distinguish tables it created from
+tables that already existed. To remove them manually, stop all schedulers using
+the schema, back up the database, and have a DBA remove only tables confirmed
+to be dedicated to Snowman, in foreign-key dependency order.
+
 Client-system lookups have a six-second total HTTP budget, including backoff.
 The connect timeout applies when establishing a new connection. The read timeout
 limits receiving a response body after the headers arrive; the total budget also
