@@ -72,6 +72,11 @@ Replace the example endpoint with your broker's TLS endpoint. Keep
 to prevent broker-directed reconnects and endpoint updates. This
 single-endpoint drill does not test switchover to another broker; that
 requires a second TLS endpoint in the fixed failover list.
+The example's three reconnect attempts can be exhausted before a broker
+restart completes: ActiveMQ starts with a 10 ms retry delay when connection
+attempts fail immediately. For the drill, set `initialReconnectDelay` and
+`maxReconnectAttempts` in the outer query so the retry window outlasts the
+planned outage and broker startup.
 
 ### Staging verification after ARB approval
 
@@ -108,10 +113,13 @@ DNS/TLS, app, database and Slack destination are ready:
    can still leave its estimated percentile below the threshold. Sustain
    enough slow traffic to meet both alerts' criteria, then verify both
    incidents and Slack delivery after metric ingestion.
-5. Exercise an ActiveMQ transport interruption with an adapter invocation and
-   verify the interruption counter. Confirm broker recovery with a successful
-   adapter invocation, not the resumed counter alone. Induce a retryable
-   client-system failure and verify the REST retry counter.
+5. Invoke an adapter to establish the JMS connection, stop the broker, and
+   verify the interruption counter. Restore the broker before retries are
+   exhausted. Verify from the client transport logs that the interrupted
+   connection reconnected before invoking the adapter again to verify a
+   successful send. A successful new connection or a resumed count alone
+   does not prove reconnection. Induce a retryable client-system failure and
+   verify the REST retry counter.
 
 ## Before a future staging deployment
 
