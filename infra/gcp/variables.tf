@@ -905,7 +905,8 @@ variable "dc_writer_replacement" {
   validation {
     condition = var.dc_writer_replacement == null ? true : try(
       var.dc_failback.verification_domain != null && var.iap_programmatic_client_id != null &&
-      var.manage_dc_iap_settings && var.maintenance_mode && !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
+      var.manage_dc_iap_settings && var.maintenance_mode && !var.pitr_cloud_run_only &&
+      !var.cutover_reverse_replication_verified && !var.reverse_replica_retired &&
       !var.cutover_api_read_only &&
       !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
       !var.dc_failback.route_api && !var.dc_failback.route_health, false
@@ -1027,11 +1028,8 @@ variable "pitr_cloud_run_only" {
   nullable    = false
 
   validation {
-    condition = !var.pitr_cloud_run_only || (
-      var.rollback_window_open && !var.reverse_replica_retired &&
-      var.return_tag_access == "disabled" && var.dc_writer_replacement == null
-    )
-    error_message = "Use Cloud Run-only PITR only during the open rollback window, with no private return tag access or DC writer replacement."
+    condition     = !var.pitr_cloud_run_only || var.rollback_window_open
+    error_message = "Use Cloud Run-only PITR only during the open rollback window."
   }
 }
 
