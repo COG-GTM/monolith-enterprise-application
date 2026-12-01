@@ -267,6 +267,25 @@ run "reject_private_services_range_overlapping_dc" {
   expect_failures = [var.private_services_range]
 }
 
+run "accept_minimum_workload_subnets" {
+  command = plan
+
+  variables {
+    subnet_cidrs = {
+      app       = "10.72.2.0/26"
+      liquibase = "10.72.2.64/26"
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_subnetwork.run["app"].ip_cidr_range == var.subnet_cidrs.app &&
+      google_compute_subnetwork.run["liquibase"].ip_cidr_range == var.subnet_cidrs.liquibase
+    )
+    error_message = "Both workload subnets must accept and use the configured /26 CIDRs."
+  }
+}
+
 run "reject_undersized_workload_subnet" {
   command = plan
 
