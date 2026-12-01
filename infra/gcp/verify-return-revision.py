@@ -43,7 +43,10 @@ def verify(tag_url, service_url, revision):
     if health.get("status") != "UP":
         raise ValueError("/health did not report UP")
     info = get("/app/info")
-    if type(info.get("id")) is not int or not isinstance(info.get("version"), str):
+    version = info.get("version")
+    if type(info.get("id")) is not int or "version" not in info or (
+        version is not None and not isinstance(version, str)
+    ):
         raise ValueError("/app/info did not return app-info JSON")
     print("Verified /health and /app/info through return-check; expected revision:", revision)
 

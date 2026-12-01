@@ -1095,7 +1095,7 @@ traffic switch to provision the verification hostname.
    hostname backed by the read-only DC. Do not probe the main hostname while
    it serves the Cloud Run maintenance revision, which returns HTTP 503 on
    `/app/info`. On each host require HTTP 200 and
-   app-info JSON with an integer `id` and string `version`, without following
+   app-info JSON with an integer `id` and string or null `version`, without following
    redirects. For a planned failback, stop before maintenance if any preflight
    check fails. In an outage that prevents Cloud Run from rolling a
    maintenance revision, a failed Cloud Run-side probe does not replace
@@ -1682,7 +1682,8 @@ polling permission is granted. An observer with existing logs access can
 inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
-expected app-info JSON shape, with no redirects. Also verify startup and
+expected app-info JSON (integer `id` and string or null `version`), with
+no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query
 to confirm one fresh `snowman` row per running Quartz-enabled instance of
 that revision, matching `INSTANCE_NAME` to the startup logs, and no other

@@ -37,6 +37,28 @@ class ReturnVerificationTest(unittest.TestCase):
             self.assertEqual(request.get_header("X-serverless-authorization"), "Bearer test-identity-token")
 
     @patch("urllib.request.build_opener")
+    def test_accepts_null_app_info_version(self, build_opener):
+        build_opener.return_value.open.side_effect = [
+            Response(b"test-identity-token"),
+            Response(b'{"status":"UP"}'),
+            Response(b'{"id":1,"version":null}'),
+        ]
+
+        PROBE["verify"](TAG_URL, SERVICE_URL, REVISION)
+
+    @patch("urllib.request.build_opener")
+    def test_rejects_missing_or_non_string_non_null_app_info_version(self, build_opener):
+        for info in (b'{"id":1}', b'{"id":1,"version":1}'):
+            with self.subTest(info=info):
+                build_opener.return_value.open.side_effect = [
+                    Response(b"test-identity-token"),
+                    Response(b'{"status":"UP"}'),
+                    Response(info),
+                ]
+                with self.assertRaisesRegex(ValueError, "did not return app-info JSON"):
+                    PROBE["verify"](TAG_URL, SERVICE_URL, REVISION)
+
+    @patch("urllib.request.build_opener")
     def test_down_health_fails_before_app_info(self, build_opener):
         opener = build_opener.return_value
         opener.open.side_effect = [
