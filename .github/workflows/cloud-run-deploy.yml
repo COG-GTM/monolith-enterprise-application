@@ -102,9 +102,9 @@ jobs:
               ((.value // "") | split(",") |
                 length > 0 and all(.[];
                   gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") |
-                  test("\\A/projects/[0-9]+/global/backendServices/[0-9]+\\z"))))
+                  test("\\A/projects/0*[1-9][0-9]*/global/backendServices/0*[1-9][0-9]*\\z"))))
           ' <<< "$service" > /dev/null ||
-            { echo "::error::Set Terraform iap_audience to one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with numeric IDs and no empty entries before releasing."; exit 1; }
+            { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
       - name: Check Liquibase deploy permissions
         shell: bash
         run: |

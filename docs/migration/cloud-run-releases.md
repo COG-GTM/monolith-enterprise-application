@@ -42,11 +42,13 @@ through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWOR
 Terraform sets `IAP_AUDIENCE` from its required `iap_audience` input. Use one
 `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path or
 a comma-separated list of paths once Terraform and the app support allowlists.
-Use numeric IDs in every path and include both the Cloud Run and DC backend
+Use nonzero numeric IDs in every path and include both the Cloud Run and DC backend
 audiences for failback. Before pushing images or running migrations, the
 workflow checks each entry on the existing Cloud Run service: it trims
 surrounding whitespace, rejects empty entries, and does not rewrite the setting.
-Follow the Terraform bootstrap instructions if a backend ID is not yet available.
+Follow the Terraform bootstrap instructions if a backend ID is not yet available;
+replace the bootstrap placeholder with the real backend audience before releasing.
+*** End Patch
 
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
