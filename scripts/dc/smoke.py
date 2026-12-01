@@ -17,7 +17,7 @@ DIRECT_OPENER = build_opener(ProxyHandler({}))
 USER_PASSWORD_FIXTURE = "smoke-password-value"
 
 
-def request(method, path, *, payload=None, form=None, assertion=None):
+def request(method, path, *, payload=None, form=None, assertion=None, timeout=10):
     req = Request(BASE_URL + path, method=method)
     if assertion is not None:
         req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
@@ -28,7 +28,7 @@ def request(method, path, *, payload=None, form=None, assertion=None):
         req.data = urlencode(form).encode()
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
-        with DIRECT_OPENER.open(req, timeout=10) as response:
+        with DIRECT_OPENER.open(req, timeout=timeout) as response:
             return response.status, response.read(), response.headers
     except HTTPError as response:
         with response:
@@ -113,23 +113,31 @@ def check_project_enrichment_capacity(client_id):
     control_gate('mkdir "$1"')
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
+            started = time.monotonic()
             try:
                 admitted = [executor.submit(expect, "GET", path, 200) for _ in range(4)]
-                control_gate('for i in $(seq 1 200); do '
+                control_gate('for i in $(seq 1 100); do '
                              'set -- "$1" "$1"/arrival-*; [ "$#" -eq 5 ] && exit 0; sleep 0.01; '
                              'done; echo "Four client requests did not reach the stub" >&2; exit 1')
-                start = time.monotonic()
-                expect("GET", path, 503)
-                elapsed = time.monotonic() - start
-                check(elapsed < 2, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
+                overflow_started = time.monotonic()
+                arrivals_elapsed = overflow_started - started
+                check(arrivals_elapsed < 1, f"Enrichment arrivals took {arrivals_elapsed:.2f}s (expected under 1s)")
+                expect("GET", path, 503, timeout=1)
+                elapsed = time.monotonic() - overflow_started
             finally:
                 control_gate('touch "$1/release"')
+            hold = time.monotonic() - started
+            check(elapsed < 1, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
+            check(hold < 2.5, f"Enrichment gate was held for {hold:.2f}s (expected under 2.5s)")
             for response in admitted:
                 expect_stub_project(json.loads(response.result()), client_id)
+            control_gate('set -- "$1"/arrival-*; '
+                         '[ "$#" -eq 4 ] || { echo "Expected four upstream calls without retries, saw $#" >&2; exit 1; }')
     finally:
         control_gate('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"')
     expect_stub_project(json.loads(expect("GET", path, 200)), client_id)
-    print(f"Client enrichment admitted four calls, rejected the fifth in {elapsed:.2f}s, and recovered", flush=True)
+    print(f"Client enrichment admitted four calls without retries, rejected the fifth in {elapsed:.2f}s, "
+          f"and recovered (gate released in {hold:.2f}s)", flush=True)
 
 
 @contextmanager
