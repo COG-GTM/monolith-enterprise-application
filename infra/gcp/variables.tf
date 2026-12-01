@@ -252,14 +252,31 @@ variable "iap_access_members" {
   }
 }
 
+variable "manage_app_iap_settings" {
+  description = "Explicitly take full ownership of the main API backend's IAP settings when a programmatic OAuth client is configured."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "iap_programmatic_client_id" {
-  description = "Pre-created Google OAuth client ID for programmatic IAP access to the main API backend."
+  description = "Pre-created Google OAuth client ID for programmatic IAP access to the main API and optional DC verification backends."
   type        = string
   default     = null
 
   validation {
     condition     = var.iap_programmatic_client_id == null || can(regex("^[a-z0-9-]+\\.apps\\.googleusercontent\\.com$", var.iap_programmatic_client_id))
     error_message = "The IAP programmatic client ID must be a Google OAuth client ID ending in .apps.googleusercontent.com."
+  }
+
+  validation {
+    condition     = var.iap_programmatic_client_id == null || var.manage_app_iap_settings
+    error_message = "Set manage_app_iap_settings to true only after reviewing the existing backend settings and accepting full Terraform ownership."
+  }
+
+  validation {
+    condition     = var.iap_programmatic_client_id == null || try(var.dc_failback.verification_domain, null) == null || var.manage_dc_iap_settings
+    error_message = "Set manage_dc_iap_settings to true only after reviewing the DC verification backend settings and accepting full Terraform ownership."
   }
 }
 
@@ -403,8 +420,15 @@ variable "dc_failback" {
   }
 }
 
+variable "manage_dc_iap_settings" {
+  description = "Explicitly take full ownership of the DC verification backend's IAP settings when a programmatic OAuth client is configured."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "dc_verification_iap_members" {
-  description = "Migration operators authorized for the DC verification backend."
+  description = "Migration operators and verification service accounts authorized for the DC verification backend."
   type        = set(string)
   default     = []
   nullable    = false
@@ -412,9 +436,9 @@ variable "dc_verification_iap_members" {
   validation {
     condition = (
       (try(var.dc_failback.verification_domain, null) == null || length(var.dc_verification_iap_members) > 0) &&
-      alltrue([for member in var.dc_verification_iap_members : can(regex("^(user|group):[^@ ]+@[^@ ]+$", member))])
+      alltrue([for member in var.dc_verification_iap_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     )
-    error_message = "Set at least one migration operator with a user: or group: email when enabling the DC verification hostname."
+    error_message = "Set at least one migration principal with a user:, group:, or serviceAccount: email when enabling the DC verification hostname."
   }
 }
 

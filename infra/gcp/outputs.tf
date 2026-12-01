@@ -14,7 +14,7 @@ output "liquibase_job" {
 }
 
 output "iap_programmatic_client_id" {
-  description = "OAuth client ID to use as the audience of caller ID tokens, or null when programmatic OAuth access is not configured."
+  description = "OAuth audience for caller ID tokens on the main API and enabled DC verification backends, or null when not configured."
   value       = var.iap_programmatic_client_id
 }
 

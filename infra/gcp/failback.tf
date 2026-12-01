@@ -115,3 +115,18 @@ resource "google_iap_web_backend_service_iam_member" "dc_verification" {
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
 }
+
+resource "google_iap_settings" "dc_programmatic_access" {
+  count = local.dc_verification_domain == null || var.iap_programmatic_client_id == null ? 0 : 1
+  name  = "projects/${data.google_project.dc_verification[0].number}/iap_web/compute/services/${google_compute_backend_service.dc_verification[0].generated_id}"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.iap_programmatic_client_id]
+    }
+  }
+}

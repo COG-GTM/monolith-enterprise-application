@@ -89,6 +89,7 @@ run "allow_programmatic_iap_on_the_api_backend" {
   command = plan
 
   variables {
+    manage_app_iap_settings    = true
     iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
     iap_access_members = [
       "group:snowman@example.org",
@@ -100,6 +101,7 @@ run "allow_programmatic_iap_on_the_api_backend" {
     condition = (
       one(google_iap_settings.app_programmatic_access).name == "projects/123456789012/iap_web/compute/services/987654321" &&
       toset(one(one(one(google_iap_settings.app_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      length(google_iap_settings.dc_programmatic_access) == 0 &&
       output.iap_programmatic_client_id == var.iap_programmatic_client_id &&
       google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].web_backend_service == google_compute_backend_service.app.name &&
       google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].role == "roles/iap.httpsResourceAccessor"
@@ -108,10 +110,21 @@ run "allow_programmatic_iap_on_the_api_backend" {
   }
 }
 
+run "reject_programmatic_iap_without_settings_ownership" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
+}
+
 run "reject_invalid_iap_programmatic_client_id" {
   command = plan
 
   variables {
+    manage_app_iap_settings    = true
     iap_programmatic_client_id = "/projects/123456789012/global/backendServices/987654321"
   }
 
@@ -534,6 +547,19 @@ run "private_dms_routes" {
   }
 }
 
+run "bootstrap_vpn_peer_gateway_after_compute_api" {
+  command = plan
+
+  plan_options {
+    target = [module.ha_vpn.google_compute_external_vpn_gateway.dc]
+  }
+
+  assert {
+    condition     = google_project_service.foundation["compute.googleapis.com"].service == "compute.googleapis.com"
+    error_message = "The standalone external VPN gateway target must include Compute API enablement."
+  }
+}
+
 run "bootstrap_dms_without_app_inputs" {
   command = plan
 
@@ -866,6 +892,7 @@ run "monitoring_only_health_route" {
   assert {
     condition = (
       google_monitoring_uptime_check_config.health.monitored_resource[0].labels.host == lower(var.domain) &&
+      google_monitoring_uptime_check_config.health.monitored_resource[0].labels.project_id == var.project_id &&
       google_monitoring_uptime_check_config.health.http_check[0].path == "/health" &&
       google_monitoring_uptime_check_config.health.http_check[0].port == 443 &&
       google_monitoring_uptime_check_config.health.http_check[0].use_ssl &&
@@ -1153,12 +1180,14 @@ run "failback_switches_only_the_existing_uptime_route" {
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
         "resource.type = \"https_lb_rule\"",
+        "resource.label.project_id = \"${var.project_id}\"",
         "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
         "metric.label.response_code_class = \"500\"",
       ]) &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_filter)) == toset([
         "resource.type = \"https_lb_rule\"",
+        "resource.label.project_id = \"${var.project_id}\"",
         "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
       ]) &&
@@ -1190,6 +1219,13 @@ run "configure_signed_in_dc_verification" {
   command = plan
 
   variables {
+    manage_app_iap_settings    = true
+    manage_dc_iap_settings     = true
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    dc_verification_iap_members = [
+      "group:snowman-migration@example.org",
+      "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
+    ]
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -1305,6 +1341,35 @@ run "configure_signed_in_dc_verification" {
     )
     error_message = "Cloud Run must keep its single audience, while the DC app output contains both exact backend audiences in order."
   }
+
+  assert {
+    condition = (
+      one(google_iap_settings.dc_programmatic_access).name == "projects/123456789012/iap_web/compute/services/987654322" &&
+      toset(one(one(one(google_iap_settings.dc_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([output.iap_programmatic_client_id]) &&
+      toset(one(one(one(google_iap_settings.app_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([output.iap_programmatic_client_id]) &&
+      google_iap_web_backend_service_iam_member.dc_verification["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].role == "roles/iap.httpsResourceAccessor"
+    )
+    error_message = "The exported OAuth client ID must be registered on both backends, with the test service caller explicitly authorized on DC verification."
+  }
+}
+
+run "reject_programmatic_dc_iap_without_settings_ownership" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings    = true
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321"
+    }
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
 }
 
 run "warn_when_dc_verification_audience_is_stale" {
@@ -1328,6 +1393,11 @@ run "warn_when_dc_verification_audience_is_stale" {
   }
 
   expect_failures = [check.dc_iap_audience]
+
+  assert {
+    condition     = length(google_iap_settings.dc_programmatic_access) == 0
+    error_message = "Do not change the DC backend's IAP settings without a programmatic OAuth client ID."
+  }
 
   assert {
     condition = one([
