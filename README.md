@@ -456,13 +456,15 @@ remove the writer's unique `iap_subject` binding. If a non-admin delete
 must be proven, sign in as a dedicated test subject and delete only the
 approved disposable row bound to that subject, never the writer's own row.
 
-Prove the IAP write path separately: use an administrator whose verified
-IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run to send
-`DELETE /user/{id}/delete` for an approved disposable user. Require HTTP
-200 and verify the row was deleted. Legacy writers that deleted arbitrary
-users also need their own verified `sub` in that allowlist; IAP access
-alone is not enough. User create and update are not implemented in this
-build. Stop the handoff if a required check fails.
+For every migrated delete writer, verify that its own verified IAP `sub`
+is in `IAP_ADMIN_SUBJECTS` on Cloud Run. Have each writer use its actual
+production credential on the Cloud Run API hostname to send
+`DELETE /user/{id}/delete` for a separate approved disposable user not
+bound to that writer. Require HTTP 200 and verify the row was deleted.
+Because the row is not the writer's own, this call checks administrator
+authorization as well as IAP access. Block the handoff for any writer
+whose check fails; another writer's success is not sufficient. User
+create and update are not implemented in this build.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
