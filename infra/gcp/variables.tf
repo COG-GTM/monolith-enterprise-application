@@ -123,10 +123,7 @@ variable "client_system_projects_url" {
       alltrue([
         for parameter in regexall("[^&;]+", try(regex("^[^?#]*\\?([^#]*)", var.client_system_projects_url)[0], "")) :
         !strcontains(split("=", parameter)[0], "%") &&
-        !contains(
-          ["password", "passwd", "pwd", "token", "secret", "apikey", "api_key", "key", "user", "username"],
-          lower(trimspace(split("=", parameter)[0]))
-        )
+        !can(regex("(?i)token|secret|password|passwd|pwd|apikey|api_key|key|auth|credential|signature|sig|^(user|username)$", trimspace(split("=", parameter)[0])))
       ])
     )
     error_message = "CLIENT_SYSTEM_PROJECTS_URL must not contain userinfo, credential query parameters, or percent-encoded parameter names."

@@ -1076,7 +1076,7 @@ run "accept_client_system_https_with_noncredential_query" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2"
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2&clientId={clientId}"
   }
 }
 
@@ -1115,6 +1115,56 @@ run "reject_client_system_url_encoded_credential_query" {
 
   variables {
     client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?%74oken=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_access_token_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?access_token=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_authentication_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?request_AuTh=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_signature_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-SiGnAtUrE=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_short_signature_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-sIg=fixture"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_credential_query_parameter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?X-Amz-CrEdEnTiAl=fixture"
   }
 
   expect_failures = [var.client_system_projects_url]
