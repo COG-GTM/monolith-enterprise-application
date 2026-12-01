@@ -7,6 +7,7 @@
            http://www.springframework.org/schema/mvc http://www.springframework.org/schema/mvc/spring-mvc.xsd
            http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd">
     <import resource="application-context-datasource.xml" />
+    <import resource="application-context-health.xml" />
     <context:property-placeholder location="classpath:application.properties" />
     <context:annotation-config />
     <mvc:annotation-driven>
@@ -14,12 +15,6 @@
     </mvc:annotation-driven>
     <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher" />
 
-    <bean id="dataSource" parent="dataSourceConfig">
-        <property name="initializationFailTimeout" value="-1" />
-    </bean>
-    <bean class="com.mycompany.entapp.snowman.infrastructure.db.health.DBHealthCheck">
-        <constructor-arg ref="dataSource" />
-    </bean>
     <bean class="com.mycompany.entapp.snowman.application.healthcheck.HealthCheck" />
     <bean class="com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint" />
 </beans>
