@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import com.mycompany.entapp.snowman.infrastructure.rest.SmokeAccessFixture;
+import jakarta.jms.DeliveryMode;
 import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
@@ -91,7 +92,12 @@ public class ContainerDependencyProbe {
                         || !payrollMessage.getBooleanProperty("pristine") || !employee.equals(payrollMessage.getObject())) {
                     throw new IllegalStateException("ActiveMQ payroll payload, correlation ID or pristine flag did not match");
                 }
-                System.out.println("ActiveMQ: payroll ObjectMessage payload and correlation ID verified");
+                if (payrollMessage.getJMSDeliveryMode() != DeliveryMode.NON_PERSISTENT
+                        || payrollMessage.getJMSPriority() != 1
+                        || payrollMessage.getJMSExpiration() <= payrollMessage.getJMSTimestamp()) {
+                    throw new IllegalStateException("ActiveMQ payroll delivery mode, priority or expiration did not match");
+                }
+                System.out.println("ActiveMQ: payroll payload, correlation ID and QoS (non-persistent, priority 1, expires) verified");
 
                 var client = new ClientDTO();
                 client.setClientId(9002);

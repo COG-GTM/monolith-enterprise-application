@@ -15,7 +15,6 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
 import org.springframework.stereotype.Component;
 
-import jakarta.jms.DeliveryMode;
 import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 
@@ -23,8 +22,6 @@ import jakarta.jms.Message;
 public class PayrollSystemAdapter implements PayrollSystemPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PayrollSystemAdapter.class);
-
-    private static final long MESSAGE_EXPIRATION_IN_MS = 5000L; // 5secs
 
     @Autowired
     @Qualifier("payrollJmsTemplate")
@@ -47,10 +44,7 @@ public class PayrollSystemAdapter implements PayrollSystemPort {
                 // i.e. we can always pay them later, next month, haha!
                 // or Account/HR Department could process payroll it manually
                 message.setBooleanProperty("pristine", true);
-                message.setJMSDeliveryMode(DeliveryMode.NON_PERSISTENT);
                 message.setJMSMessageID("123-0000-" + employeeDTO.getId());
-                message.setJMSPriority(1);
-                message.setJMSExpiration(MESSAGE_EXPIRATION_IN_MS);
 
                 return message;
             }
