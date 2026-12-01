@@ -19,6 +19,7 @@ import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
 import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Request;
@@ -33,6 +34,7 @@ import org.springframework.web.context.support.XmlWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.util.EnumSet;
 
 public class EnterpriseApplication {
@@ -49,6 +51,7 @@ public class EnterpriseApplication {
         ClientSystemHttpConfiguration.disableAutomaticRetries();
 
         final Server server = new Server();
+        server.setErrorHandler(iapAwareErrorHandler());
 
         final ServerConnector serverConnector = httpConnector(server,
             resolvePort(System.getenv("PORT"), System.getProperty("port")), System.getenv("HTTP_BIND_ADDRESS"));
@@ -106,14 +109,20 @@ public class EnterpriseApplication {
             private final String defaultCacheControl = getCacheControl();
 
             @Override
-            public boolean handle(Request request, Response response, Callback callback) throws Exception {
+            public boolean handle(Request request, Response response, Callback callback) {
                 if (CloudRunIapFilter.hasVerifiedCaller(request::getAttribute)) {
                     response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
                     response.getHeaders().add(HttpHeader.VARY, CloudRunIapFilter.ASSERTION_HEADER);
                 } else if (defaultCacheControl != null) {
                     response.getHeaders().put(HttpHeader.CACHE_CONTROL, defaultCacheControl);
                 }
-                return super.handle(request, response, callback);
+                response.write(true, null, callback);
+                return true;
+            }
+
+            @Override
+            public ByteBuffer badMessageError(int status, String message, HttpFields.Mutable headers) {
+                return null;
             }
         };
         errorHandler.setCacheControl(null);
@@ -125,6 +134,7 @@ public class EnterpriseApplication {
     }
 
     static Handler maintenanceHandler(ServletContextHandler context, CloudRunIapFilter iapFilter) {
+        context.setErrorHandler(iapAwareErrorHandler());
         var dispatchers = EnumSet.of(DispatcherType.REQUEST);
         context.addFilter(new FilterHolder(new PasswordQueryFilter()), "/*", dispatchers);
         context.addFilter(new FilterHolder(iapFilter), "/*", dispatchers);

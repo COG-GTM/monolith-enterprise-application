@@ -78,6 +78,13 @@ public class QuartzSchemaValidationUTest {
     }
 
     @Test
+    public void allowsExtraNullableOrDefaultedColumnsEvenWhenTheirNamesAreKnownOnOtherTables() throws Exception {
+        assertSchemaChecksAfterAlter("QRTZ_LOCKS ADD COLUMN DESCRIPTION VARCHAR(80) NULL, "
+                + "ADD COLUMN IS_DURABLE INT NOT NULL DEFAULT 0",
+            "QRTZ_LOCKS DROP COLUMN DESCRIPTION, DROP COLUMN IS_DURABLE", null);
+    }
+
+    @Test
     public void liquibaseHaltsWhenAnAlreadyRecordedQuartzChangesetFindsDrift() throws Exception {
         String history = "quartz_history_" + UUID.randomUUID().toString().replace("-", "");
         try (var connection = openFixture(); var statement = connection.createStatement()) {
@@ -127,6 +134,11 @@ public class QuartzSchemaValidationUTest {
 
     private static void assertOnlyOneCheckFails(String alterTable, String restoreTable, String expectedCheck)
             throws Exception {
+        assertSchemaChecksAfterAlter(alterTable, restoreTable, expectedCheck);
+    }
+
+    private static void assertSchemaChecksAfterAlter(String alterTable, String restoreTable, String expectedCheck)
+            throws Exception {
         try (var connection = openFixture();
              var changelog = new ClassPathResource(CHANGELOG).getInputStream();
              var statement = connection.createStatement()) {
@@ -138,8 +150,12 @@ public class QuartzSchemaValidationUTest {
             statement.execute("ALTER TABLE " + alterTable);
             try {
                 var failures = failedChecks(statement, checks);
-                assertEquals(1, failures.size());
-                assertTrue(failures.get(0), failures.get(0).contains(expectedCheck));
+                if (expectedCheck == null) {
+                    assertEquals(List.of(), failures);
+                } else {
+                    assertEquals(1, failures.size());
+                    assertTrue(failures.get(0), failures.get(0).contains(expectedCheck));
+                }
             } finally {
                 statement.execute("ALTER TABLE " + restoreTable);
             }

@@ -451,7 +451,8 @@ fixture from the deployed broker. Produce the fixtures with Snowman's
 to confirm the complete message body. The local broker smoke does not
 satisfy this gate.
 
-Keep unauthenticated legacy writers writing on the legacy DC app until
+Except for the [legacy user-delete pause](#legacy-user-delete-block-gate),
+keep unauthenticated legacy writers writing on the legacy DC app until
 the production freeze, then drain them there. Do not send any
 unauthenticated writer to hardened DC, including `/user` writers. Before
 the switch, verify an IAP-backed replacement for every writer and
@@ -1085,11 +1086,13 @@ Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values a
 
 All `/user` reads require a verified Google-signed IAP assertion. With
 `USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
-before request bodies are parsed. On DC with enforcement disabled, an
-unsigned, valid `POST /user/update` returns HTTP 500 without looking up
-the user, matching the legacy status for both existing and missing IDs.
-Unsigned deletes return an empty HTTP 200 whether the user is unbound,
-bound, or missing. They do not look up or delete a row and never change bindings.
+before request bodies are parsed. Hardened DC explicitly runs with this
+setting: an unsigned `DELETE /user/{id}/delete` returns HTTP 401 without
+looking up or changing the row or its binding. On DC with enforcement
+disabled, an unsigned, valid `POST /user/update` returns HTTP 500 without
+looking up the user, matching the legacy status for both existing and missing IDs.
+In that compatibility mode, unsigned deletes return an empty HTTP 200
+for bound, unbound, and missing IDs without looking up or deleting a row.
 When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
@@ -1145,12 +1148,22 @@ the normal production freeze. If callers can reach the legacy Jetty port
 without passing this policy, restrict direct access and route them through
 the protected listener; do not backfill while a bypass remains.
 
+Notify the delete callers' owners before enabling the block. When it
+starts, those callers must pause: they have no production delete path
+until the normal production freeze. Queue or defer deletes; do not send
+them to the read-only verification hostname or another production path.
+Resume only on each caller's verified IAP-backed replacement as part of
+the normal production freeze, after its applicable canary gate passes.
+
 Once the block is installed, seed a disposable bound user in the DC
 database and record its ID and subject. Without IAP credentials, send
 `DELETE /user/{id}/delete` for that ID through the public DC hostname
 over HTTPS. Require the listener's configured denial and a matching log
-showing no dispatch to legacy Jetty. Query DC MySQL by that exact ID and
-verify the row and subject are unchanged. Repeat for any other ingress
+showing no dispatch to legacy Jetty. This listener denial is distinct from
+the hardened DC app's HTTP 401 when an unsigned delete reaches it with
+`USER_OWNERSHIP_ENFORCED=true`; an empty HTTP 200 is not the hardened-mode
+expectation. Query DC MySQL by that exact ID and verify the row and
+subject are unchanged. Repeat for any other ingress
 to the legacy listener, confirm direct access cannot bypass the rule, and
 remove the disposable row through an authorized DBA session. If any
 result is missing or inconclusive, leave the deny in place and stop before

@@ -771,12 +771,15 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void legacyUnsignedDeleteDoesNotDistinguishUserIds() throws Exception {
-        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
-        for (int id : List.of(1, 2, 999999)) {
-            var response = dc.perform(delete("/user/" + id + "/delete")).andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
-            assertEquals("", response.getContentAsString());
+    public void unsignedDcDeleteRejectsEnforcementModeAndIsANoOpInCompatibilityMode() throws Exception {
+        for (boolean enforced : new boolean[]{true, false}) {
+            var dc = userMvc(AUDIENCE, UserOwnership.resolve(Boolean.toString(enforced), null));
+            for (int id : List.of(1, 2, 999999)) {
+                var response = dc.perform(delete("/user/" + id + "/delete"))
+                    .andExpect(status().is(enforced ? 401 : 200))
+                    .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
+                assertEquals("", response.getContentAsString());
+            }
         }
         verifyNoInteractions(service);
     }
