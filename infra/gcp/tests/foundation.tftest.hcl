@@ -554,6 +554,23 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
   }
 }
 
+run "allow_direct_tls_for_dc_reverse_replication" {
+  command = plan
+
+  variables {
+    require_cloud_sql_connector = false
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.settings[0].connector_enforcement == "NOT_REQUIRED" &&
+      !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
+      google_sql_database_instance.snowman.settings[0].ip_configuration[0].ssl_mode == "ENCRYPTED_ONLY"
+    )
+    error_message = "Reverse replication can bypass the connector, but must still use private TLS."
+  }
+}
+
 run "empty_dms_destination" {
   command = plan
 
@@ -1133,6 +1150,7 @@ run "failback_prepares_dc_without_switching_health" {
       google_compute_network_endpoint.dc_health[0].ip_address == "10.80.2.25" &&
       google_compute_network_endpoint.dc_health[0].port == 8090 &&
       google_compute_backend_service.dc_health[0].protocol == "HTTP" &&
+      length(google_compute_backend_service.dc_health[0].tls_settings) == 0 &&
       one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id
     )
     error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
@@ -1350,6 +1368,15 @@ run "configure_signed_in_dc_verification" {
       one(one(google_compute_backend_service.dc_verification[0].tls_settings).subject_alt_names).dns_name == "verify.snowman.example.org"
     )
     error_message = "The DC verification backend must authenticate the server certificate chain and verification hostname."
+  }
+
+  assert {
+    condition = (
+      one(google_compute_backend_service.dc_health[0].tls_settings).authentication_config == one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config &&
+      one(google_compute_backend_service.dc_health[0].tls_settings).sni == lower(var.domain) &&
+      one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == lower(var.domain)
+    )
+    error_message = "The DC health backend must authenticate the server certificate chain and primary hostname."
   }
 
   assert {

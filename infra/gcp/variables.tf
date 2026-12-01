@@ -16,6 +16,13 @@ variable "register_iam_db_users" {
   nullable    = false
 }
 
+variable "require_cloud_sql_connector" {
+  description = "Require Cloud SQL connectors. Disable only while the DC MySQL external replica needs a direct TLS connection during the failback window."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "app_image" {
   description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string
