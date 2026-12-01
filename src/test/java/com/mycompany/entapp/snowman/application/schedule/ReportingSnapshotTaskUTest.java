@@ -41,8 +41,9 @@ public class ReportingSnapshotTaskUTest {
         logger.addHandler(capture);
         try {
             new ReportingSnapshotTask(() -> data).executeTask();
-            new ReportingSnapshotTask(() -> null).executeTask();
-            new ReportingSnapshotTask(() -> { throw new IllegalStateException(canary); }).executeTask();
+            assertSanitizedFailure(new ReportingSnapshotTask(() -> null), "Reporting snapshot unavailable");
+            assertSanitizedFailure(new ReportingSnapshotTask(() -> { throw new IllegalStateException(canary); }),
+                "Reporting snapshot failed");
         } finally {
             logger.removeHandler(capture);
         }
@@ -51,5 +52,15 @@ public class ReportingSnapshotTaskUTest {
             + "employee_count=1 user_count=1\n"
             + "event=reporting_snapshot outcome=unavailable\n"
             + "event=reporting_snapshot outcome=failed\n", logs.toString());
+    }
+
+    private static void assertSanitizedFailure(ReportingSnapshotTask task, String message) {
+        try {
+            task.executeTask();
+            fail("Expected a reporting snapshot failure");
+        } catch (IllegalStateException ex) {
+            assertEquals(message, ex.getMessage());
+            assertNull(ex.getCause());
+        }
     }
 }
