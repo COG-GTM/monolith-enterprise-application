@@ -4,8 +4,8 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <!-- MESSAGING_PROVIDER selects the profile (see MessagingProviderInitializer); "default" keeps ActiveMQ when no initializer ran. Pub/Sub beans live in PubSubMessagingConfiguration -->
-    <beans profile="messaging-activemq,default">
+    <!-- MESSAGING_PROVIDER selects the profile (see MessagingProviderInitializer); ActiveMQ also loads when no Pub/Sub profile is active, e.g. when no initializer ran. Pub/Sub beans live in PubSubMessagingConfiguration -->
+    <beans profile="messaging-activemq,!messaging-pubsub">
 
         <bean id="amqConnectionFactory" class="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
               factory-method="create">

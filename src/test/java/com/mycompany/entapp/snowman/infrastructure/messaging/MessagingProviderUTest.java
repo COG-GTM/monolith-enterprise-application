@@ -82,6 +82,22 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void pubSubLoadsNoJmsBeansEvenWithTheDefaultProfileActive() {
+        try (GenericXmlApplicationContext context = new GenericXmlApplicationContext()) {
+            context.getEnvironment().setActiveProfiles("default");
+            context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+                "test", Map.of("MESSAGING_PROVIDER", "pubsub", "PUBSUB_PROJECT_ID", "snowman-test",
+                    "PUBSUB_EMULATOR_HOST", "localhost:1", "JMS_BROKER_URL", "not a url")));
+            new MessagingProviderInitializer().initialize(context);
+            context.load("classpath:messaging-wiring-context.xml");
+            context.refresh();
+            assertTrue(context.getBean(PayrollSystemPort.class) instanceof PubSubPayrollSystemAdapter);
+            assertTrue(context.getBeansOfType(PayrollSystemAdapter.class).isEmpty());
+            assertFalse(context.containsBean("connectionFactory"));
+        }
+    }
+
+    @Test
     public void wiresDualAdaptersOverBothTransportsWhenProviderIsBoth() {
         Map<String, Object> properties = Map.of("MESSAGING_PROVIDER", "both",
             "PUBSUB_PROJECT_ID", "snowman-test", "PUBSUB_EMULATOR_HOST", "localhost:1");

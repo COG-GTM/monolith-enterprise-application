@@ -23,7 +23,7 @@ import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
 
 @Component
-@Profile({MessagingProvider.ACTIVEMQ_PROFILE, "default"})
+@Profile({MessagingProvider.ACTIVEMQ_PROFILE, "!" + MessagingProvider.PUBSUB_PROFILE})
 public class InvoiceSystemAdapter implements InvoiceSystemPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(InvoiceSystemAdapter.class);
