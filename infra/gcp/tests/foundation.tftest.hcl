@@ -2101,6 +2101,8 @@ run "empty_dms_destination" {
     condition = (
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
+      length(google_logging_metric.liquibase_job_changes) == 0 &&
+      length(google_monitoring_alert_policy.liquibase_job_changes) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
       length(google_logging_log_view.liquibase_status) == 0 &&
       length(google_project_iam_member.liquibase_status_operator_logs) == 0 &&
@@ -2205,8 +2207,10 @@ run "grant_ci_access_to_liquibase" {
   variables {
     enable_liquibase_job                 = true
     ci_deploy_service_account_email      = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    liquibase_terraform_deployer_email   = "terraform@example.com"
     liquibase_status_operator_member     = "user:operator@example.com"
     liquibase_status_log_bucket_location = "us"
+    notification_channels                = ["projects/snowman-test/notificationChannels/123"]
   }
 
   override_resource {
@@ -2254,8 +2258,10 @@ run "grant_ci_access_to_liquibase" {
 
   assert {
     condition = (
+      one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].command == tolist(["/liquibase/docker-entrypoint.sh"]) &&
       one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].args == tolist(["update"]) &&
       one(google_cloud_run_v2_job.liquibase_status).name == "snowman-liquibase-status" &&
+      one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].command == tolist(["/liquibase/docker-entrypoint.sh"]) &&
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].args == tolist(["status", "--verbose"]) &&
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].image == var.liquibase_image &&
       { for e in one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].env : e.name => e.value } ==
@@ -2263,6 +2269,32 @@ run "grant_ci_access_to_liquibase" {
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].service_account == one(google_cloud_run_v2_job.liquibase).template[0].template[0].service_account
     )
     error_message = "Liquibase jobs must share their database configuration and run only their respective fixed commands."
+  }
+
+  assert {
+    condition = var.enable_liquibase_job && one([
+      for jobs in [split("resource \"google_cloud_run_v2_job\" ", file("run.tf"))] : (
+        tolist(flatten([
+          for job in jobs : regexall("(?m)^\\s+ignore_changes\\s*=\\s*(.*)$", job)
+          if startswith(job, "\"liquibase\"") || startswith(job, "\"liquibase_status\"")
+        ])) == tolist(["[template[0].template[0].containers[0].image]"])
+      )
+    ])
+    error_message = "Only the update job image may ignore drift; neither command nor args may be ignored."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "log_id(\"cloudaudit.googleapis.com/activity\")") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "resource.labels.job_name = (\"snowman-liquibase\" OR \"snowman-liquibase-status\")") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "(UpdateJob|ReplaceJob)") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "NOT protoPayload.authenticationInfo.principalEmail = \"terraform@example.com\"") &&
+      !strcontains(one(google_logging_metric.liquibase_job_changes).filter, var.ci_deploy_service_account_email) &&
+      one(google_monitoring_alert_policy.liquibase_job_changes).enabled &&
+      toset(one(google_monitoring_alert_policy.liquibase_job_changes).notification_channels) == toset(var.notification_channels) &&
+      one(one(one(google_monitoring_alert_policy.liquibase_job_changes).conditions).condition_threshold).filter == "resource.type = \"cloud_run_job\" AND metric.type = \"logging.googleapis.com/user/${one(google_logging_metric.liquibase_job_changes).name}\""
+    )
+    error_message = "Alert on updates to either Liquibase job by any writer other than Terraform, including CI, and notify the configured channels."
   }
 
   assert {

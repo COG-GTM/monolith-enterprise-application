@@ -514,7 +514,7 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for Snowman uptime and API backend alerts."
+  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend and Liquibase job alerts."
   type        = list(string)
   default     = []
   nullable    = false
@@ -1114,6 +1114,20 @@ variable "enable_liquibase_job" {
   description = "Provision the on-demand Liquibase status and update jobs. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
   default     = false
+}
+
+variable "liquibase_terraform_deployer_email" {
+  description = "Optional Terraform apply principal to exclude from Liquibase job change alerts. Leave unset to alert on every writer, including Terraform."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.liquibase_terraform_deployer_email == null ? true : (
+      can(regex("^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$", var.liquibase_terraform_deployer_email)) &&
+      lower(var.liquibase_terraform_deployer_email) != lower(coalesce(var.ci_deploy_service_account_email, "-"))
+    )
+    error_message = "Use an email address for the Terraform apply principal, distinct from the CI deployer."
+  }
 }
 
 variable "liquibase_status_operator_member" {

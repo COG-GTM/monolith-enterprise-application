@@ -1,0 +1,74 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+
+class LiquibaseJobTest(unittest.TestCase):
+    gate = Path(__file__).resolve().parents[1] / "liquibase-job.jq"
+    job = "snowman-liquibase"
+    old_image = "example/snowman-liquibase@sha256:" + "1" * 64
+    reviewed_image = "example/snowman-liquibase@sha256:" + "2" * 64
+
+    def configuration(self, job):
+        return {
+            "name": f"projects/example/locations/us-central1/jobs/{job}",
+            "generation": "1",
+            "template": {"taskCount": 1, "template": {
+                "serviceAccount": "snowman-liquibase@example.iam.gserviceaccount.com",
+                "timeout": "1080s",
+                "containers": [{
+                    "command": ["/liquibase/docker-entrypoint.sh"],
+                    "args": ["update"] if job == self.job else ["status", "--verbose"],
+                    "image": self.old_image,
+                    "env": [{"name": "LIQUIBASE_SEARCH_PATH", "value": "/liquibase/changelog"}],
+                }],
+            }},
+        }
+
+    def check_gate(self, expected, baseline, live, *, job=None, image=""):
+        result = subprocess.run(
+            ["jq", "-es", "--arg", "job", job or self.job, "--arg", "image", image,
+             "-f", str(self.gate)],
+            input=json.dumps(baseline) + "\n" + json.dumps(live), text=True,
+            capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+
+    def test_allows_only_reviewed_image_change_and_server_metadata(self):
+        baseline = self.configuration(self.job)
+        live = deepcopy(baseline)
+        live.update(generation="2", etag="new", client="gcloud")
+        live["template"]["template"]["containers"][0]["image"] = self.reviewed_image
+        self.check_gate(True, baseline, live, image=self.reviewed_image)
+        self.check_gate(False, baseline, live, image=self.old_image)
+
+    def test_blocks_command_or_args_drift_even_if_snapshot_and_live_match(self):
+        for field, value in (("command", []), ("args", ["status", "--verbose"])):
+            with self.subTest(field=field):
+                baseline = self.configuration(self.job)
+                live = deepcopy(baseline)
+                live["template"]["template"]["containers"][0][field] = value
+                self.check_gate(False, baseline, live)
+                self.check_gate(False, live, live)
+
+    def test_blocks_other_stored_configuration_drift(self):
+        baseline = self.configuration(self.job)
+        for field, value in (("timeout", "999s"), ("serviceAccount", "other"), ("volumes", [{}])):
+            with self.subTest(field=field):
+                live = deepcopy(baseline)
+                live["template"]["template"][field] = value
+                self.check_gate(False, baseline, live)
+        live = deepcopy(baseline)
+        live["template"]["template"]["containers"][0]["env"][0]["value"] = "/other"
+        self.check_gate(False, baseline, live)
+
+    def test_status_cannot_run_update(self):
+        job = "snowman-liquibase-status"
+        baseline = self.configuration(job)
+        self.check_gate(True, baseline, baseline, job=job, image=self.old_image)
+        self.check_gate(False, baseline, baseline, job=job, image=self.reviewed_image)
+        live = deepcopy(baseline)
+        live["template"]["template"]["containers"][0]["args"] = ["update"]
+        self.check_gate(False, baseline, live, job=job)
