@@ -345,7 +345,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    <a id="pre-dns-iap-isolation"></a>
 
-   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/a3d4f7101091a337bc4b388e78b01ed363d846a1/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
    [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
@@ -376,10 +376,15 @@ all Cloud Run services. Do not grant organization policy access to CI.
    identities reach its distinctive page through IAP (use its root path,
    not `/app/info`). An IAP denial must still come from IAP. A placeholder
    response proves edge access only, not Snowman's JWT verification.
-   If production instead serves a Snowman maintenance revision, send a
+   If production instead serves a Snowman maintenance revision, require
+   #89 `5479dc1` or equivalent that verifies IAP before draining. Send a
    signed-in `GET /user/{userId}` as an approved canary principal. Require
-   HTTP 503 from that revision and correlate the request log. This proves
-   routing only; the separate HTTP 200 JWT proof still applies.
+   HTTP 503 with `Retry-After: 60` and correlate the 503 with that
+   revision's request log. This proves assertion acceptance, not row
+   access; the separate HTTP 200 proof still applies. In isolated Cloud Run
+   staging, verify the same protected path returns HTTP 401 when an unsigned
+   request reaches the app. Public pre-DNS IAP may reject or redirect
+   before the request reaches Cloud Run; do not bypass production ingress.
 
    Before freezing production writes, prove dual-audience JWT verification
    on a serving Snowman revision with the exact main and pre-DNS audiences
@@ -387,7 +392,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    the placeholder or a Snowman maintenance revision, use staging evidence
    from the same approved Snowman image digest intended for production,
    configured with the exact staging main and pre-DNS backend audiences.
-   Do not use a maintenance response as JWT evidence. Send authenticated
+   A maintenance response does not prove authorized row access. Send authenticated
    `GET /user/{id}` as an approved owner through each backend, require HTTP
    200 for that owner's row, and verify both responses reached the intended
    revision. Use a database where that disposable fixture is available and
@@ -397,6 +402,13 @@ all Cloud Run services. Do not grant organization policy access to CI.
    proof there before freezing. If staging evidence was used, repeat on the
    first production Snowman API revision with maintenance off and the exact
    production audiences, before writer canaries or DNS cutover.
+
+   Before freezing, announce the planned read outage to affected readers
+   and agree on abort criteria. Migrated readers on the DC verification
+   hostname lose API reads when the hardened app enters maintenance at the
+   freeze. Do not widen pre-DNS access or use the private tag to avoid the
+   outage. If cutover is blocked or aborted, notify readers that the outage
+   continues until a safe read path is verified; keep write fences in place.
 
    Before freezing, require `gtid_mode = ON` and
    `enforce_gtid_consistency = ON`. Record the DC app and Liquibase write
@@ -412,6 +424,8 @@ all Cloud Run services. Do not grant organization policy access to CI.
    If running an optional approved IAP writer canary, do so only after that
    drain and before the database fence. Then drain it, remove the temporary
    route, DNS, IAP grants and audience, and keep hardened DC in maintenance.
+   If a pre-freeze early-handoff canary fails, stop the handoff and keep
+   legacy DC as the only writer until cutover.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
    verify `@@GLOBAL.super_read_only = ON` to fence operators. Drain
@@ -485,7 +499,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    first-cutover CI. If the pin still points to another database or the
    health check fails, stop. A bootstrap pin still serves its placeholder
    page, so it cannot prove database readiness. Then follow [#86's promoted
-   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/a3d4f7101091a337bc4b388e78b01ed363d846a1/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    Before running `status` or approving the production job, copy the exact
    Liquibase digest from this dispatch's staging summary into the production
    registry if the registries are isolated. Use an approved operator with
@@ -507,8 +521,9 @@ all Cloud Run services. Do not grant organization policy access to CI.
    tag; if both environments share the repository, use the existing
    digest reference. Record the production digest reference with approval.
    Run the one-off `status --verbose` override under an approved cutover
-   operator identity with `run.jobs.runWithOverrides` scoped to this job
-   and access to monitor the execution and read its logs. Do not use the
+   operator with job-scoped `run.jobs.runWithOverrides` for status and
+   `run.jobs.run` for the subsequent plain update, plus access to monitor
+   executions and read their logs. Do not use the
    CI identity. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
@@ -680,6 +695,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    only from approved write-canary principals. After DNS, require a
    successful primary Cloud Run IAP read per reader, including each
    migrated DC reader, using a signed-in `GET /user/{id}` for user rows.
+   End the announced read outage only after those checks pass.
    Move verified writer replacements to the primary Cloud Run IAP hostname
    at cutover. Require signed-in or approved programmatic IAP credentials
    and any endpoint-specific authorization. Cloud Run requires a verified JWT
@@ -688,6 +704,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    including the pre-DNS backend's audience on that hostname. Missing,
    invalid, or wrong-audience assertions return HTTP 401; a valid assertion
    does not require admin membership for `/client`, `/employee`, or `/project`.
+   Do not send `Sec-Fetch-Site` in programmatic writes or canary commands.
+   The hardened build with #89 `5479dc1` returns HTTP 403 for signed writes
+   with `cross-site` or `same-site` before the write handler. Signed
+   `/employee` create and update return HTTP 500 on legacy main too; record
+   those as pre-existing failures, not successful writes.
    Before sign-off, require each caller
    to verify an authorized Cloud Run IAP API call for every route it uses
    with its production identity. For an owner-only delete writer, apply the canary
@@ -896,7 +917,9 @@ Set
 to deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
 `QUARTZ_ENABLED=false`. Verify it is the latest ready revision, pin 100% of
 Cloud Run traffic to it by name (not `LATEST`), and remove older revision
-tags. The revision returns HTTP 503 for ordinary API requests. Keep
+tags. Use #89 `5479dc1` or equivalent: protected requests reaching the app
+with no valid assertion return HTTP 401 before the drain; authenticated
+requests reaching the drain return HTTP 503 with `Retry-After: 60`. Keep
 public health on read-only DC throughout the drain. Wait for in-flight
 writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.

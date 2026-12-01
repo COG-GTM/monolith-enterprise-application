@@ -159,8 +159,9 @@ image for the cutover checks. If registries are isolated, follow the
 before running `status` from the production job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. For this one-off job argument override, use an approved cutover
-operator with job-scoped `run.jobs.runWithOverrides`, not the CI deployer.
+listed. Use an approved cutover operator with job-scoped
+`run.jobs.runWithOverrides` for that one-off status override and
+`run.jobs.run` for the plain update, not the CI deployer.
 Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
 `update`. Status does not validate the Quartz schema. This gate requires the #90
@@ -558,7 +559,19 @@ cutover, verify an IAP-backed replacement for every writer and method/route
 on the matching staging API, using the writer's intended credentials and
 disposable data. Verify the expected database result. Stop and drain
 legacy writes before allowing writes on the hardened app sharing its
-database. Do not reopen the legacy listener as a fallback.
+database. If a pre-freeze early-handoff canary fails, stop the handoff and
+keep legacy DC as the only writer until cutover. Do not reopen the legacy
+listener as a fallback after the production freeze. Leave `Sec-Fetch-Site`
+unset in programmatic writer and canary requests; the hardened build with
+#89 `5479dc1` rejects signed writes carrying `cross-site` or `same-site`.
+Signed `/employee` create and update still return the pre-existing HTTP
+500 seen on legacy main. Do not count either as a successful canary.
+
+Announce the planned read outage to migrated DC verification-hostname
+readers before the freeze. It starts when that endpoint enters maintenance
+at the freeze and ends only after production DNS moves and affected readers
+verify signed-in reads on the primary Cloud Run API. Do not widen pre-DNS
+access or lift a write fence to avoid the outage.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -586,10 +599,14 @@ a signed-in ordinary production user must receive IAP HTTP 403 there.
 Verify the live revision's `IAP_AUDIENCE` against the exact primary
 and pre-DNS assertion audiences (`iap_audience` and the
 `predns_backend_iap_audience` output, which matches `predns_iap_audience`).
-If production serves Snowman in maintenance, require a signed-in
-`GET /user/{userId}` from an approved canary principal to return HTTP 503 and
-match the revision's request log. That is routing evidence, not app JWT
-acceptance. The placeholder can also prove IAP routing only. If either
+If production serves Snowman in maintenance, use #89 `5479dc1` or equivalent
+so app IAP verification runs before the drain. Require a signed-in
+`GET /user/{userId}` from an approved canary principal to return HTTP 503
+with `Retry-After: 60`, matching the revision's request log. This proves
+assertion acceptance, not row access. In isolated Cloud Run staging, an
+unsigned request reaching the app on that protected path must get 401;
+public pre-DNS IAP can reject or redirect before it reaches the app.
+The placeholder can prove IAP routing only. If either
 serves production, prove both JWT audiences before the freeze using
 the approved production candidate digest in staging with maintenance
 off and the exact staging backend audiences. Repeat with the exact
