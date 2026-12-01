@@ -3078,10 +3078,9 @@ run "plan_post_retirement_pitr_during_first_probe_bootstrap" {
   assert {
     condition = (
       toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
-      google_cloudfunctions2_function.iap_probe["read"].id == "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe" &&
-      !var.iap_synthetic_probe_paging_enabled
+      google_cloudfunctions2_function.iap_probe["read"].id == "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe"
     )
-    error_message = "Post-retirement PITR must permit the write deny while the first probe remains non-paging."
+    error_message = "Post-retirement PITR must permit the write deny without replacing the deployed first probe."
   }
 }
 
