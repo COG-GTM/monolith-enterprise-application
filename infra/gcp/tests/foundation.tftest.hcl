@@ -95,6 +95,14 @@ run "programmatic_iap_is_opt_in" {
   }
 
   assert {
+    condition = (
+      google_project_iam_custom_role.iap_probe_build.role_id == "snowmanIapProbeBuilder" &&
+      length(google_project_iam_member.iap_probe_build) == 0
+    )
+    error_message = "Preserve the custom build role without granting it when the probe is disabled."
+  }
+
+  assert {
     condition     = length(google_iap_web_backend_service_iam_member.synthetic_probe) == 0
     error_message = "Do not grant IAP access for an unconfigured synthetic probe."
   }
@@ -184,7 +192,7 @@ run "monitor_signed_in_iap_read" {
   }
 
   override_resource {
-    target          = google_project_iam_custom_role.iap_probe_build["read"]
+    target          = google_project_iam_custom_role.iap_probe_build
     override_during = plan
     values = {
       name = "projects/snowman-test/roles/snowmanIapProbeBuilder"
@@ -223,14 +231,14 @@ run "monitor_signed_in_iap_read" {
 
   assert {
     condition = (
-      toset(google_project_iam_custom_role.iap_probe_build["read"].permissions) == toset([
+      toset(google_project_iam_custom_role.iap_probe_build.permissions) == toset([
         "artifactregistry.repositories.downloadArtifacts",
         "artifactregistry.repositories.uploadArtifacts",
         "logging.logEntries.create",
         "source.repos.get",
         "storage.objects.get",
       ]) &&
-      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build["read"].name &&
+      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build.name &&
       google_project_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
       one(google_cloudfunctions2_function.iap_probe["read"].build_config).service_account == google_service_account.iap_probe_build["read"].name
     )

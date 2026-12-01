@@ -81,8 +81,10 @@ provisioning identity needs permission to deploy the function and act as its
 runtime and build service accounts. It also needs Role Administrator
 (`roles/iam.roleAdmin`) on the project or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the custom build role.
-Project IAM Admin alone does not grant these permissions. Without both inputs, only the existing
-`/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
+Project IAM Admin alone does not grant these permissions. Terraform keeps
+the custom role even when the probe is disabled, but grants it only when
+both inputs are set. Without both inputs, only the existing `/health` probe
+runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
