@@ -21,12 +21,14 @@ DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
 
 def request(method, path, *, payload=None, payload_size=None, form=None, plain_text=None,
-            assertion=None, sec_fetch_site=None, timeout=10):
+            assertion=None, sec_fetch_site=None, origin=None, timeout=10):
     req = Request(BASE_URL + path, method=method)
     if assertion is not None:
         req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
     if sec_fetch_site is not None:
         req.add_header("Sec-Fetch-Site", sec_fetch_site)
+    if origin is not None:
+        req.add_header("Origin", origin)
     if payload is not None:
         req.data = json.dumps(payload).encode()
         if payload_size is not None:
@@ -461,6 +463,7 @@ def main():
         expect_client_content_type_rejections("/client/new", writer, {"clientName": client_name})
         for site in ("cross-site", "same-site"):
             expect("POST", "/client/new", 403, payload=create, assertion=writer, sec_fetch_site=site)
+        expect("POST", "/client/new", 403, payload=create, assertion=writer, origin="https://other.example.test")
         expect("POST", "/client/new", 200, payload=create, assertion=writer)
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         client_path = f"/client/{client_id}"
