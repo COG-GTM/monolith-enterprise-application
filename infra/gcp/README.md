@@ -76,7 +76,12 @@ following redirects. Foundation grants the configured account IAP access to
 the main API backend only; do not add it to `iap_access_members`. There
 is no service account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
-runtime and build service accounts. Without both inputs, only the existing
+runtime and build service accounts. Prefer a probe runtime account in the
+function's project. To attach an account from another project, the account's
+project must not enforce `constraints/iam.disableCrossProjectServiceAccountUsage`;
+also grant the required cross-project service-agent permissions as described in
+[Cloud Run service identity](https://cloud.google.com/run/docs/configuring/services/service-identity#cross-project).
+Terraform does not change that organization policy. Without both inputs, only the existing
 `/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it
