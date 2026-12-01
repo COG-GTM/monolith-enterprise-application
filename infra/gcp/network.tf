@@ -70,6 +70,11 @@ resource "google_compute_network_peering_routes_config" "private_services" {
   peering              = google_service_networking_connection.private_services.peering
   export_custom_routes = true
   import_custom_routes = false
+  import_subnet_routes_with_public_ip = var.private_services_range == null ? false : !anytrue([
+    for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] :
+    var.private_services_range.prefix_length >= tonumber(split("/", cidr)[1]) &&
+    cidrhost("${var.private_services_range.address}/${split("/", cidr)[1]}", 0) == cidrhost(cidr, 0)
+  ])
 }
 
 module "ha_vpn" {

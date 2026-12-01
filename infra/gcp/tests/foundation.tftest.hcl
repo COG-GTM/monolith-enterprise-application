@@ -1361,7 +1361,8 @@ run "private_dms_routes" {
       google_compute_network_peering_routes_config.private_services.network == google_compute_network.snowman.name &&
       google_compute_network_peering_routes_config.private_services.peering == google_service_networking_connection.private_services.peering &&
       google_compute_network_peering_routes_config.private_services.export_custom_routes &&
-      !google_compute_network_peering_routes_config.private_services.import_custom_routes
+      !google_compute_network_peering_routes_config.private_services.import_custom_routes &&
+      !google_compute_network_peering_routes_config.private_services.import_subnet_routes_with_public_ip
     )
     error_message = "Private services access must export custom routes to the Cloud SQL producer without importing custom routes."
   }
@@ -1581,6 +1582,25 @@ run "pinned_private_services_range" {
       contains(module.ha_vpn.advertised_cidrs, "10.91.0.0/20")
     )
     error_message = "The explicit private services range must be reserved and advertised to the DC."
+  }
+}
+
+run "import_privately_used_public_service_subnet_routes" {
+  command = plan
+
+  variables {
+    private_services_range = {
+      address       = "192.0.2.0"
+      prefix_length = 24
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_network_peering_routes_config.private_services.import_subnet_routes_with_public_ip &&
+      !google_compute_network_peering_routes_config.private_services.import_custom_routes
+    )
+    error_message = "Import privately used public subnet routes from the Cloud SQL producer without importing custom routes."
   }
 }
 
