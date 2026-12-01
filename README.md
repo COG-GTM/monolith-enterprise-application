@@ -180,9 +180,13 @@ See [Scalability](#scalability) for more info.
 1. Failover and Recovery
 2. Disaster and Recovery
 
+For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/77d0b90f63f8abf759babb1aea3f1762679aa0ed/infra/gcp/README.md)
+covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
+failback to the legacy data center during the rollback window.
+
 #### Failover and Recovery
 
-No F&R is supported. 
+The legacy standalone deployment has no built-in failover or recovery.
 
 You can failover the application easily (assuming you are running 
 multiple instances to mimic multiple nodes servers). Just do a:
@@ -197,8 +201,8 @@ But there is no Recovery. Because no Clustering options. Refer to [Clustering](#
 
 #### Disaster and Recovery
 
-Although not specifically supported here, you can achieve this also. Manual intervention is required 
-though in order to start up the application (or group of applications) together. 
+The legacy standalone deployment requires manual intervention to restart
+the application or group of applications.
 
 To do Disaster Recovery a.k.a DR, you need to have the concept of a "Site". Commonly, use 
 multiple sites. For simplicity, assume 2 sites - 1 Primary Site and the other is Standby Site.
