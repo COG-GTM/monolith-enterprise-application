@@ -89,7 +89,9 @@ revision's resolved image digest (`status.imageDigest`) matches the
 approved digest. With staging health routed to that revision rather than
 DC, send an HTTPS `GET /health` without following redirects. Require HTTP
 200 and JSON with `status: UP` and a `revision` equal to the serving
-staging revision name (the app reports Cloud Run's `K_REVISION`). Record
+staging revision name (the app reports `K_REVISION` only when both
+`K_SERVICE` and `K_REVISION` are set and nonblank). Do not require a
+revision in DC health responses. Record
 the digest, revision, and result. A status-only response, missing or
 mismatched revision, or proof from a different digest does not pass.
 
@@ -719,6 +721,17 @@ Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
 read-only DC verification hostname.
+
+In the hardened DC app, every `GET /client/{id}` requires a verified IAP
+JWT. Missing, invalid, or wrong-audience assertions return HTTP 401
+before lookup, even for an unknown ID. A signed request returns HTTP 200
+for a known ID (with enrichment where applicable) or HTTP 404 for an
+unknown ID. There is no unsigned base-payload response. An unsigned
+`POST /user/update` returns the same empty HTTP 500 for known and unknown
+IDs without a lookup or write; do not count this as a successful update.
+App responses for protected reads and IAP denials carry
+`Cache-Control: no-store`. These are app behaviors, not permission to
+expand the DC verification route's allowlist or bypass edge IAP.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
 window to affected readers, prepare the production DNS change for
@@ -1475,6 +1488,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Any failed or missing check blocks DNS cutover and retirement. Keep DC
    in maintenance with writes blocked while resolving failures.
 
+   Before submitting DNS, require **each production employee reader** to
+   use its own production credential for a signed `GET /employee/{id}`
+   on the primary IAP backend, pinned to the load balancer IP while DNS
+   still points at the legacy endpoint. Use trusted HTTPS with the
+   primary hostname and SNI (for curl, use `--noproxy '*'` and
+   `--resolve` as in the pinned health probe). Require HTTP 200 and the
+   expected authorized employee record. A failed or missing reader check
+   blocks DNS. Do not add these readers to the write-canary allowlist.
+
    Submit the prepared production DNS change as soon as all required
    post-promotion cutover gates and writer canaries pass. Do not schedule
    unrelated work between sign-off and DNS submission. At the production
@@ -1483,7 +1505,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `GET /user/{id}` on the primary hostname returns the expected
    authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
-   Other production readers verify their authorized reads through the
+   Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
    End the announced read outage only after these signed-in checks pass.
    Configure writers to use their verified programmatic IAP clients on the
@@ -2780,6 +2802,16 @@ on `return-check`, including `POST /client/new`. The exceptions do not
 depend on IAP at the app; keep the direct tag protected by Cloud Run ingress
 and IAM. Remove the temporary verifier invocation grant and disable private
 tag access after verification and promotion as described below.
+
+The verifier's `GET /app/info` carries a Cloud Run invoker token but no
+IAP assertion. The app's shared `API_UNSIGNED_MAX_CONCURRENT_READS`
+limit (default 4) covers unsigned `/project` and `/app/info` reads.
+Excess reads return HTTP 503 with `Retry-After: 1`; signed reads and
+`/health` are exempt. Run one verifier execution at a time. The pinned
+job does not retry internally: a 503 fails the execution. Leave both
+public routes on DC, let competing unsigned reads drain, and, within the
+verification deadline, run the same fixed job again without overrides.
+Require a new, successful execution against the same candidate.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's
