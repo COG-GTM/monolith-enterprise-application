@@ -628,6 +628,11 @@ caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
+After the staging data migration completes, and only after reverse
+replication is configured and its zero-lag canary passes, run the staging
+normal-mode smoke: enable normal mode and Quartz, verify signed health and
+API reads, and check fresh Quartz rows. This smoke is not part of the
+bootstrap; bootstrap ends after Liquibase and health checks.
 Before the initial load, have the DBA create the dedicated
 `snowman_replication_probe.markers` table on DC in staging and production.
 Use an InnoDB table with a unique marker key, outside the application
@@ -1719,11 +1724,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    rollout and investigate the denied permission and scope; an IAM policy
    read or mocked plan alone is not a pass. Verify VPN, DNS, HTTPS and IAP.
    The default revision serves only health.
-   For app and Quartz tests, first verify reverse replication and zero
-   fresh scheduler rows in the staging cutover rehearsal, then set the cutover
-   attestation and explicitly enable normal mode and Quartz in staging.
-   Do not run these staging bootstrap steps
-   against the reserved DMS destination.
+   Bootstrap ends after the Liquibase execution and health checks. Do not
+   enable normal mode or Quartz, or run the post-migration smoke, against
+   the reserved DMS destination during bootstrap.
 
 ### Rehearse the Liquibase status job in staging
 
@@ -2268,8 +2271,11 @@ primary. Before serving traffic, verify and pin a new Cloud Run maintenance
 revision with Quartz off that targets the restored instance, and verify
 both workloads can connect and log in to it with writers still paused.
 
-Before any reseed or channel reset, capture the executed GTID sets on the
-fenced DC and on the restored Cloud SQL instance. On DC, record
+Before any reseed or channel reset, stop the DC reverse-replication channel
+and confirm it is idle: both replication threads must be stopped, no
+queued relay work may remain, and the channel status must show no active
+apply. Only then capture the executed GTID sets on the fenced DC and on
+the restored Cloud SQL instance. On DC, record
 `GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and take a
 verified backup that preserves the DC data and available binlogs for that
 delta. Review the newer transactions with the DBA and data owner.
@@ -2328,16 +2334,8 @@ Keep routine writers and CI paused throughout:
    `clientName`, and `projects: []`, without `Sec-Fetch-Site`. Require
    HTTP 502 from the primary Cloud Armor write rule (correlate the
    request in the load-balancer log) and verify the name remains absent.
-2. While the write deny is still active and CI and other revision changes
-   are paused, release the recovery revision pin. First require that 100%
-   of traffic is still pinned to the verified recovery revision and that
-   both the latest created and latest ready revision names match it. Then
-   run `gcloud run services update-traffic snowman --to-latest
-   --project="$PROJECT_ID" --region="$REGION"`. Describe the service again
-   and require that 100% latest-ready traffic still resolves to that exact
-   revision. Recheck public health for that revision. If the handoff cannot
-   be verified, keep or restore the verified recovery pin, leave the write
-   deny on, and stop without resuming CI or routine writes.
+2. Keep the recovery revision pinned while the write deny is active; do not
+   release it until the canaries below pass.
 3. Review and apply removal of the recovery write denies. Repeat the
    signed read and require HTTP 200 with the expected record. Reconfirm
    the name is absent, then send the same signed write once. Require
@@ -2346,7 +2344,16 @@ Keep routine writers and CI paused throughout:
    and no projects reference it, then send signed `DELETE /client/{id}`
    for that ID. Require HTTP 200 and verify the row is gone.
 
-If any check fails, restore the write deny and verified maintenance pin;
+4. After the signed canary and exact-row cleanup pass, require that both
+the latest created and latest ready revision names still match the verified
+recovery revision. Run `gcloud run services update-traffic snowman
+--to-latest --project="$PROJECT_ID" --region="$REGION"`, then describe the
+service and require 100% `LATEST` traffic resolves to that same revision.
+Run health and the signed read checks again through the primary hostname.
+If the handoff or either check fails, restore the write deny and verified
+recovery pin; keep CI paused and stop.
+
+If any other check fails, restore the write deny and verified maintenance pin;
 keep writers paused and DC fenced. Never retry a POST whose outcome is
 unknown. If the response was lost or API cleanup is unavailable, have
 the DBA look up the exact recorded name on restored Cloud SQL and delete
