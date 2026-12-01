@@ -65,7 +65,8 @@ public class UserHttpUTest {
         IapIdentity identity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service))
-            .addInterceptors(new UserIapInterceptor(identity)).build();
+            .addInterceptors(new UserIapInterceptor(identity))
+            .setControllerAdvice(new UserRequestBodyLimit()).build();
         User user = new User();
         user.setUserId(1);
         user.setEmail(OWNER);
@@ -268,6 +269,20 @@ public class UserHttpUTest {
         ArgumentCaptor<User> created = ArgumentCaptor.forClass(User.class);
         verify(service).createUser(created.capture());
         assertEquals("body-value", created.getValue().getPassword());
+    }
+
+    @Test
+    public void rejectsOversizedUserBodiesBeforeBindingButAfterAuthentication() throws Exception {
+        String token = assertion(OWNER);
+        String json = "{\"userId\":1}" + " ".repeat(64 * 1024);
+        for (String path : new String[]{"/user/create", "/user/update"}) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header(ASSERTION_HEADER, token).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isPayloadTooLarge());
+        }
+        verify(service, never()).createUser(any());
+        verify(service, never()).updateUser(any());
     }
 
     @Test
