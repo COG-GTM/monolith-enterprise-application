@@ -1034,9 +1034,14 @@ reverse-replication sign-off.
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
 `predns_iap_access_members` to only individually approved **programmatic writer**
-canary principals or a vetted group containing only those principals. Do not
-grant access to read-only testers, copy `iap_access_members`, or reuse
-general access groups. This IAP grant is not method-scoped. On this global
+canary principals or a vetted group containing only those principals. If
+the writer inventory is browser-only, keep pre-DNS configured and use
+one individually approved programmatic verifier as the sole member for
+the maintenance and client enrichment checks below. This is a temporary
+canary identity, not a browser writer or an ordinary reader. Do not give
+it app-admin privileges or use it for writes. Do not grant access to
+other read-only testers, copy `iap_access_members`, or reuse general
+access groups. This IAP grant is not method-scoped. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
 header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
@@ -1141,12 +1146,14 @@ app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
 pre-DNS API. From an approved programmatic write-canary identity, send a signed-in
-`GET /user/{userId}` on pre-DNS without following redirects. Require
+`GET /user/{userId}` on pre-DNS without following redirects. For a browser-only
+inventory, use the designated programmatic verifier and the known client
+from the step 5 enrichment check instead (`GET /client/{id}`). Require
 HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
 that the revision accepted the IAP assertion before draining the request;
 it does not verify access to the requested row.
-Require the signed-in HTTP 200 with the expected authorized row after
+Require the signed-in HTTP 200 with the expected authorized data after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
 through the pre-DNS canaries. To retire it, remove its DNS record, wait
@@ -1868,8 +1875,10 @@ writes fenced; do not grant execution back to CI.
    do not use the DC verification hostname or the private Cloud Run tag.
    Do not grant ordinary readers pre-DNS access to satisfy this check.
    Stop if the endpoint is not ready or an approved canary has not passed.
-   Through that production Cloud Run endpoint, read a known client that
-   has no local projects and require the expected upstream project ID in
+   On the same pre-DNS HTTPS endpoint, use an approved programmatic writer
+   canary or, for a browser-only inventory, the designated programmatic
+   verifier with its own Google-signed IAP credential to read a known client
+   that has no local projects. Require the expected upstream project ID in
    the response. HTTP 200 alone is not a pass: the app can return the client
    without enrichment if the client-system call over the VPN fails. Stop
    before DNS if the expected project is absent.
