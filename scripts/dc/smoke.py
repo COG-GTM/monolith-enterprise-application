@@ -146,16 +146,18 @@ def user_fixture():
 
 
 def check_legacy_user_access():
-    with user_fixture() as (user_id, _, email):
+    with user_fixture() as (user_id, subject, email):
         path = f"/user/{user_id}"
-        user = json.loads(expect("GET", path, 200))
-        check(user["userId"] == user_id and user["email"] == email, "Expected direct DC user access")
+        expect("GET", path, 401)
+        user = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
+        check(user["userId"] == user_id and user["email"] == email, "Expected the seeded owner account")
         update = {"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"}
         expect("POST", "/user/create", 500, payload=update)
         expect("POST", "/user/update", 500, payload=update)
         expect("DELETE", f"{path}/delete", 200)
-        expect("GET", path, 404)
-    print("Pre-cutover DC user smoke passed without IAP (read/delete 200, password omitted)", flush=True)
+        expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
+    print("Pre-cutover DC user smoke passed (unsigned read 401, signed owner read 200 without password, "
+          "unsigned create/update 500 and delete 200)", flush=True)
 
 
 def check_user_ownership():
@@ -212,8 +214,8 @@ def main():
     wait_for_snowman()
     check_health()
     migrations = sql("SELECT COUNT(*), COUNT(CASE WHEN ID = '008-validate-quartz-jobstore' "
-                     "AND EXECTYPE = 'EXECUTED' THEN 1 END) FROM DATABASECHANGELOG")
-    check(migrations.split() == ["14", "1"], f"Expected 14 Liquibase changesets including executed 008; got {migrations!r}")
+                     "AND EXECTYPE IN ('EXECUTED', 'RERAN') THEN 1 END) FROM DATABASECHANGELOG")
+    check(migrations.split() == ["14", "1"], f"Expected 14 Liquibase changesets including applied 008; got {migrations!r}")
     print("Liquibase applied 14 changesets, including Quartz validation (008)", flush=True)
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
