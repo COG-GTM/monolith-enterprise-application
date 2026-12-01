@@ -2290,8 +2290,20 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR during the rollback window, set the recovery Terraform inputs
-`maintenance_mode = true` and `quartz_enabled = false` before clearing
+For PITR during the rollback window, pause routine writers and CI, and
+confirm in-flight deployments and Liquibase executions have finished.
+Before changing any maintenance inputs, verify the read-only DC health
+listener as in [DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
+If public health is not already there, set only `dc_failback.route_health
+= true` and keep `dc_failback.route_api = false`. Save and inspect a
+separate plan; approve only exact `/health` routing and its URL-map
+tests. Reject any Cloud Run service or revision change. Apply only the
+reviewed plan, then confirm public `GET /health` returns HTTP 200 with
+`status: UP` and correlates to a fresh DC listener log entry. Stop if
+the plan or live check fails.
+
+Only after verifying public health on DC, set the recovery Terraform
+inputs `maintenance_mode = true` and `quartz_enabled = false` before clearing
 `cutover_reverse_replication_verified` and setting
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
@@ -2299,16 +2311,8 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. Pause routine writers and CI, and confirm in-flight
-deployments and Liquibase executions have finished. Before changing
-`cloud_sql_instance_name` or importing, verify the read-only DC health listener as in
-[DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
-If public health is not already there, save and apply a separate
-health-only plan setting `dc_failback.route_health = true`; keep
-`dc_failback.route_api = false`. Verify the public `GET /health` returns
-HTTP 200 with `status: UP` and correlates to a fresh DC listener log
-entry. Stop if this check fails. If the unconditional deny is not already
-live, apply just the Cloud Armor policy change in
+the API to DC. If the unconditional deny is not already live, apply
+just the Cloud Armor policy change in
 [step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
 on every configured Cloud Run API policy. Do not run the shared database
 fence or switch the API to DC. With that deny live, set
