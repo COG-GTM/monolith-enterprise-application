@@ -491,13 +491,15 @@ channel removal below.
 
 Before enabling Cloud Run Quartz, confirm the DC JVM that ran Quartz has
 exited and cannot restart with Quartz enabled. Record its Quartz
-`INSTANCE_NAME` from the DC startup logs or scheduler table. After reverse
-replication is verified, query the promoted primary for fresh scheduler rows:
+`INSTANCE_NAME` from the DC startup logs or the scheduler table's
+`SCHED_NAME = 'snowman'` rows. After reverse replication is verified, query
+the promoted primary for fresh Snowman scheduler rows:
 
 ```sql
 SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
 FROM QRTZ_SCHEDULER_STATE
-WHERE LAST_CHECKIN_TIME >
+WHERE SCHED_NAME = 'snowman'
+  AND LAST_CHECKIN_TIME >
       CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
         - (2 * CHECKIN_INTERVAL + 7500);
 ```
@@ -539,8 +541,9 @@ maintenance revision still has 100%. With the tag in place, confirm at least
 one instance is running and verify that only the running Quartz-enabled
 Cloud Run instances have fresh `snowman` rows, one per instance. Match
 `INSTANCE_NAME` to the Quartz instance IDs in the Cloud Run startup logs
-and use the freshness query above. Run the same query without its
-`WHERE` clause to confirm the recorded DC scheduler row is gone.
+and use the freshness query above. To confirm the recorded DC scheduler
+row is gone, keep `SCHED_NAME = 'snowman'` and replace only the freshness
+condition with a match on the recorded DC `INSTANCE_NAME`; require zero rows.
 On failure, clean up the tag and verifier access using #86's procedure,
 leave traffic pinned to maintenance, and do not switch DNS. On success,
 keep the private tag and revision-level minimum in place until production
@@ -582,7 +585,7 @@ IAP backend. Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
 Require exactly one fresh `snowman` row per serving Quartz-enabled
 instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
 not the current time. Match the instance IDs in the `API_REVISION`
-startup logs and require no unexpected fresh rows. If the checks fail,
+startup logs and require no unexpected fresh Snowman rows. If the checks fail,
 pin traffic back to the
 named maintenance revision, leave DNS unchanged and keep routine writes
 frozen. Complete the writer canary gate below before moving DNS. Keep
@@ -862,9 +865,11 @@ these controls and the binlog audit in staging before production.
    for in-flight requests and writes to finish, delete the older unsafe
    revisions, and confirm none is still running. A revision's minimum
    instance setting cannot be changed in place.
-3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
-   rows. Each row is treated as live until its last check-in is older than its
-   check-in interval plus a 7.5-second margin.
+3. On Cloud SQL, run the Snowman scheduler query below. Do not start DC
+   Quartz if it returns any rows. Each Snowman row is treated as live until
+   its last check-in is older than its check-in interval plus a 7.5-second
+   margin. Scope all Quartz runtime row checks to `SCHED_NAME = 'snowman'`;
+   unrelated schedulers on the shared JobStore do not count toward the gates.
    With DC MySQL still read-only and DC Quartz off, move public health
    **before revoking Cloud SQL access**. In a separate interactive Terraform
    apply, set only `dc_failback.route_health = true` and leave
