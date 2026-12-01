@@ -1,4 +1,5 @@
 import json
+import socket
 import ssl
 import subprocess
 import sys
@@ -6,11 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from mysql.connector import Error, errorcode
+from mysql.connector import Error, MySQLConnection, errorcode
 from mysql.connector.errors import ReadTimeoutError
+from mysql.connector.network import MySQLTCPSocket
+from mysql.connector.protocol import MySQLProtocol
 
 from mysql_parity import BundleOnlySocket, column_expression, compare, is_loopback, replica_lag, summarize
-from mysql_parity import wait_for_position
+from mysql_parity import EXIT_CODES, wait_for_position
 
 
 def mock_metadata(prefix, reader, *args):
@@ -33,13 +36,11 @@ class CliTest(unittest.TestCase):
 class ConnectionTest(unittest.TestCase):
     def test_configured_ca_is_the_only_trust_source(self):
         socket = BundleOnlySocket("127.0.0.1", 3306)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         with (
-            patch("mysql_parity.ssl.SSLContext", return_value=context),
-            patch.object(context, "load_verify_locations") as load_bundle,
-            patch.object(context, "load_default_certs") as load_default,
+            patch.object(ssl.SSLContext, "load_verify_locations", autospec=True) as load_bundle,
+            patch.object(ssl.SSLContext, "load_default_certs", autospec=True) as load_default,
         ):
-            self.assertIs(socket.build_ssl_context(ssl_ca="configured.pem"), context)
+            context = socket.build_ssl_context(ssl_ca="configured.pem")
         load_bundle.assert_called_once_with(cafile="configured.pem")
         load_default.assert_not_called()
         self.assertTrue(context.check_hostname)
@@ -139,6 +140,38 @@ class LagGateTest(unittest.TestCase):
 
 
 class DriftConfirmationTest(unittest.TestCase):
+    def test_socket_timeout_during_replica_poll_produces_unconfirmed_report(self):
+        source, target = MagicMock(), MagicMock()
+        status_connection = MySQLConnection()
+        status_connection._protocol = MySQLProtocol()
+        status_connection._socket = MySQLTCPSocket()
+        table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
+
+        def metadata(prefix, reader, *args):
+            if reader is wait_for_position:
+                return reader(status_connection, *args)
+            return mock_metadata(prefix, reader, *args)
+
+        client, server = socket.socketpair()
+        with (
+            client, server,
+            patch.object(status_connection, "is_connected", return_value=True),
+            patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
+            patch("mysql_parity.source_position", return_value=("binlog.000001", 42)),
+            patch("mysql_parity.tables", side_effect=[{"example"}, set()]),
+            patch("mysql_parity.table_summary", return_value=table),
+            patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
+        ):
+            status_connection._socket.sock = client
+            status_connection.read_timeout = 60
+            report = compare(source, target, set(), 0, catch_up_timeout=2, metadata=metadata)
+            server.settimeout(1)
+            self.assertIn(b"SHOW REPLICA STATUS", server.recv(1024))
+            self.assertEqual(status_connection.read_timeout, 60)
+        self.assertEqual(report["drift_confirmation"]["state"], "timed_out")
+        self.assertEqual(report["tables"][0]["status"], "UNCONFIRMED")
+        self.assertEqual(EXIT_CODES[report["status"]], 2)
+
     def compare_replica(self, applied, retry=None, positions=None, source_uuid="left",
                         commits_visible=True):
         source, target = MagicMock(), MagicMock()
@@ -187,6 +220,11 @@ class DriftConfirmationTest(unittest.TestCase):
         self.assertEqual(report["drift_confirmation"]["state"], "timed_out")
 
     def test_unavailable_position_is_not_drift(self):
+        report = self.compare_replica(applied=100, positions=[None])
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
+
+    def test_position_read_timeout_does_not_abort_scan(self):
         report = self.compare_replica(applied=100, positions=[ReadTimeoutError()])
         self.assertEqual(report["status"], "LAG_FAILED")
         self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
@@ -219,6 +257,7 @@ class DriftConfirmationTest(unittest.TestCase):
             patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
             patch("mysql_parity.source_position",
                   side_effect=[("binlog.000001", 100), ("binlog.000001", 200)]),
+            patch("mysql_parity.source_commits_visible", return_value=True),
             patch("mysql_parity.tables", return_value={"first", "second"}),
             patch("mysql_parity.table_summary", side_effect=[
                 "source", "pending", "same", "same",
