@@ -2169,7 +2169,18 @@ traffic switch to provision the verification hostname.
 ### Outage-forced failback fence
 
 Rehearse this path and its return in staging. Use this API fence only if
-Cloud Run cannot roll a maintenance revision. First verify public health
+Cloud Run cannot roll a maintenance revision. The API fence is not
+permission to promote DC: Cloud SQL must be reachable to complete the
+final GTID/binlog audit and source recheck in the
+[shared database fence](#cloud-sql-database-fence-for-both-failback-paths).
+If Cloud SQL is unreachable, keep DC MySQL read-only and do not switch
+the API to DC. Keep any active write fences in place and recover in GCP
+using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
+instance. Promoting DC without the completed audit is outside this
+runbook and requires an explicit decision by the owner. There is no
+unaudited promotion procedure here.
+
+First verify public health
 on read-only DC as described in failback step 4. Keep DC MySQL read-only and
 pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
@@ -2206,7 +2217,10 @@ Cloud SQL Liquibase paused. Verify in-flight Liquibase runs have finished.
 Rehearse the database fence, binary-log audit, and return in staging with
 an approved TLS audit connection and the MySQL 8.0 `mysqlbinlog` client.
 Do not repurpose the reverse-replication user. Stop if any required Cloud
-SQL control or audit evidence is unavailable.
+SQL control or audit evidence is unavailable. If Cloud SQL becomes
+unreachable at any point, keep DC fenced and follow the GCP recovery
+path above; do not remove the channel or make DC writable without the
+completed audit and final live source checks.
 
 1. For planned failback, set `cloud_sql_failback_fence = true` and leave
    `forced_failback_fence = false` only after step 4 verifies public
