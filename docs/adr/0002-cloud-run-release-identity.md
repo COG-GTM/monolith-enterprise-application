@@ -118,9 +118,13 @@ and the live global Snowman backend ID. Only that audience is allowed on Cloud R
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
 CI verifies it without changing it. Only the pre-cutover
-DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
-keep Quartz off on the hardened instance until the old listener is retired
-and its scheduler is confirmed stopped.
+DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/d4f1a0b68200ec2b1be5f335785f1f2e982d299b/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+keep Quartz off on the hardened instance until the old listener is retired,
+its auto-restart is disabled, and every old JVM has exited. Migrated readers
+use the DC IAP verification hostname until the production DNS move. Each
+must also pass a read through production Cloud Run IAP before the move, then
+switch to the primary Cloud Run IAP hostname and verify a signed-in
+`GET /user/{id}` there.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

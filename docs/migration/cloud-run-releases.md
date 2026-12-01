@@ -177,14 +177,14 @@ required ingress through GCP policy.
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
-   window. DMS copies those changes. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   window. DMS copies those changes. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/d4f1a0b68200ec2b1be5f335785f1f2e982d299b/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
    deploy the hardened build behind the verification hostname alongside the
    old listener, using the exact production foundation `dc_app_iap_audience`
-   output. Keep `QUARTZ_ENABLED=false` until the old listener is retired and
-   the old scheduler is confirmed stopped. Before retiring the old listener,
+   output. Keep `QUARTZ_ENABLED=false` until the old listener is retired,
+   its auto-restart is disabled, and every old JVM has exited. Before retiring it,
    require a signed-in owner/admin `GET /user/{id}` canary that returns
-   HTTP 200 and the expected record without a `password` field. Confirm migrated readers
-   can read their authorized rows through IAP.
+   HTTP 200 and the expected record without a `password` field. Confirm migrated
+   readers can read their authorized rows through the DC IAP verification hostname.
    Before freezing writes, run `liquibase status --verbose` from the exact
    candidate job image against a staging or DC-snapshot copy containing DC's
    applied changelog. Require no pending changesets other than repeatable 008,
@@ -286,7 +286,11 @@ required ingress through GCP policy.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
-   require one successful read per caller through production main IAP before switching DNS.
+   require one successful read per caller, including each migrated DC reader,
+   through production main Cloud Run IAP before switching DNS. A read on the
+   DC verification hostname does not count. At the DNS move, switch migrated
+   readers to the primary Cloud Run IAP hostname and verify a signed-in
+   `GET /user/{id}` returns the expected authorized record there.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in

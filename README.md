@@ -445,14 +445,14 @@ return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
 callers can still send `/user` writes directly to DC Jetty. Reads still
 require a verified IAP assertion and the owner-or-admin check; unsigned
-reads return HTTP 401. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+reads return HTTP 401. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/d4f1a0b68200ec2b1be5f335785f1f2e982d299b/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
 run the hardened build behind the verification hostname alongside the
 old listener. Use the exact production foundation `dc_app_iap_audience`
-output and keep `QUARTZ_ENABLED=false` until the old listener is retired
-and its scheduler is confirmed stopped. Before retiring the old listener,
+output and keep `QUARTZ_ENABLED=false` until the old listener is retired,
+its auto-restart is disabled, and every old JVM has exited. Before retiring it,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
-migrated readers can read their authorized rows through IAP.
+migrated readers can read their authorized rows on the DC verification hostname.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -488,6 +488,10 @@ Cloud Run writes, following the
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
+Before moving production DNS, require each migrated reader to make a
+successful call through production Cloud Run IAP. At the DNS move, switch
+those readers to the primary Cloud Run IAP hostname and verify a signed-in
+`GET /user/{id}` returns the expected authorized record there.
 Use gated saved plans only for targeted reverse-replication database work
 and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image
