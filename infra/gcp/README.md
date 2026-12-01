@@ -816,6 +816,19 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    including failback and return. Reset it and restore safe defaults before
    another DMS promotion.
 
+   Before setting `return_tag_access = "prepared"`, provision the DC
+   health backend using the [DC failback
+   preparation](#verify-dc-failback-before-shifting-api-traffic),
+   and confirm its listener serves `/health` from a maintenance-mode,
+   Quartz-disabled DC app against the read-only DC database. In a
+   separate interactive apply, set only `dc_failback.route_health = true`;
+   leave `dc_failback.route_api = false` and tag access `disabled`.
+   Verify a public `GET /health` on the primary hostname returns HTTP
+   200 and `{"status":"UP"}` and match a unique User-Agent in the DC
+   listener log. Do not change tag access unless that check passes.
+   Keep public health routed to DC while tag access is `prepared` or
+   `private`: both phases remove the public Cloud Run invoker.
+
    Use the private-tag and verifier setup in [Return traffic to Cloud
    Run](#return-traffic-to-cloud-run), with `API_REVISION` as the
    verified candidate. Keep the named maintenance revision at 100%;
@@ -823,8 +836,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    revision-level minimum instance. Verify only its running instances
    have fresh Quartz rows, matching their scheduler IDs to its startup
    logs, and confirm recovery removed the recorded DC scheduler row.
-   On failure, clean up the tag and verifier access, keep maintenance
-   pinned, and do not move DNS. On success, retain the tag through step 5.
+   On failure, keep maintenance pinned and do not move DNS. Clean up
+   the tag and verifier grants, disable the default URL, restore the
+   public invoker, then restore Cloud Run health in that order as in
+   step 5. Leave health on DC if cleanup fails, or route it back to DC
+   if the Cloud Run health check fails. On success, retain the tag
+   through step 5.
 
 4. Before switching production DNS, confirm the production DC failback
    backends are provisioned as described below. Apply the production `iap_access_members`
@@ -855,7 +872,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    clock in epoch milliseconds
    (`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
    Finish restoring tag access via
-   `prepared` then `disabled` as in the return cleanup.
+   `prepared` then `disabled` as in the return cleanup. Verify the default
+   URL is disabled and the public invoker is restored before setting
+   `dc_failback.route_health = false` in a separate apply. Verify public
+   `/health` now returns HTTP 200 and `UP` from Cloud Run. If that check
+   fails, restore the DC health route while resolving the failure; keep
+   `dc_failback.route_api = false` throughout.
 
    Verify health and signed-in API access. Rerun the freshness query and
    require a fresh Quartz check-in later than the recorded checkpoint
