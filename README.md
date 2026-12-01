@@ -47,7 +47,9 @@ backend web service.
 - MySQL
  
  
-1. Start MySQL and create the application database if it does not exist.
+1. Start local MySQL and use an administrative account to create the application
+   database and grant access to the default development user:
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
 2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
 3. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
 4. Start the app with `./run.sh`.
