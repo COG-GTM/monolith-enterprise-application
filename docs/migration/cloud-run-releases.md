@@ -30,6 +30,26 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
 | `HEALTH_HOST` | The load balancer's Terraform `domain`, with working DNS and a valid TLS certificate. Only this hostname routes exact `/health` publicly; `additional_certificate_domains` aliases route it to IAP. In production, arrange approved pre-cutover DNS/routing for this hostname so the probe reaches Cloud Run before Liquibase. |
 
+Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
+`CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
+environment scope. In the protected `production` environment only, set
+`VARIABLE_SCOPE_AUDIT_TOKEN` to a fine-grained token restricted to this
+repository with **Variables: read** and an expiry. Do not set a repository
+or organization secret by that name. Have a designated owner rotate the
+production secret before expiry and revoke the old token. The standard
+workflow token cannot request the Variables permission.
+
+Before authenticating to GCP, production lists all pages of the repository
+variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
+The repository-scoped read permission covers both lists; organization-wide
+read is not needed. A successful list without the reserved names means they
+are absent at that scope. A collision, missing token, unreadable list
+(including HTTP 404), or incomplete response blocks production. The audit
+does not see organization variables that are not shared with this repository,
+lock variable settings after the check, or enforce an org-wide policy.
+Operators must keep the reserved names out of broader scopes, restrict who
+can change variables and secrets, and avoid scope changes during a release.
+
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 requires `client_system_projects_url` at deployment. Use an HTTPS endpoint
 with a literal `{clientId}` in the path or query. HTTP is accepted only on

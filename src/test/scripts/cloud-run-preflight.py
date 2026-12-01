@@ -41,6 +41,60 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
                 self.assertIn(error, result.stdout)
 
+    def test_production_approval_scope_audit_fails_closed(self):
+        script = self.workflow_script("Audit production approval variable scopes")
+        mock = """
+        gh() {
+          [[ "$1 $2 $3" == "api --paginate --slurp" ]] || return 1
+          printf '%s\\n' "$4" >> "$CALLS"
+          case "$4" in
+            "repos/test/snowman/actions/variables?per_page=30") response=$REPO_VARIABLES ;;
+            "repos/test/snowman/actions/organization-variables?per_page=30") response=$ORG_VARIABLES ;;
+            *) return 1 ;;
+          esac
+          if [[ "$response" == 404 || "$response" == 403 ]]; then
+            printf 'gh: HTTP %s\\n' "$response" >&2
+            return 1
+          fi
+          printf '%s\\n' "$response"
+        }
+        """
+        empty = [{"total_count": 0, "variables": []}]
+        repo_call = "repos/test/snowman/actions/variables?per_page=30"
+        org_call = "repos/test/snowman/actions/organization-variables?per_page=30"
+        cases = [
+            ("mock-token", empty, empty, "", [repo_call, org_call]),
+            ("", empty, empty, "Set VARIABLE_SCOPE_AUDIT_TOKEN", []),
+            ("mock-token", 404, empty, "Cannot audit variables", [repo_call]),
+            ("mock-token", empty, 403, "Cannot audit organization-variables", [repo_call, org_call]),
+            ("mock-token", empty, [{"total_count": 1, "variables": []}],
+             "Cannot audit organization-variables", [repo_call, org_call]),
+            ("mock-token", [{"total_count": 0, "variables": [{"value": "do-not-log"}]}], empty,
+             "Cannot audit variables", [repo_call]),
+        ]
+        for name in ("APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
+                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED"):
+            first_page = {"total_count": 31, "variables": [{"name": f"UNRELATED_{i}"} for i in range(30)]}
+            last_page = {"total_count": 31, "variables": [{"name": name.lower(), "value": "do-not-log"}]}
+            pages = [first_page, last_page]
+            cases.extend([
+                ("mock-token", pages, empty, f"Remove {name} from variables scope", [repo_call]),
+                ("mock-token", empty, pages, f"Remove {name} from organization-variables scope", [repo_call, org_call]),
+            ])
+        for token, repo, org, error, calls in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp:
+                call_log = Path(temp) / "calls"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "GH_TOKEN": token, "GITHUB_REPOSITORY": "test/snowman",
+                         "REPO_VARIABLES": json.dumps(repo), "ORG_VARIABLES": json.dumps(org), "CALLS": str(call_log)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                self.assertIn(error, result.stdout)
+                self.assertNotIn("do-not-log", result.stdout + result.stderr)
+                self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], calls)
+
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,

@@ -55,6 +55,39 @@ jobs:
       CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
       CLOUD_RUN_RETURN_IAM_VERIFIED: ${{ vars.CLOUD_RUN_RETURN_IAM_VERIFIED }}
     steps:
+      - name: Audit production approval variable scopes
+        if: inputs.target == 'production'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.VARIABLE_SCOPE_AUDIT_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set VARIABLE_SCOPE_AUDIT_TOKEN in the protected production environment."
+            exit 1
+          fi
+          for endpoint in variables organization-variables; do
+            if ! conflicts=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/$endpoint?per_page=30" |
+              jq -er '
+                if length > 0 and all(.[]; (.total_count | type == "number") and
+                  (.variables | type == "array" and all(.[]; (.name | type == "string")))) and
+                  ((map(.variables | length) | add) as $count | all(.[]; .total_count == $count))
+                then [.[].variables[].name | ascii_upcase | select(IN(
+                  "APPROVED_LIQUIBASE_DIGEST",
+                  "CLOUD_RUN_CUTOVER_COMPLETE",
+                  "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED",
+                  "CLOUD_RUN_RETURN_IAM_VERIFIED"
+                ))] | unique | join(", ")
+                else error("incomplete or malformed variable inventory")
+                end
+              '); then
+              echo "::error::Cannot audit $endpoint for production approval variables. Check the audit token and its repository Variables read permission."
+              exit 1
+            fi
+            if [[ -n "$conflicts" ]]; then
+              echo "::error::Remove $conflicts from $endpoint scope; these names are reserved for protected environments."
+              exit 1
+            fi
+          done
       - name: Reject stale releases
         env:
           GH_TOKEN: ${{ github.token }}
