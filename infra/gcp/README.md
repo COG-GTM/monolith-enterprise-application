@@ -226,7 +226,13 @@ respectively; never use those values to bypass the production gate.
   Cloud Run updates can send the whole template and overwrite an image CI
   deployed after planning. The only exceptions for applying a saved plan
   are the targeted reverse-replication database workflow and outage-forced
-  API fence below. For Cloud Run or routing, pause CI
+  API fence, plus the two rollback-window PITR health-only handoffs
+  [to DC](#outage-forced-failback-fence) or
+  [back to Cloud Run](#recover-when-dc-cannot-serve-health). For either
+  PITR handoff, pause CI and wait for in-flight deploys to finish before
+  planning. Approve only the exact `/health` route and its URL-map tests;
+  reject any Cloud Run service, revision, or API routing change. For all
+  other Cloud Run or routing changes, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
@@ -1049,9 +1055,9 @@ recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
 network or API provisioning separately. Do not include Cloud Run, routing,
-or other resources in these database plans. The only other procedure that
-applies a saved plan is the targeted outage-forced API fence below. Do not use
-`-refresh=false`.
+or other resources in these database plans. The separate exceptions for
+the outage-forced API fence and the PITR health-only handoffs do not apply
+to these database plans. Do not use `-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
 and record the live image digests for the Cloud Run service and both enabled
@@ -2374,7 +2380,11 @@ preserved evidence. Do not blindly replay the transaction that triggered
 recovery, mark unapplied GTIDs as executed, or overwrite the only copy of
 later commits. Before reseeding, require every missing valid commit to be
 reconciled or covered by explicit, recorded data-owner approval for its
-loss. If either delta is unaccounted for, stop and preserve DC untouched.
+loss. Even with a known final GTID boundary, any post-restore-point
+transaction that cannot be read and reconciled is an unknown loss.
+Record the affected GTIDs and obtain explicit, recorded data-owner
+approval of that unknown loss before reseeding or continuing recovery.
+If either delta is unaccounted for, stop and preserve DC untouched.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
@@ -2559,12 +2569,15 @@ For each rehearsal, record the recovery time (RTO): start at the
 simulated outage and stop only after the primary-host canaries and
 `LATEST` handoff pass and Cloud Run serves normal traffic. Record the
 start and end times and the route, revision, and fence evidence.
-Before injecting the outage, record the timestamp of the last write
-acknowledged by the Cloud SQL primary. Measure the recovery point gap
-(RPO) from the selected restore point to that acknowledged write, before
-any reconciliation. Do not use a DC replica timestamp. Missing evidence, an RPO over
-five minutes, or an RTO over one hour on either path blocks production
-cutover.
+Before injecting the outage, pause all other staging writers and verify
+their in-flight writes have drained. Write the rehearsal marker on the
+Cloud SQL primary and record its acknowledgment timestamp. Keep the
+other writers paused through the outage and record evidence that the
+primary acknowledged no later write. Measure the recovery point gap
+(RPO) from the selected restore point to the marker's acknowledgment,
+before any reconciliation. Do not use a DC replica timestamp. Missing
+evidence, an RPO over five minutes, or an RTO over one hour on either path
+blocks production cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
@@ -2660,7 +2673,11 @@ and verify through the primary hostname.
    blindly replay the transaction that triggered recovery. Reconcile again
    and recheck if coverage is incomplete. Stop unless each identifiable
    valid change is reconciled or covered by recorded data-owner approval
-   for its loss. If the final boundary
+   for its loss. A post-restore-point transaction that cannot be read
+   and reconciled is an unknown loss even with a known final boundary.
+   Record the affected GTIDs or binlog positions and stop until the data
+   owner explicitly approves that unknown loss and the approval is recorded.
+   If the final boundary
    cannot be established, record what could not be verified and stop unless
    the data owner explicitly approves the unbounded loss beyond the verified
    evidence. Record that approval; an approval for a known delta does not
