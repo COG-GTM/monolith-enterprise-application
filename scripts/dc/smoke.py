@@ -139,8 +139,12 @@ def main():
     check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
-    expect("GET", "/cache/clientFindCache/clear", 405)
-    expect("POST", "/cache/clientFindCache/clear", 401)
+    cache_path = "/cache/clientFindCache/clear"
+    expect("GET", cache_path, 405)
+    expect("POST", cache_path, 401)
+    cache = json.loads(expect("POST", cache_path, 200, assertion=sign_iap_assertion("smoke-admin")))
+    check(cache == {"statusCode": 200, "description": "Client lookup cache is disabled; nothing to clear"},
+          f"Unexpected cache-clear response: {cache!r}")
 
     client = json.loads(expect("GET", "/client/1", 200))
     check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
