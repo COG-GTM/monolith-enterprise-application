@@ -305,15 +305,26 @@ def main():
     expect_stub_project(client, 6)
 
     client_name = f"smoke-{uuid4().hex[:12]}"
+    oversized_name = client_name + "-oversized"
+    at_limit_name = client_name + "-at-limit"
     updated_name = client_name + "-updated"
-    with clean_up_row("client", f"client_name IN ('{client_name}', '{updated_name}')"):
+    with clean_up_row(
+        "client", f"client_name IN ('{client_name}', '{oversized_name}', '{at_limit_name}', '{updated_name}')"
+    ):
         expect("POST", "/client/new", 200, payload={"clientName": client_name, "projects": []})
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
+        client_path = f"/client/{client_id}"
         update = {"clientId": client_id, "clientName": updated_name, "projects": []}
-        expect("POST", "/client/update", 413, payload=update, payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1)
-        expect("POST", "/client/update", 200, payload=update, payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES)
+        expect("POST", "/client/update", 413, payload={**update, "clientName": oversized_name},
+               payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1)
+        client = json.loads(expect("GET", client_path, 200))
+        check(client["clientName"] == client_name, f"Oversized update changed client {client_id} name")
+        expect("POST", "/client/update", 200, payload={**update, "clientName": at_limit_name},
+               payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES)
+        client = json.loads(expect("GET", client_path, 200))
+        check(client["clientName"] == at_limit_name, f"At-limit update did not change client {client_id} name")
         expect("POST", "/client/update", 200, payload=update)
-        updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
+        updated_client = json.loads(expect("GET", client_path, 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
         check_project_enrichment_capacity(client_id)
