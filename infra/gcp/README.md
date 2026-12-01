@@ -296,12 +296,16 @@ DNS/TLS, app, database and Slack destination are ready:
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
-  Never apply a saved Terraform plan: Cloud Run updates can send the whole
+  Outside the [reverse-replication saved-plan workflow](#reverse-replication-to-dc),
+  do not apply a saved Terraform plan: Cloud Run updates can send the whole
   template and overwrite an image CI deployed after planning. Pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digest for the service and, if enabled, the Liquibase job. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
-  in one invocation; review its plan at the approval prompt. Before resuming
+  in one invocation; review its plan at the approval prompt. While connector
+  enforcement is relaxed, the saved-plan workflow takes precedence, even
+  for Cloud Run rollouts. Keep CI paused from before planning through apply
+  and image verification. Before resuming
   CI, verify the Cloud Run service and job still reference the recorded
   digests (or the intended initial digests on first creation).
   Add active broker secret versions out of band and set `broker_secret_versions`
@@ -1089,8 +1093,11 @@ and rollback.
    [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
 
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
-   then apply with `dc_failback.route_health = false` and the DC canary still
-   disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
+   keeping `dc_failback.route_health = false` and the DC canary disabled.
+   Use the [reverse-replication saved-plan gate](#reverse-replication-to-dc)
+   for the maintenance revision: review the refreshed saved plan, run the
+   gate, and apply that same file only if it passes. Verify that the latest
+   ready revision has `MAINTENANCE_MODE=true`
    and `QUARTZ_ENABLED=false`, then send 100% of Cloud Run traffic to it.
    This starts the write freeze: the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
