@@ -78,7 +78,10 @@ enabled, the separate DC verification backend. Do not add it to either
 `iap_access_members` or `dc_verification_iap_members`. There is no service
 account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
-runtime and build service accounts. Without both inputs, only the existing
+runtime and build service accounts. It also needs Role Administrator
+(`roles/iam.roleAdmin`) on the project or equivalent permissions, including
+`iam.roles.create` and `iam.roles.get`, to manage the custom build role.
+Project IAM Admin alone does not grant these permissions. Without both inputs, only the existing
 `/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it

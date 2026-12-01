@@ -93,7 +93,10 @@ channel IDs, not credentials. Notifications carry service identifiers and triage
 steps, not request bodies or client data. The dedicated probe identity has
 backend-scoped IAP grants on the main API and, when configured, DC verification
 backends; no new public path, log export or retention policy
-is introduced. Access to staging Slack and bot
+is introduced. The Terraform applying identity needs project Role Administrator
+(`roles/iam.roleAdmin`) or equivalent permissions, including
+`iam.roles.create` and `iam.roles.get`, to manage the probe's custom build
+role. Access to staging Slack and bot
 configuration needs confirmation before enabling delivery.
 
 ## Cost
