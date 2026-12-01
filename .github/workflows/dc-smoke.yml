@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Start the simulated DC
-        run: docker compose up --build -d
+        run: docker compose up --build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
         run: python3 scripts/dc/smoke.py
       - name: Show stack logs on failure
