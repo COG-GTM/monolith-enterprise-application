@@ -111,7 +111,11 @@ variable "client_system_projects_url" {
 
   validation {
     condition = var.client_system_projects_url == null ? true : (
-      length(regexall("\\{[^{}]+\\}", var.client_system_projects_url)) <= 1 &&
+      can(regex("^[^:/?#]+://[^/?#]*[/?][^#]*\\{clientId\\}", var.client_system_projects_url)) &&
+      alltrue([
+        for placeholder in regexall("\\{([^{}]+)\\}", var.client_system_projects_url) :
+        split(":", placeholder[0])[0] == "clientId"
+      ]) &&
       try(one([
         for url in [regex(
           "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
@@ -130,7 +134,7 @@ variable "client_system_projects_url" {
         )
       ]), false)
     )
-    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and at most one template placeholder."
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and a {clientId} placeholder in its path or query. Other placeholder names are not supported."
   }
 }
 

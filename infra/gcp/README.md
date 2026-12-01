@@ -49,14 +49,20 @@ or test real service behavior.
   Set `client_system_projects_url` to the DC client system's HTTPS projects
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
-  Keep the `{clientId}` placeholder. HTTP is permitted only on loopback and is
-  not supported for the DC rollout.
+  The path or query must contain the literal `{clientId}` placeholder. HTTP is
+  permitted only on loopback and is not supported for the DC rollout.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
-- The workloads authenticate to private Cloud SQL with their respective service accounts;
-  the Java connector supplies short-lived credentials and TLS. The JDBC URL
-  has no password parameter. Terraform sets the app's `JDBC_PASSWORD` to an empty
+- The workloads authenticate to private Cloud SQL with their respective service accounts.
+  Terraform generates only the Cloud SQL connector JDBC URL, which has no
+  password parameter. The connector supplies short-lived credentials and TLS,
+  so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
+  exempt from the direct MySQL TLS rule. For any operator-supplied direct
+  non-loopback MySQL JDBC URL, such as for DC staging, set
+  `sslMode=VERIFY_IDENTITY` (recommended: verifies the CA and hostname) or
+  `sslMode=VERIFY_CA`, and configure Connector/J to trust the database CA.
+  Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
   unset. Terraform provisions
   neither SQL users nor the application database, and `enable_liquibase_job` defaults

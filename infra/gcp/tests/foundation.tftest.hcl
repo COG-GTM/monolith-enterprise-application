@@ -99,6 +99,7 @@ run "protected_foundation" {
         one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
         one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"]),
         ] : (
+        startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
         length(regexall("[?&]password=", lower(url))) == 0
@@ -767,7 +768,7 @@ run "accept_client_system_ipv4_loopback_http" {
   command = plan
 
   variables {
-    client_system_projects_url = "http://127.23.42.5/projects"
+    client_system_projects_url = "http://127.23.42.5/client/{clientId}/projects"
   }
 }
 
@@ -775,7 +776,7 @@ run "accept_client_system_ipv6_loopback_http" {
   command = plan
 
   variables {
-    client_system_projects_url = "http://[::1]/projects"
+    client_system_projects_url = "http://[::1]/client/{clientId}/projects"
   }
 }
 
@@ -791,7 +792,7 @@ run "reject_client_system_url_userinfo_with_password" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://fixture-user:fixture-password@client-system.example.org/projects"
+    client_system_projects_url = "https://fixture-user:fixture-password@client-system.example.org/client/{clientId}/projects"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -801,7 +802,7 @@ run "reject_client_system_url_username_only_userinfo" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://fixture-user@client-system.example.org/projects"
+    client_system_projects_url = "https://fixture-user@client-system.example.org/client/{clientId}/projects"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -811,7 +812,7 @@ run "reject_client_system_url_credential_query" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org/projects?sort=name&ApI_KeY=fixture"
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&ApI_KeY=fixture"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -821,7 +822,7 @@ run "reject_client_system_url_encoded_credential_query" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org/projects?%74oken=fixture"
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?%74oken=fixture"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -841,7 +842,7 @@ run "reject_client_system_nonloopback_ipv6_http" {
   command = plan
 
   variables {
-    client_system_projects_url = "http://[::2]/projects"
+    client_system_projects_url = "http://[::2]/client/{clientId}/projects"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -851,7 +852,7 @@ run "reject_client_system_missing_host" {
   command = plan
 
   variables {
-    client_system_projects_url = "https:///projects"
+    client_system_projects_url = "https:///client/{clientId}/projects"
   }
 
   expect_failures = [var.client_system_projects_url]
@@ -861,7 +862,35 @@ run "reject_client_system_out_of_range_port" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org:65536/projects"
+    client_system_projects_url = "https://client-system.example.org:65536/client/{clientId}/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "accept_client_system_client_id_in_query" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects?client={clientId}&filter={clientId}"
+  }
+}
+
+run "reject_client_system_without_client_id" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_client_id_in_fragment_only" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/projects#{clientId}"
   }
 
   expect_failures = [var.client_system_projects_url]
