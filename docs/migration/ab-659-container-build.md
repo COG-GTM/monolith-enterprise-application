@@ -46,15 +46,17 @@ The SQL and broker fixtures are local only. If Docker Hub rate-limits the fixtur
 set `MYSQL_IMAGE=mirror.gcr.io/library/mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b`
 after confirming the mirror has that digest.
 
-### Local verification (JDK 21.0.13.1)
+### Historical local verification before the AB-660 integration merge (JDK 21.0.13.1)
+
+See the [AB-657 verification record](ab-657-epic-verification.md) for current
+results from the combined integration branch.
 
 - `mvn -B -ntp clean verify`: **60 tests, 0 failures, 0 errors, 2 skipped**.
   A second clean package produced the same executable JAR SHA-256.
 - Two no-cache builds produced the same linux/amd64 image manifest digest:
   `sha256:2e3a96725bd856c5a3b3ebdabf254d9de7f0c9f32962996e78d5e81614124642`.
   Docker reported 795,373,474 bytes and UID/GID 10001:10001.
-- Before the AB-660 integration merge, the container smoke passed against
-  MySQL 8.0 and ActiveMQ Classic. It verified
+- The container smoke passed against MySQL 8.0 and ActiveMQ Classic. It verified
   blank-schema startup refusal, 10 changesets applied only by `migrate` and
   none on retry, REST/JDBC and transactional Hibernate reads, and an OpenWire
   notification. `/health` returned 200/UP at port 8085 and at default port
