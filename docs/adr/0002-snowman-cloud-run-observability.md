@@ -147,6 +147,8 @@ the API. A green public probe alone proves neither the backend nor API readiness
 
 Before the freeze, verify the paging probe already has the exact `/app/info`
 IAP grant on the DC API backend and confirm a fresh passing main-host read.
+If a Cloud Run outage forces failback, skip the Cloud Run read and fresh
+main-host monitor result and record why; DC preflight still must pass.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains
@@ -154,8 +156,9 @@ disabled until DC is writable. Do not expect `GET /app/info` to succeed on
 either app in maintenance; the non-paging DC monitor is not a separate
 cutover gate. Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
-Monitoring snooze for only the main signed-in probe policy and all four
-SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
+Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
+policies, and the main signed-in probe policy if configured, using the
+`maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result from the paging monitor
@@ -169,9 +172,10 @@ the verified revision takes 100% of traffic, require fresh public uptime,
 a direct signed-in read from each production API caller, and a fresh main-host
 probe pass if configured. End the snooze only
 after the applicable checks pass on the serving API, unless it has expired. Public
-uptime and both independent API backend 5xx policies remain unsnoozed.
+uptime and DC API backend 5xx remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
-the availability SLO and can fire the backend 5xx policy. IAP grants for
+the availability SLO and can fire the Cloud Run backend 5xx policy outside
+the snooze. IAP grants for
 ordinary callers exist on both backends before routing changes.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. The foundation creates a

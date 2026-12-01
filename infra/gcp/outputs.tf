@@ -19,9 +19,10 @@ output "iap_programmatic_client_id" {
 }
 
 output "maintenance_snooze_policy_names" {
-  description = "Full Cloud Monitoring policy names to snooze during the planned Cloud Run API freeze: all SLO burn policies and the main signed-in probe policy if configured."
+  description = "Full Cloud Monitoring policy names for the time-boxed failback snooze: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
   value = concat(
     [for policy in google_monitoring_alert_policy.slo_burn : policy.name],
+    [google_monitoring_alert_policy.app_backend_5xx.name],
     [for key, policy in google_monitoring_alert_policy.iap_probe : policy.name if key == "read"],
   )
 }

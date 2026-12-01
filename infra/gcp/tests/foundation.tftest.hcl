@@ -95,7 +95,7 @@ run "programmatic_iap_is_opt_in" {
       length(google_monitoring_uptime_check_config.iap_probe) == 0 &&
       length(google_monitoring_alert_policy.iap_probe) == 0 &&
       length(google_cloudfunctions2_function.iap_probe) == 0 &&
-      length(output.maintenance_snooze_policy_names) == 4 &&
+      length(output.maintenance_snooze_policy_names) == 5 &&
       google_monitoring_alert_policy.uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
@@ -1854,14 +1854,20 @@ run "keep_alerting_after_dc_health_handoff" {
     values          = { name = "projects/snowman-test/alertPolicies/5" }
   }
 
+  override_resource {
+    target          = google_monitoring_alert_policy.app_backend_5xx
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/6" }
+  }
+
   assert {
     condition = (
-      length(output.maintenance_snooze_policy_names) == 5 &&
+      length(output.maintenance_snooze_policy_names) == 6 &&
       toset(output.maintenance_snooze_policy_names) == toset([
-        for id in range(1, 6) : "projects/snowman-test/alertPolicies/${id}"
+        for id in range(1, 7) : "projects/snowman-test/alertPolicies/${id}"
       ])
     )
-    error_message = "The freeze snooze must target the four SLO burn policies and the main signed-in policy only."
+    error_message = "The freeze snooze must target only Cloud Run API backend 5xx, the four SLO burn policies, and the main signed-in policy."
   }
 
   assert {
@@ -2420,7 +2426,7 @@ run "route_primary_api_and_health_to_dc" {
   }
 
   assert {
-    condition     = length(output.maintenance_snooze_policy_names) == 5
+    condition     = length(output.maintenance_snooze_policy_names) == 6
     error_message = "Routing the API to DC must not add the separate DC 5xx policy to the freeze snooze."
   }
 }
