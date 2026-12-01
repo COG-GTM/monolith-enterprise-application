@@ -208,11 +208,23 @@ all Cloud Run services. Do not grant organization policy access to CI.
    waits for success before switching the service to the real app image. No
    manual migration or separate `app_image` apply is needed.
 2. Once staging is provisioned and configured, set the repository variable
-   `ENABLE_GCP_DEPLOY` to `true`. A push to `master` deploys staging; a manual
-   run with production promotion disabled can also deploy staging. If a newer
-   commit has reached `master` before staging or production starts, the stale
-   release stops before making cloud changes. Start a new run from current
-   `master` to promote.
+   `ENABLE_GCP_DEPLOY` to `true`. The first staging rollout is a manual
+   **Cloud Run CI/CD** dispatch from `master` with only `staging_bootstrap`
+   selected, not a push. The staging template must have maintenance on
+   and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
+   checks the revision's digest and settings, then routes to it and checks
+   exact-revision health before restoring latest routing.
+   If bootstrap failed after moving traffic, rerun the same dispatch.
+   CI also accepts a sole serving revision pinned to a Snowman digest in
+   the staging repository with maintenance on and Quartz off, as long as
+   the service template still has both settings and no traffic tags exist.
+   Bootstrap does not count as the staging release required for production.
+   When staging is ready for regular traffic, turn off maintenance through
+   Terraform and verify the serving revision. After that, a push to
+   `master` or a manual run without production promotion can deploy staging.
+   If a newer commit has reached `master` before staging or production
+   starts, the stale release stops before making cloud changes. Start a
+   new run from current `master` to promote.
 3. Each release pins the digests returned by pushing the `app` and `liquibase`
    images built in CI. Only the simulated DC smoke test uses the `dc-app`
    target; it is not part of the release artifact.
@@ -228,20 +240,6 @@ all Cloud Run services. Do not grant organization policy access to CI.
    schema-compatible, revision-aware app image (or route to its existing
    verified revision). Confirm public `/health` reports that serving
    revision before running a normal release. Do not disable the preflight.
-   For a new staging service still serving #86's digest-pinned placeholder,
-   run a separate **Cloud Run CI/CD** dispatch from `master` with only
-   `staging_bootstrap` selected. The staging template must have maintenance
-   on and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
-   checks the new revision's digest and both settings, then routes to it
-   and checks exact-revision health before restoring latest routing.
-   If bootstrap failed after moving traffic, rerun the same dispatch.
-   CI also accepts a sole serving revision pinned to a Snowman digest in
-   the staging repository with maintenance on and Quartz off, as long as
-   the service template still has both settings and no traffic tags exist.
-   When staging is ready for regular traffic, turn off maintenance through
-   Terraform and verify the serving revision before normal releases.
-   Bootstrap does not count as the staging release required for production.
-
    To release to production, dispatch **Cloud Run CI/CD** from `master` with
    `promote_to_production` selected. Production image releases require a
    successful live staging release in that dispatch, under the staging CI
