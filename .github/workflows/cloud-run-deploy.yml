@@ -27,7 +27,7 @@ jobs:
       liquibase_digest: ${{ steps.publish.outputs.liquibase_digest }}
     concurrency:
       group: cloud-run-${{ inputs.target }}
-      cancel-in-progress: false
+      queue: max
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_REGION: ${{ vars.GCP_REGION }}
