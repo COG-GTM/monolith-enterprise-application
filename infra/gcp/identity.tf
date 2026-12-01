@@ -141,7 +141,7 @@ resource "google_project_iam_member" "cloud_sql" {
 
   condition {
     title      = "snowman-active-cloud-sql-instance"
-    expression = "resource.name == 'projects/${var.project_id}/instances/${google_sql_database_instance.snowman.name}'"
+    expression = "resource.name == 'projects/${var.project_id}/instances/${var.cloud_sql_instance_name}'"
   }
 }
 

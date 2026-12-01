@@ -251,10 +251,12 @@ The public uptime matcher deliberately ignores the origin header so either
 backend can pass. For manual verification, only the Cloud Run health backend
 sets `X-Snowman-Health-Origin: cloud-run`; correlate DC health with the
 DC listener logs. Published Cloud Monitoring uptime checker addresses
-bypass the aggregate health throttle on both backends. HTTP 429 on
-non-checker traffic does not imply uptime is failing and is not an API
-backend SLO error. If uptime receives 429, check the deployed exemption
-and current checker addresses.
+have a separate quota of 10 requests per minute per source IP on both
+backends, rather than the 60-per-minute aggregate quota for other
+sources. If uptime receives 429, check the matched rule, deployed
+priority, current checker ranges, and use of the shared IP quota. A
+non-checker 429 does not imply uptime failed, and health 429s are not
+API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. The foundation creates a
 separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the

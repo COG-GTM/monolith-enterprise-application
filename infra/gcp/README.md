@@ -304,6 +304,9 @@ DNS/TLS, app, database and Slack destination are ready:
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
+   Rehearse the post-promotion Liquibase status override under the
+   approved operator identity, not the CI deploy identity, following
+   the cutover runbook.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
    Verify the required sink exclusions before the first apply that enables
    primary request logging. Apply `cutover_api_read_only = true` before
@@ -399,7 +402,10 @@ DNS/TLS, app, database and Slack destination are ready:
    Keep Cloud Run traffic pinned to maintenance. Before opening private
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
-   Then check the tag mapping and resolved image digest, run the in-VPC job
+   After the rebuilt reverse channel and pre-start Quartz checks pass,
+   set `cutover_reverse_replication_verified = true` as part of the
+   private revision apply. Then check the tag mapping and resolved image
+   digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`, and
    promote the verified revision before clearing the verifier target.
@@ -433,10 +439,14 @@ DNS/TLS, app, database and Slack destination are ready:
    and correlate DC responses with the DC listener log instead. Rehearse
    both health backends under controlled non-checker traffic: confirm
    that it can reach the aggregate quota and receive HTTP 429 while fresh
-   Cloud Monitoring uptime results still pass via the published checker
-   IP exemptions. A manual 429 does not imply uptime is failing and does
-   not enter the API backend SLOs or the API 5xx numerator. The signed-in
-   monitors call `/app/info`, not `/health`.
+   Cloud Monitoring uptime results still pass while checker traffic is
+   below its separate quota of 10 requests per minute per source IP.
+   If uptime reports 429, identify the matching rule and check the
+   deployed priority and published ranges, or whether traffic from other
+   customers sharing the checker IP exhausted its quota. A manual 429
+   does not imply uptime is failing. Health 429s do not enter the API
+   backend SLOs or API 5xx numerator. The signed-in monitors call
+   `/app/info`, not `/health`.
    Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
    outside the failback window and confirm the on-call reminder and next
    rotation deadline.
@@ -767,12 +777,14 @@ DNS/TLS, app, database and Slack destination are ready:
   pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
   backends, Cloud Armor allows only GET and HEAD on exact `/health`. After
   the WAF and method/path checks, the published Cloud Monitoring public uptime
-  checker IPs bypass the aggregate throttle. Other sources share a quota of
-  60 requests per minute per backend; excess requests receive HTTP 429.
-  Other paths or methods receive HTTP 403. The checker IPs are shared, not
-  per-project identities; review changes to the published list and reapply
-  the policy when it changes. Enable `monitoring.googleapis.com` in the
-  project before the first full plan if it is not already enabled, using
+  checker IPs have a separate throttle of 10 requests per minute per IP.
+  Other sources share an aggregate throttle of 60 requests per minute per
+  backend. Excess requests receive HTTP 429; other paths or methods receive
+  HTTP 403. The checker IPs are shared, not per-project identities; other
+  customers' checks from the same IP share its quota. Review changes to the
+  published list and reapply the policy when it changes. Enable
+  `monitoring.googleapis.com` in the project before the first full plan if
+  it is not already enabled, using
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
@@ -1502,9 +1514,12 @@ If failback is aborted, end it before the route rollback. A later
    ```
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
-   database connection intended for releases. Override the args for this
-   execution only, then read the execution logs. Require **no pending
-   changesets apart from repeatable 008**:
+   database connection intended for releases. Use an approved cutover
+   operator identity with `run.jobs.runWithOverrides` on this Liquibase
+   job and access to monitor the execution and read its logs. Do not use
+   the CI deploy identity or grant it overrides. Override the args for
+   this execution only, then read the logs. Require **no pending changesets
+   apart from repeatable 008**:
 
    ```sh
    gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
@@ -1518,12 +1533,12 @@ If failback is aborted, end it before the route rollback. A later
    drift. Reconcile the discrepancy and rerun status. Do not run
    `liquibase update` to work around an unexpected pending changeset or
    backfill `user.iap_subject` on Cloud SQL at cutover. Once the checks pass,
-   run the same job's `update` against promoted Cloud SQL while writes remain
-   frozen so repeatable 008 validates Quartz JobStore:
+   verify the same job still has `["update"]` as its configured args, then
+   execute it without overrides against promoted Cloud SQL while writes
+   remain frozen so repeatable 008 validates Quartz JobStore:
 
    ```sh
-   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
-     --args=update --wait
+   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION --wait
    ```
 
    Require a successful execution, including repeatable 008's JobStore
@@ -2918,9 +2933,12 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 ```
 
 Confirm the only traffic target is the named maintenance revision at 100%,
-not a target following latest. Set `maintenance_mode = false`,
-`quartz_enabled = true`, and `return_tag_access = "private"` in
-Terraform and use an interactive apply. This temporarily enables
+not a target following latest. Only after the rebuilt reverse channel has
+passed the GTID and zero-lag checks and the pre-start Quartz checks above
+pass, set `cutover_reverse_replication_verified = true` for the promoted
+return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
+and `return_tag_access = "private"` in the same interactive apply. Keep
+the return API write deny and both DC routes in place. This temporarily enables
 `run.app` without changing internal-and-load-balancer ingress or
 restoring the public invoker. Reject a plan that changes traffic allocation.
 Recheck that traffic

@@ -186,14 +186,25 @@ resource "google_compute_security_policy" "app" {
     for_each = each.key == "health" ? local.uptime_check_ip_batches : []
 
     content {
-      action      = "allow"
+      action      = "throttle"
       priority    = 1012 + rule.key
-      description = "Reserve health access for public Cloud Monitoring uptime checkers"
+      description = "Limit public Cloud Monitoring uptime checks separately per source IP"
 
       match {
         versioned_expr = "SRC_IPS_V1"
         config {
           src_ip_ranges = rule.value
+        }
+      }
+
+      rate_limit_options {
+        conform_action = "allow"
+        exceed_action  = "deny(429)"
+        enforce_on_key = "IP"
+
+        rate_limit_threshold {
+          count        = 10
+          interval_sec = 60
         }
       }
     }
