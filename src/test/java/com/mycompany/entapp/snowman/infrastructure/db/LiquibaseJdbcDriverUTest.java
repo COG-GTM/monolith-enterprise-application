@@ -38,4 +38,12 @@ public class LiquibaseJdbcDriverUTest {
             () -> driver.connect("jdbc:mysql://db.example.test/snowman", new Properties()));
         assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY", failure.getMessage());
     }
+
+    @Test
+    public void rejectsPaddedUrlsBeforeChoosingAProvider() throws SQLException {
+        var driver = new LiquibaseJdbcDriver();
+        SQLException failure = assertThrows(SQLException.class,
+            () -> driver.connect(" jdbc:mysql://db.example.test/snowman", new Properties()));
+        assertEquals("JDBC_URL must not contain surrounding whitespace", failure.getMessage());
+    }
 }

@@ -16,13 +16,27 @@ final class MysqlTlsPolicy {
     private MysqlTlsPolicy() {
     }
 
+    static boolean isMysqlUrl(String jdbcUrl) {
+        if (jdbcUrl == null) {
+            return false;
+        }
+        if (!jdbcUrl.equals(jdbcUrl.trim())) {
+            throw new IllegalArgumentException("JDBC_URL must not contain surrounding whitespace");
+        }
+        try {
+            return ConnectionUrl.acceptsUrl(jdbcUrl);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Invalid MySQL JDBC_URL");
+        }
+    }
+
     static void validate(String jdbcUrl, Properties properties) {
+        if (!isMysqlUrl(jdbcUrl)) {
+            return;
+        }
         List<HostInfo> hosts;
         boolean dnsSrv;
         try {
-            if (jdbcUrl == null || !ConnectionUrl.acceptsUrl(jdbcUrl)) {
-                return;
-            }
             ConnectionUrl url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, properties);
             dnsSrv = switch (url.getType()) {
                 case FAILOVER_DNS_SRV_CONNECTION, LOADBALANCE_DNS_SRV_CONNECTION, REPLICATION_DNS_SRV_CONNECTION -> true;

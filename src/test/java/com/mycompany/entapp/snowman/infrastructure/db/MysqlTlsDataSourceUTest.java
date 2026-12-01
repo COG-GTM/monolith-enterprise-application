@@ -9,6 +9,14 @@ import static org.junit.Assert.assertThrows;
 public class MysqlTlsDataSourceUTest {
 
     @Test
+    public void rejectsPaddedUrlsBeforeHikariCanTrimThem() {
+        for (String url : new String[]{" jdbc:mysql://db.example.test/snowman", "jdbc:mysql://localhost/snowman\t"}) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> new MysqlTlsDataSource(url));
+            assertEquals("JDBC_URL must not contain surrounding whitespace", failure.getMessage());
+        }
+    }
+
+    @Test
     public void suppliesSocketReadTimeoutToConnectorJWithAndWithoutCloudSqlSocketFactory() {
         for (String jdbcUrl : new String[]{
             "jdbc:mysql://localhost/snowman",

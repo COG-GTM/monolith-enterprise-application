@@ -12,6 +12,15 @@ public class MysqlTlsDriver extends NonRegisteringDriver {
     }
 
     @Override
+    public boolean acceptsURL(String url) throws SQLException {
+        try {
+            return MysqlTlsPolicy.isMysqlUrl(url);
+        } catch (IllegalArgumentException e) {
+            throw new SQLException(e.getMessage(), "08001", e);
+        }
+    }
+
+    @Override
     public Connection connect(String url, Properties info) throws SQLException {
         try {
             MysqlTlsPolicy.validate(url, info);
