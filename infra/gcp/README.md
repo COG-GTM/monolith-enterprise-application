@@ -2874,11 +2874,18 @@ if a plan or live check does not match the step.
    on every affected policy. Reject a plan that installs it while removing
    the priority-0 rule, or changes IAM, routing, or anything else. After
    applying, confirm the priority-0 rule is absent and the priority-10
-   rule is unchanged. Once a hostname reaches the Cloud Run API policy,
-   confirm an authorized write receives the rule's 502 and GET/HEAD are
-   not blocked by that rule; a hostname still routed to DC cannot
-   exercise it. Keep the return deny active through all shift and
-   post-switch checks.
+   rule is unchanged. In both the staging rehearsal and production,
+   once each applicable API hostname reaches its Cloud Run policy and
+   serves the verified non-maintenance revision, send a signed
+   non-GET/HEAD write canary on a harmless path and a signed
+   `GET /user/{id}` for a known authorized record. Require HTTP 502 for
+   the write and HTTP 200 with the expected record for the GET. On the
+   primary hostname, correlate the write with the priority-10 Cloud
+   Armor denial in the load-balancer log. On pre-DNS, which has request
+   logging disabled, record the HTTP results with the live policy check.
+   A hostname still routed to DC cannot exercise this policy. If either
+   check fails, stop with routine writes and CI paused. Keep the return
+   deny active through all shift and post-switch checks.
 
 #### Rebuild reverse replication for the return target
 
@@ -3186,9 +3193,10 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    `routes-ready` only after the routes are on Cloud Run. Do not route the
    public API to the maintenance revision during promotion.
 3. Require the helper's HTTPS health check to report `UP` for the exact
-   revision. Verify a signed-in read, the authenticated write deny on a
-   harmless path, and a fresh Quartz check-in from every serving instance,
-   strictly later than the checkpoint and within 22.5 seconds, before
+   revision. Run the signed GET and write-deny canaries from the
+   [API fence handoff](#hand-off-the-cloud-run-api-fence), and require a
+   fresh Quartz check-in from every serving instance, strictly later than
+   the checkpoint and within 22.5 seconds, before
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen, confirm the
    maintenance pin is restored, and restore both public routes to the
