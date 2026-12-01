@@ -143,14 +143,13 @@ During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
-database access is revoked; do not snooze it. For planned failback, move
-public `/health` to the verified read-only DC app before revoking that
-access. For forced failback, keep public `/health` on Cloud Run until DC
-passes Quartz recovery, direct health, canary write, and the runbook's
-signed-in checks. Both paths require the write canary before moving the
-API, but only forced failback waits for it before moving health. In both
-paths, match a public health request to the DC listener log before moving
-the API. A green public probe alone proves neither
+database access is revoked; do not snooze it. Move exact `/health` on the
+primary and configured pre-DNS hostnames to the IAP-disabled health backend
+serving verified read-only DC before revoking that access on either path,
+and before the Cloud Armor outage fence on the forced path. Match the
+requests to the DC listener logs. Keep API routing unchanged until DC
+Quartz recovery, the canary write, and the signed-in checks pass. A green
+public probe alone proves neither
 the backend nor API readiness.
 
 Before the freeze, verify the paging probe already has the exact `/app/info`
@@ -261,10 +260,9 @@ integration counters, or affect native backend metrics and probe results.
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed
 before applying the route rollback. Set `dc_failback.route_api = false` to restore the API to
-Cloud Run. For planned failback, keep public health on DC; the API returns
-the maintenance response. For forced failback, also clear
-`dc_failback.route_health` and leave the Cloud Armor fence active; the API
-returns HTTP 502 and public health may be down. The DC caller grants can
+Cloud Run. Keep public health on DC on either path. The API returns the
+maintenance response on the planned path or HTTP 502 on the forced path;
+leave the applicable fence active. The DC caller grants can
 remain for future failback.
 For the return to Cloud Run, confirm the old DC scheduler-enabled JVM and any
 in-flight Quartz work have stopped before starting Cloud Run with Quartz
