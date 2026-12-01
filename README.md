@@ -162,6 +162,9 @@ MySQL Quartz tables. The app uses environment variables with these local develop
 | `IAP_AUDIENCE`, `IAP_ADMIN_EMAILS` | Unset; protected user operations fail closed |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
+Client-system lookups have a six-second total HTTP budget, including backoff.
+The read timeout limits each attempt, including receiving the response body.
+
 MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
 `GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and

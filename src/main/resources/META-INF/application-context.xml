@@ -11,7 +11,6 @@
     <import resource="application-context-cache.xml" />
     <import resource="application-context-messaging.xml" />
     <import resource="application-context-scheduling.xml" />
-    <import resource="application-context-rest.xml" />
 
     <!-- enabling @Controllers scanning -->
     <context:component-scan base-package="com.mycompany.entapp.snowman">

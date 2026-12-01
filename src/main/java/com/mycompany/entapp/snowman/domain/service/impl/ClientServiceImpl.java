@@ -19,17 +19,23 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClientResponseException;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Service
 public class ClientServiceImpl implements ClientService {
@@ -37,13 +43,17 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
+    private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
     private String projectsUrl = "http://localhost:8080/client-system/client/{clientId}/projects";
 
+    @Value("${client.system.readTimeoutMs}")
+    private long readTimeoutMs = 3000;
+
     @Autowired
-    private RestTemplate restTemplate;
+    private HttpClient clientSystemHttpClient;
 
     @Autowired
     private ClientRepository clientRepository;
@@ -55,20 +65,65 @@ public class ClientServiceImpl implements ClientService {
         LOG.info("Retrieved client: {}", client);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
-            for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-                try {
-                    ResponseEntity<String> response = restTemplate.getForEntity(projectsUrl, String.class, clientId);
-                    if (response.getStatusCode() == HttpStatus.OK) {
-                        return processResponse(response.getBody(), client);
-                    }
-                } catch (ResourceAccessException | RestClientResponseException e) {
-                    LOG.debug("Client-system attempt {} failed for client {}", attempt + 1, clientId);
-                }
+            String body = fetchProjects(clientId);
+            if (body != null) {
+                return processResponse(body, client);
             }
             LOG.warn("Unable to retrieve projects from client-system for client {}", clientId);
         }
 
         return client;
+    }
+
+    private String fetchProjects(int clientId) {
+        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
+        URI uri = UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
+        HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
+        for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                break;
+            }
+            CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response ->
+                response.statusCode() == HttpStatus.OK.value()
+                    ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
+                    : HttpResponse.BodySubscribers.replacing(""));
+            try {
+                long wait = deadline - System.nanoTime();
+                if (readTimeoutMs > 0) {
+                    wait = Math.min(wait, TimeUnit.MILLISECONDS.toNanos(readTimeoutMs));
+                }
+                HttpResponse<String> response = responseFuture.get(Math.max(0, wait), TimeUnit.NANOSECONDS);
+                int status = response.statusCode();
+                if (status == HttpStatus.OK.value()) {
+                    return response.body();
+                }
+                if (status < 500 || status >= 600) {
+                    break;
+                }
+            } catch (TimeoutException e) {
+                responseFuture.cancel(true);
+            } catch (ExecutionException e) {
+                if (!(e.getCause() instanceof IOException)) {
+                    break;
+                }
+            } catch (InterruptedException e) {
+                responseFuture.cancel(true);
+                Thread.currentThread().interrupt();
+                break;
+            }
+            long backoff = TimeUnit.MILLISECONDS.toNanos(100L << attempt);
+            if (attempt == MAX_RETRIES || deadline - System.nanoTime() <= backoff) {
+                break;
+            }
+            try {
+                TimeUnit.NANOSECONDS.sleep(backoff);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return null;
     }
 
     private Client processResponse(String body, Client client) {

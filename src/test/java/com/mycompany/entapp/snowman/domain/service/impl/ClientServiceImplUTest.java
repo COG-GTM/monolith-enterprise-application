@@ -15,22 +15,26 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestTemplate;
 
+import java.net.URI;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 
 @RunWith(MockitoJUnitRunner.class)
 public class ClientServiceImplUTest {
 
-    private static final String URL_TEMPLATE = "http://localhost:8080/client-system/client/{clientId}/projects";
-
     @Mock
-    private RestTemplate restTemplate;
+    private HttpClient clientSystemHttpClient;
 
     @Mock
     private ClientRepository clientRepository;
@@ -45,9 +49,15 @@ public class ClientServiceImplUTest {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(URL_TEMPLATE, String.class, clientId))
-                .thenThrow(new ResourceAccessException("Read timed out"))
-                .thenReturn(ResponseEntity.ok("{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}"));
+        long before = System.nanoTime();
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(CompletableFuture.failedFuture(new SocketTimeoutException()))
+                .thenAnswer(invocation -> {
+                    assertTrue(System.nanoTime() - before >= TimeUnit.MILLISECONDS.toNanos(100));
+                    HttpRequest request = invocation.getArgument(0);
+                    assertEquals(URI.create("http://localhost:8080/client-system/client/1/projects"), request.uri());
+                    return response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}");
+                });
 
         Client actualClient = classUnderTest.getClient(clientId);
 
@@ -65,12 +75,33 @@ public class ClientServiceImplUTest {
     public void returnsLocalClientAfterClientSystemRetriesAreExhausted() {
         Client client = getClient();
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        Mockito.when(restTemplate.getForEntity(URL_TEMPLATE, String.class, client.getId()))
-                .thenThrow(new ResourceAccessException("Read timed out"));
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenAnswer(invocation -> response(503, null));
 
         assertSame(client, classUnderTest.getClient(client.getId()));
         assertTrue(client.getProjects().isEmpty());
-        Mockito.verify(restTemplate, times(4)).getForEntity(URL_TEMPLATE, String.class, client.getId());
+        Mockito.verify(clientSystemHttpClient, times(4)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void doesNotRetryClientErrors() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenAnswer(invocation -> response(404, null));
+
+        assertSame(client, classUnderTest.getClient(client.getId()));
+        Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static CompletableFuture<HttpResponse<String>> response(int status, String body) {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        Mockito.when(response.statusCode()).thenReturn(status);
+        if (body != null) {
+            Mockito.when(response.body()).thenReturn(body);
+        }
+        return CompletableFuture.completedFuture(response);
     }
 
     @Test
@@ -103,7 +134,7 @@ public class ClientServiceImplUTest {
         classUnderTest.updateClient(client);
 
         Mockito.verify(clientRepository, times(1)).updateClient(client);
-        Mockito.verifyNoInteractions(restTemplate);
+        Mockito.verifyNoInteractions(clientSystemHttpClient);
     }
 
     @Test
@@ -116,7 +147,7 @@ public class ClientServiceImplUTest {
         classUnderTest.deleteClient(clientId);
 
         Mockito.verify(clientRepository, times(1)).deleteClient(clientId);
-        Mockito.verifyNoInteractions(restTemplate);
+        Mockito.verifyNoInteractions(clientSystemHttpClient);
     }
 
     @Test(expected = SnowmanException.class)

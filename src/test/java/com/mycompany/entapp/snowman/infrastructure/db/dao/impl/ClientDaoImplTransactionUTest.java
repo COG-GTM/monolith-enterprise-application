@@ -17,22 +17,26 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
-import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.client.RestTemplate;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.Date;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class ClientDaoImplTransactionUTest {
 
@@ -56,6 +60,7 @@ public class ClientDaoImplTransactionUTest {
             props.setProperty("jdbc.password", "");
             props.setProperty("hibernate.dialect", "org.hibernate.dialect.H2Dialect");
             props.setProperty("hibernate.hbm2ddl.auto", "create-drop");
+            props.setProperty("client.system.readTimeoutMs", "3000");
             configurer.setProperties(props);
             return configurer;
         }
@@ -81,8 +86,8 @@ public class ClientDaoImplTransactionUTest {
         }
 
         @Bean
-        RestTemplate restTemplate() {
-            return new RestTemplate();
+        HttpClient clientSystemHttpClient() {
+            return mock(HttpClient.class);
         }
 
         @Bean
@@ -161,16 +166,19 @@ public class ClientDaoImplTransactionUTest {
         client.setClientName("No local projects");
         clientDao.saveClient(client);
         HikariDataSource dataSource = context.getBean(HikariDataSource.class);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(context.getBean(RestTemplate.class)).build();
-        server.expect(requestTo("http://localhost:8080/client-system/client/" + client.getId() + "/projects"))
-            .andRespond(request -> {
+        HttpClient httpClient = context.getBean(HttpClient.class);
+        when(httpClient.sendAsync(any(HttpRequest.class), any())).thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                assertEquals(URI.create("http://localhost:8080/client-system/client/" + client.getId() + "/projects"), request.uri());
                 assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
                 assertEquals(0, dataSource.getHikariPoolMXBean().getActiveConnections());
-                return withSuccess("{\"project\":[{\"projectId\":42,\"title\":\"Remote project\"}]}",
-                    MediaType.APPLICATION_JSON).createResponse(request);
+                HttpResponse<?> response = mock(HttpResponse.class);
+                when(response.statusCode()).thenReturn(200);
+                when(response.body()).thenAnswer(call -> "{\"project\":[{\"projectId\":42,\"title\":\"Remote project\"}]}");
+                return CompletableFuture.completedFuture(response);
             });
 
         assertEquals("Remote project", clientService.getClient(client.getId()).getProjects().iterator().next().getProjectTitle());
-        server.verify();
+        verify(httpClient).sendAsync(any(HttpRequest.class), any());
     }
 }
