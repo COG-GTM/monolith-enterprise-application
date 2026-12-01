@@ -557,6 +557,10 @@ not in `JMS_BROKER_URL` userinfo or query parameters.
 When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
+Before allowing broker traffic over HA VPN, verify every DC broker runs
+ActiveMQ Classic 5.18.7+ in 5.x or 6.1.6+ in 6.x and record the oldest
+verified version in `dc_vpn.broker_version`. Follow the
+[foundation's broker checks](infra/gcp/README.md) before opening access.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
@@ -1147,6 +1151,9 @@ Java connector. Terraform owns the update job's command and args. CI publishes
 only the approved image digest, checks the stored command and args both before
 the update and before execution, and stops on drift. Restore the pin through
 Terraform; CI does not repair drift or execute with overrides.
+Keep Liquibase releases disabled until the drift guard passes in staging.
+Record the reviewed job baseline and staging evidence in the protected
+environment as described in the [release runbook](docs/migration/cloud-run-releases.md#github-and-gcp-configuration).
 Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
 to `src/main/resources/db/liquibase-changelog-schema.xml` and set
 `LIQUIBASE_SEARCH_PATH=/liquibase/changelog`. The image must preserve the

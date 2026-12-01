@@ -10,7 +10,7 @@ def task($job; $args):
     (.[0] | (.network | nonempty_string) and (.subnetwork | nonempty_string)))) |
   select(.containers | type == "array" and length == 1) |
   .containers[0] as $container |
-  select(($container.command // []) == [] and $container.args == $args) |
+  select($container.command == ["/liquibase/docker-entrypoint.sh"] and $container.args == $args) |
   ($container.env | arrays | sort_by(.name)) as $env |
   select(($env | map(.name)) == ["LIQUIBASE_COMMAND_CHANGELOG_FILE", "LIQUIBASE_COMMAND_URL",
     "LIQUIBASE_COMMAND_USERNAME", "LIQUIBASE_SEARCH_PATH"] and

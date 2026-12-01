@@ -87,6 +87,8 @@ jobs:
           fi
           protected=(
             APPROVED_LIQUIBASE_DIGEST
+            LIQUIBASE_GUARD_STAGING_VERIFIED
+            LIQUIBASE_REVIEWED_JOB_JSON
             APPROVED_RETURN_APP_DIGEST
             APPROVED_RETURN_VERIFIER_DIGEST
             CLOUD_RUN_CUTOVER_COMPLETE
@@ -124,7 +126,8 @@ jobs:
             exit 1
           fi
           for name in "${protected[@]}"; do
-            if [[ "$name" != CLOUD_RUN_BOOTSTRAP_IMAGE && "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            if [[ "$name" != CLOUD_RUN_BOOTSTRAP_IMAGE && "$name" != LIQUIBASE_GUARD_STAGING_VERIFIED &&
+                  "$name" != LIQUIBASE_REVIEWED_JOB_JSON && "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
               continue
             fi
             required=false
@@ -763,6 +766,12 @@ jobs:
           TARGET: ${{ inputs.target }}
           LIQUIBASE_IMAGE: ${{ steps.publish.outputs.liquibase }}
         run: |
+          if [[ "${LIQUIBASE_GUARD_STAGING_VERIFIED:-}" != true ]]; then
+            echo "::error::Liquibase is disabled until LIQUIBASE_GUARD_STAGING_VERIFIED=true is recorded in the protected environment." >&2
+            exit 1
+          fi
+          reviewed_job=$(jq -ces 'select(length == 1) | .[0] | objects' <<< "${LIQUIBASE_REVIEWED_JOB_JSON:-}") ||
+            { echo "::error::Liquibase job drift cannot be checked without one reviewed v2 job object." >&2; exit 1; }
           if [[ "$TARGET" == production || "${UPDATE_DC_RETURN:-}" == true ]]; then
             if [[ ! "$APPROVED_LIQUIBASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::Set the production environment variable APPROVED_LIQUIBASE_DIGEST to the approved sha256 image digest." >&2
@@ -792,27 +801,21 @@ jobs:
               "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman-liquibase/manifests/$APPROVED_LIQUIBASE_DIGEST" > /dev/null ||
               { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository."; exit 1; }
           fi
-          # Match the Terraform update job: no command override and exactly ["update"].
           require_migration_slot() {
             local check_image=$1 job timeout page next= remaining reserve=$ROLLOUT_MARGIN_SECONDS
             job=$(run_api "$job_url") ||
-              { echo "::error::Cannot verify Liquibase job command and args for drift." >&2; return 1; }
-            jq -es '
-              length == 1 and (.[0].template.template.containers |
-              type == "array" and length == 1 and
-              (.[0] | (.command == null or .command == []) and .args == ["update"]))
-            ' <<< "$job" > /dev/null ||
-              { echo "::error::Liquibase job command or args drift: require the Terraform-managed image entrypoint and exactly [\"update\"]. Restore the pinned job through Terraform before retrying." >&2; return 1; }
+              { echo "::error::Cannot verify Liquibase job configuration for drift." >&2; return 1; }
+            printf '%s\n' "$reviewed_job" "$job" |
+              jq -es --arg job "$LIQUIBASE_JOB" --arg image "$check_image" \
+                -f infra/gcp/liquibase-job.jq > /dev/null ||
+              { echo "::error::Liquibase job drift or missing reviewed baseline. Check the Terraform pin, reviewed configuration and image digest; execution is blocked." >&2; return 1; }
             if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
-              jq -e --arg image "$check_image" '
-                .template.template.containers[0] | $image == "" or .image == $image
-              ' <<< "$job" > /dev/null &&
               jq -e '.template.template.containers[0]' <<< "$job" |
                 jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
                   --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
                   --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
                   -f scripts/cloud-run-check-database.jq > /dev/null ||
-                { echo "::error::Require the fixed Liquibase update against the promoted database with the approved image."; return 1; }
+                { echo "::error::Require the fixed Liquibase update against the promoted database."; return 1; }
             fi
             timeout=$(jq -er '
               select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
@@ -837,13 +840,37 @@ jobs:
               echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a ${reserve}s rollout reserve. Shorten liquibase_task_timeout_seconds." >&2
               return 1
             fi
+            job_etag=$(jq -er '.etag | strings | select(length > 0)' <<< "$job") ||
+              { echo "::error::The checked Liquibase job has no etag; refusing to run it." >&2; return 1; }
+            migration_deadline=$(( $(date +%s) + remaining ))
           }
           require_migration_slot ""
           gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" \
             "${target[@]}" --quiet
           require_migration_slot "$LIQUIBASE_IMAGE"
-          gcloud run jobs execute "$LIQUIBASE_JOB" --wait \
-            "${target[@]}" --quiet
+          operation=$(run_api --json "$(jq -nc --arg etag "$job_etag" '{etag:$etag}')" "$job_url:run" |
+            jq -er --arg region "$GCP_REGION" '
+              select(.error == null) | .name | strings |
+              select(test("^projects/[a-z0-9-]+/locations/" + $region + "/operations/[a-zA-Z0-9_-]+$"))
+            ') || { echo "::error::Liquibase did not start with the checked job etag; stop and reverify the job without retrying unconditionally." >&2; exit 1; }
+          while (( $(date +%s) < migration_deadline )); do
+            receipt=$(run_api "https://run.googleapis.com/v2/$operation")
+            if jq -e '.done == true' <<< "$receipt" > /dev/null; then
+              jq -e --arg operation "$operation" --arg job "$LIQUIBASE_JOB" '
+                .name == $operation and .error == null and
+                (.response.name | strings | test("/jobs/" + $job + "/executions/[a-z0-9-]+$")) and
+                .response.taskCount == 1 and .response.succeededCount == 1 and
+                any(.response.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
+              ' <<< "$receipt" > /dev/null ||
+                { echo "::error::The exact Liquibase execution did not succeed." >&2; exit 1; }
+              break
+            fi
+            sleep 5
+          done
+          if (( $(date +%s) >= migration_deadline )); then
+            echo "::error::Liquibase did not complete within the deployment budget; verify its execution before retrying." >&2
+            exit 1
+          fi
           if [[ "$FIRST_CUTOVER" == true ]]; then
             printf 'Approved Liquibase update succeeded for `%s`. Keep Quartz off until the operator verifies repeatable 008 ran, reverse replication, and the scheduler handoff.\n' \
               "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"

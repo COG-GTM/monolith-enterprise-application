@@ -251,7 +251,9 @@ Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 For Cloud SQL, use a reviewed forward changeset through the Liquibase
 `update` job. Terraform owns the command and args and alerts on drift.
 CI updates only the approved image digest, rejects command or args drift
-before the update and before execution, and runs without overrides. If
+or other non-image drift against a reviewed baseline before the update
+and before execution, and runs with the checked etag and without overrides.
+Liquibase releases stay disabled until the guard passes in staging. If
 data was lost, follow the PITR runbook
 [during the rollback window](../migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [after DC retirement](../migration/cloud-run-releases.md#pitr-after-dc-retirement).
