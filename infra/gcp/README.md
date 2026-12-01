@@ -267,7 +267,13 @@ DNS/TLS, app, database and Slack destination are ready:
    record before treating any operation as unsupported by both builds.
    A failed or missing required check blocks closure; wait for the old DNS TTL to expire.
    Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
-   with its managed certificate and signed-in calls through Cloud Run IAP.
+   with its managed certificate and dedicated Cloud Run IAP backend. Grant
+   only approved staging canary counterparts through `predns_iap_access_members`;
+   do not copy the primary API grants. Require an approved canary's signed-in
+   read to succeed. An ordinary signed-in user allowed on the primary but
+   not on the canary backend must get HTTP 403 with
+   `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
+   following redirects, before the freeze and again before writer canaries.
    Confirm the monitors do not switch to that hostname. Probe exact
    `/health` using `curl --resolve` against the new load balancer IP and
    match the request in the DC listener log before removing the Cloud Run
@@ -706,7 +712,8 @@ DNS/TLS, app, database and Slack destination are ready:
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Load-balancer API request logging stays disabled. The project excludes
+  Request logging is enabled on the primary Cloud Run API backend to verify
+  cutover denies; it stays disabled on the pre-DNS API backend. The project excludes
   request entries for the Snowman URL map and Cloud Run service from the
   `_Default` sink only
   when the response is HTTP 4xx or 5xx and the URL on any path contains a `password`

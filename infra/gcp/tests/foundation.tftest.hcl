@@ -1076,6 +1076,9 @@ run "prepare_predns_verification_with_only_health_on_dc" {
 
   variables {
     predns_hostname                           = "preflight.snowman.example.org"
+    predns_iap_access_members                 = ["user:canary@example.org"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+    iap_access_members                        = ["user:ordinary@example.org"]
     additional_certificate_domains            = ["old.snowman.example.org"]
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "prepared"
@@ -1102,6 +1105,12 @@ run "prepare_predns_verification_with_only_health_on_dc" {
   }
 
   override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+  }
+
+  override_resource {
     target          = google_compute_backend_service.dc_verification[0]
     override_during = plan
     values          = { generated_id = 987654322 }
@@ -1118,18 +1127,23 @@ run "prepare_predns_verification_with_only_health_on_dc" {
       google_cloud_run_v2_service.app.default_uri_disabled &&
       length(google_cloud_run_v2_service_iam_member.public) == 0 &&
       one(google_compute_backend_service.app.iap).enabled &&
-      alltrue([
-        for matcher in google_compute_url_map.app.path_matcher :
-        matcher.default_service == google_compute_backend_service.app.id
-        if contains(["snowman", "snowman-predns", "snowman-retained-api"], matcher.name)
-      ]) &&
+      one(google_compute_backend_service.predns[0].iap).enabled &&
+      !one(google_compute_backend_service.dc_health[0].iap).enabled &&
+      { for matcher in google_compute_url_map.app.path_matcher : matcher.name => matcher.default_service
+        if contains(["snowman", "snowman-predns", "snowman-retained-api"], matcher.name) } == {
+        "snowman"              = google_compute_backend_service.app.id
+        "snowman-predns"       = google_compute_backend_service.predns[0].id
+        "snowman-retained-api" = google_compute_backend_service.app.id
+      } &&
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members &&
+      length(setintersection(toset(keys(google_iap_web_backend_service_iam_member.predns)), var.iap_access_members)) == 0 &&
       { for test in google_compute_url_map.app.test : test.host => test.service if test.path == "/health" } == {
         "snowman.example.org"           = google_compute_backend_service.dc_health[0].id
         "preflight.snowman.example.org" = google_compute_backend_service.dc_health[0].id
         "old.snowman.example.org"       = google_compute_backend_service.app.id
       }
     )
-    error_message = "While preparing the verifier, remove the public invoker and route only exact primary and pre-DNS /health to DC; keep API traffic on Cloud Run IAP."
+    error_message = "While preparing the verifier, remove the public invoker, route exact primary and pre-DNS /health to unauthenticated DC health, and isolate pre-DNS API grants from primary callers."
   }
 
   assert {
