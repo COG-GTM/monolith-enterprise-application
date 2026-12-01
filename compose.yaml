@@ -23,7 +23,7 @@ services:
         condition: service_healthy
 
   mysql:
-    image: mysql:8.0.44
+    image: mysql:8.0.46
     environment:
       MYSQL_DATABASE: snowman
       MYSQL_USER: *jdbc-user
