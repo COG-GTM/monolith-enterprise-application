@@ -147,8 +147,9 @@ container changes carrying #89 `45938be`, which makes 008 run on every
 `liquibase update`. After promotion, require the job's `update` to pass
 before rolling out the app or unfreezing writes.
 
-Set `HEALTH_HOST` to the load balancer's Terraform `domain`, or the
-configured `predns_hostname` for a pre-DNS release. Both route exact
+Set production `HEALTH_HOST` to Terraform's `predns_hostname` before
+DNS cutover. Switch to Terraform's `domain` only after verifying primary
+DNS points to the production load balancer. Both route exact
 `/health` without IAP to the active health backend; other paths use IAP.
 Do not use an `additional_certificate_domains` alias for this probe.
 Arrange approved pre-cutover routing to Cloud Run before Liquibase. CI

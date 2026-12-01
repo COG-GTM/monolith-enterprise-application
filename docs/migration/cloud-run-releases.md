@@ -28,7 +28,7 @@ projects and deployer identities so staging cannot release to production.
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
-| `HEALTH_HOST` | The load balancer's Terraform `domain`, or the configured `predns_hostname` for a pre-DNS release, with working DNS and a valid TLS certificate. Both route exact `/health` publicly to the active health backend; `additional_certificate_domains` aliases route it to IAP. For a release, ensure the probe reaches Cloud Run before Liquibase. |
+| `HEALTH_HOST` | For production, use Terraform's `predns_hostname` before DNS cutover. Switch to Terraform's `domain` only after verifying primary DNS points to the production load balancer. Both need working DNS and valid TLS. Exact `/health` is public on these hosts; `additional_certificate_domains` aliases route it to IAP. Before Liquibase, the probe must reach Cloud Run. |
 
 Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
@@ -553,7 +553,7 @@ required ingress through GCP policy.
    production Cloud Run load balancer and recheck public health and signed-in
    IAP on the production host. Keep CI and Terraform changes paused. Restore
    latest-revision routing with the verified API revision and production
-   `HEALTH_HOST`:
+   `HEALTH_HOST` set to Terraform's `domain`:
 
    ```sh
    bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$API_REVISION"

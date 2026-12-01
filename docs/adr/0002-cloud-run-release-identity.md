@@ -25,9 +25,11 @@ images by digest. The simulated DC uses a separate test-only app image.
 We will run the existing Liquibase job before deploying the application and
 promote to production only on manual dispatch, after staging succeeds and the
 production environment approval gate is passed.
-Production `HEALTH_HOST` must be Terraform's `domain` and route public
-`/health` to Cloud Run before API DNS cutover; retained aliases route
-`/health` to IAP. Before running Liquibase, CI checks that public
+Before API DNS cutover, set production `HEALTH_HOST` to Terraform's
+`predns_hostname`; switch it to Terraform's `domain` only after verifying
+primary DNS points to the production load balancer. Do not use retained
+`additional_certificate_domains` aliases, which route `/health` to IAP.
+Before running Liquibase, CI checks that public
 `/health` identifies a serving Cloud Run revision, except when the sole
 serving revision uses #86's exact bootstrap image and `/health` returns its
 distinctive Cloud Run placeholder page with HTTP 200.
