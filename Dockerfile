@@ -37,3 +37,13 @@ USER 10001:10001
 ENV PORT=8090
 EXPOSE 8090
 ENTRYPOINT ["java", "-jar", "Snowman.jar"]
+
+FROM build AS dc-test-classes
+COPY src/test/java/com/mycompany/entapp/snowman/infrastructure/rest/security/ComposeTestApplication.java src/test/java/com/mycompany/entapp/snowman/infrastructure/rest/security/
+RUN mvn --batch-mode --no-transfer-progress test-compile
+
+FROM app AS dc-app
+COPY --from=dc-test-classes /build/target/test-classes/com/mycompany/entapp/snowman/infrastructure/rest/security/ComposeTestApplication.class ./test-classes/com/mycompany/entapp/snowman/infrastructure/rest/security/
+ENTRYPOINT ["java", "-cp", "Snowman.jar:test-classes", "com.mycompany.entapp.snowman.infrastructure.rest.security.ComposeTestApplication"]
+
+FROM app
