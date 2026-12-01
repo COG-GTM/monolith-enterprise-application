@@ -266,9 +266,9 @@ the main API serves normal traffic, verify a fresh passing result, then
 create the snooze from the updated output before entering maintenance.
 For a new staging bootstrap with no notification channels, provision the
 probe without paging and follow the first-pass gate before adding channels.
-For production cutover when the primary hostname already serves maintenance,
-follow the [production paging preflight](#production-paging-preflight)
-to snooze every listed policy before attaching channels.
+For first production cutover, follow the
+[production paging preflight](#production-paging-preflight), including
+its bootstrap procedure if the primary already serves maintenance.
 
 ```sh
 POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
@@ -1001,13 +1001,33 @@ does not change this requirement. Verify coverage for every policy in
 `maintenance_snooze_policy_names` through the approved cutover window.
 Keep public uptime and DC API backend 5xx unsnoozed.
 
-If the apply would create any policy that belongs in the cutover snooze,
-its resource name is not in the current Terraform output. Defer that
-apply until the primary API serves normal traffic. This includes the
-first observability upgrade. Read the updated output after the apply and
-use it to create the snooze before the next maintenance rollout. For a
-configured probe, require a fresh passing signed-in result on normal
-traffic; an expected maintenance 503 is not a pass.
+Before first cutover, create the observability policies before the first
+maintenance pin while the primary still serves normal traffic, and before
+freezing writes. Read the updated output and activate the cutover snooze
+before exposing maintenance on the primary.
+
+If the primary already serves startup maintenance and any required policy
+is missing, bootstrap it before the freeze with `notification_channels = []`
+and with production attestation and migration fences still off. Review
+the plan to create the missing policies with no attached channels; scope
+it to those policies and their prerequisites if needed to preserve
+existing live channel attachments. Reject any plan that removes existing
+paging or changes routes, revisions, or fences. Read the newly applied
+`maintenance_snooze_policy_names` output, activate the snooze for every
+listed policy, then apply a non-empty `notification_channels` list and
+verify live attachments and delivery as described below. Do not freeze
+writes or start promotion until those checks pass.
+
+For later upgrades outside first cutover, defer creating any missing
+snooze-listed policy until the primary serves normal traffic. If a probe
+is configured, verify a fresh passing result; an expected maintenance 503
+is not a pass.
+
+If the configured probe cannot pass before first cutover because the primary
+still serves startup maintenance or has not moved to the IAP load
+balancer, require its fresh passing result once normal traffic serves
+on the cutover hostname, before ending the snooze. This does not waive
+the pre-freeze policy, channel, or delivery checks.
 
 In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
@@ -1709,8 +1729,11 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
-[production paging preflight](#production-paging-preflight). Do not freeze writes
-if any check fails or a candidate digest changes.
+[production paging preflight](#production-paging-preflight). Create the
+required observability policies before the first maintenance pin if the
+primary still serves normal traffic; otherwise finish the preflight's
+bootstrap before the freeze. Do not freeze writes if any check fails or
+a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1960,9 +1983,11 @@ Before promotion, keep `cutover_reverse_replication_verified = false`,
 `cutover_reverse_replication_instance_name = null`,
 `reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). If the primary already served maintenance before the freeze,
-keep the snooze from the [production paging preflight](#production-paging-preflight)
-active. If a maintenance rollout is needed and the snooze is not active yet,
+defaults). Paging policies, channel attachments, and delivery must
+already have passed the [production paging preflight](#production-paging-preflight).
+If the primary already served maintenance before the freeze, keep that
+snooze active. If a maintenance rollout is needed and the snooze is not
+active yet,
 [activate it before applying the rollout](#create-a-maintenance-snooze).
 Cover every policy in `maintenance_snooze_policy_names`: Cloud Run API
 backend 5xx, all four SLO burn policies, and the main signed-in IAP paging

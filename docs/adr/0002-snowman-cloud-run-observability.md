@@ -408,8 +408,14 @@ public uptime or DC API backend 5xx. If production already serves
 maintenance before the freeze, activate the cutover snooze for every
 policy in `maintenance_snooze_policy_names` before applying the
 notification channels. This requirement is independent of probe
-configuration. If an upgrade would create policies not yet in that
-output, defer the apply until the primary API serves normal traffic.
+configuration. Prefer creating the policies before the first maintenance
+pin while the primary serves normal traffic. If it already serves
+startup maintenance and policies are missing, provision them with empty
+`notification_channels` without detaching any live channels. Read the
+updated output, snooze every listed policy, then attach on-call channels
+and verify live delivery before freezing writes. For later upgrades
+outside first cutover, defer creation of missing snooze-listed policies
+until the primary API serves normal traffic.
 Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
@@ -467,9 +473,11 @@ a direct signed-in read from each production API caller, and a fresh main-host
 probe pass if configured. Keep the temporary API write deny until the
 serving DC JVM exits and reverse replication has applied both marker
 transactions. Retire that replica before permanent DC shutdown. On success,
-end the snooze after the applicable checks pass on the serving API. On a
-post-`LATEST` abort, end it as soon as the read-only DC routes propagate;
-if both routes still serve DC, end it immediately. Do not wait for passing
+end the snooze after the applicable checks pass on the serving API. If
+either public route moved to Cloud Run, keep the snooze through rollback
+until both read-only DC routes are verified in the live URL map and have
+propagated. This applies during the named pin and after `LATEST`. If both
+routes still serve DC, end the snooze immediately. Do not wait for passing
 signed-in reads on abort. If a read fails, page on-call and escalate. Public
 uptime and DC API backend 5xx remain unsnoozed.
 
