@@ -432,7 +432,9 @@ and any GCE rehost alike, and from the queue owners, not only Snowman's configur
 confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
 covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. For each
 bridged publisher, the production consumer of that queue must also decode a message that came
-through the bridge and match its full body to what the publisher sent over JMS. A publisher
+through the bridge and match its full body to what the publisher sent over JMS, and the bridged
+message must carry the publisher's `JMSCorrelationID` as the `correlationId` attribute and each JMS
+property it set (such as payroll's `pristine`) as an attribute of the same name. A publisher
 that is missing from the inventory or not yet confirmed blocks every consumer switch on that
 queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
 consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
