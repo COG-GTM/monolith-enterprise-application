@@ -250,9 +250,21 @@ pool. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
 stay within Cloud Run's 10-second shutdown window.
 
+Before the maintenance restart, verify that Liquibase changeset 007 is applied
+on DC MySQL. Run this read-only check against the DC application schema; it
+must return one row. If it does not, resolve the migration before cutover:
+
+```sql
+SELECT COLUMN_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
+```
+
 After the cutover DNS change, restart the DC app with `MAINTENANCE_MODE=true`
 and keep it listening until the old DNS TTL has expired. All routes except
-`/health` return HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`.
+`/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
+`Retry-After: 60` for requests without a password query parameter.
 `GET /health` still uses the normal read-only database probe and returns 200
 when it succeeds or 503 when it fails. Only the health context starts; the
 application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
