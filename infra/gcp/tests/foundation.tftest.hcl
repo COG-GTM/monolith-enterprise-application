@@ -41,6 +41,36 @@ variables {
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
 
+run "leave_cloud_run_ingress_policy_unmanaged_by_default" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_org_policy_policy.cloud_run_ingress) == 0 &&
+      !contains(keys(google_project_service.foundation), "orgpolicy.googleapis.com")
+    )
+    error_message = "Do not manage organization policy or enable its API by default."
+  }
+}
+
+run "restrict_cloud_run_ingress_with_project_policy" {
+  command = plan
+
+  variables {
+    manage_cloud_run_ingress_policy = true
+  }
+
+  assert {
+    condition = (
+      google_org_policy_policy.cloud_run_ingress[0].name == "projects/123456789012/policies/run.allowedIngress" &&
+      toset(one(one(one(google_org_policy_policy.cloud_run_ingress[0].spec).rules).values).allowed_values) == toset(["internal-and-cloud-load-balancing"]) &&
+      google_cloud_run_v2_service.app.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      contains(keys(google_project_service.foundation), "orgpolicy.googleapis.com")
+    )
+    error_message = "The opt-in project policy must allow only internal and Cloud Load Balancing ingress."
+  }
+}
+
 run "exclude_request_logs_with_password_query" {
   command = plan
 

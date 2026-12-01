@@ -964,7 +964,13 @@ unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). Inventory all Cloud Run revisions that can reach the promoted
+defaults). If a maintenance rollout is needed, start time-bounded snoozes
+for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
+alerts after the write freeze and before applying the rollout. A service
+following latest can serve the maintenance revision as soon as it is ready.
+Keep public uptime and DC alerts active. End both snoozes after the
+post-DNS signed-in checks pass, or immediately if cutover is abandoned.
+Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
 not just the traffic target. Revision settings are immutable: changing
@@ -1558,7 +1564,40 @@ If failback is aborted, end it before the route rollback. A later
    ```
 
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
-   and job name. Stop if any grant is missing. Leave traffic off the service until CI deploys the real
+   and job name. Stop if any grant is missing.
+
+   The CI app deployer can update service-level ingress as well as deploy
+   revisions. Because public health uses a service-wide invoker grant,
+   public ingress plus an enabled direct URL could bypass IAP and Cloud
+   Armor. Before enabling the CI deploy identity, have the organization
+   policy administrator verify the effective `run.allowedIngress` policy
+   allows only `internal-and-cloud-load-balancing`:
+
+   ```sh
+   gcloud org-policies describe run.allowedIngress --project=PROJECT_ID --effective
+   ```
+
+   Use a centrally managed policy if available. To manage the project policy
+   here, set `manage_cloud_run_ingress_policy = true` only with the policy
+   owner's approval and an administrator able to manage organization policy
+   and enable its API. Do not grant that access to CI. This opt-in policy
+   replaces inheritance for this constraint and affects every Cloud Run
+   service in the project. Check existing policies and other services first;
+   coordinate ownership before importing any existing project policy.
+   Wait for propagation and verify both the effective policy and the live
+   Snowman service ingress before allowing CI to deploy.
+
+   In #92's release workflow, fail closed before any deploy and again after
+   operation polling if the live Cloud Run v2 service response no longer
+   has the expected ingress. Use the existing `run.services.get` permission:
+
+   ```sh
+   jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null
+   ```
+
+   Fetch a fresh Cloud Run v2 service response into `service` for each check;
+   a release check detects drift but does not replace the organization policy.
+   Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
 4. Run an actual staging CI release authenticated by WIF as the configured
@@ -1631,8 +1670,8 @@ image digests before resuming CI.
    designated ops host. On the DC HTTP layer (outside Terraform), allow that
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
-   `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
-   `/client/new`. The hostname is off by default;
+   `failback-check.snowman.example.org`) and set
+   `dc_failback.canary_write_path = "/client/new"`. The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
@@ -1799,9 +1838,18 @@ image digests before resuming CI.
    If Cloud Run cannot roll a maintenance revision, use the
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
-   in step 5. Otherwise, in Terraform set `maintenance_mode = true` and
-   `quartz_enabled = false`, keeping `dc_failback.route_health = false`
-   and the DC canary disabled.
+   in step 5. Otherwise pause CI deployments and use a Snowman image built
+   from PR #89 commit `6149715` or later that retains the maintenance and
+   Quartz switches.
+   Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
+   the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
+   paging alert. Keep public uptime and DC alerts active. End both snoozes
+   if the failback is abandoned; do not leave them running until expiry.
+   Announce the freeze and pause writers before applying: when traffic
+   follows latest, the apply itself can start serving HTTP 503 as soon as
+   the maintenance revision is ready, before the explicit pin.
+   In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
+   keeping `dc_failback.route_health = false` and the DC canary disabled.
    Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
    wait for in-flight CI deploys to finish and record the service and enabled
    Liquibase job image digests before planning. Run `terraform apply` without
@@ -1810,7 +1858,7 @@ image digests before resuming CI.
    still match the recorded digests and that the latest ready revision has
    `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`, record it as
    `MAINTENANCE_REVISION`, then pin 100% of Cloud Run traffic to it by name.
-   This starts the write freeze: the main API temporarily rejects reads and
+   On maintenance the main API temporarily rejects reads and
    writes with HTTP 503 and `{"status":"DRAINED"}`, while `/health` still
    checks the database. Record and remove old revision tags so
    tagged URLs cannot restart old instances:
@@ -1887,6 +1935,9 @@ image digests before resuming CI.
 
    Before enabling the write canary, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
+   Before applying the removals, use an authorized test credential for
+   each reader grant being removed to confirm a signed-in HTTP 200 on the
+   verification hostname's `GET /user/USER_ID` for an approved record.
    Apply those removals separately with the canary still off and read the
    live policy:
 
@@ -1899,7 +1950,29 @@ image digests before resuming CI.
    (still restricted to exact `/app/info`). Check that former readers
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
-   Then set `dc_failback.enable_canary_write = true` and apply with
+   Allow time for IAP to propagate and poll that same read with each
+   removed reader credential, without following redirects. Require an
+   IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`), not an
+   application 403, 401, or redirect. Also require that an approved
+   migration operator still gets HTTP 200. If the negative probes do not
+   pass within the change window, keep the write canary disabled and stop.
+   Confirm `dc_failback.canary_write_path = "/client/new"` before setting
+   `dc_failback.enable_canary_write = true` and applying with
+   `dc_failback.route_api = false`. As an approved IAP migration operator,
+   send `POST /client/new` with `Content-Type: application/json`
+   through the verification hostname:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Use an approved, run-specific name of at most 30 characters and verify
+   it does not exist in DC MySQL before sending the request. Require HTTP
+   200, then verify exactly one matching `client` row by `client_name` in
+   DC MySQL and record its generated `id` for cleanup. If either check
+   fails, disable the write canary, keep the existing health route, and
+   do not move API traffic. Do not use `POST /project/create`: it leaves
+   the required `project.client_id` unset.   Then set `dc_failback.enable_canary_write = true` and apply with
    `dc_failback.route_api = false`. Through the verification hostname,
    sign in as an approved IAP migration operator. Record an approved,
    run-specific client name of at most 30 characters after confirming it is
@@ -2007,17 +2080,17 @@ image digests before resuming CI.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
 
-   After the DC API route passes its post-switch checks, confirm that the
-   recorded client ID still matches the disposable name and no projects
-   reference it (client deletion cascades to projects). As an approved
-   signed-in caller, send `DELETE /client/{id}` through the primary API
-   hostname, not the verification hostname. Require HTTP 200 and verify the
-   row is gone in DC MySQL. If failback is aborted or API cleanup is
-   unavailable, have the DC DBA use the recorded name to remove only the
-   exact disposable row if present, after verifying no projects reference
-   it, and confirm no row with that name remains.
+7. Once the primary API route is verified on DC, clean up as an approved
+   signed-in caller through that API host, not the POST-only verification
+   route. Verify that the recorded ID still matches the disposable client
+   by name and that no projects reference it; client deletion cascades to
+   projects. Send `DELETE /client/{id}` for that ID, require HTTP 200, and
+   verify that the row is gone in DC MySQL. If failback is aborted or API
+   cleanup is unavailable, have the DC DBA use the recorded name to remove
+   only the exact disposable row if present, after verifying no projects
+   reference it, and confirm no row with that name remains.
 
-7. **Only after health and API traffic are on DC and the post-switch checks
+8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
    database-only apply described under reverse replication. The SSL mode
    change restarts Cloud SQL; keep both DC routes in place. Wait for Cloud SQL
@@ -2318,6 +2391,12 @@ access to the verifier service account; check for equivalent inherited
 grants before using the job.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Before any maintenance revision apply or route change that can expose
+maintenance on the main API, start time-bounded Cloud Monitoring snoozes
+for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
+alerts. Keep public uptime and DC alerts active, and continue checking
+signed-in reads while the main hostname still serves DC. End both snoozes
+if return is abandoned, before any route rollback.
 If the forced fence is active, keep DC routes and the API deny in place
 while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
 and `quartz_enabled = false`. Review the interactive plan and reject unrelated
@@ -2574,7 +2653,8 @@ fails, keep the rule enabled, re-pin to the maintenance revision, and
 restore both DC routes to the still-running DC app in an interactive
 apply. Confirm public health and signed-in reads on DC; keep writes frozen
 and investigate. Only after the routes and post-switch checks have passed,
-drain and stop the DC app and verify its JVM has exited. Then set
+end both snoozes, then drain and stop the DC app and verify its JVM has
+exited. Then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant.

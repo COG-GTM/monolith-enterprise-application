@@ -14,10 +14,35 @@ resource "google_project_service" "foundation" {
     "certificatemanager.googleapis.com",
     "networksecurity.googleapis.com",
     "networkservices.googleapis.com",
-  ]))
+  ], var.manage_cloud_run_ingress_policy ? ["orgpolicy.googleapis.com"] : []))
 
   service            = each.key
   disable_on_destroy = false
+}
+
+data "google_project" "cloud_run_ingress_policy" {
+  count      = var.manage_cloud_run_ingress_policy ? 1 : 0
+  project_id = var.project_id
+}
+
+resource "google_org_policy_policy" "cloud_run_ingress" {
+  count  = var.manage_cloud_run_ingress_policy ? 1 : 0
+  parent = "projects/${data.google_project.cloud_run_ingress_policy[0].number}"
+  name   = "projects/${data.google_project.cloud_run_ingress_policy[0].number}/policies/run.allowedIngress"
+
+  spec {
+    rules {
+      values {
+        allowed_values = ["internal-and-cloud-load-balancing"]
+      }
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  depends_on = [google_project_service.foundation]
 }
 
 locals {
