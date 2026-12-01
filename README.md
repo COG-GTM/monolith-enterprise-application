@@ -250,6 +250,13 @@ pool. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
 stay within Cloud Run's 10-second shutdown window.
 
+During cutover, restart the DC app with `APP_DRAINED=true` and keep it listening
+until the old DNS TTL has expired. All routes, including `/health`, return
+HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`. Jetty does not start
+Spring, the database pool, or Quartz in this mode, even if `QUARTZ_ENABLED=true`.
+Do not run the separate Liquibase job as part of starting the drained app.
+Unset `APP_DRAINED` or set it to `false` for normal startup; other values are invalid.
+
 All `/user` operations require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`

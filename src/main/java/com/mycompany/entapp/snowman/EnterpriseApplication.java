@@ -7,10 +7,16 @@ package com.mycompany.entapp.snowman;
 
 import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Connector;
+import org.eclipse.jetty.server.Handler;
+import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
+import org.eclipse.jetty.util.Callback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +42,30 @@ public class EnterpriseApplication {
 
         server.setConnectors(new Connector[]{serverConnector});
 
+        server.setHandler(new GracefulHandler(applicationHandler(System.getenv("APP_DRAINED"))));
+        server.setStopTimeout(8000);
+        registerShutdownHook(server);
+        server.start();
+        server.join();
+    }
+
+    static Handler applicationHandler(String drained) {
+        if ("true".equals(drained)) {
+            return new Handler.Abstract() {
+                @Override
+                public boolean handle(Request request, Response response, Callback callback) {
+                    response.setStatus(503);
+                    response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
+                    response.getHeaders().put(HttpHeader.RETRY_AFTER, "60");
+                    response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
+                    Content.Sink.write(response, true, "{\"status\":\"DRAINED\"}", callback);
+                    return true;
+                }
+            };
+        }
+        if (drained != null && !"false".equals(drained)) {
+            throw new IllegalArgumentException("APP_DRAINED must be true or false");
+        }
         WebAppContext webAppContext = new WebAppContext();
         webAppContext.setDescriptor(getResource("webapp/WEB-INF/web.xml"));
         webAppContext.setBaseResourceAsString(getResource("webapp"));
@@ -43,13 +73,7 @@ public class EnterpriseApplication {
         webAppContext.setParentLoaderPriority(true);
         webAppContext.setThrowUnavailableOnStartupException(true);
 
-        server.setHandler(new GracefulHandler(webAppContext));
-        server.setStopTimeout(8000);
-        registerShutdownHook(server);
-        server.start();
-
-        server.join();
-
+        return webAppContext;
     }
 
     static void registerShutdownHook(Server server) {
