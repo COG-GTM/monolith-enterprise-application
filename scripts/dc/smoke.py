@@ -142,9 +142,13 @@ def check_user_ownership():
         expect("DELETE", f"{path}/delete", 403, assertion=non_owner)
         remaining = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
         check(remaining == owner, "The update or delete requests changed the seeded owner account")
-        expect("GET", path, 200, assertion=sign_iap_assertion("smoke-admin"))
-        print("Compose IAP smoke passed (owner read 200, non-owner read/delete 403, "
-              "JSON/form updates: owner 500, non-owner 403; unauthenticated 401, admin 200)", flush=True)
+        admin = sign_iap_assertion("smoke-admin")
+        expect("GET", path, 200, assertion=admin)
+        expect("DELETE", f"{path}/delete", 200, assertion=owner_assertion)
+        expect("GET", path, 404, assertion=admin)
+        print("Compose IAP smoke passed (owner read/delete 200, non-owner read/delete 403, "
+              "JSON/form updates: owner 500, non-owner 403; unauthenticated 401, "
+              "admin read 200 before delete and 404 after)", flush=True)
 
 
 def check_health(path="/health"):
