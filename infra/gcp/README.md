@@ -33,7 +33,9 @@ Cloud Run request metrics cover requests reaching the Snowman container across
 revisions in the configured region, not failures at the load balancer or IAP. The
 30-day rolling availability SLO is 99.5% non-5xx, and the 30-day rolling latency SLO
 is 95% of requests within `request_latency_threshold_ms` (provisional default 1,000 ms;
-confirm with the service owner). Each SLO alerts above 14.4x budget burn over one hour.
+confirm with the service owner). Each SLO has two burn alerts: fast when both the
+1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
+rates exceed 6x.
 Separate alerts cover p95 over the latency target and 5xx over 5% of requests, each
 sustained for five minutes. The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, p95, the 5xx fraction, and both retry counters.

@@ -465,12 +465,29 @@ run "cloud_run_observability" {
 
   assert {
     condition = (
-      toset(keys(google_monitoring_alert_policy.slo_burn)) == toset(["availability", "latency"]) &&
-      alltrue([
-        for slo_name, policy in google_monitoring_alert_policy.slo_burn :
-        one(one(policy.conditions).condition_threshold).filter == "select_slo_burn_rate(\"projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/${slo_name}\", \"3600s\")" &&
-        one(one(policy.conditions).condition_threshold).threshold_value == 14.4
-      ]) &&
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue(flatten([
+        for objective in ["availability", "latency"] : [
+          for tier, expected in {
+            fast = { windows = ["3600s", "300s"], threshold = 14.4 }
+            slow = { windows = ["21600s", "1800s"], threshold = 6 }
+          } :
+          google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].combiner == "AND" &&
+          toset([
+            for condition in google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].conditions :
+            one(condition.condition_threshold).filter
+            ]) == toset([
+            for window in expected.windows :
+            "select_slo_burn_rate(\"projects/snowman-test/services/snowman-us-central1-slo/serviceLevelObjectives/${objective}\", \"${window}\")"
+          ]) &&
+          alltrue([
+            for condition in google_monitoring_alert_policy.slo_burn["${objective}-${tier}"].conditions :
+            one(condition.condition_threshold).threshold_value == expected.threshold &&
+            one(condition.condition_threshold).comparison == "COMPARISON_GT" &&
+            one(condition.condition_threshold).duration == "0s"
+          ])
+        ]
+      ])) &&
       alltrue([
         for policy in concat(
           values(google_monitoring_alert_policy.slo_burn),
@@ -480,7 +497,7 @@ run "cloud_run_observability" {
         length(one(policy.documentation).content) > 0
       ])
     )
-    error_message = "Both objectives need burn-rate policies; all five policies must route to the existing channel and include triage documentation."
+    error_message = "Both objectives need fast and slow burn policies with paired windows; policies must route to the existing channel and include triage documentation."
   }
 
   assert {

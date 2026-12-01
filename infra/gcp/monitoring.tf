@@ -101,8 +101,8 @@ resource "google_monitoring_slo" "latency" {
   }
 }
 
-resource "google_monitoring_alert_policy" "slo_burn" {
-  for_each = {
+locals {
+  burn_objectives = {
     availability = {
       slo   = google_monitoring_slo.availability.id
       steps = "Look for Cloud Run 5xx responses, recent revisions and Cloud SQL connectivity failures. Check the HTTPS uptime signal to distinguish an edge or database failure."
@@ -112,24 +112,52 @@ resource "google_monitoring_alert_policy" "slo_burn" {
       steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS reconnect warnings and recent rollouts."
     }
   }
+  burn_windows = {
+    fast = {
+      long      = "3600s"
+      short     = "300s"
+      threshold = 14.4
+    }
+    slow = {
+      long      = "21600s"
+      short     = "1800s"
+      threshold = 6
+    }
+  }
+}
 
-  display_name          = "Snowman ${each.key} SLO burn (1h)"
-  combiner              = "OR"
+resource "google_monitoring_alert_policy" "slo_burn" {
+  for_each = {
+    for pair in setproduct(keys(local.burn_objectives), keys(local.burn_windows)) :
+    join("-", pair) => {
+      objective = pair[0]
+      tier      = pair[1]
+      slo       = local.burn_objectives[pair[0]].slo
+      steps     = local.burn_objectives[pair[0]].steps
+      windows   = local.burn_windows[pair[1]]
+    }
+  }
+
+  display_name          = "Snowman ${each.value.objective} SLO burn (${each.value.tier})"
+  combiner              = "AND"
   notification_channels = var.monitoring_notification_channels
 
-  conditions {
-    display_name = "${each.key} error budget burn above 14.4x"
-    condition_threshold {
-      filter          = "select_slo_burn_rate(\"${each.value.slo}\", \"3600s\")"
-      comparison      = "COMPARISON_GT"
-      threshold_value = 14.4
-      duration        = "0s"
+  dynamic "conditions" {
+    for_each = [each.value.windows.long, each.value.windows.short]
+    content {
+      display_name = "${each.value.objective} error budget burn above ${each.value.windows.threshold}x over ${conditions.value}"
+      condition_threshold {
+        filter          = "select_slo_burn_rate(\"${each.value.slo}\", \"${conditions.value}\")"
+        comparison      = "COMPARISON_GT"
+        threshold_value = each.value.windows.threshold
+        duration        = "0s"
+      }
     }
   }
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Snowman's 30-day ${each.key} SLO burned budget at over 14.4x the sustainable rate over the last hour. ${each.value.steps} Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
+    content   = "Snowman's 30-day ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
   }
 }
 

@@ -71,7 +71,7 @@ configuration needs confirmation before enabling delivery.
 ## Cost
 
 Monthly incremental cost is TBD pending staging traffic and current Google Cloud
-pricing. Estimate from one existing probe, two SLOs, five policies, one dashboard
+pricing. Estimate from one existing probe, two SLOs, eight policies, one dashboard
 and two project log-based counters; check pricing for condition evaluation and
 time series volume using expected log and request rates. No new compute instances
 or log sinks are planned.
