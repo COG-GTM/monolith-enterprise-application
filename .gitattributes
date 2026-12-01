@@ -1,0 +1,2 @@
+*.sh text eol=lf
+scripts/dc/client_system.py text eol=lf
