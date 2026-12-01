@@ -14,6 +14,8 @@ import com.mycompany.entapp.snowman.domain.client.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.client.service.ClientService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
+import com.mycompany.entapp.snowman.domain.client.event.ClientEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +39,9 @@ public class ClientServiceImpl implements ClientService {
 
     @Autowired
     private ClientRepository clientRepository;
+
+    @Autowired
+    private DomainEventPublisher domainEventPublisher;
 
     @Override
     public Client getClient(int clientId) {
@@ -92,6 +97,7 @@ public class ClientServiceImpl implements ClientService {
         }
 
         clientRepository.createClient(client);
+        domainEventPublisher.publish(ClientEvents.created(client.getId()));
     }
 
     @Override
@@ -104,6 +110,7 @@ public class ClientServiceImpl implements ClientService {
         }
 
         clientRepository.updateClient(client);
+        domainEventPublisher.publish(ClientEvents.updated(client.getId()));
     }
 
     @Override
@@ -117,5 +124,6 @@ public class ClientServiceImpl implements ClientService {
         }
 
         clientRepository.deleteClient(clientId);
+        domainEventPublisher.publish(ClientEvents.deleted(clientId));
     }
 }

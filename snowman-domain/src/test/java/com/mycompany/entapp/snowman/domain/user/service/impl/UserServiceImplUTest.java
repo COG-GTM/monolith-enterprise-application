@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.user.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
 import com.mycompany.entapp.snowman.domain.user.model.User;
 import com.mycompany.entapp.snowman.domain.user.repository.UserRepository;
 import com.mycompany.entapp.snowman.domain.user.service.UserService;
@@ -25,6 +26,9 @@ public class UserServiceImplUTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private DomainEventPublisher domainEventPublisher;
 
     @InjectMocks
     private UserService userService = new UserServiceImpl();

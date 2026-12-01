@@ -8,6 +8,8 @@ package com.mycompany.entapp.snowman.domain.project.service.impl;
 import com.mycompany.entapp.snowman.domain.project.model.Project;
 import com.mycompany.entapp.snowman.domain.project.repository.ProjectRepository;
 import com.mycompany.entapp.snowman.domain.project.service.ProjectService;
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
+import com.mycompany.entapp.snowman.domain.project.event.ProjectEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -17,6 +19,9 @@ public class ProjectServiceImpl implements ProjectService {
     @Autowired
     private ProjectRepository projectRepository;
 
+    @Autowired
+    private DomainEventPublisher domainEventPublisher;
+
     @Override
     public Project getProject(int projectId) {
         return projectRepository.findProject(projectId);
@@ -25,6 +30,7 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     public void createProject(Project project) {
         projectRepository.saveProject(project);
+        domainEventPublisher.publish(ProjectEvents.created(project.getId()));
     }
 
     @Override
@@ -35,6 +41,7 @@ public class ProjectServiceImpl implements ProjectService {
         }
 
         projectRepository.saveProject(project);
+        domainEventPublisher.publish(ProjectEvents.updated(project.getId()));
     }
 
     @Override
@@ -45,5 +52,6 @@ public class ProjectServiceImpl implements ProjectService {
         }
 
         projectRepository.removeProject(projectId);
+        domainEventPublisher.publish(ProjectEvents.deleted(projectId));
     }
 }

@@ -45,4 +45,22 @@
     </bean>
     <!-- End: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems within the same company -->
 
+    <!-- Begin: Topic for asynchronous events between bounded contexts (employee, client, project, user) -->
+    <bean id="domainEventsTopic" class="org.apache.activemq.command.ActiveMQTopic">
+        <constructor-arg index="0" value="${messaging.domainEvents.topic}"/>
+    </bean>
+
+    <bean id="domainEventJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
+        <property name="connectionFactory" ref="connectionFactory"/>
+        <property name="defaultDestination" ref="domainEventsTopic"/>
+    </bean>
+
+    <bean id="domainEventTaskExecutor" class="org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor">
+        <property name="corePoolSize" value="1"/>
+        <property name="maxPoolSize" value="2"/>
+        <property name="queueCapacity" value="1000"/>
+        <property name="threadNamePrefix" value="domain-events-"/>
+    </bean>
+    <!-- End: Topic for asynchronous events between bounded contexts -->
+
 </beans>

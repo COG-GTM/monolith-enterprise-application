@@ -61,3 +61,24 @@ JPA associations (lazy loading), which go away only when the FKs/associations ar
 - The original `001_Create_Schema.xml` changeset 1 created the tables of three contexts in one SQL block. It was split into
   `client-schema-1`, `project-schema-1` and `employee-schema-1` (identical DDL). Each has a
   `tableExists` precondition with `onFail="MARK_RAN"`, so databases created by the old changelog only mark them as ran.
+
+## Asynchronous domain events (ActiveMQ)
+
+Changes in the employee, client, project and user contexts are published as events so other contexts (or future
+extracted services) can react without a synchronous call.
+
+- Domain (shared kernel): `domain.event.DomainEvent` (`context`, `type` = `CREATED|UPDATED|DELETED`, `aggregateId`, `occurredAt`)
+  and the `DomainEventPublisher` port. Each context builds its events with `domain.<context>.event.<Context>Events`.
+- `EmployeeServiceImpl`, `ClientServiceImpl`, `ProjectServiceImpl` and `UserServiceImpl` publish after the repository call succeeds;
+  nothing is published when the operation throws.
+- Infrastructure follows the existing messaging pattern (`PayrollSystemPort`/`PayrollSystemAdapter`, converters, DTOs):
+  `DomainEventPort` + `DomainEventAdapter` (also implements `DomainEventPublisher`), `DomainEventDTOConverter`, `DomainEventDTO`.
+- Destination: topic `snowman-domain-events-topic` (`messaging.domainEvents.topic`), via `domainEventJmsTemplate` on the shared
+  `connectionFactory` (`jms.brokerUrl`). Messages are `ObjectMessage`s carrying a `DomainEventDTO`, with JMS properties
+  `context` and `eventType` (usable as selectors, e.g. `context = 'project'`) and correlation id `<context>-<id>`.
+- Sending runs on `domainEventTaskExecutor`; broker failures are logged and never fail or slow down the REST call.
+  Set `messaging.domainEvents.enabled=false` to switch publishing off.
+- The external integrations (`invoice-system-queue`, `payroll-system-queue`, `notification-topic`) are unchanged.
+
+There are no consumers yet: today no context reacts to another context's changes. New consumers should subscribe to the
+topic with a `context` selector instead of calling another context's repository.

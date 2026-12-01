@@ -5,6 +5,9 @@
  */
 package com.mycompany.entapp.snowman.domain.employee.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEvent;
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
+import org.mockito.ArgumentCaptor;
 import com.mycompany.entapp.snowman.domain.employee.EmployeeTestHelper;
 import com.mycompany.entapp.snowman.domain.employee.model.Employee;
 import com.mycompany.entapp.snowman.domain.employee.repository.EmployeeRepository;
@@ -24,6 +27,9 @@ public class EmployeeServiceImplUTest {
 
     @Mock
     private EmployeeRepository employeeRepository;
+
+    @Mock
+    private DomainEventPublisher domainEventPublisher;
 
     @InjectMocks
     private EmployeeServiceImpl classUnderTest = new EmployeeServiceImpl();
@@ -91,4 +97,27 @@ public class EmployeeServiceImplUTest {
         classUnderTest.deleteEmployee(EMPLOYEE_ID);
     }
 
+    @Test
+    public void testCreateEmployeePublishesEmployeeCreatedEvent() {
+        Employee employee = EmployeeTestHelper.getEmployee();
+
+        classUnderTest.createEmployee(employee);
+
+        ArgumentCaptor<DomainEvent> event = ArgumentCaptor.forClass(DomainEvent.class);
+        Mockito.verify(domainEventPublisher).publish(event.capture());
+        assertEquals("employee", event.getValue().getContext());
+        assertEquals(DomainEvent.Type.CREATED, event.getValue().getType());
+        assertEquals(employee.getId(), event.getValue().getAggregateId());
+    }
+
+    @Test
+    public void testFailedUpdateDoesNotPublishEvent() {
+        Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(null);
+        try {
+            classUnderTest.updateEmployee(new Employee());
+        } catch (RuntimeException expected) {
+            // no existing employee
+        }
+        Mockito.verifyZeroInteractions(domainEventPublisher);
+    }
 }

@@ -5,6 +5,9 @@
  */
 package com.mycompany.entapp.snowman.domain.project.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEvent;
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
+import org.mockito.ArgumentCaptor;
 import com.mycompany.entapp.snowman.domain.project.ProjectTestHelper;
 import com.mycompany.entapp.snowman.domain.project.model.Project;
 import com.mycompany.entapp.snowman.domain.project.repository.ProjectRepository;
@@ -25,6 +28,9 @@ public class ProjectServiceImplUTest {
 
     @Mock
     private ProjectRepository projectRepository;
+
+    @Mock
+    private DomainEventPublisher domainEventPublisher;
 
     @InjectMocks
     private ProjectServiceImpl classUnderTest = new ProjectServiceImpl();
@@ -100,4 +106,17 @@ public class ProjectServiceImplUTest {
         classUnderTest.deleteProject(PROJECT_ID);
     }
 
+    @Test
+    public void testDeleteProjectPublishesProjectDeletedEvent() {
+        Project existingProject = ProjectTestHelper.getProject();
+        Mockito.when(projectRepository.findProject(PROJECT_ID)).thenReturn(existingProject);
+
+        classUnderTest.deleteProject(PROJECT_ID);
+
+        ArgumentCaptor<DomainEvent> event = ArgumentCaptor.forClass(DomainEvent.class);
+        Mockito.verify(domainEventPublisher).publish(event.capture());
+        assertEquals("project", event.getValue().getContext());
+        assertEquals(DomainEvent.Type.DELETED, event.getValue().getType());
+        assertEquals(PROJECT_ID, event.getValue().getAggregateId());
+    }
 }

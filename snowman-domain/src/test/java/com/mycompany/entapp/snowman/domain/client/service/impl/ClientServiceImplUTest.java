@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.client.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.client.model.Client;
 import com.mycompany.entapp.snowman.domain.project.model.Project;
@@ -31,6 +32,9 @@ public class ClientServiceImplUTest {
 
     @Mock
     private ClientRepository clientRepository;
+
+    @Mock
+    private DomainEventPublisher domainEventPublisher;
 
     @Mock
     private RestTemplate restTemplate;
