@@ -627,6 +627,10 @@ Move all client and project readers off the old listener and verify reads on
 an approved replacement before moving those writers or attempting their
 canary writes. The old JVM-local EhCache can otherwise serve stale clients
 and projects after a write to the hardened app.
+Before the production freeze, require the
+[real-provider staging password recovery drill](infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+a partial reverse-replication password rotation, a fresh retry with a
+bumped version, and a successful replica login with the latest secret.
 Keep unauthenticated writers, including `/user` writers, on the legacy DC
 app until the production freeze, then drain them there. Before retiring the old listener or starting
 cutover, verify an IAP-backed replacement for every writer and method/route
@@ -827,6 +831,8 @@ against the approved digest, restored connector and verified environment.
 Reject a saved plan with any Cloud Run service or revision change.
 DC failback stays unavailable until DC is repaired and reverse replication
 is re-attested. Run [both timed staging PITR rehearsals](docs/migration/cloud-run-releases.md#timed-staging-pitr-rehearsals).
+Inject the outage immediately after the final primary marker is acknowledged
+and count the measured acknowledgement-to-outage delay in the rehearsal RPO.
 On either path, missing evidence, RPO over five minutes, or RTO over one
 hour blocks production cutover. RTO ends when normal Cloud Run traffic
 resumes after the canaries and `LATEST` rechecks.
@@ -1105,6 +1111,10 @@ configure at least one minimum instance so jobs can run without HTTP traffic.
 
 During failback:
 
+Before production failback, pass the [staging rehearsals](docs/migration/cloud-run-releases.md#dc-failback):
+the read-only API switch uses no writer backend, and a Quartz peer must
+clear the exact fired-trigger row stranded by a mid-execution kill without
+replaying the interrupted scheduled run.
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the

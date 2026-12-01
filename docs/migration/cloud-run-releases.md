@@ -436,6 +436,12 @@ probes, never evidence of health.
    wrong-audience JWTs cannot write to protected routes. Stop and drain
    legacy writes before allowing writes on the hardened app sharing its
    database. Do not reopen the legacy listener as a fallback.
+   Before freezing production writes, require evidence from
+   [#86's real-provider staging password recovery drill](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   a new Secret Manager version paired with a failed Cloud SQL user update,
+   a fresh gated retry with another password version bump and both targets,
+   and a successful replica login using the latest secret. Record versions
+   and outcomes, never the secret value. Mocked results do not pass this gate.
    <a id="liquibase-status-pre-freeze"></a>
    Before freezing writes, verify the live staging jobs defined by [#86 at `1ea109fb`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/run.tf).
    The fixed status job uses the update job's runtime identity, database
@@ -1087,8 +1093,20 @@ Terraform rejects either DC route without `dc_failback.verification_domain`.
 The private HTTPS listener must serve a trusted certificate for that name;
 all DC backends use it for TLS SNI and certificate validation, independent
 of the HTTP host.
-Before production failback, pass and record the staging rehearsal with a
-stranded Quartz trigger as described there.
+Before production failback, pass and record
+[#86's staging Quartz rehearsal](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+After the DC scheduler clears the trigger stranded by the Cloud Run
+instance, kill one of two clustered DC schedulers mid-execution in staging.
+Record the owning instance, fired entry ID and scheduled fire time. Require
+the surviving peer to clear that exact row without replaying that scheduled
+run; a later normal fire does not count as a replay.
+Also rehearse read-only API routing in staging with Quartz off, writers
+paused, `dc_failback.api_read_only = true` and `dc_writer_replacement = null`.
+Verify primary and retained API reads and the primary paging probe on DC,
+and require Cloud Armor HTTP 502 for a harmless signed non-GET/HEAD request
+on each API hostname. Restore the staging API route to Cloud Run without
+running the writer canary, before rehearsing write-capable failback.
+The canary-host checks below apply only to write-capable failback.
 Pass the [API rate-limit preflight](#api-rate-limit-preflight) before
 freezing writes or switching the API to DC.
 Pass the [production paging preflight](#production-paging-preflight)
@@ -1509,13 +1527,16 @@ transactions, stop the reverse-replication channel at an idle boundary
 before writing the marker. Keep apply stopped through reconciliation so
 the marker cannot reach DC; keep DC read-only and serving health.
 Record the marker's acknowledgement timestamp independently, stop the
-marker writer, and keep all staging writes paused or denied until the
-simulated outage. Record evidence from the rehearsal write log that no
-write was acknowledged after the marker.
-Before reconciliation, measure RPO from the restore-point timestamp to
-that last acknowledged primary write. Record both timestamps; do not
-substitute the DC replica's timestamp. In the healthy-DC drill, record
-the marker transaction's GTID and verify it is in the former primary's
+marker writer, and inject the outage immediately after acknowledgement
+with all staging writes still paused or denied. Record the injection
+timestamp, time elapsed since acknowledgement, and rehearsal write-log
+evidence that no later write was acknowledged.
+Before reconciliation, calculate the rehearsal RPO as the gap from the
+restore-point timestamp to that last acknowledged primary write **plus**
+the measured delay from acknowledgement to outage injection. Record the
+restore-point timestamp; do not substitute the DC replica's timestamp.
+In the healthy-DC drill, record the marker transaction's GTID and verify
+it is in the former primary's
 final post-drain GTID set but absent from both DC and the restored
 instance. Require the primary-only GTID reconciliation to find that
 transaction in the preserved evidence, recover the marker on the restored
@@ -2105,12 +2126,15 @@ backends, and fresh `snowman` check-ins after the database checkpoint and within
 22.5 seconds, matched to serving instances via the revision's logs. CI
 does not query SQL. On any failure or interruption before confirmation it
 re-pins to maintenance; do not enter `checks-passed` if a check fails.
-Restore both DC routes to the still-serving read-only DC app on failure
-with `dc_failback.api_read_only = true` and
-`dc_failback.write_canary_verified = false` in the same apply. Finish
-tag/private URL cleanup and leave the Cloud Run write deny enabled.
-Only after #86 and #95's
-post-switch checks pass, verify DNS and signed-in IAP on the production host
+On failure, restore both DC routes to the still-serving read-only DC app
+in one interactive apply: set `dc_failback.route_health = true`,
+`dc_failback.route_api = true`, `dc_failback.api_read_only = true`, and
+`dc_failback.write_canary_verified = false`, even if the failed switch left
+the previous canary attestation in place. End both failback snoozes before
+the rollback apply and confirm signed reads and public health on DC
+afterward. Finish tag/private URL cleanup and leave the Cloud Run write deny
+enabled. Only after #86 and #95's post-switch checks pass, verify DNS and
+signed-in IAP on the production host
 and restore latest-revision routing with
 `bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$RETURN_REVISION"`.
 Keep CI and Terraform changes paused. If the helper refuses, keep the traffic
