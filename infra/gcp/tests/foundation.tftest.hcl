@@ -479,6 +479,32 @@ run "reject_liquibase_as_synthetic_probe_runtime_account" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
+run "reject_liquibase_executor_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_status_operator_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-status-operator@snowman-test.iam.gserviceaccount.com"
+    enable_liquibase_job                      = true
+    liquibase_status_operator_member          = "serviceAccount:snowman-status-operator@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
 run "reject_ci_deployer_as_synthetic_probe_runtime_account" {
   command = plan
 
@@ -2837,8 +2863,65 @@ run "plan_post_retirement_pitr_fence_before_probe_attestation" {
   }
 }
 
+run "deploy_probe_before_post_retirement_pitr" {
+  command   = apply
+  state_key = "retired_pitr_probe"
+
+  plan_options {
+    target = [google_cloudfunctions2_function.iap_probe["read"]]
+  }
+
+  override_resource {
+    target = google_service_account.iap_probe_build["read"]
+    values = { member = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  override_resource {
+    target = google_storage_bucket_object.iap_probe["read"]
+    values = { md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  override_resource {
+    target = google_cloudfunctions2_function.iap_probe["read"]
+    values = { id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe" }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+}
+
 run "plan_post_retirement_pitr_during_first_probe_bootstrap" {
-  command = plan
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  plan_options {
+    target = [google_compute_security_policy.app, google_cloudfunctions2_function.iap_probe["read"]]
+  }
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
 
   variables {
     deployment_environment                    = "production"
@@ -2856,9 +2939,65 @@ run "plan_post_retirement_pitr_during_first_probe_bootstrap" {
   assert {
     condition = (
       toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
-      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+      google_cloudfunctions2_function.iap_probe["read"].id == "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe" &&
+      !var.iap_synthetic_probe_paging_enabled
     )
     error_message = "Post-retirement PITR must permit the write deny while the first probe remains non-paging."
+  }
+}
+
+run "reject_post_retirement_pitr_deny_lift_without_probe_attestation" {
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "plan_post_retirement_pitr_deny_lift_after_probe_attestation" {
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      !contains([for rule in google_compute_security_policy.app["app"].rule : rule.priority], 10) &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "After a passing probe is attested, the deny can lift with probe paging attached."
   }
 }
 

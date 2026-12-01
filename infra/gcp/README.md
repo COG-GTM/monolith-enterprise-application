@@ -273,6 +273,11 @@ its exact `logName` and resource labels (such as Cloud Run job name and
 location, or VM instance ID and zone), and verify writer identity where
 available. Logger name and severity alone do not establish provenance.
 
+Pass `-Dharness.send=true` for both the positive control and each rehearsal
+run. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
+without that flag even when the harness environment variables are set;
+those runs do not count.
+
 Before starting the dual-publish rehearsal, deploy the counters and alert
 in that project and run a positive control with the same harness and log
 export. Set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a
@@ -286,9 +291,11 @@ Before switching production
 consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
 requires **exactly one confirmation per harness payroll and invoice message and
 zero unconfirmed copies over the entire rehearsal**. In the measured runs use
-`MESSAGING_PROVIDER=both` and configure `HARNESS_JMS_BROKER_URL`. A run counts
-only if it prints `Pub/Sub target: Google Cloud project <rehearsal project>`
-with the actual rehearsal project ID and both payroll and invoice fixtures.
+`MESSAGING_PROVIDER=both` and configure `HARNESS_JMS_BROKER_URL`. A run
+counts only if it prints `Pub/Sub target: Google Cloud project <rehearsal project>`
+with the actual rehearsal project ID, the payroll and invoice topics their
+consumers subscribe to, and both fixtures. Verify each printed topic against
+the corresponding consumer subscription; swapped topics do not qualify.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
@@ -301,6 +308,12 @@ the pass/fail evidence. Zero unconfirmed copies alone can mean
 the harness never dual-published (for example, no provider or broker URL).
 If either requirement fails, keep consumers on ActiveMQ and investigate
 before rerunning the rehearsal.
+Before switching either consumer, inventory publishers on the actual
+`JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values those consumers read
+(`payroll-system-queue` and `invoice-system-queue` are only defaults).
+Use broker producer connections and queue owners, not just Snowman's
+configuration. Confirm delivery on the matching Pub/Sub topic from every
+publisher, directly or via a JMS-to-Pub/Sub bridge, before switching.
 An unconfirmed copy may arrive later; do not assume it is safe to replay.
 The REST and JMS diagnostic counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
@@ -4439,7 +4452,10 @@ and verify through the primary hostname.
    If the first probe is already deployed with bootstrap still set, keep
    bootstrap set through recovery until a fresh pass. Do not use the
    recovery plan to create the first probe: if the bootstrap plan has not
-   been applied, defer it until normal service returns.
+   been applied and no probe resources exist, leave the probe inputs unset
+   (and bootstrap off) through the deny lift. Use the first-probe
+   procedure in [production paging preflight](#production-paging-preflight)
+   after normal service returns.
 2. Restore Cloud SQL into a fresh instance. Use only the instance import
    and IAM database user steps of
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
@@ -4501,10 +4517,10 @@ and verify through the primary hostname.
    no-op. Review only; do not apply the saved plan. For the full interactive
    apply that removes the recovery deny below, again stop unless the plan
    leaves Cloud Run unchanged.
-   For a configured probe without a prior attestation, require a fresh
+   For a deployed probe without a prior attestation, require a fresh
    pass against the pinned normal revision while the deny is still live.
-   Clear bootstrap if set, attest, and enable paging with the approved channels before
-   lifting the deny. An unattested first-probe configuration must not
+   Clear bootstrap if set, attest, and enable paging with the approved channels
+   in the plan that lifts the deny. An unattested first-probe configuration must not
    be used to bypass the normal-mode paging checks.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
    verify the exact serving revision and Quartz before lifting the deny,

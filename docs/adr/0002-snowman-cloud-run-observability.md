@@ -227,7 +227,9 @@ reserve to total strictly less than 1,500 seconds. Reserve 320 seconds for
 normal releases or staging bootstrap, and 90 seconds for `first_cutover`
 or `update_dc_return`.
 To roll back a Cloud SQL schema change, use a reviewed forward changeset
-via the fixed update job, or the applicable PITR procedure if data was lost.
+via the guarded update job run by the separate Liquibase executor; CI
+publishes the reviewed image by digest only. If data was lost, use the
+applicable PITR procedure.
 Reserve `liquibase:rollback` for local or disposable databases. For legacy
 DC production, use a reviewed forward changeset or restore from backup;
 changeset 004's rollback truncates the `user` table.
@@ -719,6 +721,10 @@ rehearsal project's Cloud Logging, and set
 Restrict rehearsal-project log write access and use the approved harness's
 exact `logName`, resource labels and, where available, writer identity
 when selecting gate evidence. A logger name is not a trust boundary.
+Pass `-Dharness.send=true` for both the positive control and each rehearsal
+run. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
+without that flag even with the harness environment variables set, so
+those runs do not count.
 First, run a positive control through that same harness and log export:
 set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a nonexistent
 topic, and send one invoice harness message with disposable IDs reserved for
@@ -726,8 +732,10 @@ the control. Require the deployed counter to
 rise by exactly one and record the alert incident. If either check fails,
 the rehearsal cannot pass. Restore the valid topic and run with
 `MESSAGING_PROVIDER=both` and `HARNESS_JMS_BROKER_URL` configured. Count only
-runs that print the rehearsal Google Cloud project as the Pub/Sub target
-and both payroll and invoice fixtures, not emulator, skipped or JMS-only
+runs that print the rehearsal Google Cloud project as the Pub/Sub target,
+both payroll and invoice fixtures, and the topics their consumers subscribe
+to. Check each printed topic against the corresponding subscription; a swapped
+pair does not count. Exclude emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end
 of the last. After log ingestion catches up, query raw Cloud Logging entries
 by event timestamp within those exact bounds, not metric buckets. Exclude
@@ -739,6 +747,10 @@ whole recorded window. #85 blocks the production Pub/Sub consumer switch
 if either check fails. Zero unconfirmed copies alone could mean the harness
 never dual-published, such as when the provider or broker URL is unset.
 An unconfirmed copy might still arrive and must not be blindly replayed.
+Before switching either consumer, inventory publishers on the deployed
+`JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values, not only their defaults.
+Use broker producer connections and queue owners, and verify each publisher's
+delivery to the matching Pub/Sub topic, directly or via a JMS-to-Pub/Sub bridge.
 
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed

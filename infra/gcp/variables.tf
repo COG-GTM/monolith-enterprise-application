@@ -740,6 +740,14 @@ variable "iap_synthetic_probe_service_account_email" {
     ), var.iap_synthetic_probe_service_account_email)
     error_message = "Use a dedicated synthetic probe service account, not a Snowman workload or CI deploy service account."
   }
+
+  validation {
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains([
+      "serviceaccount:${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com",
+      lower(coalesce(var.liquibase_status_operator_member, "-")),
+    ], "serviceaccount:${var.iap_synthetic_probe_service_account_email}")
+    error_message = "Do not reuse the Liquibase executor or status operator service account as the synthetic probe."
+  }
 }
 
 variable "iap_synthetic_probe_paging_enabled" {
