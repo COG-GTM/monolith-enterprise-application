@@ -259,8 +259,9 @@ backend before shifting traffic. The same verified subject owns the same user
 row through either backend. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
-for verification. User write payloads use JSON request bodies, never a password in
-the URL or form parameters. Every app route rejects a `password` query parameter
+for verification. User writes accept JSON request bodies; `POST /user/update` also
+accepts legacy URL-encoded form bodies with the same ownership check. Send passwords
+only in the request body. Every app route rejects a `password` query parameter
 with HTTP 400 before routing, including case and percent-encoded variants.
 Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in

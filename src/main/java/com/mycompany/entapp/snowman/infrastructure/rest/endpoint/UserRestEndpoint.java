@@ -11,12 +11,16 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapp
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserRequestBodyLimit;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -26,11 +30,15 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.io.InputStream;
+
 @RestController
 @RequestMapping("/user")
 public class UserRestEndpoint {
 
     private final UserService userService;
+    private final FormHttpMessageConverter formConverter = new FormHttpMessageConverter();
 
     public UserRestEndpoint(UserService userService) {
         this.userService = userService;
@@ -49,6 +57,30 @@ public class UserRestEndpoint {
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         userService.createUser(user);
         return ResponseEntity.ok().build();
+    }
+
+    @RequestMapping(value = "/update", method = RequestMethod.POST, consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+    public ResponseEntity<Void> updateExistingUserForm(HttpServletRequest request,
+            @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) throws IOException {
+        var input = new ServletServerHttpRequest(request) {
+            @Override
+            public InputStream getBody() throws IOException {
+                return UserRequestBodyLimit.boundedBody(request.getInputStream(), request.getContentLengthLong());
+            }
+        };
+        var resource = new UserResource();
+        try {
+            var fields = formConverter.read(null, input);
+            resource.setUserId(Integer.parseInt(fields.getFirst("userId")));
+            resource.setUsername(fields.getFirst("username"));
+            resource.setPassword(fields.getFirst("password"));
+            resource.setEmail(fields.getFirst("email"));
+            resource.setFirstName(fields.getFirst("firstName"));
+            resource.setSecondName(fields.getFirst("secondName"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
+        }
+        return updateExistingUser(resource, caller);
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST, consumes = MediaType.APPLICATION_JSON_VALUE)
