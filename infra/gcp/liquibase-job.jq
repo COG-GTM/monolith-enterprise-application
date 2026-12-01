@@ -3,7 +3,11 @@ def desired_configuration:
       .creator, .lastModifier, .executionCount, .latestCreatedExecution,
       .terminalCondition, .conditions, .reconciling, .satisfiesPzs,
       .client, .clientVersion, .template.client, .template.clientVersion,
-      .template.template.containers[0].image);
+      .template.template.containers[0].image) |
+  if $job == "snowman-liquibase" and (.template.labels | type == "object") then
+    del(.template.labels["client.knative.dev/nonce"]) |
+    if .template.labels == {} then del(.template.labels) else . end
+  else . end;
 
 def pinned_execution:
   type == "object" and
