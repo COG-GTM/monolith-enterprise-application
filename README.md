@@ -344,8 +344,8 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; JSON and legacy user update form bodies above this size return HTTP 413 |
-| `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; time limit to read a bounded request body before HTTP 408, in addition to Jetty's idle timeout |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC matches the route, method, and content type first (405 or 415), then matched `/user` handlers authenticate where required (401) before reading. |
+| `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 On `/user` routes, method, content-type or IAP checks may return HTTP 405,
@@ -393,9 +393,11 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
-When no local projects are found, upstream enrichment has its own per-instance
-concurrency limit. Excess requests return HTTP 503 without waiting, even after a
-successful database read. Admitted enrichments share the lookup's six-second deadline.
+When no local projects are found, concurrent lookups of the same client ID
+share one upstream enrichment slot. Each lookup has its own six-second
+deadline; the shared call has its own six-second budget and is canceled if
+no callers remain. If no slot is available for a new enrichment, the request
+returns HTTP 503 without waiting, even after a successful database read.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must

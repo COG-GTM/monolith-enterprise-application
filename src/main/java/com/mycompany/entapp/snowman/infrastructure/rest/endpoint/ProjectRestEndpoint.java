@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter.ConsumesForm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,7 @@ public class ProjectRestEndpoint {
         return ResponseEntity.ok(projectResource);
     }
 
+    @ConsumesForm
     @RequestMapping(value = "/create", method = RequestMethod.POST)
     public ResponseEntity<?> createProject(@Valid ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
@@ -48,6 +50,7 @@ public class ProjectRestEndpoint {
         projectService.deleteProject(projectId);
     }
 
+    @ConsumesForm
     @RequestMapping(value = "/update", method = RequestMethod.POST)
     public ResponseEntity<?> updateProject(ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);

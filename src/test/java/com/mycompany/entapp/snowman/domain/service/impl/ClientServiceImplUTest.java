@@ -411,7 +411,7 @@ public class ClientServiceImplUTest {
         var upstreamEntered = new CountDownLatch(limit);
         var upstreamResponse = new CompletableFuture<HttpResponse<String>>();
         var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}").join();
-        Mockito.when(clientRepository.getClient(1)).thenReturn(client);
+        Mockito.when(clientRepository.getClient(org.mockito.ArgumentMatchers.anyInt())).thenReturn(client);
         Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
             .thenAnswer(invocation -> {
                 upstreamEntered.countDown();
@@ -424,12 +424,13 @@ public class ClientServiceImplUTest {
         try {
             var admitted = new ArrayList<Future<Integer>>();
             for (int i = 0; i < limit; i++) {
-                admitted.add(callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus()));
+                int id = i + 1;
+                admitted.add(callers.submit(() -> mvc.perform(get("/client/" + id)).andReturn().getResponse().getStatus()));
             }
             assertTrue("Enrichments never reached the upstream", upstreamEntered.await(2, TimeUnit.SECONDS));
 
             long started = System.nanoTime();
-            mvc.perform(get("/client/1")).andExpect(status().isServiceUnavailable());
+            mvc.perform(get("/client/" + (limit + 1))).andExpect(status().isServiceUnavailable());
             assertTrue("Overload should not wait for upstream",
                 System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
             Mockito.verify(clientSystemHttpClient, times(limit)).sendAsync(any(HttpRequest.class), any());
@@ -442,6 +443,83 @@ public class ClientServiceImplUTest {
             Mockito.verify(clientSystemHttpClient, times(limit + 1)).sendAsync(any(HttpRequest.class), any());
         } finally {
             upstreamResponse.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
+    public void laterWaiterStillReceivesProjectsAfterTheFirstCallerTimesOut() throws Exception {
+        var requestStarted = new CountDownLatch(1);
+        var blockedUpstream = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}").join();
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                requestStarted.countDown();
+                return blockedUpstream;
+            });
+        var callers = Executors.newFixedThreadPool(2);
+        try {
+            var first = callers.submit(() ->
+                classUnderTest.getClient(1, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1200)));
+            assertTrue(requestStarted.await(1, TimeUnit.SECONDS));
+            var later = callers.submit(() -> classUnderTest.getClient(1));
+            awaitProjectWaiters(1, 2);
+            assertTrue(first.get(2, TimeUnit.SECONDS).getProjects().isEmpty());
+            assertTrue(!blockedUpstream.isCancelled());
+            blockedUpstream.complete(expected);
+            assertEquals(1, later.get(2, TimeUnit.SECONDS).getProjects().size());
+            Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            blockedUpstream.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    private void awaitProjectWaiters(int id, int count) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (classUnderTest.projectWaiterCount(id) != count && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertEquals("Registered enrichment waiters", count, classUnderTest.projectWaiterCount(id));
+    }
+
+    @Test
+    public void sameClientEnrichmentsShareOneSlotWhileAnotherClientCompletes() throws Exception {
+        int count = 5;
+        classUnderTest.setMaxConcurrentEnrichments(2);
+        var upstreamEntered = new CountDownLatch(1);
+        var blockedUpstream = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}");
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> getClient());
+        Mockito.when(clientRepository.getClient(2)).thenReturn(getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                if (request.uri().getPath().endsWith("/1/projects")) {
+                    upstreamEntered.countDown();
+                    return blockedUpstream;
+                }
+                return expected;
+            });
+        var callers = Executors.newFixedThreadPool(count + 1);
+        try {
+            var sameClient = new ArrayList<Future<Client>>();
+            for (int i = 0; i < count; i++) {
+                sameClient.add(callers.submit(() -> classUnderTest.getClient(1)));
+            }
+            assertTrue(upstreamEntered.await(2, TimeUnit.SECONDS));
+            awaitProjectWaiters(1, count);
+            assertEquals(1, callers.submit(() -> classUnderTest.getClient(2)).get(2, TimeUnit.SECONDS).getProjects().size());
+            blockedUpstream.complete(expected.join());
+            for (var call : sameClient) {
+                assertEquals(1, call.get(2, TimeUnit.SECONDS).getProjects().size());
+            }
+            Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            blockedUpstream.complete(expected.join());
             callers.shutdownNow();
             classUnderTest.stopClientLookups();
         }

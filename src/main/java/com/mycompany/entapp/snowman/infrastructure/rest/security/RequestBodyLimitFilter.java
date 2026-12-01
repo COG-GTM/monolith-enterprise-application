@@ -15,7 +15,9 @@ import org.eclipse.jetty.server.Request;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.util.UrlPathHelper;
@@ -26,6 +28,10 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
@@ -77,10 +83,7 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        var limited = new LimitedRequest(request, maxBytes, readTimeoutMs);
-        if ("/user".equals(path) || path.startsWith("/user/") || enforce(limited, response)) {
-            chain.doFilter(limited, response);
-        }
+        chain.doFilter(new LimitedRequest(request, maxBytes, readTimeoutMs), response);
     }
 
     private static MediaType parseContentType(String contentType) {
@@ -91,12 +94,65 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
         }
     }
 
+    @Target(ElementType.METHOD)
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface ConsumesForm {
+    }
+
+    public static class RejectUnexpectedBody implements HandlerInterceptor {
+        @Override
+        public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+            var limited = WebUtils.getNativeRequest(request, LimitedRequest.class);
+            if (limited != null && !consumesBody(handler) && declaresBody(limited)) {
+                closeConnection(request, response);
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return false;
+            }
+            return true;
+        }
+    }
+
     public static class Enforce implements HandlerInterceptor {
         @Override
         public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
                 throws IOException {
             var limited = WebUtils.getNativeRequest(request, LimitedRequest.class);
-            return limited == null || enforce(limited, response);
+            return limited == null || !consumesBody(handler) || enforce(limited, response);
+        }
+    }
+
+    private static boolean consumesBody(Object handler) {
+        if (handler instanceof HandlerMethod method) {
+            if (method.hasMethodAnnotation(ConsumesForm.class)) {
+                return true;
+            }
+            for (var parameter : method.getMethodParameters()) {
+                if (parameter.hasParameterAnnotation(RequestBody.class)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean declaresBody(HttpServletRequest request) {
+        if (request.getContentLengthLong() > 0) {
+            return true;
+        }
+        var encodings = request.getHeaders("Transfer-Encoding");
+        while (encodings.hasMoreElements()) {
+            for (String coding : encodings.nextElement().split(",")) {
+                if ("chunked".equalsIgnoreCase(coding.trim())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void closeConnection(HttpServletRequest request, HttpServletResponse response) {
+        if (request.getProtocol().startsWith("HTTP/1.")) {
+            response.setHeader("Connection", "close");
         }
     }
 
@@ -105,9 +161,7 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
             request.validateBody();
             return true;
         } catch (TimeoutException expired) {
-            if (request.getProtocol().startsWith("HTTP/1.")) {
-                response.setHeader("Connection", "close");
-            }
+            closeConnection(request, response);
             response.setStatus(HttpServletResponse.SC_REQUEST_TIMEOUT);
         } catch (ResponseStatusException tooLarge) {
             response.setStatus(tooLarge.getStatusCode().value());

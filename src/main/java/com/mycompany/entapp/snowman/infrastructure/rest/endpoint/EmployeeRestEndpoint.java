@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.EmployeeResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter.ConsumesForm;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,6 +33,7 @@ public class EmployeeRestEndpoint {
         return ResponseEntity.ok(employeeResource);
     }
 
+    @ConsumesForm
     @RequestMapping(value = "/create", method = RequestMethod.POST)
     public ResponseEntity createEmployee(@Valid EmployeeResource employeeResource) {
         Employee employee = EmployeeResourceMapper.mapEmployeeResourceToEmployee(employeeResource);
@@ -39,6 +41,7 @@ public class EmployeeRestEndpoint {
         return ResponseEntity.ok().build();
     }
 
+    @ConsumesForm
     @RequestMapping(value = "/update", method = RequestMethod.POST)
     public ResponseEntity updateExistingEmployee(@Valid EmployeeResource employeeResource){
         Employee employee = EmployeeResourceMapper.mapEmployeeResourceToEmployee(employeeResource);
