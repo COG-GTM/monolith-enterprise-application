@@ -908,6 +908,7 @@ run "forced_failback_fences_cloud_run_and_preserves_replication" {
   command = plan
 
   variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
     forced_failback_fence                     = true
     enable_liquibase_job                      = true
     require_cloud_sql_connector               = false
@@ -974,6 +975,7 @@ run "planned_failback_fences_sql_without_forced_api_deny" {
   command = plan
 
   variables {
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
     cloud_sql_failback_fence = true
   }
 
@@ -1155,6 +1157,26 @@ run "reject_return_write_fence_without_api_throttle" {
   expect_failures = [var.api_rate_limit]
 }
 
+run "reject_forced_failback_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    forced_failback_fence = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_planned_failback_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    cloud_sql_failback_fence = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
 run "reject_invalid_api_throttle_count" {
   command = plan
 
@@ -1220,6 +1242,7 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   command = plan
 
   variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
     rollback_window_open    = false
     reverse_replica_retired = true
     forced_failback_fence   = true

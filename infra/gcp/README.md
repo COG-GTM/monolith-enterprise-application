@@ -114,6 +114,14 @@ and staging results. If there is no threshold that accommodates legitimate
 peaks while protecting the backend, stop and revisit the limit or caller
 egress design rather than exempting the shared source.
 
+Set `api_rate_limit` in the **staging** tfvars separately from production.
+Enable it in a staging apply that does not attest, fence, or switch the
+API to DC, then record the shared-NAT no-429 evidence for that staging
+threshold. Require both the configured staging threshold and its passing
+evidence before any staging apply that attests cutover readiness, applies
+a cutover, failback or return fence, or routes the API to DC. A routed
+staging rehearsal can then verify the DC API's over-limit 429.
+
 Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
 to the recorded values in production before freezing writes. In a separate
 reviewed apply, enable the rule and check the live policies on the primary,
@@ -135,9 +143,9 @@ across all routes.
 
 Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
-from the rehearsed values. Terraform rejects cutover attestation, the
-cutover and return write fences, and switching the API to DC without a
-configured threshold. It cannot verify staging traffic or prevent a manual
+from the rehearsed values. Terraform rejects cutover attestation, cutover,
+failback and return fences, and switching the API to DC without a
+configured threshold in either environment. It cannot verify staging traffic or prevent a manual
 freeze; the operator must verify the evidence and live policies before
 pausing writers.
 
@@ -2184,7 +2192,8 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR, first clear `cutover_reverse_replication_verified` and set
+For PITR during the rollback window, first clear
+`cutover_reverse_replication_verified` and set
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
 off the restored instance until it passes the
@@ -2210,7 +2219,8 @@ Verify the DC scheduler is stopped and the restored instance has no Quartz
 check-ins newer than 22.5 seconds. Only then set
 `cutover_reverse_replication_verified = true` with
 `cutover_reverse_replication_instance_name` equal to the restored
-`cloud_sql_instance_name`. Keep fences in place if any check fails.
+`cloud_sql_instance_name`. Do not start a DC failback or route API traffic
+to DC before this fresh attestation. Keep fences in place if any check fails.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no

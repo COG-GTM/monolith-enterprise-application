@@ -175,9 +175,10 @@ variable "api_rate_limit" {
   validation {
     condition = var.api_rate_limit != null || !(
       var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
-      var.return_api_read_only || try(var.dc_failback.route_api, false)
+      var.return_api_read_only || var.forced_failback_fence ||
+      var.cloud_sql_failback_fence || try(var.dc_failback.route_api, false)
     )
-    error_message = "Configure and verify the staging-sized API rate limit before attesting cutover readiness, applying the cutover or return write fence, or routing the API to DC."
+    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
   }
 }
 
