@@ -2444,11 +2444,18 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    Leave Terraform in maintenance with Quartz off until
    removing the forced deny, as required by IAM restoration mode.
    Verify the exact serving revision, Cloud SQL target, public health and
-   Quartz check-ins. Only then remove priority 0 in the separate handoff
-   step 3, leaving the verified priority-10 deny in place. In that plan
-   set `maintenance_mode = false` and `quartz_enabled = true` to match
-   the serving revision; the plan must not change the service or create
-   a revision. Run the
+   Quartz check-ins. Save the separate handoff step 3 plan to remove only
+   the priority-0 deny, leaving the verified priority-10 deny in place.
+   Set `maintenance_mode = false` and `quartz_enabled = true` in its inputs
+   to match the serving revision; reject any Cloud Run service or revision
+   change in the refreshed saved plan. Immediately before applying it,
+   describe the live Cloud Run service and the named pinned revision.
+   Require 100% traffic still pinned by name to that Ready revision,
+   with the service template and revision still matching the approved
+   digest, restored connector target, and verified environment, including
+   `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. If there is drift,
+   leave priority 0 live and stop. Otherwise apply only the reviewed plan.
+   Run the
    primary-host PITR canaries below. Do not send writes to pre-DNS.
 4. When Cloud Run resumes normal traffic, leave `pitr_cloud_run_only`
    enabled. The one-hour Cloud Run recovery objective ends here;
