@@ -1274,7 +1274,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. Run an actual staging CI release authenticated by WIF as the configured
+4. With `maintenance_mode = true`, manually dispatch #92's
+   `dc-smoke.yml` workflow with `target: staging` and
+   `staging_bootstrap: true`, not the normal release or return modes.
+   Run this staging CI release authenticated by WIF as the configured
    CI deploy service account, without broader Cloud Run roles or an operator
    completing any release step. From the workflow logs, verify that identity
    publishes both images, updates and executes the Liquibase job, polls it
