@@ -174,7 +174,7 @@ def hold_project_reads():
 
 
 def check_unsigned_read_budget(assertion):
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    def check_four_admitted(executor, *, check_exemptions):
         with hold_project_reads():
             held = [executor.submit(expect, "GET", "/project/1", 200) for _ in range(4)]
             deadline = time.monotonic() + 3
@@ -187,14 +187,19 @@ def check_unsigned_read_budget(assertion):
             else:
                 raise AssertionError("Four unsigned project reads did not reach the MySQL lock")
             expect("GET", "/app/info", 503, retry_after="1", cache_control="no-store", timeout=2)
-            expect("GET", "/app/info", 200, assertion=assertion, timeout=2)
-            check_health()
+            if check_exemptions:
+                expect("GET", "/app/info", 200, assertion=assertion, timeout=2)
+                check_health()
             check(not any(response.done() for response in held), "A held project read finished before lock release")
         for response in held:
             response.result()
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        check_four_admitted(executor, check_exemptions=True)
+        check_four_admitted(executor, check_exemptions=False)
     expect("GET", "/app/info", 200)
     print("Shared unsigned read limit rejected app-info while four project reads were held; "
-          "signed app-info and health stayed available, and unsigned reads recovered", flush=True)
+          "signed app-info and health stayed available, and all four unsigned read permits recovered", flush=True)
 
 
 def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
