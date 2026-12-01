@@ -73,7 +73,7 @@ configuration needs confirmation before enabling delivery.
 Monthly incremental cost is TBD pending staging traffic and current Google Cloud
 pricing. Estimate from one existing probe, two SLOs, seven policies (including the
 foundation's API backend 5xx policy), one dashboard
-and two project log-based counters; check pricing for condition evaluation and
+and three project log-based counters; check pricing for condition evaluation and
 time series volume using expected log and request rates. No new compute instances
 or log sinks are planned.
 
@@ -81,7 +81,7 @@ or log sinks are planned.
 
 The Snowman service owner and on-call rotation are TBD as in ADR 0001. The
 [Terraform README](../../infra/gcp/README.md#cloud-run-observability) documents
-signals, staging verification and dependencies on app log emitters. To stop
+signals and staging verification using the cloud-ready build's log events. To stop
 delivery without changing application traffic or the existing probe, remove the
 channel IDs and review the resulting policy-only plan.
 

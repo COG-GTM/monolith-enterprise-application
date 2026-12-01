@@ -562,19 +562,22 @@ run "cloud_run_observability" {
   assert {
     condition = (
       google_project_service.foundation["logging.googleapis.com"].service == "logging.googleapis.com" &&
-      toset(keys(google_logging_metric.retries)) == toset(["jms", "rest"]) &&
+      length(google_logging_metric.integration_events) == 3 &&
       alltrue([
-        for metric in google_logging_metric.retries :
-        strcontains(metric.filter, "resource.labels.service_name = \"snowman\"") &&
-        one(metric.metric_descriptor).metric_kind == "DELTA" &&
-        one(metric.metric_descriptor).value_type == "INT64" &&
-        strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${metric.name}")
+        for key, event in {
+          jms_transport_interrupted = "activemq_transport_interrupted"
+          jms_transport_resumed     = "activemq_transport_resumed"
+          rest_retries              = "client_system_rest_retry"
+        } :
+        strcontains(google_logging_metric.integration_events[key].filter, "resource.labels.service_name = \"snowman\"") &&
+        endswith(google_logging_metric.integration_events[key].filter, "jsonPayload.formattedMessage = \"${event}\"") &&
+        one(google_logging_metric.integration_events[key].metric_descriptor).metric_kind == "DELTA" &&
+        one(google_logging_metric.integration_events[key].metric_descriptor).value_type == "INT64" &&
+        strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${google_logging_metric.integration_events[key].name}")
       ]) &&
-      strcontains(google_logging_metric.retries["jms"].filter, "continuing to retry.") &&
-      strcontains(google_logging_metric.retries["rest"].filter, "client_system_rest_retry") &&
-      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 7
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 8
     )
-    error_message = "The dashboard must present uptime, request health and both scoped log-based retry counters."
+    error_message = "The dashboard must present uptime, request health and all three scoped integration event counters."
   }
 
   assert {

@@ -42,7 +42,7 @@ rates exceed 6x.
 A separate alert covers p95 over the latency target for five minutes; the
 foundation's API backend alert detects load-balancer 5xx. The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
-both retry counters.
+the client-system retry and JMS transport event counts.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
@@ -50,18 +50,15 @@ Connect the staging Slack channel to the on-call bot out of band. With no channe
 IDs, policies can open incidents but do not notify Slack. Never put Slack credentials
 or webhook URLs in Terraform inputs.
 
-The retry counters use the structured Cloud Logging output from the
+The integration counters use the structured Cloud Logging output from the
 [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
-The JMS counter counts warnings from ActiveMQ's failover transport, not every
-connection attempt. This Terraform passes broker credentials but does not set
-`JMS_BROKER_URL`; the cloud-ready build defaults to plain `tcp://localhost:61616`.
-The staging deployment must configure an approved `JMS_BROKER_URL` using
-`failover:(ssl://...)` for the remote broker and exercise an operation that uses
-it before this counter can populate. The REST counter expects `ClientServiceImpl` to log the exact
-`formattedMessage` `client_system_rest_retry` once per actual retry, with no client
-identifier or URL. PR #89 does not emit that marker; it needs app-side
-instrumentation before this counter can populate. The final lookup-failed warning
-is not a retry event. In either chart, no data does not prove there were no retries.
+`ClientServiceImpl` emits `client_system_rest_retry` once per actual retry;
+`BrokerConnectionFactory` emits `activemq_transport_interrupted` and
+`activemq_transport_resumed` for transport transitions, not for each connection
+attempt. The counters match the logger and exact `formattedMessage`. The
+foundation sets `JMS_BROKER_URL` from the required deployment input
+`jms_broker_url`. Supply a credential-free `failover:(ssl://...)` URL to exercise
+broker failover and recovery; Terraform does not select the scheme or endpoints.
 
 ### Staging verification after ARB approval
 
@@ -77,10 +74,10 @@ DNS/TLS, app, database and Slack destination are ready:
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
 3. Generate controlled 5xx and slow authenticated requests. Verify the API backend
-   5xx, p95 and SLO burn incidents and their Slack delivery (allow for metric ingestion
-   and lookback windows). Once the staging deployment has a failover broker URL,
-   exercise ActiveMQ reconnect with an adapter invocation. After the REST marker is available, induce a retryable
-   client-system failure and verify both log-based counters in the dashboard.
+   5xx, p95 and SLO burn incidents and their Slack delivery (allow for metric
+   ingestion and lookback windows). Deploy the cloud-ready build, exercise an
+   ActiveMQ transport interruption and recovery with an adapter invocation, and
+   induce a retryable client-system failure. Verify all three integration counters.
 
 ## Before a future staging deployment
 

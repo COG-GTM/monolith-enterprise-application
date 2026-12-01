@@ -1,5 +1,5 @@
 locals {
-  dashboard_charts = {
+  dashboard_charts = merge({
     "HTTPS health check pass fraction" = {
       timeSeriesFilter = {
         filter = local.uptime_result
@@ -61,9 +61,14 @@ locals {
         }
       }
     }
-    "JMS reconnect warnings (5m count)" = {
+    }, {
+    for metric, title in {
+      jms_transport_interrupted = "JMS transport interruptions (5m count)"
+      jms_transport_resumed     = "JMS transport resumptions (5m count)"
+      rest_retries              = "Client-system REST retries (5m count)"
+      } : title => {
       timeSeriesFilter = {
-        filter = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.retries["jms"].name}\" AND ${local.run_scope}"
+        filter = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events[metric].name}\" AND ${local.run_scope}"
         aggregation = {
           alignmentPeriod    = "300s"
           perSeriesAligner   = "ALIGN_SUM"
@@ -71,17 +76,7 @@ locals {
         }
       }
     }
-    "Client-system REST retries (5m count)" = {
-      timeSeriesFilter = {
-        filter = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.retries["rest"].name}\" AND ${local.run_scope}"
-        aggregation = {
-          alignmentPeriod    = "300s"
-          perSeriesAligner   = "ALIGN_SUM"
-          crossSeriesReducer = "REDUCE_SUM"
-        }
-      }
-    }
-  }
+  })
 }
 
 resource "google_monitoring_dashboard" "snowman" {

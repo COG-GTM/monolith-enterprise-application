@@ -109,7 +109,7 @@ locals {
     }
     latency = {
       slo   = google_monitoring_slo.latency.id
-      steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS reconnect warnings and recent rollouts."
+      steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS transport interruptions and recoveries, and recent rollouts."
     }
   }
   burn_windows = {
@@ -215,27 +215,28 @@ resource "google_monitoring_alert_policy" "latency" {
   depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
 }
 
-resource "google_logging_metric" "retries" {
+resource "google_logging_metric" "integration_events" {
   for_each = {
-    jms = {
-      description = "ActiveMQ failover transport warnings that report ongoing reconnect attempts"
-      predicate = join(" AND ", [
-        "jsonPayload.loggerName = \"org.apache.activemq.transport.failover.FailoverTransport\"",
-        "jsonPayload.formattedMessage : \"continuing to retry.\"",
-      ])
+    jms_transport_interrupted = {
+      description = "ActiveMQ transport interruptions"
+      logger      = "com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
+      event       = "activemq_transport_interrupted"
     }
-    rest = {
+    jms_transport_resumed = {
+      description = "ActiveMQ transport resumptions"
+      logger      = "com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
+      event       = "activemq_transport_resumed"
+    }
+    rest_retries = {
       description = "Client-system REST retry events, one log entry per retry"
-      predicate = join(" AND ", [
-        "jsonPayload.loggerName = \"com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl\"",
-        "jsonPayload.formattedMessage = \"client_system_rest_retry\"",
-      ])
+      logger      = "com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl"
+      event       = "client_system_rest_retry"
     }
   }
 
-  name        = "${google_cloud_run_v2_service.app.name}_${each.key}_retries"
+  name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${local.run_scope} AND ${each.value.predicate}"
+  filter      = "${local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND jsonPayload.formattedMessage = \"${each.value.event}\""
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -244,6 +245,11 @@ resource "google_logging_metric" "retries" {
   }
 
   depends_on = [google_project_service.foundation["logging.googleapis.com"]]
+}
+
+moved {
+  from = google_logging_metric.retries["rest"]
+  to   = google_logging_metric.integration_events["rest_retries"]
 }
 
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
