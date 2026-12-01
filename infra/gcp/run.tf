@@ -1,7 +1,3 @@
-locals {
-  cloud_run_bootstrap_image = "us-docker.pkg.dev/cloudrun/container/hello"
-}
-
 resource "google_cloud_run_v2_service" "app" {
   name                 = "snowman"
   location             = var.region
@@ -52,7 +48,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
 
     containers {
-      image = coalesce(var.app_image, local.cloud_run_bootstrap_image)
+      image = coalesce(var.app_image, var.cloud_run_bootstrap_image)
 
       ports {
         container_port = 8090
@@ -144,7 +140,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
       }
 
       containers {
-        image = coalesce(var.liquibase_image, local.cloud_run_bootstrap_image)
+        image = coalesce(var.liquibase_image, var.cloud_run_bootstrap_image)
         args  = ["update"]
 
         env {

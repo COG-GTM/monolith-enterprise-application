@@ -20,6 +20,18 @@ variable "app_image" {
   }
 }
 
+variable "cloud_run_bootstrap_image" {
+  description = "Digest-pinned placeholder used when a Cloud Run workload is created before CI publishes its image."
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[^[:space:]@]+@sha256:[0-9a-f]{64}$", var.cloud_run_bootstrap_image))
+    error_message = "The Cloud Run bootstrap image must be pinned by its sha256 digest."
+  }
+}
+
 variable "liquibase_image" {
   description = "Optional digest-pinned Liquibase image to use on job creation instead of the placeholder. CI owns image updates."
   type        = string

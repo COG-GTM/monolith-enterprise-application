@@ -36,12 +36,16 @@ or test real service behavior.
   Secret Manager. Review existing settings before using a non-dedicated project.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Terraform creates the service
-  and enabled Liquibase job with `us-docker.pkg.dev/cloudrun/container/hello`
+  and enabled Liquibase job with the digest-pinned
+  `us-docker.pkg.dev/cloudrun/container/hello` in `cloud_run_bootstrap_image`
   unless their optional initial image inputs are pinned by digest (`image@sha256:…`).
   CI publishes and rolls out the real images; Terraform ignores image updates
   on both workloads. Do not execute the placeholder job or admit application
   traffic to the placeholder service. The service still needs its rollout
   configuration, even when bootstrapped before the app image is published.
+  The image input only controls creation, not whether CI has since deployed
+  the app. Keep its runtime configuration present so the CI image update can
+  start the real app without a separate Terraform rollout.
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
