@@ -148,8 +148,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and a #92 workflow compatible with that identity split
-are merged.
+executor identity and #92's split workflow are merged.
 
 CI publishes the reviewed image to Artifact Registry and records the digest
 and environment, then stops without changing or running the job. The separate
