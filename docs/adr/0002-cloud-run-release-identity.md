@@ -263,6 +263,10 @@ or staging a Quartz-enabled recovery revision, even at zero traffic.
 Healthy-DC reconciliation includes the former primary's final post-drain
 GTID set as well as DC's. An unknown boundary or unreadable transaction
 requires explicit, recorded data-owner approval of the unknown loss.
+Before rebuilding reverse replication in the healthy-DC path, install
+and verify the priority-10 write deny on the primary and any configured
+pre-DNS Cloud Run API policies. Keep the priority-0 forced deny live
+until reverse replication is re-attested.
 If a PITR canary POST gets no response, restore the
 deny, drain in-flight writes, and rerun the exact-name lookup without
 retrying the POST.

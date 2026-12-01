@@ -841,9 +841,12 @@ approved post-promotion Liquibase update runs and passes repeatable 008,
 reverse replication is verified, and both Quartz checks pass. Set
 `cutover_reverse_replication_instance_name` to the active
 `cloud_sql_instance_name`; clear both attestation inputs before a new
-DMS promotion or PITR adoption. After PITR during the rollback window, rebuild reverse replication
-from the restored instance and reattest only after the GTID, zero-lag and
-Quartz checks. If DC cannot serve health, use the
+DMS promotion or PITR adoption. For healthy-DC PITR during the rollback
+window, install and verify the priority-10 write deny on the primary and
+any configured pre-DNS Cloud Run API policies before rebuilding reverse
+replication from the restored instance. Keep the priority-0 forced deny
+live until re-attestation after the GTID, zero-lag and Quartz checks.
+If DC cannot serve health, use the
 [Cloud Run-only PITR branch](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health):
 keep the API on Cloud Run and move health, if it was on DC, before the
 forced deny when possible. If the deny is already

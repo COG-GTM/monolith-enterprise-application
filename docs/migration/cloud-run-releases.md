@@ -1487,6 +1487,12 @@ loss. Require explicit, recorded data-owner approval for unknown loss or
 any unrecovered valid commit before continuing or reseeding DC. Otherwise
 stop with DC untouched.
 
+Before rebuilding DC reverse replication, complete step 2 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence): install and verify
+the priority-10 write deny on the primary and any configured pre-DNS
+Cloud Run API policies. Keep the priority-0 forced deny live throughout
+the rebuild and until re-attestation is complete.
+
 Before leaving maintenance or enabling Quartz, rebuild DC replication
 from a consistent seed and fresh GTID boundary on reconciled Cloud SQL,
 not the old channel. Before starting the rebuilt channel, use the
@@ -1504,7 +1510,7 @@ before that fresh attestation; keep fences in place if any check fails.
 
 After re-attesting, keep routine writers and CI paused and leave
 `dc_failback.route_api = false`. With the maintenance revision still
-pinned, complete steps 2 and 3 of the
+pinned, complete step 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 routes or opening writes.
 Require the verified read-only DC health route before setting
