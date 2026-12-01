@@ -1431,7 +1431,7 @@ run "reject_production_attestation_without_paging_channels" {
     cutover_reverse_replication_instance_name = "snowman-mysql"
   }
 
-  expect_failures = [var.api_rate_limit]
+  expect_failures = [var.deployment_environment]
 }
 
 run "reject_targeted_production_fence_without_paging_channels" {
@@ -1448,7 +1448,7 @@ run "reject_targeted_production_fence_without_paging_channels" {
     target = [google_project_iam_member.cloud_sql]
   }
 
-  expect_failures = [var.api_rate_limit]
+  expect_failures = [var.deployment_environment]
 }
 
 run "allow_production_cutover_fence_with_paging_channels" {
@@ -1479,6 +1479,44 @@ run "allow_nonproduction_fence_without_paging_channels" {
   assert {
     condition     = length(google_monitoring_alert_policy.health_uptime.notification_channels) == 0
     error_message = "Nonproduction can leave paging channels empty."
+  }
+}
+
+run "reject_retired_production_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment  = "production"
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    notification_channels   = []
+  }
+
+  expect_failures = [var.deployment_environment]
+}
+
+run "allow_retired_production_with_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment  = "production"
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    notification_channels   = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  assert {
+    condition = (
+      toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
+      toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "Both production alerts must keep paging after reverse replica retirement."
   }
 }
 
@@ -1562,6 +1600,7 @@ run "reject_production_retirement_without_api_throttle" {
     reverse_replica_retired = true
     maintenance_mode        = false
     quartz_enabled          = true
+    notification_channels   = ["projects/snowman-test/notificationChannels/123"]
   }
 
   expect_failures = [var.api_rate_limit]

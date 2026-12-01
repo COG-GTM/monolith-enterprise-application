@@ -13,6 +13,14 @@ variable "deployment_environment" {
     condition     = contains(["production", "staging", "local"], var.deployment_environment)
     error_message = "Set deployment_environment to production, staging, or local."
   }
+
+  validation {
+    condition = var.deployment_environment != "production" || (
+      length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    )
+    error_message = "Set notification_channels to at least one non-empty on-call Cloud Monitoring channel for production."
+  }
 }
 
 variable "region" {
@@ -215,14 +223,6 @@ variable "api_rate_limit" {
       (var.deployment_environment == "production" && var.reverse_replica_retired)
     )
     error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, routing the API to DC, or retiring reverse replication in production."
-  }
-
-  validation {
-    condition = var.api_rate_limit == null || var.deployment_environment != "production" || !local.api_cutover_controls_enabled || (
-      length(var.notification_channels) > 0 &&
-      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
-    )
-    error_message = "Configure production on-call notification channels before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
   }
 }
 
