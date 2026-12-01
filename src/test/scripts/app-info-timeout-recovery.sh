@@ -99,6 +99,7 @@ printf 'Replacement API MySQL connection: %s\n' "$replacement_id"
 
 docker stop "$fixture" >/dev/null
 echo '$ curl /health (MySQL stopped)'
+sleep 1.1
 status=$(health)
 printf '%s\n' "$status"
 [[ "$status" == $'{"status":"DOWN"}\nHTTP 503' ]]
