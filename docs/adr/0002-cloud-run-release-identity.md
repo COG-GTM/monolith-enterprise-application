@@ -144,7 +144,9 @@ host. After the freeze, the main API probe must return HTTP 503 with
 `{"status":"DRAINED"}`. Move public `/health` only after these checks pass.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
-If a post-switch check fails, restore public `/health` to Cloud Run immediately.
+If a post-switch check fails, set `dc_failback.route_health = false` and apply
+immediately. If API routes moved, freeze DC writes and restore those routes
+separately to Cloud Run in maintenance mode using the Ticket 9 runbook.
 On return, restore public `/health` and any moved API routes to Cloud Run,
 verify health, and require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping

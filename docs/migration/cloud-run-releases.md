@@ -215,8 +215,13 @@ probe must also receive HTTP 200 and app-info JSON without redirects from
 request on the main API host must return HTTP 503 with `{"status":"DRAINED"}`.
 Keep Cloud Run in maintenance during the switch.
 
-Move public `/health` only after the DC checks pass. If any post-switch check
-fails, immediately restore public `/health` to Cloud Run and stop the cutover.
+Move public `/health` and shift API routes only after the DC checks pass. If
+any post-switch check fails, immediately set `dc_failback.route_health = false`
+and apply to restore public `/health` to Cloud Run. If API routes moved,
+freeze DC writes and restore those routes to the Cloud Run maintenance
+revision using the separate Ticket 9 routing procedure; `route_health` does
+not change API routing. Verify public health and the maintenance response on
+restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
