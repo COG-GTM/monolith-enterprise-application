@@ -6,11 +6,13 @@ import org.h2.tools.Server;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.JobPersistenceException;
 import org.quartz.Scheduler;
+import org.quartz.Trigger;
 import org.quartz.TriggerKey;
 import org.quartz.listeners.JobListenerSupport;
 import org.quartz.spi.JobFactory;
@@ -52,22 +54,22 @@ public class QuartzWorkerFailoverUTest {
     @Rule
     public TemporaryFolder files = new TemporaryFolder();
 
-    @Test(timeout = 55000)
+    @Test(timeout = 90000)
     public void survivorResumesTriggerHeldBeforeExecution() throws Exception {
         verifyFailover(KillPoint.ACQUIRED, false);
     }
 
-    @Test(timeout = 55000)
+    @Test(timeout = 90000)
     public void survivorResumesTriggerHeldDuringExecution() throws Exception {
         verifyFailover(KillPoint.EXECUTING, false);
     }
 
-    @Test(timeout = 80000)
+    @Test(timeout = 110000)
     public void freshDcSchedulerReleasesStrandedAcquiredTrigger() throws Exception {
         verifyFailover(KillPoint.ACQUIRED, true);
     }
 
-    @Test(timeout = 80000)
+    @Test(timeout = 110000)
     public void freshDcSchedulerReleasesStrandedExecutingTrigger() throws Exception {
         verifyFailover(KillPoint.EXECUTING, true);
     }
@@ -95,19 +97,20 @@ public class QuartzWorkerFailoverUTest {
         Path survivorEvents = files.newFile("survivor-events").toPath();
         Path workerLog = files.newFile("worker.log").toPath();
         Path barrier = workerEvents.resolveSibling("worker-at-barrier");
+        Path ready = workerEvents.resolveSibling("worker-ready");
         String schedulerName = "failover-probe-" + UUID.randomUUID();
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         String interval = coldStart ? "5000" : "400";
         var worker = new ProcessBuilder(java, "-cp", classpath, Worker.class.getName(), schedulerName, url,
-            workerEvents.toString(), barrier.toString(), killPoint.name(), interval)
+            workerEvents.toString(), barrier.toString(), killPoint.name(), interval, ready.toString())
             .redirectErrorStream(true).redirectOutput(workerLog.toFile()).start();
         try {
             try {
-                await(() -> !worker.isAlive() || Files.exists(barrier), Duration.ofSeconds(10));
-                assertTrue("Worker exited before reaching the barrier", worker.isAlive());
+                awaitWorkerFile(worker, ready, Duration.ofSeconds(35), "finish scheduler startup");
+                awaitWorkerFile(worker, barrier, Duration.ofSeconds(10), "reach " + killPoint);
             } catch (AssertionError failure) {
-                throw new AssertionError("Worker did not start its tick: " + Files.readString(workerLog), failure);
+                throw new AssertionError(failure.getMessage() + ": " + Files.readString(workerLog), failure);
             }
             var jdbc = new JdbcTemplate(dataSource(url));
             TriggerKey trigger = TriggerKey.triggerKey("simpleTrigger");
@@ -291,6 +294,7 @@ public class QuartzWorkerFailoverUTest {
             properties.add("quartzProperties", quartz);
             properties.add("schedulerName", schedulerName);
             if (task == null) {
+                properties.removePropertyValue("triggers");
                 properties.add("jobFactory", (JobFactory) (bundle, scheduler) ->
                     new ProbeJob(events, killPoint == KillPoint.EXECUTING ? barrier : null));
             } else {
@@ -307,6 +311,16 @@ public class QuartzWorkerFailoverUTest {
             Thread.sleep(50);
         }
         assertTrue("Timed out waiting for Quartz worker", condition.getAsBoolean());
+    }
+
+    private static void awaitWorkerFile(Process worker, Path signal, Duration timeout, String phase)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!Files.exists(signal) && worker.isAlive() && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue("Worker exited before it could " + phase, worker.isAlive());
+        assertTrue("Timed out waiting for worker to " + phase, Files.exists(signal));
     }
 
     private static List<Tick> ticks(Path events) {
@@ -350,6 +364,12 @@ public class QuartzWorkerFailoverUTest {
         public static void main(String[] args) throws Exception {
             try (var context = startScheduler(args[0], "worker", args[1], Path.of(args[2]),
                     Path.of(args[3]), KillPoint.valueOf(args[4]), args[5])) {
+                var scheduler = context.getBean(Scheduler.class);
+                var job = context.getBean("reportingSnapshotJob", JobDetail.class);
+                var trigger = context.getBean("simpleTrigger", Trigger.class);
+                trigger.getJobDataMap().remove("jobDetail");
+                Files.createFile(Path.of(args[6]));
+                scheduler.scheduleJob(job, trigger.getTriggerBuilder().startNow().build());
                 Thread.currentThread().join();
             }
         }
