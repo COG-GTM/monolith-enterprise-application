@@ -38,6 +38,11 @@ CI checks that public
 `/health` identifies a serving Cloud Run revision, except when the sole
 serving revision uses #86's exact bootstrap image and `/health` returns its
 distinctive Cloud Run placeholder page with HTTP 200.
+First cutover also accepts HTTP 200 with exactly `{"status":"UP"}` from
+the sole serving, explicitly pinned legacy maintenance revision if the
+operator attested that exact revision, it uses a digest-pinned image with
+maintenance on and Quartz off, and the response has exactly one
+`X-Snowman-Health-Origin: cloud-run` header.
 The `update_dc_return` dispatch keeps public health on DC and instead
 checks the live write deny, maintenance pin, and promoted database target
 before running Liquibase.
