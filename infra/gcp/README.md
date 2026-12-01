@@ -228,8 +228,12 @@ DNS/TLS, app, database and Slack destination are ready:
    allowlist (empty denies all). The listener is unauthenticated until
    cutover, when its port must close.
    Rehearse the
-   [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance)
-   and verify the hardened DC scheduler does not start until the old listener
+   [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
+   After DNS and signed-in checks pass, follow the same cutover procedure to
+   release the named API revision pin only if that verified revision is
+   still the latest created and ready revision. Verify the primary-host
+   health and signed-in read again after traffic follows latest.
+   Verify the hardened DC scheduler does not start until the old listener
    is retired, auto-restart is disabled, and every old JVM has exited.
    Before routing, compare each audience entry in order with its own live
    Cloud Run, DC verification, or DC API backend ID, as the failback procedure
@@ -278,8 +282,10 @@ DNS/TLS, app, database and Slack destination are ready:
    with its Terraform-configured inputs and no execution overrides, and
    confirm a fresh Quartz check-in. Remove the tag and disable
    the default URL before restoring Cloud Run routes. Keep public uptime
-   active and, if configured, require a fresh main-host probe pass on the
-   verified revision at 100% traffic before lifting the temporary write deny.
+   active. Confirm the return procedure switches from the temporary
+   maintenance pin to 100% following latest on the verified revision.
+   If configured, require a fresh main-host probe pass on that revision
+   before lifting the temporary write deny.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -404,6 +410,9 @@ DNS/TLS, app, database and Slack destination are ready:
   backend name. Cloud Run keeps this single audience; only the DC app needs
   the three-value list. DMS and staging bootstrap plans that omit the app do
   not need this input.
+  Cloud Run pins `REQUEST_BODY_MAX_BYTES=65536`. On `/user` routes, method
+  or content-type matching (HTTP 405 or 415) and required IAP authentication
+  (HTTP 401) can reject a request before the body-size check returns HTTP 413.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support `update` and `status --verbose`.
   Bundle the changelogs under `/liquibase/changelog/src/main/resources/db/`,
@@ -1129,13 +1138,29 @@ the snooze once the applicable checks pass, unless it has already expired.
 
    A check-in newer than 22.5 seconds blocks startup. Leave older DC rows
    for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
-   stopped. Only after all these gates pass, attest
+   stopped. Keep CI and other revision changes paused through cutover.
+   Record the verified `MAINTENANCE_REVISION` and pin 100% of traffic to
+   that named revision before deploying the API revision. Add only migrated
+   writers who delete other users' rows to `iap_admin_subjects` by their
+   verified IAP `sub`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
+   admin to owner-only writers or set the env var out of band.
+   Only after all these gates pass, attest
    `cutover_reverse_replication_verified = true` and deploy the approved
    cutover revision with `maintenance_mode = false` and
    `quartz_enabled = true`. Keep routine writes frozen through the cutover
    checks. Retain the attestation for the lifetime of this completed cutover,
    including failback and return. Reset it and restore safe defaults before
    another DMS promotion.
+
+   Use the private-tag and verifier setup in [Return traffic to Cloud
+   Run](#return-traffic-to-cloud-run), with `API_REVISION` as the
+   verified candidate. Keep the named maintenance revision at 100%;
+   require `return-check` to point to `API_REVISION` at 0% with its
+   revision-level minimum instance. Verify only its running instances
+   have fresh Quartz rows, matching their scheduler IDs to its startup
+   logs, and confirm recovery removed the recorded DC scheduler row.
+   On failure, clean up the tag and verifier access, keep maintenance
+   pinned, and do not move DNS. On success, retain the tag through step 5.
 
 4. Before switching production DNS, confirm the production DC failback
    backends are provisioned as described below. Apply the production `iap_access_members`
@@ -1156,9 +1181,22 @@ the snooze once the applicable checks pass, unless it has already expired.
      --format='yaml(status.traffic)'
    ```
 
-   Confirm the live configuration gives the named API revision 100% of
-   traffic. Verify its health and signed-in API access. If the allocation
-   or either check fails, keep DNS unchanged and routine writes frozen.
+   Confirm the named API revision has 100% and `return-check` still points
+   to it. Record the database clock in epoch milliseconds
+   (`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
+   Clear `return_verification_target` and remove the temporary job and its
+   grants using the return cleanup procedure. Then remove only the tag
+   (`gcloud run services update-traffic snowman --project=PROJECT_ID
+   --region=REGION --remove-tags=return-check`) and verify it is gone and
+   the named API revision still has 100%. Finish restoring tag access via
+   `prepared` then `disabled` as in the return cleanup.
+
+   Verify health and signed-in API access. Rerun the freshness query and
+   require a fresh Quartz check-in later than the recorded checkpoint
+   from each serving instance, matching scheduler IDs to the
+   `API_REVISION` logs, with no unexpected fresh rows. If allocation or
+   any verification fails, restore 100% to the named maintenance
+   revision, keep DNS unchanged and routine writes frozen.
    Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
@@ -1173,6 +1211,32 @@ the snooze once the applicable checks pass, unless it has already expired.
    the response. HTTP 200 alone is not a pass: the app can return the client
    without enrichment if the client-system call over the VPN fails. Stop
    before DNS if the expected project is absent.
+
+   **Before moving DNS or resuming routine writes**, inventory every
+   production writer and the methods and routes it uses, including
+   non-`/user` routes. Keep DC in maintenance and allow only approved
+   canaries on the writable Cloud Run API. Each writer must use its own
+   production credential on the approved pre-cutover HTTPS endpoint
+   through the production Cloud Run IAP backend, not the tag, and verify
+   an authorized call on each route it uses. Use approved disposable
+   data for writes and confirm the expected result.
+
+   Each cross-user delete writer must send `DELETE /user/{id}/delete`
+   for a separate approved disposable row not bound to that writer.
+   Require HTTP 200 and confirm deletion. An owner-only legacy delete
+   writer satisfies the production delete-route gate with a signed-in
+   `GET /user/{id}` returning HTTP 200 and its real row; never delete
+   that row. Rehearse each owner's delete in isolated Cloud Run staging
+   with the writer's own IAP identity and an approved disposable row
+   bound to it. Require HTTP 200 and confirm deletion without granting
+   admin access. Non-delete `/user` writers also verify ownership through
+   a signed-in GET of their real row.
+
+   If any writer check fails or routine writers cannot be kept paused,
+   stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
+   writes frozen, and do not reopen the private DC listener for writes.
+   The live writer canaries have not been exercised.
+
 6. At the production DNS move, switch migrated readers from the DC IAP
    verification hostname to the **primary IAP-protected API hostname backed
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
@@ -1183,32 +1247,41 @@ the snooze once the applicable checks pass, unless it has already expired.
    sign in or use approved programmatic IAP credentials before sending
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
-   Before deploying the cutover revision, add the verified IAP `sub` of
-   each migrated delete writer that deleted other users' rows to Terraform's
-   `iap_admin_subjects` list, which renders `IAP_ADMIN_SUBJECTS`.
-   Do not grant admin to owner-only writers or set the env var out of band.
-   Before resuming routine writes, each of those admin delete writers must use its
-   own production IAP identity on the primary Cloud Run API hostname to
-   send `DELETE /user/{id}/delete` for a separate approved disposable user
-   not bound to that writer. Require HTTP 200 and confirm the row was
-   deleted. This verifies each writer's admin authorization as well as IAP
-   access; another writer's success does not count.
-   Each owner-only or non-delete writer signs in as itself and verifies that
-   `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
-   row as a canary; doing so would remove the writer's IAP subject binding.
-   Stop the handoff if any required check fails. The live writer canary
-   has not been exercised.
    Before closing the unauthenticated DC writer port, require every caller
    using the hardened private listener to make a successful authorized call
    on the Cloud Run IAP API for each route it uses, not just `/user`.
    For an owner-only writer whose legacy route was `DELETE /user/{id}/delete`,
-   the signed-in GET of its real row above satisfies that route's gate; it
+   the pre-DNS signed-in GET of its real row satisfies that route's gate; it
    must never delete that row. Exercise the delete route with the cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
    An unverified caller blocks port closure and cutover sign-off. Keep DC
    in maintenance with writes blocked while resolving failures; do not
    use the private listener as a write fallback. Close the port only after
    all callers pass.
+
+7. After DNS and the signed-in checks pass, release the temporary named
+   revision pin so later Terraform revisions (including changes to
+   `IAP_AUDIENCE` after a backend replacement) can receive traffic. Keep CI
+   and other revision changes paused. Confirm the latest created and latest
+   ready revisions both still match the verified `API_REVISION`; if not,
+   retain the pin and stop to verify the intended revision.
+
+   ```sh
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
+   gcloud run services update-traffic snowman --project=PROJECT_ID --region=REGION \
+     --to-latest
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.latestReadyRevisionName,status.traffic)'
+   ```
+
+   Run the update only after the first check passes. Require a single
+   100% traffic target with `latestRevision: true` that resolves to
+   `API_REVISION`. Recheck health and a signed-in read on the primary
+   hostname. Only after those checks and the post-tag Quartz check pass,
+   remove any remaining tags from the maintenance revision, let in-flight
+   requests drain, delete it, and confirm it is absent and no longer
+   running. Keep routine writes and CI paused until these checks pass.
 
 ### First staging rollout after ARB approval
 
