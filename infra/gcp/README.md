@@ -2625,14 +2625,29 @@ granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend.
 Start with `dc_failback.route_health = false` and
 `dc_failback.route_api = false`, and record those routes, the normal Cloud Run
-revision, image digest, and Quartz setting. Save the Cloud Run service's live
-`spec.traffic` and `status.traffic` from
-`gcloud run services describe snowman --project=PROJECT_ID --region=REGION --format=json`.
-Record every percentage and tag, identifying which targets pin a named
-revision and which follow latest. Verify the original targets and tags
+revision, image digest, and Quartz setting. Save the Cloud Run v2 service's
+configured `traffic` array in the staging operator record, including every
+percentage, target type, named revision, and tag. Compare it with the live
+`trafficStatuses` and verify the original targets and tags
 can be restored safely; retain the recorded named revisions and do not
-start the rehearsal if any target cannot be restored. Pause routine
-writers and use the planned
+start the rehearsal if any target cannot be restored. Use the staging
+project, region, and a new path in the operator record for
+`STAGING_TRAFFIC_RECORD`:
+
+```bash
+staging_run_api() (
+  { set +x; } 2>/dev/null
+  local token
+  token=$(gcloud auth print-access-token) || return
+  curl --fail --silent --show-error --max-time 30 --header @- "$@" <<< "Authorization: Bearer $token"
+)
+set -o pipefail
+STAGING_SERVICE_API="https://run.googleapis.com/v2/projects/${PROJECT_ID:?Set the staging project}/locations/${REGION:?Set the staging region}/services/snowman"
+staging_run_api "$STAGING_SERVICE_API" | jq -e '.traffic | select(type == "array" and length > 0)' > "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}"
+```
+
+Stop if this command fails. Keep the staging service URL and record
+available through restoration. Pause routine writers and use the planned
 maintenance pin in step 4 (`maintenance_mode = true`, `quartz_enabled = false`).
 Keep `cloud_sql_failback_fence = false`, `forced_failback_fence = false`,
 `dc_failback.api_read_only = true`, `dc_failback.write_canary_verified = false`,
@@ -3171,15 +3186,21 @@ backend and stop if anyone other than the canary principal has access.
    passes. Recheck that the DC reverse channel is running, both DC MySQL
    read-only settings remain ON, and DC Quartz is still off.
    With CI paused, restore the exact recorded traffic policy, not just
-   the temporary 100% normal-revision pin. For 100% following latest, use
-   `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`.
-   Otherwise use `--to-revisions` with every recorded positive percentage:
-   use each original named revision, and use `LATEST` for any share that
-   followed latest (for example, `--to-revisions=REVISION_A=70,LATEST=30`).
-   Restore the recorded tag mappings, including tags with no traffic
-   share. Before restoring any latest target, verify the intended normal
-   revision is still the latest ready revision. Re-read `spec.traffic`
-   and `status.traffic`; require the recorded percentages, target types,
+   the temporary 100% normal-revision pin. Apply the full Cloud Run v2
+   `traffic` array in one traffic-only update so both positive and zero
+   shares stay attached to their recorded tags. Do not assign shares to
+   untagged revisions and add the tags afterward. Before restoring any
+   latest target, verify the intended normal revision is still the latest
+   ready revision.
+
+   ```bash
+   TRAFFIC_BODY=$(jq -ce 'select(type == "array" and length > 0) | {traffic: .}' "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}") &&
+     staging_run_api --request PATCH --json "$TRAFFIC_BODY" "${STAGING_SERVICE_API:?Set the staging service URL}?updateMask=traffic"
+   ```
+
+   Stop on error. Wait for the returned operation to complete successfully
+   and re-read `traffic` and `trafficStatuses` on the same service; require
+   the recorded percentages, target types,
    named revisions, and tags, with any latest target resolving to the
    verified normal revision. Recheck public health, signed reads, and the
    primary paging probe on the restored policy. If anything differs or
