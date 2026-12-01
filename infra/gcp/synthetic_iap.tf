@@ -8,6 +8,7 @@ resource "google_project_service" "iap_probe" {
   for_each = length(local.iap_probe) == 0 ? toset([]) : toset([
     "cloudbuild.googleapis.com",
     "cloudfunctions.googleapis.com",
+    "pubsub.googleapis.com",
     "storage.googleapis.com",
   ])
 

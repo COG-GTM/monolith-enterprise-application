@@ -184,6 +184,11 @@ run "monitor_signed_in_iap_read" {
   }
 
   assert {
+    condition     = google_project_service.iap_probe["pubsub.googleapis.com"].service == "pubsub.googleapis.com"
+    error_message = "Enable the Pub/Sub API required by Cloud Monitoring synthetic monitors."
+  }
+
+  assert {
     condition = (
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
