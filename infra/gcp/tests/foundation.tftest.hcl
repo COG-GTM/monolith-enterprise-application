@@ -907,7 +907,10 @@ run "seed_ci_owned_workload_images" {
 
   override_resource {
     target = google_service_account.run["liquibase"]
-    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+    }
   }
 }
 
@@ -2636,7 +2639,10 @@ run "grant_guarded_liquibase_execution" {
   override_resource {
     target          = google_service_account.run["liquibase"]
     override_during = plan
-    values          = { name = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+    }
   }
 
   assert {
