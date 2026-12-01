@@ -42,7 +42,7 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 8 (sources still compile with `-source/-target 1.7`; Maven 3.9, Jetty 9.4 and the build plugins need Java 8)
 - Maven
 - MySQL
  
