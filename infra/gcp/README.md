@@ -529,11 +529,13 @@ without removing any managed certificates or changing routes.
 
 Verify the new load balancer can complete trusted TLS for the primary
 hostname without moving DNS. Use the configured `domain` for
-`PRIMARY_HOST` and do not use `-k`:
+`PRIMARY_HOST` and do not use `-k`. Use `--noproxy '*'` on every
+`--resolve` probe: an HTTPS proxy can resolve the hostname itself and
+send the probe to the old DC endpoint rather than the pinned IP.
 
 ```sh
 LB_IP=$(terraform output -raw load_balancer_ip)
-curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
+curl --silent --show-error --noproxy '*' --output /dev/null --write-out '%{http_code}\n' \
   --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
 ```
 
@@ -1360,7 +1362,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    non-`/user` routes. As an ordinary signed-in user, send a disposable
    `POST /client/new` with a unique name and no projects through the
    primary hostname, pinned to the new load balancer IP with
-   `curl --resolve` so the primary TLS name and Host header are preserved.
+   `curl --noproxy '*' --resolve` so the connection uses the pinned IP
+   directly while preserving the primary TLS name and Host header.
    Require trusted TLS, HTTP 502, and a matching primary load balancer
    Cloud Armor deny log for the request, not an IAP denial or application
    error. Correlate the exact host, path, and a unique non-secret User-Agent.
@@ -1787,7 +1790,7 @@ traffic switch to provision the verification hostname.
    `API_HOST` to each hostname in turn, keeping verification-host SNI:
 
    ```sh
-   curl --silent --show-error --include \
+   curl --silent --show-error --include --noproxy '*' \
      --resolve 'VERIFICATION_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
      --header "Host: ${API_HOST}" 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
    ```
