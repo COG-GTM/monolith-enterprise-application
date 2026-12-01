@@ -234,7 +234,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "TARGET": "staging", "GH_TOKEN": "mock-token",
                          "GITHUB_REPOSITORY": "test/snowman", "STAGING_BOOTSTRAP": bootstrap,
                          "REPO_VARIABLES": json.dumps(empty), "ORG_VARIABLES": json.dumps(empty),
-                         "ENV_VARIABLES": "403", "CALLS": str(call_log)},
+                         "ENV_VARIABLES": "403", "CALLS": str(call_log), "GITHUB_ENV": str(Path(temp) / "environment")},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
