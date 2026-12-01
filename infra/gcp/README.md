@@ -35,8 +35,13 @@ or test real service behavior.
   it uses and manages the service-level audit logging configuration for Cloud SQL and
   Secret Manager. Review existing settings before using a non-dedicated project.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
-  secret containers before provisioning Cloud Run. Publish both images and supply
-  their verified, digest-pinned references (`image@sha256:…`); tags alone are rejected.
+  secret containers before provisioning Cloud Run. Terraform creates the service
+  and enabled Liquibase job with `us-docker.pkg.dev/cloudrun/container/hello`
+  unless their optional initial image inputs are pinned by digest (`image@sha256:…`).
+  CI publishes and rolls out the real images; Terraform ignores image updates
+  on both workloads. Do not execute the placeholder job or admit application
+  traffic to the placeholder service. The service still needs its rollout
+  configuration, even when bootstrapped before the app image is published.
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
@@ -260,7 +265,11 @@ before starting DMS. Do not run a full apply during migration.
 ### Before the first Liquibase update after DMS promotion
 
 1. After promotion and workload IAM login verification, provision the Liquibase
-   job with the intended image digest. From a MySQL session on the promoted
+   job and verify it references the intended Liquibase image digest. If it
+   already exists with the placeholder or another image, update its image
+   without executing it (Terraform ignores image changes). Do not trigger
+   a release that runs `update` automatically before this gate.
+   From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
 
    ```sql
@@ -297,8 +306,8 @@ before starting DMS. Do not run a full apply during migration.
    broker secrets or running Liquibase. This grants both workload service
    accounts `roles/cloudsql.client` and `roles/cloudsql.instanceUser`.
    Do not target the Cloud Run service yet.
-2. Publish the two workload images and pin their digests, populate the two broker
-   secret containers, and register `snowman-app` and `snowman-liquibase` as
+2. Populate the two broker secret containers, set the runtime URLs and secret
+   versions, and register `snowman-app` and `snowman-liquibase` as
    IAM service-account database users on the staging instance out of band,
    before attempting either workload's IAM login. Verify that the DC learns
    the private services range and that the administration client's prefix is
@@ -322,11 +331,15 @@ before starting DMS. Do not run a full apply during migration.
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
    as the IAM database user. For manual IAM login, omit `--auto-iam-authn` and
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
-3. Set `enable_liquibase_job=true` and plan and apply only
-   `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
-4. Follow the IAP audience setup above, review and apply a full plan without
-   targets, then verify VPN, DNS, HTTPS and IAP.
-   Do not run these staging bootstrap steps against the reserved DMS destination.
+3. Set `enable_liquibase_job=true` and leave the optional initial image inputs
+   unset. Follow the IAP audience setup above and review and apply a full
+   plan without targets. Leave traffic off the service until CI deploys the real
+   image. The IAP audience, client-system URL, broker URL and secret versions
+   must be ready before CI releases the app.
+4. Run the CI release to publish both images, update and execute the Liquibase
+   job, then deploy the app. Confirm the job succeeds before admitting traffic;
+   verify VPN, DNS, HTTPS and IAP. Do not run these staging bootstrap steps
+   against the reserved DMS destination.
 
 ### Verify DC failback before shifting API traffic
 

@@ -183,6 +183,14 @@ run "protected_foundation" {
 
   assert {
     condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].image == var.app_image &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == var.liquibase_image
+    )
+    error_message = "Explicit initial images must override the workload placeholders."
+  }
+
+  assert {
+    condition = (
       length(module.ha_vpn.tunnels) == 2 &&
       module.ha_vpn.tunnels["0"].gateway_interface == 0 &&
       module.ha_vpn.tunnels["1"].gateway_interface == 1 &&
@@ -256,6 +264,24 @@ run "reject_liquibase_task_timeout_above_limit" {
   }
 
   expect_failures = [var.liquibase_task_timeout_seconds]
+}
+
+run "bootstrap_cloud_run_without_published_workload_images" {
+  command = plan
+
+  variables {
+    app_image            = null
+    liquibase_image      = null
+    enable_liquibase_job = true
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/hello" &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/hello"
+    )
+    error_message = "Fresh staging must create the service and enabled job without a published workload image."
+  }
 }
 
 run "empty_dms_destination" {

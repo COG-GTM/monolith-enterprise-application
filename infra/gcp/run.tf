@@ -1,3 +1,7 @@
+locals {
+  cloud_run_bootstrap_image = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
 resource "google_cloud_run_v2_service" "app" {
   name                 = "snowman"
   location             = var.region
@@ -7,10 +11,7 @@ resource "google_cloud_run_v2_service" "app" {
   provider             = google-beta
 
   lifecycle {
-    precondition {
-      condition     = var.app_image != null
-      error_message = "Publish the Snowman image and set app_image to its digest before deploying the service."
-    }
+    ignore_changes = [template[0].containers[0].image]
 
     precondition {
       condition     = var.broker_secret_versions != null
@@ -51,7 +52,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
 
     containers {
-      image = var.app_image
+      image = coalesce(var.app_image, local.cloud_run_bootstrap_image)
 
       ports {
         container_port = 8090
@@ -121,10 +122,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
   deletion_protection = false
 
   lifecycle {
-    precondition {
-      condition     = var.liquibase_image != null
-      error_message = "Publish the Liquibase image and set liquibase_image to its digest before enabling the job."
-    }
+    ignore_changes = [template[0].template[0].containers[0].image]
   }
 
   template {
@@ -145,7 +143,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
       }
 
       containers {
-        image = var.liquibase_image
+        image = coalesce(var.liquibase_image, local.cloud_run_bootstrap_image)
         args  = ["update"]
 
         env {

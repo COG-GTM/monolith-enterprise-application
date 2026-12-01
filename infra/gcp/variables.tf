@@ -10,7 +10,7 @@ variable "region" {
 }
 
 variable "app_image" {
-  description = "Fully qualified, SHA-256-pinned Snowman image with the Cloud SQL Java connector."
+  description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string
   default     = null
 
@@ -21,7 +21,7 @@ variable "app_image" {
 }
 
 variable "liquibase_image" {
-  description = "Fully qualified, SHA-256-pinned Liquibase image with changelogs and the Cloud SQL Java connector."
+  description = "Optional digest-pinned Liquibase image to use on job creation instead of the placeholder. CI owns image updates."
   type        = string
   default     = null
 
