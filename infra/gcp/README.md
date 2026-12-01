@@ -472,7 +472,10 @@ DNS/TLS, app, database and Slack destination are ready:
    gates and programmatic writer canaries pass. Rehearse the production
    DNS handoff below, including removal of legacy AAAA records and
    authoritative and client-side A/AAAA checks before sending IAP credentials
-   to the DNS-resolved hostname. End the window only after the
+   to the DNS-resolved hostname. From an IPv6-only DNS64/NAT64 network,
+   verify a signed-in read on the staging primary and record the connected
+   peer matching a validated synthesized AAAA and the authorized response.
+   End the window only after the
    readers' signed-in reads pass on the primary Cloud Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
    It does not page, and traffic to that
@@ -882,6 +885,9 @@ DNS/TLS, app, database and Slack destination are ready:
    successful send. A successful new connection or a resumed count alone
    does not prove reconnection. Induce a retryable client-system failure and
    verify the REST retry counter.
+
+For the operational runbooks below, use curl 7.82.0 or later
+(`--json` requires 7.82.0; `--fail-with-body` requires 7.76.0).
 
 ## IAP inheritance preflight
 
@@ -1739,8 +1745,12 @@ for the approved Liquibase digest, and pass the
 [production paging preflight](#production-paging-preflight). Create the
 required observability policies before the first maintenance pin if the
 primary still serves normal traffic; otherwise finish the preflight's
-bootstrap before the freeze. Do not freeze writes if any check fails or
-a candidate digest changes.
+bootstrap before the freeze. In the staging
+cutover rehearsal, run the step 6 post-DNS signed-in probe on the staging
+primary hostname from an IPv6-only network that uses DNS64 and requires
+NAT64 to reach the IPv4-only staging load balancer. Record the verified
+NAT64 peer address and successful authorized read. Do not freeze production
+writes if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -2560,7 +2570,7 @@ If failback is aborted, end it before the route rollback. A later
    through the **primary IAP backend on the new load balancer**. Keep DNS
    unchanged and the primary `cutover_api_read_only` write deny active.
    Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID. Use Bash and curl 7.55+ to read the
+   credential and employee ID. Use Bash and curl to read the
    Authorization header from stdin without putting the token in curl's
    process arguments:
 
@@ -2604,6 +2614,13 @@ If failback is aborted, end it before the route rollback. A later
    hostname as a fallback for reads while DC is in maintenance.
    Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
+   For DNS64 clients, a matching AAAA answer is not enough: make that
+   signed-in probe from each affected client network over NAT64. Use
+   `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'` with the
+   signed request on the primary hostname, without `--resolve` or
+   redirects. Require trusted TLS, an HTTP 200 with the expected authorized
+   record, and a connected peer address matching one of the validated
+   synthesized AAAA answers. An IPv4 or proxied success does not count.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
    primary hostname. Keep routine writes paused through step 7's browser

@@ -18,7 +18,10 @@ def matches_primary(certificate, domain):
         name.lower()
         for name in re.findall(r"^\s*commonName\s*=\s*(.*?)\s*$", subject, re.MULTILINE)
     ]
-    san = re.fullmatch(r"DNS:([^,\s]+)", names.removeprefix(" critical").strip())
+    critical_prefix = " critical"
+    if names.startswith(critical_prefix):
+        names = names[len(critical_prefix):]
+    san = re.fullmatch(r"DNS:([^,\s]+)", names.strip())
     primary = domain.lower()
     return (
         result.returncode == 0

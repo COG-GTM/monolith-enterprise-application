@@ -234,6 +234,11 @@ DNS and the managed probes' resolver must return no AAAA answers. Operator
 and reader clients may accept only DNS64-synthesized AAAA answers that
 encode the same IPv4 under their resolver's NAT64 prefix per RFC 6052.
 Wait out cached legacy answers and recheck.
+In staging, verify a signed-in read on the primary from an IPv6-only
+DNS64/NAT64 network. In production, require the expected authorized
+response over NAT64 from each affected DNS64 client network. In both
+cases verify that the connected peer is one of the validated synthesized
+AAAA addresses; an IPv4 or proxied response does not qualify.
 End the outage only when the affected readers' signed-in reads pass on the primary Cloud Run API
 after DNS moves. The DC verification synthetic can fail in that window
 without paging, and its backend is outside the
