@@ -51,7 +51,9 @@ backend web service.
    database and grant access to the default development user:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
    script and its localhost-only account are for local development only.
-   Use the deployment-specific database accounts outside local development.
+   MySQL must match the JDBC connection to `'username'@'localhost'`;
+   a JDBC connection forwarded into a MySQL container is not local to that
+   server. Use deployment-specific accounts outside local development.
 2. Export the local development database settings in the shell used for Maven
    and the app:
 
@@ -476,10 +478,12 @@ Before the initial DMS load, have the DBA create
 include it in the DMS load and CDC. Keep it outside reverse replication
 filters, and do not grant the app or Liquibase access. Before freezing
 production writes, verify the table exists on both sides without writing
-to the Cloud SQL destination. Compare the exact MySQL versions (record
-`SELECT VERSION()` on both); Cloud SQL must not be newer than DC. Verify
-the maintenance deny window covers the entire cutover and leaves enough
-time for rollback. Do not start the freeze if any of these checks fail.
+to the Cloud SQL destination. Record `SELECT VERSION()` on both and compare
+the numeric major, minor, and patch components, ignoring vendor suffixes.
+Require the rehearsed MySQL 8.0 pair with Cloud SQL no newer than DC.
+Verify the Cloud SQL maintenance deny period covers cutover and the rollback
+window, with scheduled maintenance outside that period. Do not start the
+freeze if any check fails; if maintenance occurs, recheck both versions.
 
 Before freezing production writes, record the DC app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
@@ -541,8 +545,8 @@ instance remains. Only then complete the migration and promote Cloud SQL.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
 application traffic, recheck the exact MySQL versions; keep writes frozen
-if Cloud SQL is newer than DC. Run `mvn compile liquibase:update` against it. First
-confirm that no unrecorded changesets are pending as above; the update
+if Cloud SQL is newer than DC. Run `mvn compile liquibase:update` against it.
+First confirm that no unrecorded changesets are pending as above; the update
 must run only 008. Unlike `status`, the update runs 008's engine, column,
 and primary-key checks without changing the Quartz schema. Stop the cutover
 if the check fails.
@@ -1220,6 +1224,16 @@ backends deny non-GET/HEAD requests with HTTP 502. It is not the primary-only
 `cutover_api_read_only` fence used for initial cutover. Keep both return
 denies active through the route shift and post-switch verification.
 
+The Cloud SQL-to-DC channel was reset during failback; it cannot carry
+later DC writes back to Cloud SQL. Rehearse a forward DMS migration
+from DC MySQL to Cloud SQL before production return. With DC
+authoritative and Cloud SQL app and Liquibase writes fenced, create a new
+DMS job with DC as the source and a fresh Cloud SQL target for a full
+load plus CDC, including the probe schema. Before the return freeze,
+verify the probe table on both databases and repeat the version and
+maintenance-window checks above for the new target. Do not reuse stale
+Cloud SQL data as a seed or mark unreplayed GTIDs as executed.
+
 Before reconciliation or moving either public route, pause routine
 writers and Liquibase and block direct DC writers. Stop and drain DC
 Quartz and verify it is off before fencing DC MySQL or capturing the
@@ -1232,17 +1246,8 @@ After the fence and drain are verified, capture the complete
 Keep the DC write fence in place through the return, including the final
 app drain.
 
-The Cloud SQL-to-DC channel was reset during failback; it cannot carry
-later DC writes back to Cloud SQL. Rehearse a forward DMS migration
-from DC MySQL to Cloud SQL before production return. With DC
-authoritative and Cloud SQL app and Liquibase writes fenced, create a new
-DMS job with DC as the source and a fresh Cloud SQL target for a full
-load plus CDC, including the probe schema. Before the return freeze,
-verify the probe table on both databases and repeat the version and
-maintenance-window checks above for the new target. Do not reuse the
-stale Cloud SQL data as a seed or mark
-unreplayed GTIDs as executed. After the final DC fence and drain, let
-forward CDC apply through the captured boundary. Before taking a
+After the final DC fence and drain, let forward CDC apply through the
+captured boundary. Before taking a
 Cloud SQL seed, rebuilding DC reverse replication, or returning traffic,
 prove both of the following against that recorded DC boundary:
 
