@@ -153,7 +153,7 @@ variable "restore_workload_iam_under_forced_deny" {
 }
 
 variable "return_api_read_only" {
-  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during the return from DC."
+  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
   type        = bool
   default     = false
   nullable    = false
@@ -1017,11 +1017,11 @@ variable "reverse_replica_retired" {
   validation {
     condition = !var.reverse_replica_retired || (
       !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
-      !var.return_api_read_only && !var.cutover_api_read_only &&
+      !var.cutover_api_read_only &&
       var.return_tag_access == "disabled" &&
       !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
     )
-    error_message = "Do not combine reverse_replica_retired with cutover, failback, or return fences, temporary tag access, or live DC routes."
+    error_message = "Do not combine reverse_replica_retired with cutover or failback fences, temporary tag access, or live DC routes."
   }
 }
 

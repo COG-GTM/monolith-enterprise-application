@@ -236,7 +236,7 @@ run "programmatic_iap_is_opt_in" {
       length(google_monitoring_alert_policy.iap_probe) == 0 &&
       length(google_cloudfunctions2_function.iap_probe) == 0 &&
       length(output.maintenance_snooze_policy_names) == 5 &&
-      google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
     error_message = "Without a programmatic client, keep public health monitoring and paging available for health-only rollback without a signed-in probe."
@@ -1698,7 +1698,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
     condition = (
       google_monitoring_slo.availability.goal == 0.995 &&
       google_monitoring_slo.latency.goal == 0.95 &&
-      google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       google_monitoring_alert_policy.latency.enabled &&
@@ -1752,7 +1752,20 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   expect_failures = [var.reverse_replica_retired]
 }
 
-run "reject_reverse_replica_retirement_with_return_fence" {
+run "reject_reverse_replica_retirement_with_cutover_fence" {
+  command = plan
+
+  variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    cutover_api_read_only   = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "post_retirement_pitr_keeps_health_public_and_fences_api_writes" {
   command = plan
 
   variables {
@@ -1762,7 +1775,16 @@ run "reject_reverse_replica_retirement_with_return_fence" {
     return_api_read_only    = true
   }
 
-  expect_failures = [var.reverse_replica_retired]
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.public) == 1 &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_sql_user.reverse_replication) == 0 &&
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    )
+    error_message = "PITR after retirement must keep Cloud Run health public through the load balancer, retain workload grants, and fence writes without DC or tag access."
+  }
 }
 
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
@@ -3040,7 +3062,7 @@ run "cloud_run_observability" {
         for policy in concat(
           values(google_monitoring_alert_policy.slo_burn),
           [
-            google_monitoring_alert_policy.uptime,
+            google_monitoring_alert_policy.health_uptime,
             google_monitoring_alert_policy.latency,
           ]
         ) :
@@ -3053,14 +3075,14 @@ run "cloud_run_observability" {
 
   assert {
     condition = (
-      google_monitoring_alert_policy.uptime.enabled &&
-      endswith(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).filter, "metric.labels.check_id = \"snowman-health-test\"") &&
-      one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).threshold_value == 1 &&
-      one(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_COUNT_FALSE" &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      endswith(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter, "metric.label.check_id = \"snowman-health-test\"") &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE" &&
       one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).threshold_value == 800 &&
       one(one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_PERCENTILE_95"
     )
-    error_message = "Direct incidents must fire on multi-location uptime failures or service-wide p95."
+    error_message = "Direct incidents must fire on public uptime failures or service-wide p95."
   }
 
   assert {
@@ -3164,6 +3186,35 @@ run "reject_latency_threshold_at_one_hour" {
   expect_failures = [var.request_latency_threshold_ms]
 }
 
+run "public_health_uptime_pages_the_on_call_channels" {
+  command = plan
+
+  variables {
+    notification_channels = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-fixture"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter == "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"snowman-health-fixture\"" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_LT" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).duration == "60s" &&
+      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE"
+    )
+    error_message = "Failures of the existing public health check must trigger an alert on the on-call channels."
+  }
+}
+
 run "failback_prepares_dc_without_switching_health" {
   command = plan
 
@@ -3214,22 +3265,22 @@ run "failback_prepares_dc_without_switching_health" {
 
   assert {
     condition = (
-      google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "before applying the Cloud Armor fence on the forced path") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "while return tag access is prepared or private") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "X-Snowman-Health-Origin: cloud-run") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "10 requests per minute per source IP throttle on Cloud Run and DC") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "current published checker ranges and deployed rule priority") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "before applying the Cloud Armor fence on the forced path") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "DC listener access log") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "while return tag access is prepared or private") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "X-Snowman-Health-Origin: cloud-run") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "10 requests per minute per source IP throttle on Cloud Run and DC") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "current published checker ranges and deployed rule priority") &&
       alltrue([for alert in google_monitoring_alert_policy.slo_burn :
         strcontains(one(alert.documentation).content, "maintenance_snooze_policy_names") &&
         strcontains(one(alert.documentation).content, "applied both marker transactions") &&
         strcontains(one(alert.documentation).content, "Cloud Armor API throttle 429s also stop at the edge and do not enter either backend SLO.")
       ]) &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "End the failback snooze before applying the route rollback.") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For either rollback, apply dc_failback.route_api = false and leave /health on DC.") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "API maintenance response for planned rollback or HTTP 502 for forced rollback with the Cloud Armor fence active") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "End the failback snooze before applying the route rollback.") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "For either rollback, apply dc_failback.route_api = false and leave /health on DC.") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "API maintenance response for planned rollback or HTTP 502 for forced rollback with the Cloud Armor fence active") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "Protected API returned HTTP 429") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "frontend `https/request_count` if available") &&
@@ -3389,7 +3440,7 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 
   assert {
-    condition     = google_monitoring_alert_policy.uptime.enabled
+    condition     = google_monitoring_alert_policy.health_uptime.enabled
     error_message = "Public uptime paging must stay enabled after the health route switches to DC."
   }
 }
@@ -3476,7 +3527,7 @@ run "keep_alerting_after_dc_health_handoff" {
 
   assert {
     condition = (
-      google_monitoring_alert_policy.uptime.enabled &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       google_monitoring_alert_policy.latency.enabled &&

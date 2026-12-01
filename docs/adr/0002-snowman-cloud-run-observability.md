@@ -160,7 +160,7 @@ the status-only view using conditional `roles/logging.viewAccessor`,
 not project-wide log access. Only CI runs the fixed update job with the
 same approved digest.
 To roll back a Cloud SQL schema change, use a reviewed forward changeset
-via the fixed update job, or PITR if data was lost. Reserve
+via the fixed update job, or the applicable PITR procedure if data was lost. Reserve
 `liquibase:rollback` for local and legacy DC databases.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
@@ -250,8 +250,12 @@ restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
 Set maintenance on and Quartz off in Terraform, then clear both
-attestation inputs before adopting the restored Cloud SQL
-instance. Verify the DC reverse channel is stopped and idle before
+attestation inputs before adopting the restored Cloud SQL instance.
+Before changing the adopted instance, verify public health on the
+read-only DC listener and the live forced deny on the Cloud Run API
+policies, even when Cloud Run can roll revisions. Keep the API off DC
+and keep health on DC until return tag access is disabled and the public
+Cloud Run invoker is restored. Verify the DC reverse channel is stopped and idle before
 capturing its executed GTIDs. Preserve and reconcile later DC commits before any reseed; stop
 with DC untouched if any difference cannot be accounted for. Verify the
 rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
@@ -274,9 +278,10 @@ first, then apply the dependent connector and revision changes. Verify
 the new maintenance pin and both workloads' login access to the adopted
 instance only before changing the edge policy. Before removing the forced
 deny, verify the live GET/HEAD-only policy alongside it. After removing
-the forced deny, require a `return_api_read_only` Cloud Armor 502 for a signed write canary and
-HTTP 200 for a signed GET in staging and production once the verified
-non-maintenance revision serves through that Cloud Run API policy.
+the forced deny, require a `return_api_read_only` Cloud Armor 502 for a
+signed write canary and HTTP 200 for a signed GET in staging and
+production once the verified non-maintenance revision is serving. For
+PITR, run these canaries through the primary hostname only.
 Saved-plan review and live checks, not Terraform,
 enforce the order. The fence does not change the replication account.
 Rehearse the binlog audit in staging before relying on it in production.
@@ -364,6 +369,10 @@ Quartz operation without a live reverse channel. The Cloud Run SLOs,
 burn alerts, public uptime, and configured main-host paging and maintenance
 snooze coverage remain in place. The DC verification synthetic and DC
 API paging policy are no longer needed.
+For [PITR after DC retirement](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement),
+leave retirement set and put the method-specific write deny in place
+before adopting the instance. Keep DC routes, failback fences and private
+tag access disabled; verify through the primary hostname.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
 count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend

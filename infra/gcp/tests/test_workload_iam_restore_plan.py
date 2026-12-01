@@ -68,6 +68,14 @@ class WorkloadIamRestorePlanTest(unittest.TestCase):
         fixture["variables"]["forced_failback_fence"]["value"] = False
         self.check_gate(fixture, True)
 
+    def test_treats_empty_and_unset_optional_fields_equally(self):
+        fixture = plan()
+        for resource in fixture["resource_changes"]:
+            resource["change"]["before"]["condition"][0]["description"] = ""
+            resource["change"]["after"]["condition"][0]["description"] = None
+        fixture["resource_changes"][0]["change"]["after"]["condition"][0].pop("description")
+        self.check_gate(fixture, True)
+
     def test_rejects_replacements_without_maintenance_and_forced_deny(self):
         for key in ("forced_failback_fence", "restore_workload_iam_under_forced_deny",
                     "maintenance_mode", "quartz_enabled"):
@@ -76,6 +84,20 @@ class WorkloadIamRestorePlanTest(unittest.TestCase):
                 var = fixture["variables"][key]
                 var["value"] = not var["value"]
                 self.check_gate(fixture, False)
+
+    def test_post_retirement_allows_method_specific_deny_instead_of_forced(self):
+        fixture = plan()
+        fixture["variables"].update({
+            "forced_failback_fence": {"value": False},
+            "restore_workload_iam_under_forced_deny": {"value": False},
+            "return_api_read_only": {"value": True},
+            "reverse_replica_retired": {"value": True},
+        })
+        self.check_gate(fixture, True)
+        for key in ("return_api_read_only", "reverse_replica_retired"):
+            changed = deepcopy(fixture)
+            changed["variables"][key]["value"] = False
+            self.check_gate(changed, False)
 
     def test_rejects_changes_other_than_the_scope_replacement(self):
         fixture = plan()

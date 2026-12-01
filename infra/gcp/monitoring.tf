@@ -206,23 +206,29 @@ resource "google_monitoring_alert_policy" "slo_burn" {
   }
 }
 
-resource "google_monitoring_alert_policy" "uptime" {
-  display_name          = "Snowman HTTPS health probe failed"
+moved {
+  from = google_monitoring_alert_policy.uptime
+  to   = google_monitoring_alert_policy.health_uptime
+}
+
+resource "google_monitoring_alert_policy" "health_uptime" {
+  display_name          = "Snowman HTTPS health uptime"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channels
 
   conditions {
-    display_name = "At least two locations fail the health probe"
+    display_name = "Snowman public HTTPS health check failing"
+
     condition_threshold {
-      filter          = local.uptime_result
-      comparison      = "COMPARISON_GT"
+      filter          = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
+      comparison      = "COMPARISON_LT"
       threshold_value = 1
-      duration        = "120s"
+      duration        = "60s"
+
       aggregations {
-        alignment_period     = "60s"
-        per_series_aligner   = "ALIGN_NEXT_OLDER"
-        cross_series_reducer = "REDUCE_COUNT_FALSE"
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_FRACTION_TRUE"
       }
     }
   }
