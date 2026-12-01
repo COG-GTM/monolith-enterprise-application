@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.apache.activemq.ActiveMQConnectionFactory;
 import org.apache.activemq.transport.DefaultTransportListener;
 import org.apache.activemq.util.URISupport;
@@ -11,6 +12,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -35,6 +37,7 @@ public final class BrokerConnectionFactory {
         }
         ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(username.isEmpty() ? null : username,
             password.isEmpty() ? null : password, brokerUrl);
+        factory.setTrustedPackages(List.of(ProjectDTO.class.getPackageName(), "java.util", "java.sql"));
         factory.setTransportListener(new DefaultTransportListener() {
             @Override
             public void transportInterupted() {

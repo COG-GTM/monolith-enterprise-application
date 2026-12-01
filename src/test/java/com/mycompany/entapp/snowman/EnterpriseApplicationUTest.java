@@ -163,7 +163,8 @@ public class EnterpriseApplicationUTest {
                 }
             }
             for (String path : new String[]{"/user/1", "/client", "/unknown", "/health", "/health/"}) {
-                for (String key : new String[]{"password", "PASSWORD", "pass%77ord", "%2570assword"}) {
+                for (String key : new String[]{"password", "PASSWORD", "pass%77ord", "%2570assword",
+                        "password1", "PassWord%32", "%2570assword%2533"}) {
                     var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "?" + key + "=value"))
                         .timeout(Duration.ofSeconds(3)).build();
                     assertEquals(400, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());

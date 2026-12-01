@@ -162,9 +162,10 @@ mvn compile liquibase:update
 The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
 socket-factory URLs. There are no local database defaults.
-Do not embed credentials (including MySQL MFA keys `password1`, `password2`,
-and `password3`) in the URL; pass credentials separately so Liquibase does not
-log them.
+Do not embed credentials in the JDBC URL. Use a single `JDBC_PASSWORD` or
+the Cloud SQL IAM socket factory. Multi-factor MySQL password authentication
+is unsupported; `password1`, `password2`, and `password3` are not accepted
+in the URL.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
@@ -323,14 +324,17 @@ broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`
 When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.
-Snowman uses ActiveMQ Classic client 6.1.8. For
-[CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt),
-use a patched broker: 5.18.7 or later in 5.18.x, 5.19.0 or later in 5.19.x,
-or 6.1.6 or later in 6.1.x. The client upgrade does not patch a separate broker.
-Verify the version of each deployed broker, including failover endpoints,
-before rollout. To test a packaged JAR against a local ActiveMQ Classic
-5.19.0 distribution on Java 17, run
-`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-5.19.0`.
+Snowman uses ActiveMQ Classic client 6.3.3. The
+[Apache ActiveMQ Classic advisories](https://activemq.apache.org/components/classic/security)
+include OpenWire fixes in 6.2.7 and a broker fix for CVE-2026-74761 in
+6.3.2 and 5.19.11. Use at least 6.3.3 on 6.x or 5.19.11 on 5.x,
+and verify each deployed broker and failover endpoint
+against the current advisories before rollout. The client upgrade does
+not patch a separate broker.
+
+On Java 17, test the packaged JAR with
+`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-6.3.3`.
+Use a Classic 5.19.11 distribution for the mixed-version run.
 The smoke reads both messages with Snowman's client and DTOs; it verifies
 broker compatibility, not compatibility with the deployed consumers.
 
@@ -433,7 +437,7 @@ these readers have moved.
 **Owner-run live gate before moving writers:** The invoice-system and
 payroll-system owners must each verify their deployed consumer reads its
 fixture from the deployed broker. Produce the fixtures with Snowman's
-6.1.8 client, include nested projects in both, and require each consumer
+6.3.3 client, include nested projects in both, and require each consumer
 to confirm the complete message body. The local broker smoke does not
 satisfy this gate.
 
@@ -1046,10 +1050,9 @@ Apply `google_logging_project_exclusion.password_query_requests` separately
 first if needed. Verify the exclusion on both load-balancer and Cloud Run
 request entries. Match Snowman request URLs with a non-empty
 `password`, `password1`, `password2`, or `password3` query value when the key
-matches case-insensitively, using the same decoding coverage as
-`PasswordQueryFilter` uses for `password`. In #86, extend
-`local.password_query_url_pattern`: keep the literal and single-encoded
-alternatives and add second-pass alternatives for each encoded byte in
+matches case-insensitively after either of `PasswordQueryFilter`'s two
+decoding passes. In #86, verify `local.password_query_url_pattern`
+covers literal, single-encoded, and second-pass alternatives for each encoded byte in
 the key (including the existing UTF-8 long-s alternative). For example,
 `%70` can arrive as `%2570` or `%25%37%30`; match these per byte, not
 just when the whole key is encoded. Verify mixed encodings such as

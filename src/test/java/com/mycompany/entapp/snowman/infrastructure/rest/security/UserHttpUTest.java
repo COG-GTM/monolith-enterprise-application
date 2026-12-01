@@ -794,7 +794,8 @@ public class UserHttpUTest {
     @Test
     public void rejectsPasswordQueryParametersBeforeAuthenticationOrRouting() throws Exception {
         for (String path : new String[]{"/user/1", "/client/1", "/health", "/unknown"}) {
-            for (String key : new String[]{"password", "Password", "PASSWORD", "%70assword", "pass%77ord", "%2570assword"}) {
+            for (String key : new String[]{"password", "Password", "PASSWORD", "%70assword", "pass%77ord", "%2570assword",
+                    "password1", "password2", "password3", "PASSWORD1", "PassWord%32", "%2570assword%2533"}) {
                 mvc.perform(get(URI.create(path + "?first=ok&" + key + "=query-value")))
                     .andExpect(status().isBadRequest());
             }
@@ -805,6 +806,7 @@ public class UserHttpUTest {
                 .header(ASSERTION_HEADER, assertion(OWNER)))
             .andExpect(status().isOk());
         mvc.perform(get("/unknown?search=password")).andExpect(status().isNotFound());
+        mvc.perform(get("/unknown?password4=allowed&search=password2")).andExpect(status().isNotFound());
     }
 
     @Test

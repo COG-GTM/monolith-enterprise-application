@@ -29,7 +29,7 @@ public class PasswordQueryFilter extends OncePerRequestFilter {
         try {
             for (String parameter : query.split("[&;]")) {
                 String key = URLDecoder.decode(parameter.split("=", 2)[0], StandardCharsets.UTF_8);
-                if ("password".equalsIgnoreCase(key) || isDoubleEncodedPassword(key)) {
+                if (isPasswordKey(key) || isDoubleEncodedPassword(key)) {
                     return true;
                 }
             }
@@ -41,9 +41,14 @@ public class PasswordQueryFilter extends OncePerRequestFilter {
 
     private static boolean isDoubleEncodedPassword(String key) {
         try {
-            return key.indexOf('%') >= 0 && "password".equalsIgnoreCase(URLDecoder.decode(key, StandardCharsets.UTF_8));
+            return key.indexOf('%') >= 0 && isPasswordKey(URLDecoder.decode(key, StandardCharsets.UTF_8));
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    private static boolean isPasswordKey(String key) {
+        return "password".equalsIgnoreCase(key) || "password1".equalsIgnoreCase(key)
+            || "password2".equalsIgnoreCase(key) || "password3".equalsIgnoreCase(key);
     }
 }

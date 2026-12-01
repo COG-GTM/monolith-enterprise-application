@@ -45,6 +45,7 @@ public class QuartzSchemaValidationUTest {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/changelog/006_Quartz_JobStore.sql"));
             var checks = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(changelog)
                 .getElementsByTagName("sqlCheck");
+            statement.execute("SET SESSION group_concat_max_len = 4");
             assertEquals(List.of(), failedChecks(statement, checks));
             statement.execute("ALTER TABLE " + alterTable);
             try {

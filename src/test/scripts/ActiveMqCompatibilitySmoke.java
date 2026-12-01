@@ -17,10 +17,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Date;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,13 +28,24 @@ import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 class ActiveMqCompatibilitySmoke {
+    private static final String CLIENT_VERSION = "6.3.3";
+
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Pass the path to an extracted ActiveMQ Classic 5.19.0 distribution");
+            throw new IllegalArgumentException("Pass the path to an extracted ActiveMQ Classic distribution");
         }
         Path brokerHome = Path.of(args[0]).toAbsolutePath();
-        if (!Files.isRegularFile(brokerHome.resolve("lib/activemq-broker-5.19.0.jar"))) {
-            throw new IllegalArgumentException("Expected an ActiveMQ Classic 5.19.0 distribution");
+        String brokerVersion;
+        try (var jars = Files.newDirectoryStream(brokerHome.resolve("lib"), "activemq-broker-*.jar")) {
+            var matches = jars.iterator();
+            if (!matches.hasNext()) {
+                throw new IllegalArgumentException("Expected an ActiveMQ Classic broker JAR");
+            }
+            String filename = matches.next().getFileName().toString();
+            if (matches.hasNext()) {
+                throw new IllegalArgumentException("Expected exactly one ActiveMQ Classic broker JAR");
+            }
+            brokerVersion = filename.substring("activemq-broker-".length(), filename.length() - ".jar".length());
         }
         var metadata = new Properties();
         try (var stream = ActiveMQConnectionFactory.class.getResourceAsStream(
@@ -44,8 +55,8 @@ class ActiveMqCompatibilitySmoke {
             }
             metadata.load(stream);
         }
-        if (!"6.1.8".equals(metadata.getProperty("version"))) {
-            throw new IllegalStateException("Expected packaged ActiveMQ client 6.1.8");
+        if (!CLIENT_VERSION.equals(metadata.getProperty("version"))) {
+            throw new IllegalStateException("Expected packaged ActiveMQ client " + CLIENT_VERSION);
         }
         Path work = Files.createTempDirectory("snowman-activemq-smoke-");
         int port;
@@ -85,14 +96,12 @@ class ActiveMqCompatibilitySmoke {
             var payrollQueue = app.getBean("payrollJmsTemplate", JmsTemplate.class);
             invoiceQueue.setReceiveTimeout(5000);
             payrollQueue.setReceiveTimeout(5000);
-            var factory = app.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class);
-            factory.setTrustedPackages(List.of(ClientDTO.class.getPackageName(), "java.util"));
             try (var connection = app.getBean("connectionFactory", jakarta.jms.ConnectionFactory.class).createConnection()) {
                 connection.start();
-                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, 1);
+                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, brokerVersion, 1);
                 stopBroker(broker);
                 broker = startBroker(brokerHome, work, config, port, "second");
-                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, 2);
+                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, brokerVersion, 2);
             }
         } finally {
             if (broker != null) {
@@ -102,7 +111,7 @@ class ActiveMqCompatibilitySmoke {
     }
 
     private static void roundTrip(InvoiceSystemAdapter invoice, PayrollSystemAdapter payroll,
-            JmsTemplate invoiceQueue, JmsTemplate payrollQueue, int id) throws Exception {
+            JmsTemplate invoiceQueue, JmsTemplate payrollQueue, String brokerVersion, int id) throws Exception {
         var client = new ClientDTO();
         client.setClientId(id);
         client.setClientName("Invoice client " + id);
@@ -118,15 +127,18 @@ class ActiveMqCompatibilitySmoke {
         // Snowman's client and DTOs verify broker compatibility, not the deployed consumers.
         if (!(invoiceQueue.receive() instanceof ObjectMessage bill)
                 || !("ClientID-" + id).equals(bill.getJMSCorrelationID())
-                || !client.equals(bill.getObject())) {
+                || !(bill.getObject() instanceof ClientDTO receivedClient)
+                || !client.equals(receivedClient) || !hasSqlProjectDates(receivedClient.getProjectDTOS())) {
             throw new IllegalStateException("Invoice message did not round-trip");
         }
         if (!(payrollQueue.receive() instanceof ObjectMessage pay)
                 || !("EmployeeId-" + id).equals(pay.getJMSCorrelationID()) || !pay.getBooleanProperty("pristine")
-                || !employee.equals(pay.getObject())) {
+                || !(pay.getObject() instanceof EmployeeDTO receivedEmployee)
+                || !employee.equals(receivedEmployee) || !hasSqlProjectDates(receivedEmployee.getProjectDTOList())) {
             throw new IllegalStateException("Payroll message did not round-trip");
         }
-        System.out.println("Client 6.1.8 / external broker 5.19.0: invoice and payroll full bodies (including projects) matched "
+        System.out.println("Client " + CLIENT_VERSION + " / external broker " + brokerVersion
+            + ": invoice and payroll full bodies (including projects with SQL dates) matched "
             + (id == 1 ? "before restart" : "after failover reconnect"));
     }
 
@@ -134,15 +146,20 @@ class ActiveMqCompatibilitySmoke {
         var project = new ProjectDTO();
         project.setProjectId(id);
         project.setProjectTitle(title);
-        project.setDateStarted(Date.from(Instant.parse("2025-01-15T10:30:00Z")));
-        project.setDateEnded(Date.from(Instant.parse("2025-03-20T17:45:00Z")));
+        project.setDateStarted(Date.valueOf("2025-01-15"));
+        project.setDateEnded(Date.valueOf("2025-03-20"));
         return project;
+    }
+
+    private static boolean hasSqlProjectDates(Collection<ProjectDTO> projects) {
+        return projects.stream().allMatch(project ->
+            project.getDateStarted() instanceof Date && project.getDateEnded() instanceof Date);
     }
 
     private static Process startBroker(Path home, Path work, Path config, int port, String attempt) throws Exception {
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Dactivemq.home=" + home, "-Dactivemq.base=" + home, "-Dactivemq.conf=" + home.resolve("conf"),
-            "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", "xbean:" + config.toUri());
+            "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", "xbean:" + config);
         Process process = builder.redirectErrorStream(true).redirectOutput(work.resolve(attempt + ".log").toFile()).start();
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         try {
