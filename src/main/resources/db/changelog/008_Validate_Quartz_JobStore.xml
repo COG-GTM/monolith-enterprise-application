@@ -75,10 +75,12 @@
                         'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS',
                         'QRTZ_PAUSED_TRIGGER_GRPS', 'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
             </sqlCheck>
-            <sqlCheck expectedResult="0">
+            <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA = DATABASE() AND LEFT(TABLE_NAME, 5) = 'QRTZ_'
-                    AND COALESCE(ENGINE, '') &lt;&gt; 'InnoDB'
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND ENGINE = 'InnoDB'
+                    AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS',
+                        'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS',
+                        'QRTZ_PAUSED_TRIGGER_GRPS', 'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
             </sqlCheck>
         </preConditions>
         <sql>SELECT 1</sql>
