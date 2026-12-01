@@ -226,6 +226,9 @@ transaction stalls while starting or committing. The read-only lookup sets
 a JDBC network timeout before transaction setup, capped at the remaining
 budget plus 500 ms even if the URL sets `socketTimeout=0`. The pool restores
 the normal timeout on reuse. Lookup workers are limited to the JDBC pool size.
+If they're busy, requests wait for a worker only until their existing deadline.
+The client lookup route responds with HTTP 503 if it cannot finish the database
+lookup in time.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must

@@ -15,6 +15,7 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -27,6 +28,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.URI;
 import java.net.SocketTimeoutException;
@@ -35,6 +37,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -43,7 +46,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -51,6 +56,8 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @RunWith(MockitoJUnitRunner.class)
 public class ClientServiceImplUTest {
@@ -297,6 +304,38 @@ public class ClientServiceImplUTest {
         assertTrue(stalled.isCancelled());
         assertEquals(42, enriched.getProjects().iterator().next().getId());
         Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void saturatedLookupWaitsUntilDeadlineAndReturns503() throws Exception {
+        classUnderTest.setLookupWorkers(1);
+        var workerEntered = new CountDownLatch(1);
+        var releaseWorker = new Semaphore(0);
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> {
+            workerEntered.countDown();
+            releaseWorker.acquireUninterruptibly();
+            return null;
+        });
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var callers = Executors.newSingleThreadExecutor();
+        try {
+            var first = callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus());
+            assertTrue("First lookup never entered its worker", workerEntered.await(3, TimeUnit.SECONDS));
+            long started = System.nanoTime();
+            mvc.perform(get("/client/2")).andExpect(status().isServiceUnavailable());
+            Duration wait = Duration.ofNanos(System.nanoTime() - started);
+            assertTrue("Saturated lookup did not wait for its deadline: " + wait,
+                wait.compareTo(Duration.ofSeconds(5)) >= 0 && wait.compareTo(Duration.ofSeconds(7)) < 0);
+            assertEquals(503, first.get(1, TimeUnit.SECONDS).intValue());
+            Mockito.verify(clientRepository, Mockito.never()).getClient(2);
+            Mockito.verifyNoInteractions(clientSystemHttpClient);
+        } finally {
+            releaseWorker.release();
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
     }
 
     @Test

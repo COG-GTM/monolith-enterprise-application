@@ -15,6 +15,9 @@ public final class ClientLookupDeadline {
     }
 
     public static <T> T call(long deadline, Callable<T> lookup) throws Exception {
+        if (deadline - System.nanoTime() <= 0) {
+            throw new SQLTimeoutException("Client lookup deadline expired before connection checkout");
+        }
         DEADLINE.set(deadline);
         try {
             return lookup.call();
