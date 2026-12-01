@@ -2256,8 +2256,10 @@ traffic switch to provision the verification hostname.
 
 ### Outage-forced failback fence
 
-Rehearse this path and its return in staging. Use this API fence only if
-Cloud Run cannot roll a maintenance revision. The API fence is not
+Rehearse this path and its return in staging. For failback, use this API
+fence only if Cloud Run cannot roll a maintenance revision. Rollback-window
+PITR uses the same deny for IAM adoption regardless of rollout availability.
+The API fence is not
 permission to promote DC: Cloud SQL must be reachable to complete the
 final GTID/binlog audit and source recheck in the
 [shared database fence](#cloud-sql-database-fence-for-both-failback-paths).
@@ -2276,22 +2278,22 @@ off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
 Use the restored instance as the target for the import, IAM, connector,
 and maintenance revision steps only; do not run DMS promotion or switch
-the API to DC. Set `cloud_sql_instance_name` and import the restored
-instance into the existing Terraform resource address. Recreate or import
-the app and Liquibase IAM database users. Require the unconditional API
-deny before restoring workload IAM, even if Cloud Run can roll a
-maintenance revision. First verify the read-only DC health listener as in
+the API to DC. Pause routine writers and CI, and confirm in-flight
+deployments and Liquibase executions have finished. Before changing
+`cloud_sql_instance_name` or importing, verify the read-only DC health listener as in
 [DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
 If public health is not already there, save and apply a separate
 health-only plan setting `dc_failback.route_health = true`; keep
 `dc_failback.route_api = false`. Verify the public `GET /health` returns
 HTTP 200 with `status: UP` and correlates to a fresh DC listener log
-entry. Stop if this check fails. If the deny is not already live, apply just the
-Cloud Armor policy change in
+entry. Stop if this check fails. If the unconditional deny is not already
+live, apply just the Cloud Armor policy change in
 [step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
 on every configured Cloud Run API policy. Do not run the shared database
-fence or switch the API to DC. With that deny live, restore and verify
-workload IAM using step 1 of the
+fence or switch the API to DC. With that deny live, set
+`cloud_sql_instance_name` and import the restored instance into the existing
+Terraform resource address. Recreate or import the app and Liquibase IAM
+database users. Restore and verify workload IAM using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
 and the forced deny still live, before applying the connector and revision
 changes that depend on those grants. Repoint both connectors. Before
@@ -2438,7 +2440,7 @@ deny.
    apply only the reviewed file with `terraform apply forced-api-fence.tfplan`.
    Verify each live policy has
    a priority-0, non-preview `deny(502)` for all sources. A permitted IAP
-   caller through each API hostname must receive HTTP **502**, with **no
+   caller sending a signed GET through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
    separate health and DC backend policies do not change.
 
@@ -2451,7 +2453,7 @@ GTID, channel, or scheduler checks, route health or API traffic to DC, or
 enable private tag verification. Keep `return_tag_access = "disabled"`
 and verify through the primary hostname.
 
-1. Pause publishers of app releases, Liquibase runs, and routine writers;
+1. Pause CI deployments, Liquibase runs, and routine writers;
    wait for in-flight deploys and migrations to finish. Set
    `maintenance_mode = true`, `quartz_enabled = false`, and
    `return_api_read_only = true`. Save and apply a targeted API policy
