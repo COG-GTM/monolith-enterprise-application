@@ -479,6 +479,10 @@ its auto-restart is disabled, and every old JVM has exited. Before retiring it,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
 migrated readers can read their authorized rows on the DC verification hostname.
+Move all client and project readers off the old listener and verify reads on
+an approved replacement before moving those writers or attempting their
+canary writes. The old JVM-local EhCache can otherwise serve stale clients
+and projects after a write to the hardened app.
 Move legacy `/user` writers to the hardened instance's private Jetty
 endpoint before retiring the old listener. Verify a disposable user delete
 returns HTTP 200 and actually removes the row from DC MySQL.
@@ -508,9 +512,12 @@ the final DC changelog with the pre-freeze manifest. Do not run Liquibase
 on the unpromoted DMS destination.
 Before promotion, inspect every Cloud Run revision that can reach the primary,
 including tagged, prestarted, and min-instance revisions at zero traffic.
-All must have `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` until reverse
-replication is verified. Pin a safe revision, and remove traffic and tags from
-any unsafe revision and verify it is stopped and cannot restart or reach MySQL.
+All that remain must have `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`
+until reverse replication is verified. Pin a safe revision, remove traffic
+and tags from unsafe revisions, and delete them. A revision's minimum
+instances cannot be changed in place. Before promoting, confirm the deleted
+revisions are absent from the live revision list and no instances remain.
+First-cutover CI refuses to deploy if an unsafe revision remains in the list.
 After promotion and before switching DNS, check the promoted database
 against the same manifest and record the exact validated image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
@@ -537,6 +544,8 @@ those readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the legacy writers to the primary Cloud Run IAP hostname:
 they need IAP credentials and the endpoint's write authorization.
+Do not close the hardened DC writer port until each caller has verified an
+authorized Cloud Run IAP API call for every route it uses on that listener.
 Use gated saved plans only for targeted reverse-replication database work
 and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image
@@ -612,11 +621,16 @@ with the verified subjects of the intended admins; there is no email fallback.
 Before rolling back changeset 007, stop application and operator writes and
 stop or replace every upgraded app instance that can reach the database.
 Pausing writes or serving maintenance alone is not enough: health checks
-and `findUser` still read `user.iap_subject`. If no
+and `findUser` still read `user.iap_subject`. With writes frozen, record the
+binding count with ``SELECT COUNT(iap_subject) FROM `user`;`` before rollback. If no
 user has a subject binding, the rollback removes `user.iap_subject` and its
 unique index, so the original 004 seed inserts can run again. If any binding
 exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran
-when reapplied to that retained schema. Both paths keep the wider email column.
+when reapplied to that retained schema. Verify the resulting schema and
+that the binding count is unchanged if the column remains. If the column
+was dropped, verify that the pre-rollback count was zero and reapply and
+verify 007 before restarting the upgraded build. Both paths keep the wider
+email column.
 Do not roll back through the 004 seed migration on a live database: its rollback
 truncates the user table, including all subject bindings. If you intentionally
 roll back through 004 on a disposable database with bindings, roll back 007
@@ -723,7 +737,9 @@ Before deploying the Cloud Run maintenance revision, pass the
    Use `--clear-tags` instead to remove all tags if none are needed. Confirm
    that only the maintenance revision is routable by percentage or tag, wait
    for in-flight writes to finish, and confirm that no older revision has
-   running instances (set their minimum instances to zero if needed).
+   running instances. If a revision's immutable minimum keeps it running,
+   delete that revision after removing its traffic and tags and wait for its
+   instances to stop.
 3. After confirming the Cloud Run Quartz instances have stopped and cannot
    restart, run the query below on Cloud SQL. Do not start DC Quartz if it
    returns any rows that checked in within the last 22.5 seconds.

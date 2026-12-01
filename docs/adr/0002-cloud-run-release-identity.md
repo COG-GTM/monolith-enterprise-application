@@ -57,8 +57,11 @@ It must succeed against the promoted database before app rollout or
 unfreezing writes.
 First-cutover CI deploys only with Terraform maintenance on and Quartz off,
 verifies both settings on the new zero-traffic revision, and leaves the
-maintenance pin in place. Operators enforce the same settings on every
-revision that can reach the primary until reverse replication is verified.
+maintenance pin in place. Before database promotion, operators remove
+traffic and tags from unsafe revisions, delete them (minimum instances
+are immutable), and verify none remain or have running instances. CI
+then refuses first-cutover deployment if any revision lacks the required
+flags. Keep these protections until reverse replication is verified.
 After confirming the DC Quartz JVM has stopped and cannot restart, they
 require zero `QRTZ_SCHEDULER_STATE` rows with a check-in in the last
 22.5 seconds before enabling Quartz. Older DC rows are left for Quartz
@@ -199,6 +202,12 @@ Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 Coordinate schema rollback with the approved cutover runbook. Before rolling
 back 007, stop or replace upgraded instances that still read `iap_subject`
 through health checks or `findUser`; freezing writes is not sufficient.
+With writes frozen, record the non-null binding count and verify it is
+unchanged if the column is retained. Changeset 007 retains the column and
+index when bindings exist. If the column was removed, verify the prior
+count was zero and reapply and verify 007 before restarting the upgraded
+build. Never roll back through 004 on a live database; it truncates the
+user table.
 For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause CI releases and manual Liquibase executions against Cloud SQL, and

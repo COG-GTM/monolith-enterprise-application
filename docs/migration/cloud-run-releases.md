@@ -214,6 +214,10 @@ required ingress through GCP policy.
    HTTP 200 and the expected record without a `password` field. Confirm migrated
    readers can read their authorized rows through the DC IAP verification hostname,
    with reader access managed separately in `dc_verification_reader_iap_members`.
+   Move all client and project readers off the old listener and verify reads
+   on an approved hardened endpoint before moving those writers or attempting
+   their canary writes. The old listener's JVM-local EhCache can serve stale
+   data after a write on the hardened JVM.
    Before retiring the old listener, move legacy `/user` writers to the hardened
    DC instance's private Jetty hostname and port, not the verification hostname.
    Verify the handoff by deleting a disposable user on that private endpoint:
@@ -263,13 +267,19 @@ required ingress through GCP policy.
    min-instance revisions at 0% traffic. Apply `maintenance_mode = true` and
    `quartz_enabled = false` through Terraform, verify those values on the
    revision, pin 100% to its exact name, and clear all tags. Revision settings
-   are immutable. For any other unsafe revision, remove its traffic and tags,
-   eliminate its minimum instances, and verify it has stopped and cannot
-   restart or reach the primary. Do not promote if any unsafe revision can
-   still reach the primary. Keep these protections until reverse replication
-   is verified. This inventory and drain are operator gates; CI can inspect its
-   template, serving revision, and the revision it deploys, not the set of all
-   instances that can reach MySQL.
+   are immutable: changing the template minimum creates a new revision and
+   does not stop older revisions. The operator removes all traffic and tags
+   from each revision without both required flags and deletes it with
+   `gcloud run revisions delete REVISION --project PROJECT --region REGION`.
+   Before DMS promotion, wait until each deleted revision is absent from the
+   live revision list and instance metrics show no unsafe instances running.
+   Do not promote if either check fails. Keep these protections until reverse
+   replication is verified; do not make concurrent Terraform or routing
+   changes. First-cutover CI lists and checks every revision of the service
+   before Liquibase and app rollout, even at 0% traffic, and refuses to
+   proceed if an unsafe revision remains or the inventory cannot be read.
+   Operators own deletion and verify the instance counts before promoting
+   the database; CI does not trigger DMS promotion.
    After promotion, with writes still frozen, follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
@@ -312,8 +322,10 @@ required ingress through GCP policy.
    [DC failback](#dc-failback). Before updating or executing Liquibase or
    updating the service, normal CI checks both the current template and
    every revision serving traffic for maintenance mode. The deploy identity
-   needs `run.revisions.get`, available in #86's service-scoped Cloud Run
-   Developer role.
+   needs `run.revisions.get` and, for first-cutover inventory,
+   `run.revisions.list`, available in #86's service-scoped Cloud Run Developer
+   role. That role also contains `run.revisions.delete`, but deletion is an
+   operator step, not a CI action.
    After the probe passes, the workflow restores 100% latest-revision routing
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
@@ -384,6 +396,10 @@ required ingress through GCP policy.
    `/user` writers from private DC Jetty to this same Cloud Run IAP hostname
    at the cutover. Require signed-in or approved programmatic IAP credentials
    and the write endpoint's authorization; unsigned legacy writes cannot continue.
+   Before closing the hardened DC writer port, inventory every caller and
+   every route it uses on that listener. Require each caller to verify a
+   successful authorized Cloud Run IAP API call for each such route. An
+   unverified caller blocks port closure and cutover sign-off.
    Before resuming routine writes, each migrated delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
@@ -417,7 +433,12 @@ required ingress through GCP policy.
    Liquibase `update`. Before rolling back 007, stop or replace all upgraded
    instances that can reach the database, including tagged and warm
    revisions. Health checks and `findUser` still read `iap_subject` while
-   writes are paused.
+   writes are paused. With writes frozen, record the non-null `iap_subject`
+   count before rollback. If bindings exist, 007 keeps the column and index;
+   verify the retained schema and unchanged count afterward. If the column
+   was removed, verify the pre-rollback count was zero and reapply and verify
+   007 before restarting the upgraded build. Never roll back through 004 on
+   a live database: it truncates the user table.
 
 Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
 verify 100% of traffic follows the latest ready revision, not a pin left by a

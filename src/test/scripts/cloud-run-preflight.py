@@ -18,7 +18,8 @@ class CloudRunPreflightTest(unittest.TestCase):
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
-                      event="workflow_dispatch", target="production", first_cutover=False, quartz=None):
+                      event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
+                      inventory=None, inventory_error=False):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -50,6 +51,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run revisions list")
+              [[ "$4" == --service && "$5" == "$CLOUD_RUN_SERVICE" && "$MOCK_INVENTORY_ERROR" == false ]] || return 1
+              printf '%s\\n' "$MOCK_INVENTORY" ;;
             "run revisions describe") jq -ec --arg name "$4" '.[$name]' <<< "$MOCK_REVISIONS" ;;
             "compute backend-services describe")
               [[ $# == 8 && "$4" == snowman && "$5" == --global &&
@@ -65,6 +69,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 env={**os.environ, "GCP_PROJECT_ID": project, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                     "CLOUD_RUN_SERVICE": "snowman", "MOCK_INVENTORY_ERROR": str(inventory_error).lower(),
+                     "MOCK_INVENTORY": json.dumps([{"metadata": {"name": name}} for name in
+                                                   (revisions if inventory is None else inventory)]),
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
                 capture_output=True, text=True,
@@ -175,6 +182,27 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             traffic=traffic, serving_modes={"snowman-maintenance": serving},
                                             first_cutover=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_first_cutover_requires_all_revisions_to_be_safe_even_at_zero_traffic(self):
+        for old_revision_mode, inventory, list_fails, error in (
+            ("true", None, False, None),
+            ("false", None, False, "Revision snowman-old is unsafe"),
+            ("false", ["snowman-maintenance"], False, None),
+            (None, ["snowman-maintenance", "snowman-old"], False, "could not be inspected"),
+            (None, [], False, "did not return a valid revision inventory"),
+            (None, None, True, "requires run.revisions.list"),
+        ):
+            with self.subTest(old_revision_mode=old_revision_mode, inventory=inventory, list_fails=list_fails):
+                revisions = {"snowman-maintenance": "true"}
+                if old_revision_mode is not None:
+                    revisions["snowman-old"] = old_revision_mode
+                result = self.run_preflight("ssl://host:61617", maintenance="true", quartz="false",
+                                            traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
+                                            serving_modes=revisions, first_cutover=True,
+                                            inventory=inventory, inventory_error=list_fails)
+                self.assertEqual(result.returncode, int(error is not None), result.stderr)
+                if error is not None:
+                    self.assertIn(error, result.stderr)
 
     def test_first_cutover_verifies_revision_settings_and_does_not_route(self):
         script = self.workflow_script("Verify first cutover revision remains in maintenance")
