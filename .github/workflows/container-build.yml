@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches:
+      - master
       - devin/ab-657-snowman-gcp-migration
 
 permissions:
