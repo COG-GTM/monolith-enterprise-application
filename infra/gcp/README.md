@@ -119,8 +119,9 @@ Before the [cutover attestation](#reverse-replication-to-dc) the Cloud Run
 revision serves public health but deliberately returns HTTP 503 on
 `/app/info`; that is not a passing first result. If paging is already
 configured and the primary hostname will serve that maintenance revision,
-use the [time-boxed snooze](#verify-dc-failback-before-shifting-api-traffic)
-before exposing it. Keep public uptime and DC API backend 5xx unsnoozed.
+use the [snooze creation instructions](#create-a-maintenance-snooze)
+before exposing it. For startup, no prior signed-in pass is required to
+create the snooze. Keep public uptime and DC API backend 5xx unsnoozed.
 Missing-data evaluation can alert only after the
 check has reported at least once. If no first result arrives after allowing
 for the one-minute schedule and ingestion delay, stop verification and check
@@ -1480,13 +1481,15 @@ image digests before resuming CI.
    creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
+   <a id="create-a-maintenance-snooze"></a>
+
    **Immediately before entering maintenance or applying the outage fence**,
    create a time-boxed Cloud
    Monitoring snooze in the target project. The operator needs Monitoring
    Snooze Editor (`roles/monitoring.snoozeEditor`) or equivalent permissions.
    From `infra/gcp` with the applied failback state selected, set `PROJECT_ID`,
-   `START_UTC` (scheduled just before maintenance), and `END_UTC` (the approved
-   freeze deadline). Use RFC 3339 UTC timestamps on minute boundaries, at
+   `START_UTC` (scheduled just before expected maintenance or fence responses),
+   and `END_UTC` (the approved window deadline). Use RFC 3339 UTC timestamps on minute boundaries, at
    least one minute apart. Check that the output contains Cloud Run API backend
    5xx, the four burn-rate policies, and the main signed-in probe if configured.
    It must exclude public `/health`, DC API backend 5xx, and all other policies.
@@ -1494,7 +1497,7 @@ image digests before resuming CI.
    ```sh
    POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
      gcloud monitoring snoozes create --project="$PROJECT_ID" \
-       --display-name="Snowman planned failback freeze" \
+       --display-name="Snowman maintenance window" \
        --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
    ```
 
