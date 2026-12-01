@@ -92,7 +92,8 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_maintenance_smoke_checks_the_exact_revision_at_both_health_paths(self):
         root = Path(__file__).resolve().parents[3]
-        check_maintenance = runpy.run_path(str(root / "scripts/dc/smoke.py"))["check_maintenance"]
+        smoke = runpy.run_path(str(root / "scripts/dc/smoke.py"))
+        check_maintenance = smoke["check_maintenance"]
         revision = "snowman-ci-maintenance-probe"
         current = {"status": "UP", "revision": revision}
         for expected, root_health, slash_health, success in (
@@ -105,8 +106,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(expected=expected, root=root_health, slash=slash_health):
                 responses = {"/health": root_health, "/health/": slash_health}
                 expect = Mock(side_effect=lambda method, path, code, **kwargs: json.dumps(responses.get(path, {})))
+                wait = Mock()
                 with patch.dict(check_maintenance.__globals__,
-                                {"expect": expect, "wait_for_snowman": Mock(), "print": Mock()}):
+                                {"expect": expect, "wait_for_snowman": wait, "print": Mock()}):
                     if success:
                         check_maintenance(expected)
                         expect.assert_any_call("GET", "/health", 200)
@@ -114,6 +116,14 @@ class CloudRunPreflightTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(AssertionError, "expected"):
                             check_maintenance(expected)
+                    wait.assert_called_once_with(expected)
+
+        wait_for_snowman = smoke["wait_for_snowman"]
+        request = Mock(side_effect=[(200, json.dumps(dict(current, revision="stale")), {}),
+                                    (200, json.dumps(current), {})])
+        with patch.dict(wait_for_snowman.__globals__, {"request": request}), patch("time.sleep"):
+            wait_for_snowman(revision)
+        self.assertEqual(request.call_count, 2)
 
     def test_release_approval_scope_audit_fails_closed(self):
         script = self.workflow_script("Audit release approval variable scopes")

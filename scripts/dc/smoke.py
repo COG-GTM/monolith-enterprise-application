@@ -70,17 +70,24 @@ def expect_incomplete_body(method, path, partial_body, expected, *, timeout, con
     print(f"{method} {path} with an incomplete body -> {expected}", flush=True)
 
 
-def wait_for_snowman():
+def expected_health(expected_revision):
+    if expected_revision is None:
+        return {"status": "UP"}
+    return {"status": "UP", "revision": expected_revision}
+
+
+def wait_for_snowman(expected_revision=None):
+    expected = expected_health(expected_revision)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
             status, body, _ = request("GET", "/health")
-            if status == 200 and json.loads(body) == {"status": "UP"}:
+            if status == 200 and json.loads(body) == expected:
                 return
         except (URLError, TimeoutError, ConnectionResetError):
             pass
         time.sleep(2)
-    raise SystemExit("Snowman did not report database health UP within 120 seconds")
+    raise SystemExit(f"Snowman did not report health {expected!r} within 120 seconds")
 
 
 def sql(statement):
@@ -275,14 +282,12 @@ def check_user_ownership():
 
 def check_health(path="/health", *, expected_revision=None):
     health = json.loads(expect("GET", path, 200))
-    expected = {"status": "UP"}
-    if expected_revision is not None:
-        expected["revision"] = expected_revision
+    expected = expected_health(expected_revision)
     check(health == expected, f"{path}: expected {expected!r}, got {health!r}")
 
 
 def check_maintenance(expected_revision=None):
-    wait_for_snowman()
+    wait_for_snowman(expected_revision)
     check_health(expected_revision=expected_revision)
     check_health("/health/", expected_revision=expected_revision)
     expect("GET", "/app/info?password=smoke-placeholder", 400)
