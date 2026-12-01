@@ -14,7 +14,7 @@ Architecture decision: [ADR 0001](../adr/0001-migrate-snowman-to-gcp.md).
 | ORM config | `application-context-db.xml`, `AbstractHibernateDao.java` | `orm.hibernate4.*` beans against `hibernate-core 5.4.24`; Client/Project/Employee DAOs rely on `SessionFactory.getCurrentSession()` | Move to Hibernate 6 via JPA (`LocalContainerEntityManagerFactoryBean`) and replace `AbstractHibernateDao`'s `SessionFactory.getCurrentSession()` with an injected `EntityManager`, or keep native `orm.hibernate5` only if ticket 1 configures a Spring session context and proves the DAOs work |
 | Messaging | `application-context-messaging.xml`, `*SystemAdapter.java` | ActiveMQ 5.10 at `tcp://localhost:61616`; `payroll-system-queue`, `invoice-system-queue`, `notification-topic`; Java-serialized `ObjectMessage` DTOs | Payroll/Invoice consumers are external DC systems: contract (T4) and network dependency |
 | Outbound REST | `ClientServiceImpl.java:33` | Hard-coded `http://localhost:8080/client-system/...` with 3 retries | Externalize URL; reachable from GCP over hybrid network until client-system moves |
-| Scheduler | `application-context-scheduling.xml` | In-process Quartz, RAM store, every 5 s | Must run exactly once per tick across instances and overlapping revisions |
+| Scheduler | `application-context-scheduling.xml` | In-process Quartz, RAM store, every 5 s | No concurrent execution of a tick across replicas, including overlapping revisions |
 | Cache | `application-context-cache.xml`, `WEB-INF/ehcache.xml` | Local EhCache 2 (`clientFindCache`), disk spill to `java.io.tmpdir` | Evictions are per instance: a deleted client can be served by another replica once scaled out |
 | API surface | `infrastructure/rest/endpoint/*` | 25 unauthenticated REST mappings on `/` | Must not become a public unauthenticated endpoint (T6) |
 | Tests | `src/test/java` | 17 unit test classes, no integration tests | Need a container smoke test before cutover |
@@ -40,7 +40,7 @@ flowchart LR
 | Concern | Choice | Why |
 | --- | --- | --- |
 | Compute | Cloud Run service, `min-instances=1`, CPU always allocated | Fat JAR already self-hosts Jetty; no cluster to run. Quartz needs an always-on instance |
-| Scheduler | Quartz clustered JDBC JobStore in Cloud SQL (`isClustered=true`), keeping the 5 s trigger | Row locks give one run per tick across replicas and during rollouts where old and new revisions overlap; a tick lost to an instance dying mid-run is acceptable because the job is a read-only snapshot (`requestsRecovery=true` reruns it); Cloud Scheduler is rejected because its 1-minute minimum breaks the 5 s cadence |
+| Scheduler | Quartz clustered JDBC JobStore in Cloud SQL (`isClustered=true`), keeping the 5 s trigger | Row locks prevent concurrent execution of a tick across replicas, including overlapping revisions; with `requestsRecovery=true`, a tick may run again after a worker dies, which is acceptable because the snapshot is read-only; Cloud Scheduler is rejected because its 1-minute minimum breaks the 5 s cadence |
 | Database | Cloud SQL for MySQL 8.0, private IP, regional HA, PITR | Same engine as today; no SQL changes |
 | Data move | Database Migration Service (continuous MySQL replication), then cutover | Near-zero-downtime cutover with a rollback window |
 | Schema | Liquibase as a Cloud Run job per release | Decouples schema from `mvn` builds |
@@ -102,7 +102,7 @@ These are set up as Devin automations once their inputs exist (bots 2, 4 after t
 - **Build is broken/non-reproducible today** (open ranges + Java 7 target); ticket 1 comes first.
 - **Hibernate 4 Spring beans with Hibernate 5 core** will likely fail at runtime; no integration test covers it.
 - **External DC consumers** (payroll, invoice, client-system) keep a hybrid network dependency until they move or switch to Pub/Sub.
-- **Quartz duplication** if the clustered JobStore is not in place before Cloud Run runs more than one instance or revision.
+- **Concurrent Quartz execution** if the clustered JobStore is not in place before Cloud Run runs more than one instance or revision.
 - **Unauthenticated API**: must sit behind IAP at the LB.
 
 ## 7. Cost (staging + prod, rough, list price)

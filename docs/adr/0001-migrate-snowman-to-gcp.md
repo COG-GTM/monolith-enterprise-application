@@ -114,7 +114,7 @@ C4Container
 ## Consequences
 
 - Positive: DC exit, managed DB/backup, reproducible build and CI/CD, IaC.
-- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore so overlapping revisions and replicas don't double-run.
+- Negative / risks: hybrid network dependency on DC consumers; Java/Spring upgrade risk; Quartz must use a clustered JobStore to prevent concurrent execution of a tick across replicas, including overlapping revisions. A tick may rerun after a worker dies (`requestsRecovery=true`); the snapshot is read-only.
 - Follow-ups: GCP section in `approved-infra.yaml`; Pub/Sub contract with payroll/invoice owners.
 
 ## Open questions
