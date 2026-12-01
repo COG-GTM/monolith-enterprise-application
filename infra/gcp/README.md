@@ -1582,19 +1582,26 @@ traffic switch to provision the verification hostname.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. With public health verified on DC in step 4, complete the [Cloud SQL database
+5. With public health verified on DC in step 4 and all DC workloads except
+   read-only health still stopped or blocked, have the DBA re-grant the
+   exact app and Liquibase write privileges recorded at cutover to the same
+   accounts and scopes. If MySQL requires lifting `super_read_only` for the
+   grant statements, keep `read_only = ON` and restrict writes to the
+   authorized DBA for that operation only, then restore `super_read_only = ON`
+   immediately. Compare `SHOW GRANTS` for both accounts with the cutover
+   record and stop if any grant is missing or broader than recorded.
+   Do not change the replication user's grants. With the DC write fence
+   active, complete the [Cloud SQL database
    fence](#cloud-sql-database-fence-for-both-failback-paths), including the
    binlog/GTID audit before channel removal and the final Cloud SQL recheck.
    Keep the applicable API fence active throughout: the named maintenance
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
-   Only then, in either path, make DC MySQL writable. Keep DC API traffic
-   and the verification write canary disabled. Have the DBA re-grant the
-   exact DC app and Liquibase write privileges recorded at cutover, to
-   the same accounts and scopes. Compare `SHOW GRANTS` for both accounts
-   with that record. If any privilege is missing or broader than recorded,
-   stop before starting Quartz or enabling the write canary. After the
-   grants match, start or restart the DC app with `MAINTENANCE_MODE=false`
+   Confirm Cloud SQL remains fenced and the stopped DC reverse channel
+   was reset. Keep DC API traffic and the write canary disabled. Only then
+   set DC MySQL `super_read_only = OFF` and `read_only = OFF`, and verify
+   `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
+   either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
    and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
    In both paths, keep the Quartz-disabled DC instance serving
    health while starting the Quartz-enabled instance on a separate
