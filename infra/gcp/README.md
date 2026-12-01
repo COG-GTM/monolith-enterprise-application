@@ -43,6 +43,9 @@ tflint --recursive --config "$PWD/.tflint.hcl"
 The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
 or test real service behavior.
 
+For the operational runbooks below, use curl 7.82.0 or later
+(`--json` requires 7.82.0; `--fail-with-body` requires 7.76.0).
+
 ## IAP inheritance preflight
 
 Before opening the pre-DNS, DC verification, or temporary DC writer
@@ -1651,7 +1654,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    through the **primary IAP backend on the new load balancer**. Keep DNS
    unchanged and the primary `cutover_api_read_only` write deny active.
    Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID. Use Bash and curl 7.55+ to read the
+   credential and employee ID. Use Bash and curl to read the
    Authorization header from stdin without putting the token in curl's
    process arguments:
 
