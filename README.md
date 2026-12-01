@@ -480,11 +480,19 @@ if the check fails.
 Before switching DNS or allowing Cloud Run to take writes, establish reverse
 replication: configure DC MySQL as an external replica of the promoted Cloud
 SQL instance. Verify binary logging is enabled on Cloud SQL and that the
-dedicated replication user can connect from DC over TLS. Start the DC
+dedicated replication user can connect from DC over TLS. Configure the DC
 channel at the Cloud SQL GTID or binlog position that matches the final
-cutover state; do not skip or reapply writes. On DC, use `SHOW SLAVE STATUS`
-on MySQL 8.0.17–8.0.21 or `SHOW REPLICA STATUS` on 8.0.22 and later (specify
-the Cloud SQL channel if named). Verify the I/O and SQL threads are both
+cutover state; do not skip or reapply writes. Use the statement names for
+the DC MySQL version:
+
+| DC MySQL version | Configure | Start | Check |
+| --- | --- | --- | --- |
+| 8.0.17–8.0.21 | `CHANGE MASTER TO` with `MASTER_*` options | `START SLAVE` | `SHOW SLAVE STATUS` |
+| 8.0.22 | `CHANGE MASTER TO` with `MASTER_*` options | `START REPLICA` | `SHOW REPLICA STATUS` |
+| 8.0.23 or later | `CHANGE REPLICATION SOURCE TO` with `SOURCE_*` options | `START REPLICA` | `SHOW REPLICA STATUS` |
+
+Use `FOR CHANNEL 'channel_name'` on each statement if the Cloud SQL channel
+is named. Verify the I/O and SQL threads are both
 running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
 channel removal below.
