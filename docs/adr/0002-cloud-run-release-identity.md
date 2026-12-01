@@ -77,6 +77,9 @@ WIF is restricted to the repository, `master` and the matching GitHub
 environment; deployer and workload identities are distinct. When the Liquibase
 job is enabled, Terraform in #86 uses `ci_deploy_service_account_email` to grant
 Cloud Run Developer on the job and Service Account User on its runtime account.
+Terraform in #86 also owns the deployer's `run.services.get` and
+`run.services.update` on the Snowman service and `iam.serviceAccounts.actAs`
+on the app's runtime account.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub

@@ -82,13 +82,16 @@ creates these bindings for the ticket 0 account rather than requiring manual gra
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
 
-Before pushing images, CI reads the configured runtime account and checks
-that the deploy identity can update and execute the job and act as that account.
+For the Snowman service, #86's Terraform also owns the deployer's
+`run.services.get` and `run.services.update` on the service and
+`iam.serviceAccounts.actAs` on the app's runtime account.
 
-The deployer also needs Artifact Registry Writer on the repository,
-permission to read and update the existing
-Cloud Run service, and `iam.serviceAccounts.actAs` on the `snowman-app` runtime
-account. Do not issue service-account keys or grant the deployer permission
+Before pushing images, the read-only preflight checks those service grants,
+checks `run.jobs.update` and `run.jobs.run` on the Liquibase job, and verifies
+`iam.serviceAccounts.actAs` on the runtime account configured on each workload.
+
+The deployer also needs Artifact Registry Writer on the repository.
+Do not issue service-account keys or grant the deployer permission
 to change IAM bindings. The workflow does not change ingress; enforce the
 required ingress through GCP policy.
 

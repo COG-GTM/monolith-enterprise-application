@@ -118,6 +118,8 @@ Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GT
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
 account email. For the enabled Liquibase job, Terraform grants that account
 Cloud Run Developer on the job and Service Account User on its runtime account.
+#86's Terraform also owns `run.services.get` and `run.services.update` on the
+Snowman service and `iam.serviceAccounts.actAs` on the app's runtime account.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).

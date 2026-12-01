@@ -78,6 +78,35 @@ jobs:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Check Cloud Run deploy permissions
+        shell: bash
+        run: |
+          access_token=$(gcloud auth print-access-token)
+          google_api() {
+            curl --fail --silent --show-error --max-time 30 \
+              --header @- "$@" <<< "Authorization: Bearer $access_token"
+          }
+          run_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION"
+          service_url="$run_url/services/$CLOUD_RUN_SERVICE"
+          google_api --json '{"permissions":["run.services.get","run.services.update"]}' "$service_url:testIamPermissions" |
+            jq --exit-status '.permissions | index("run.services.get") != null and index("run.services.update") != null' > /dev/null ||
+            { echo "::error::Could not verify run.services.get and run.services.update on the Snowman service for the deploy identity."; exit 1; }
+          app_runtime_sa=$(google_api "$service_url" | jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)') ||
+            { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
+          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
+            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$app_runtime_sa:testIamPermissions" |
+            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
+            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Snowman runtime service account for the deploy identity."; exit 1; }
+          job_url="$run_url/jobs/$LIQUIBASE_JOB"
+          google_api --json '{"permissions":["run.jobs.update","run.jobs.run"]}' "$job_url:testIamPermissions" |
+            jq --exit-status '.permissions | index("run.jobs.update") != null and index("run.jobs.run") != null' > /dev/null ||
+            { echo "::error::Could not verify run.jobs.update and run.jobs.run on the Liquibase job for the deploy identity."; exit 1; }
+          runtime_sa=$(google_api "$job_url" | jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)') ||
+            { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
+          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
+            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$runtime_sa:testIamPermissions" |
+            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
+            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Liquibase runtime service account for the deploy identity."; exit 1; }
       - name: Check Terraform-managed release settings
         shell: bash
         run: |
@@ -105,24 +134,6 @@ jobs:
                   test("\\A/projects/0*[1-9][0-9]*/global/backendServices/0*[1-9][0-9]*\\z"))))
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
-      - name: Check Liquibase deploy permissions
-        shell: bash
-        run: |
-          access_token=$(gcloud auth print-access-token)
-          google_api() {
-            curl --fail --silent --show-error --max-time 30 \
-              --header @- "$@" <<< "Authorization: Bearer $access_token"
-          }
-          job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
-          google_api --json '{"permissions":["run.jobs.update","run.jobs.run"]}' "$job_url:testIamPermissions" |
-            jq --exit-status '.permissions | index("run.jobs.update") != null and index("run.jobs.run") != null' > /dev/null ||
-            { echo "::error::Could not verify run.jobs.update and run.jobs.run on the Liquibase job for the deploy identity."; exit 1; }
-          runtime_sa=$(google_api "$job_url" | jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)') ||
-            { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
-          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
-            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$runtime_sa:testIamPermissions" |
-            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
-            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Liquibase runtime service account for the deploy identity."; exit 1; }
       - name: Push the release images to Artifact Registry
         id: publish
         shell: bash
