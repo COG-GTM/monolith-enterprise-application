@@ -24,8 +24,12 @@ acceptance or authorization to deploy.
 
 ## Reproduce local verification
 
-On Ubuntu (linux/amd64), OpenJDK 21.0.13.1, Maven 3.6.3, Docker 29.9.2
-and Buildx 0.38.1, from the repository root:
+See the [README prerequisites](../../README.md#prerequisites). The smoke
+script needs Docker, Bash, `curl`, `jq`, `openssl`, `awk`, `grep`, and GNU
+coreutils (`date`, `dirname`, `mktemp`, `rm`, `sleep`, `timeout`).
+
+The recorded run used Ubuntu (linux/amd64), OpenJDK 21.0.13.1, Maven 3.6.3,
+Docker 29.9.2, and Buildx 0.38.1. From the repository root:
 
 ```bash
 mvn -B -ntp clean verify
