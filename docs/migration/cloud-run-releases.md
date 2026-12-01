@@ -21,10 +21,10 @@ projects and deployer identities so staging cannot release to production.
 | --- | --- |
 | `GCP_PROJECT_ID`, `GCP_REGION` | Terraform `project_id` and `region` (defaults to `us-central1`). |
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
-| `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, not the runtime account. |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
-| `LIQUIBASE_JOB` | Output `liquibase_job` (`snowman-liquibase` after enabling the job). |
+| `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
 
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
@@ -63,16 +63,23 @@ grants `resourcemanager.projects.get` on the project. Restrict the provider and
 binding to this repository (prefer immutable repository/owner IDs),
 `refs/heads/master` and the corresponding GitHub environment.
 
-The [Terraform foundation in #86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
-is responsible for binding `run.jobs.update` and `run.jobs.run` on the
-Liquibase job, `run.executions.get` to poll it with `gcloud run jobs execute --wait`,
-and `iam.serviceAccounts.actAs` on the Liquibase runtime service account.
-Apply those bindings through Terraform rather than granting them manually.
+With the Liquibase job enabled and `ci_deploy_service_account_email` set,
+[#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+creates these bindings for the ticket 0 account rather than requiring manual grants:
+
+- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants Cloud Run Developer
+  (`roles/run.developer`) on the job for read, update, execute, and execution
+  polling (`run.jobs.get`, `run.jobs.update`, `run.jobs.run`, and
+  `run.executions.get`).
+- `google_service_account_iam_member.liquibase_ci` grants Service Account User
+  (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
+  `iam.serviceAccounts.actAs`.
+
 Before pushing images, CI reads the configured runtime account and checks
 that the deploy identity can update and execute the job and act as that account.
 
-The deployer also needs `run.jobs.get` to read the Liquibase job, Artifact
-Registry Writer on the repository, permission to read and update the existing
+The deployer also needs Artifact Registry Writer on the repository,
+permission to read and update the existing
 Cloud Run service, and `iam.serviceAccounts.actAs` on the `snowman-app` runtime
 account. Do not issue service-account keys or grant the deployer permission
 to change IAM bindings. The workflow does not change ingress; enforce the

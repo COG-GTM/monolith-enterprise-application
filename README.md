@@ -114,10 +114,12 @@ a successful staging deploy in that run, and approval on the GitHub
 images built in that run. The Compose-only `dc-app` image is used for smoke tests
 and is never uploaded as a release artifact.
 
-Ticket 0 supplies the CI deploy service account, its Workload Identity
-Federation binding, and `resourcemanager.projects.get`. [Terraform in #86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
-owns the Liquibase deploy grants: `run.jobs.update`, `run.jobs.run`,
-`run.executions.get`, and `iam.serviceAccounts.actAs` on the job's runtime account.
+Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+input `ci_deploy_service_account_email` to the same ticket 0 deploy service
+account email. For the enabled Liquibase job, Terraform grants that account
+Cloud Run Developer on the job and Service Account User on its runtime account.
+Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
+deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 
 ### <a name="architecture"></a>Software Architecture

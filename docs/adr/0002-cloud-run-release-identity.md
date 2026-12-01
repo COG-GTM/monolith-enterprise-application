@@ -13,6 +13,9 @@ creates a trust boundary between GitHub and GCP (T6) and targets a cloud outside
 the approved AWS-only infrastructure policy (T5). Terraform in [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 remains responsible for provisioning the GCP resources. Ticket 0 provisions the
 CI deploy service account, its WIF binding, and `resourcemanager.projects.get`.
+CI sets `GCP_DEPLOY_SERVICE_ACCOUNT` to that account's email, the same value
+passed to #86's `ci_deploy_service_account_email` input, and sets
+`LIQUIBASE_JOB` from #86's `liquibase_job` output.
 
 ## Decision
 
@@ -71,12 +74,12 @@ Release artifacts contain code and changelogs, not live Snowman records or
 secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
 stored in the target region under standard Google-managed encryption.
 WIF is restricted to the repository, `master` and the matching GitHub
-environment; deployer and workload identities are distinct. Terraform in #86
-owns the deployer's `run.jobs.update` and `run.jobs.run` grants on the Liquibase
-job, `run.executions.get` for polling, and `iam.serviceAccounts.actAs` on the
-job's runtime account. CI retains its read-only preflight and needs
-`run.jobs.get` to resolve that account. Database and broker secrets stay with
-the runtime, not CI. Release evidence is in GitHub
+environment; deployer and workload identities are distinct. When the Liquibase
+job is enabled, Terraform in #86 uses `ci_deploy_service_account_email` to grant
+Cloud Run Developer on the job and Service Account User on its runtime account.
+The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
+bindings and the permissions used by the read-only preflight and release.
+Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
 
