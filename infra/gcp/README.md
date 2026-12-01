@@ -1264,10 +1264,29 @@ relaxed, restore it in a database-only maintenance apply and verify that
 Cloud SQL recovers; the SSL mode change can restart the active database.
 Then remove the replication account and secret by clearing
 `reverse_replication_host` and `reverse_replication_grants_verified`, and
-revoke the replica certificate. Remove the DC failback resources
-(`dc_failback = null`) in a separate interactive apply and confirm no
-failback or reverse-replication resources remain. Keep Cloud SQL on 8.0
-through cleanup.
+revoke the replica certificate. Keep Cloud SQL on 8.0 through cleanup.
+
+Retire the DC failback resources in a separate interactive apply:
+
+1. Confirm both DC route flags and the verification write canary are off,
+   then clear both `dc_verification_reader_iap_members` and
+   `dc_verification_iap_members`. Set `dc_failback = null` and
+   `manage_dc_iap_settings = false`. Keep the app's IAP client and
+   `manage_app_iap_settings` unchanged.
+2. In the retirement working copy only, temporarily remove the
+   `prevent_destroy` lifecycle blocks from
+   `google_iap_settings.dc_programmatic_access` and
+   `google_iap_settings.dc_api_programmatic_access` in `failback.tf`.
+   Terraform cannot disable those guards through variables. Leave the
+   Cloud Run API IAP guard in `edge.tf` intact. Pause CI and review the
+   interactive apply before approval: only DC-specific resources,
+   attachments and routes should be removed; production API and health
+   must still route to Cloud Run. Reject any Cloud Run workload or
+   Cloud SQL changes.
+3. Verify no DC failback or reverse-replication resources remain in
+   state and verify the live main API IAP and public health responses.
+   Restore the two local lifecycle blocks immediately, whether the
+   retirement apply succeeds or fails. Do not commit the temporary edits.
 
 Then rehearse the upgrade in staging and follow the
 [Cloud SQL in-place major upgrade procedure](https://cloud.google.com/sql/docs/mysql/upgrade-major-db-version-inplace),
