@@ -480,9 +480,8 @@ row, use its owner or an approved admin. Among supported `/user` writes,
 only a cross-user delete requires admin access; user creation and update
 do not persist because `UserDaoImpl.saveUser` is unimplemented. The
 cache-clear endpoint separately requires a verified IAP admin.
-Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
-including through restarts, until the old direct-Jetty listener is retired
-and the old JVM has exited.
+Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration
+throughout cutover, including through restarts.
 
 Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
@@ -494,9 +493,11 @@ listener and verify that each has moved to an approved replacement
 serving its routes. The verification hostname does not serve these routes.
 The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
 hardened app does not evict the old instance's cached clients and projects.
-Keep unauthenticated writers on the legacy DC app until their
-IAP replacements are ready; never open an unauthenticated writer listener
-on the hardened app. To prepare the replacement route, set
+Keep legacy writers, including direct `/user` writers, on the legacy DC app
+until the production write freeze, even if their replacements are ready.
+Never route unauthenticated writers to hardened Jetty. The optional DC writer
+route is only for already IAP-backed replacements; it does not move legacy
+production writers before the freeze. To prepare the optional route, set
 `dc_writer_replacement = { hostname = "writers.example.org", iap_members = [...] }`
 using only explicit programmatic IAP principals from the caller inventory.
 Leave Cloud Run in maintenance and both DC failback route flags off.
@@ -514,14 +515,7 @@ Compare the output's writer JWT audience with the live numeric backend
 ID; callers use the programmatic OAuth client ID for their caller token,
 not that backend JWT audience. Prove an unapproved caller is denied by
 IAP and that the hardened app rejects writes without a valid IAP JWT in
-staging before admitting production writers.
-
-Before any hardened writer canary, stop and drain legacy writes and
-their database transactions on the old DC app. Require all client and
-project readers to have left the old instance first. Then verify each
-production replacement through the temporary IAP hostname on approved
-disposable data, confirming the expected database result. Never have
-the old and hardened apps accept writes concurrently.
+staging before allowing any use of the optional route.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
@@ -532,16 +526,21 @@ its production identity and is authorized for each supported write route.
 Rehearse all replacements in staging before the freeze, then require the
 production writer canaries below before moving DNS or retiring the legacy
 listener. An unverified replacement blocks both. Do not send writes to the
-read-only DC verification hostname. During the freeze stop the old app
-on every host, disable automatic restarts, and verify each old JVM has
-exited. A Quartz table check alone does not prove the old scheduler stopped.
-Stopping it for the freeze does not retire the listener.
+read-only DC verification hostname.
 
-At the cutover freeze, pause the temporary IAP writers and drain their
-requests and DB transactions too. Set `dc_writer_replacement = null`,
-review and apply removal of the dedicated host mapping, backend and IAP
-grants, and remove its DNS record. Remove the temporary writer JWT
-audience from the live hardened DC app and
+At the production freeze, pause legacy writes and drain their requests
+and database transactions on the old DC app. Confirm client and project
+readers have moved, then stop the old app on every host, disable automatic
+restarts, and verify each old JVM has exited. A Quartz table check alone
+does not prove the old scheduler stopped. Keep the old listener out of
+service; permanently retire it only after verifying the cutover switch.
+If using the optional route for an approved IAP writer canary, run it only
+after this drain, on disposable data, before fencing DC MySQL. Never let
+the legacy and hardened apps accept writes concurrently. Pause the
+temporary IAP writers and drain their requests and transactions too.
+Set `dc_writer_replacement = null`, review and apply removal of the
+dedicated host mapping, backend and IAP grants, and remove its DNS record.
+Remove the temporary writer JWT audience from the live hardened DC app and
 `dc_failback.configured_iap_audience`. Verify the former writer hostname
 can no longer reach DC, including with pinned DNS, before capturing the
 database boundary. Terraform rejects the temporary route with the
@@ -677,8 +676,9 @@ or that configured filtering excludes the grant statements while DMS
 still advances through the recorded boundary. Prove the destination
 GTID and applied-position checks below still pass. Do not begin the
 production freeze if the rehearsal stalls or its evidence is incomplete.
-At the write freeze, have the DBA
-revoke the app and Liquibase write grants while retaining the read
+At the write freeze, after the legacy JVMs have exited and any temporary
+DC writer route has been removed, have the DBA revoke the app and
+Liquibase write grants while retaining the read
 privileges needed for health, and terminate sessions with open write
 transactions. Then set `super_read_only = ON` to fence operator writes.
 Verify `@@GLOBAL.super_read_only = ON` and inspect the processlist and
@@ -1204,8 +1204,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    writes frozen, and do not reopen the private DC listener for writes.
    The live writer canaries have not been exercised.
 
-6. Legacy writers remain stopped on the legacy DC app until their
-   programmatic IAP replacements are verified. Before moving DNS, require
+6. Keep legacy writers paused after the freeze. Before moving DNS, require
    every writer in the inventory to have verified an authorized call under
    its production identity on the Cloud Run IAP API for every supported
    method and route it uses, not just `/user`. The pre-DNS
@@ -1226,10 +1225,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    hostname as a fallback for reads while DC is in maintenance.
    Other production readers verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
-   Switch writers to their verified programmatic IAP clients on the
-   primary hostname; do not reopen the legacy writer listener.
-   Retire the old listener only after all callers satisfy this gate and
-   the old DNS TTL has expired.
+   Configure writers to use their verified programmatic IAP clients on the
+   primary hostname, but keep routine writes paused until step 7 lifts the
+   primary write deny. Do not reopen the legacy writer listener.
 
 7. After DNS and the signed-in checks pass, release the temporary named
    revision pin so later Terraform revisions (including changes to
@@ -1257,7 +1255,13 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Keep the primary write deny in place until every writer canary and
    post-DNS check passes. Then set `cutover_api_read_only = false` in a
    separate interactive apply. Verify the deny is gone and the normal WAF
-   and pre-DNS IAP isolation are unchanged before resuming writes and CI.
+   and pre-DNS IAP isolation are unchanged. Resume writes only through the
+   verified IAP-backed replacements. Confirm each writer makes a successful
+   authorized call to the primary IAP API under its production identity
+   and no caller still depends on the legacy listener. If a switch is not
+   verified, pause the affected writer; do not fall back to the old listener.
+   Permanently retire it only after all callers pass these checks and the
+   old DNS TTL has expired. Resume CI after the cutover checks pass.
 
 ### First staging rollout after ARB approval
 
