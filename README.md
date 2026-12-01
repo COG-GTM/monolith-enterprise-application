@@ -61,7 +61,7 @@ With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
 ActiveMQ Classic, and a stub for the legacy client-system:
 
 ```sh
-docker compose up --build -d
+docker compose up --build --force-recreate -d
 python3 scripts/dc/smoke.py
 docker compose down
 ```
@@ -76,8 +76,9 @@ Jolokia are disabled. Only Snowman is published to the host, at
 `http://127.0.0.1:8090`. The database credentials and seeded records are for
 this disposable local setup only. On stack startup, the certs service renews
 the certificates and Java truststore if any certificate expires within 24
-hours, without removing MySQL data. To remove the local MySQL data and TLS
-files, run `docker compose down --volumes`.
+hours. Use `--force-recreate` when bringing up an existing stack so MySQL,
+the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
+To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
