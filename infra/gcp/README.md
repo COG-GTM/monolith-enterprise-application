@@ -1573,10 +1573,10 @@ image digests before resuming CI.
    Require HTTP 200 for both requests without following redirects, and the
    expected app-info JSON for `/app/info` (integer `id` and string or null
    `version`). Confirm retained hostnames also
-   serve authenticated API requests from DC. After the switch, confirm the
-   dedicated paging probe, if configured, also gets HTTP 200 and app-info JSON from the
-   primary hostname now routed to DC. Require a fresh passing **Snowman
-   signed-in IAP read** result sampled after routing takes effect. Keep the
+   serve authenticated API requests from DC. If the paging probe is configured,
+   confirm it gets HTTP 200 and app-info JSON from the primary hostname
+   now routed to DC, and require a fresh passing **Snowman signed-in IAP
+   read** result sampled after routing takes effect. Keep the
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
