@@ -160,10 +160,9 @@ Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
 `GET /app/info` on the main API host only before the write freeze and on the
 DC verification host only after reopening DC, before moving public `/health`.
 Before moving API routes, match a public `GET /health` to a fresh entry in
-the DC listener access log. Set `dc_failback.serve_api = true` during the
-health switch to allow normal IAP callers on the primary hostname once
-the API routes move. It defaults to false; turn it off when restoring
-routes to Cloud Run on return or after a failed switch.
+the DC listener access log. #86 pre-provisions normal IAP callers' DC access
+for the primary hostname only; this grant neither moves API routes nor
+opens the DC verification hostname.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -538,7 +537,7 @@ keep them paused through the traffic shift.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC API backend and the signed-in canary before shifting
    traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for the DC access-log proof and `dc_failback.serve_api` gate before moving
+   for the DC access-log proof and primary-host IAP grants before moving
    API routes. Leave Cloud Run in maintenance during and after the shift.
 
 ```sql

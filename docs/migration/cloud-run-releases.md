@@ -229,21 +229,21 @@ probe must also receive HTTP 200 and app-info JSON without redirects from
 `GET /app/info` on the DC verification host only. Keep Cloud Run in
 maintenance during the switch.
 
-After the DC checks pass, follow #86 to set `dc_failback.route_health = true`
-and `dc_failback.serve_api = true`, restore `require_cloud_sql_connector = true`,
+After the DC checks pass, follow #86 to set `dc_failback.route_health = true`,
+restore `require_cloud_sql_connector = true`,
 and clear `reverse_replication_host` to remove the user and its secret now
-that the channel is gone. `dc_failback.serve_api` defaults to false and
-allows normal IAP callers on the primary hostname without broadening access
-to the verification hostname. The Terraform apply must not change API
+that the channel is gone. #86 pre-provisions the `iap_access_members` grants
+on the DC backend for requests to the primary hostname only; those grants do
+not move API routes or grant access through the verification hostname.
+The Terraform apply must not change API
 routing. Before moving API routes separately through Ticket 9, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it.
 If post-switch verification fails, freeze DC writes and restore any moved
 API routes to the Cloud Run maintenance revision through Ticket 9 first.
-Immediately apply `dc_failback.route_health = false` and
-`dc_failback.serve_api = false` to restore public health and disable normal
-IAP access to the DC API; the apply must not change API routing. Verify
+Immediately apply `dc_failback.route_health = false` to restore public
+health; the apply must not change API routing. Verify
 public health and the maintenance response on restored API routes, then
 stop the cutover. Do not reopen Cloud Run writes.
 
@@ -251,8 +251,7 @@ On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-applicat
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
 configured for the intended database before routing traffic. Restore any
 moved API routes to Cloud Run first, then apply `dc_failback.route_health = false`
-and `dc_failback.serve_api = false` to restore public health and disable
-normal IAP access to the DC API. Verify public health and,
+to restore public health. Verify public health and,
 if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored route before stopping the DC app.
 After the DC app and scheduler stop, set `maintenance_mode = false` and
