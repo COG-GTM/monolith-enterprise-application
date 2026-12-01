@@ -1451,6 +1451,33 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(execute.split(), ["run", "jobs", "execute", "snowman-liquibase", "--wait",
                                                        "--project", "snowman-test", "--region", "us-central1", "--quiet"])
 
+    def test_staging_bootstrap_liquibase_job_has_explicit_update_args_before_image_swap(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
+        image = "test-registry/snowman-liquibase@" + APP_DIGEST
+        # #86's snowman-liquibase job has explicit args even when liquibase_image is unset.
+        for args in ({"args": ["update"]}, {}):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "staging", "STAGING_BOOTSTRAP": "true",
+                         "FIRST_CUTOVER": "false", "UPDATE_DC_RETURN": "false", "LIQUIBASE_IMAGE": image,
+                         "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "DEPLOY_TIMEOUT_SECONDS": "1500",
+                         "DEPLOY_STARTED_AT": str(int(time.time())),
+                         "MOCK_LIQUIBASE_CONTAINERS": json.dumps([{"image": BOOTSTRAP_IMAGE, **args}])},
+                    capture_output=True, text=True,
+                )
+                if args:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    update, execute = result.stdout.splitlines()
+                    self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
+                    self.assertIn("run jobs execute snowman-liquibase --wait", execute)
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("Require the fixed Liquibase update command", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
     def test_liquibase_requires_the_fixed_update_command_outside_return(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
         mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'

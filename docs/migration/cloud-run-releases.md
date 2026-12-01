@@ -269,6 +269,10 @@ probes, never evidence of health.
    before the full apply creates the service and job with #86's placeholder
    image. Leave `app_image` and `liquibase_image` unset. Do not execute
    the placeholder job or send application traffic to the placeholder service.
+   Even with the placeholder image, [#86's job template](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/run.tf#L203-L232)
+   explicitly sets `args = ["update"]` and leaves the entrypoint unchanged.
+   CI checks those job settings before replacing the image and again before
+   executing the job; it does not rely on the image's default arguments.
    Finish configuring the service and its real IAP audience, and make the
    load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
    release updates the existing job to the real Liquibase image, runs it, and
