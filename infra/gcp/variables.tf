@@ -1077,12 +1077,12 @@ variable "ci_deploy_service_account_email" {
 variable "liquibase_task_timeout_seconds" {
   description = "Cloud Run task timeout in seconds for the Liquibase job."
   type        = number
-  default     = 1200
+  default     = 1080
   nullable    = false
 
   validation {
-    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 168 * 60 * 60 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
-    error_message = "The Liquibase task timeout must be a whole number from 1 second to 168 hours (604800 seconds)."
+    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 25 * 60 - 320 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
+    error_message = "The Liquibase task timeout must be a whole number from 1 to 1180 seconds, reserving 320 seconds of the 25-minute CI deploy window."
   }
 }
 
