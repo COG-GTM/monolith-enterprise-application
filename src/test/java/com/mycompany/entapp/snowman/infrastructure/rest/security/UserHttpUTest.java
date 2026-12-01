@@ -36,6 +36,7 @@ import java.util.Date;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -51,6 +52,7 @@ public class UserHttpUTest {
 
     private static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
     private static final String AUDIENCE = "/projects/123/global/backendServices/456";
+    private static final String DC_AUDIENCE = "/projects/123/global/backendServices/789";
     private static final String ISSUER = "https://cloud.google.com/iap";
     private static final String OWNER = "owner@example.test";
     private static final String OWNER_SUBJECT = "accounts.google.com:1001";
@@ -65,17 +67,47 @@ public class UserHttpUTest {
     @Before
     public void setUp() throws JOSEException {
         signingKey = new ECKeyGenerator(Curve.P_256).keyID("test-key").generate();
-        IapIdentity identity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
-            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
-        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
-            .addInterceptors(new UserIapInterceptor(identity))
-            .setControllerAdvice(new UserRequestBodyLimit()).build();
+        mvc = userMvc(AUDIENCE);
         User user = new User();
         user.setUserId(1);
         user.setEmail(OWNER);
         user.setIapSubject(OWNER_SUBJECT);
         user.setPassword("never-serialize-this");
         when(service.findUser("1")).thenReturn(user);
+    }
+
+    private MockMvc userMvc(String audiences) {
+        IapIdentity identity = new IapIdentity(audiences, ADMIN_SUBJECT,
+            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
+        return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
+            .addInterceptors(new UserIapInterceptor(identity))
+            .setControllerAdvice(new UserRequestBodyLimit()).build();
+    }
+
+    @Test
+    public void ownerCanReadTheSameRowThroughEitherBackend() throws Exception {
+        var failback = userMvc(AUDIENCE + ", " + DC_AUDIENCE);
+        for (String audience : new String[]{AUDIENCE, DC_AUDIENCE}) {
+            String token = assertion(OWNER_SUBJECT, "updated-email@example.test", audience, ISSUER, Instant.now(), signingKey);
+            String body = failback.perform(get("/user/1").header(ASSERTION_HEADER, token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals(1, new ObjectMapper().readTree(body).path("userId").asInt());
+        }
+        failback.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OWNER, DC_AUDIENCE + "0", ISSUER, Instant.now(), signingKey)))
+            .andExpect(status().isUnauthorized());
+        failback.perform(get("/user/1").header(ASSERTION_HEADER,
+                assertion(OTHER_SUBJECT, OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    public void rejectsRequestsWhenNoAudienceIsConfigured() throws Exception {
+        userMvc("").perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isUnauthorized());
+        for (String audiences : new String[]{" , ", AUDIENCE + ",", "," + AUDIENCE, AUDIENCE + ", ," + DC_AUDIENCE}) {
+            assertThrows(IllegalArgumentException.class, () -> userMvc(audiences));
+        }
     }
 
     @Test

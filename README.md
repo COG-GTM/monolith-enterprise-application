@@ -81,7 +81,10 @@ To remove the local MySQL data and TLS files, run `docker compose down --volumes
 The smoke test waits for Snowman's database health check and exercises the
 current HTTP endpoint baseline, including existing failures and fail-closed
 IAP routes. Only Compose uses the test app target: the certs service generates
-an ephemeral ES256 signing key, and the app receives only its public key.
+an ES256 signing key in local volumes, and the app receives only its public key.
+The key is reused across restarts. To rotate or recover it, stop the app,
+remove only the `iap-private` and `iap-public` Compose volumes, and recreate
+the stack with the command above.
 Smoke signs assertions for the Compose-only audience and verifies that a
 disposable user can be read by its IAP subject but not by another subject or
 an unauthenticated caller. It also verifies that seeded client 6 and a newly
@@ -253,8 +256,11 @@ The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
 fit within the same six-second lookup budget.
-The app disables JDK 17 HTTP client resends (a JVM-wide setting) so the
-client-system retry loop emits one `client_system_rest_retry` event per retry.
+At JVM startup the app sets `jdk.httpclient.disableRetryConnect=true` and
+`jdk.httpclient.redirects.retrylimit=1` before the first JDK HTTP request. The
+client-system loop then emits one `client_system_rest_retry` event per retry.
+The image entrypoint must not override these JVM-wide settings or make a JDK
+HTTP request before the app's main method runs.
 `CLIENT_SYSTEM_PROJECTS_URL` is validated at startup. Use an absolute `https://`
 URL for remote client systems; `http://` is allowed only on loopback (including
 the local default). Redirects must stay on the configured scheme, host, and port.
@@ -285,12 +291,16 @@ is parsed. For reads, updates, and deletes, the app compares its exact, case-sen
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
 For Cloud Run, Terraform sets the runtime `IAP_AUDIENCE` from its `iap_audience`
-input, not from a GitHub environment variable. Use a single backend service path
-(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) or a
-comma-separated allowlist of such paths once the Terraform and application
-allowlist changes are in place. The deploy check trims surrounding whitespace
-and rejects empty entries. Use numeric IDs, not OAuth client IDs. For failback,
-include both the Cloud Run and DC backend audiences. Configure and allowlist a client for programmatic IAP access at
+input, not from a GitHub environment variable. The app accepts one or more
+comma-separated backend service resource paths
+(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
+client IDs. Whitespace around entries is trimmed; empty list entries are rejected
+at startup. Each assertion must match a configured audience exactly. Use a single
+path for Cloud Run until Terraform also accepts lists. During failback, configure
+the DC app with the Cloud Run and DC API backend audiences and verify a signed-in
+`GET /user/{userId}` through the IAP-protected DC API backend before shifting
+traffic. The same verified subject owns the same user row through either backend.
+Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User write payloads use JSON request bodies, never a password in

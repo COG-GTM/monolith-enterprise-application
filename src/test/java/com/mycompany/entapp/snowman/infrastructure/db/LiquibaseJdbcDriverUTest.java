@@ -1,7 +1,12 @@
 package com.mycompany.entapp.snowman.infrastructure.db;
 
+import com.google.cloud.sql.mysql.SocketFactory;
+import com.mysql.cj.conf.PropertyKey;
+import com.mysql.cj.conf.PropertySet;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Properties;
 
@@ -10,6 +15,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class LiquibaseJdbcDriverUTest {
 
@@ -47,6 +58,29 @@ public class LiquibaseJdbcDriverUTest {
         assertEquals("Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query",
             failure.getMessage());
         assertEquals("08001", failure.getSQLState());
+    }
+
+    @Test
+    public void delegatesCloudSqlIamUrlsToTheSocketFactoryWithTheJobTimeout() throws Exception {
+        var driver = new LiquibaseJdbcDriver();
+        String url = "jdbc:mysql:///snowman?cloudSqlInstance=project:region:instance"
+            + "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true"
+            + "&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy";
+        for (String timeout : new String[]{"", "&socketTimeout=0", "&socketTimeout=600000"}) {
+            try (var construction = mockConstruction(SocketFactory.class, (factory, context) ->
+                    when(factory.connect(anyString(), anyInt(), any(PropertySet.class), anyInt()))
+                        .thenThrow(new IOException("Stop before contacting Cloud SQL")))) {
+                var info = new Properties();
+                info.setProperty("user", "test-liquibase");
+                assertThrows(SQLException.class, () -> driver.connect(url + timeout, info));
+
+                assertEquals(1, construction.constructed().size());
+                var properties = ArgumentCaptor.forClass(PropertySet.class);
+                verify(construction.constructed().get(0)).connect(anyString(), anyInt(), properties.capture(), anyInt());
+                assertEquals(timeout.endsWith("600000") ? 600000 : 0,
+                    properties.getValue().getIntegerProperty(PropertyKey.socketTimeout).getValue().intValue());
+            }
+        }
     }
 
     @Test

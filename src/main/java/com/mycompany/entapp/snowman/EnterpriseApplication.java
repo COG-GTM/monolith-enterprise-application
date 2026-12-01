@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Server;
@@ -21,6 +22,7 @@ public class EnterpriseApplication {
     }
 
     public static void main(String[] args) throws Exception {
+        ClientSystemHttpConfiguration.disableAutomaticRetries();
 
         final Server server = new Server();
 
