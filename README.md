@@ -423,11 +423,12 @@ Before promotion, inventory every Cloud Run revision that can reach the
 primary. Until reverse replication to DC is verified, every such revision
 must run with both `QUARTZ_ENABLED=false` and `MAINTENANCE_MODE=true`.
 This includes prestarted revisions and any reached by traffic tags or
-kept warm by minimum instances, even at 0% of ordinary traffic. Revision
-settings are immutable: replace unsafe revisions, remove their traffic and
-tags, set their minimum instances to zero, and confirm they have no running
-instances and cannot restart or reach the primary. Do not promote until
-these checks pass. Only then complete the migration and promote Cloud SQL.
+kept warm by minimum instances, even at 0% of ordinary traffic. A revision's
+minimum cannot be changed in place; changing the template creates a new
+revision. Deploy a safe replacement first. Remove all traffic and tags
+from unsafe revisions, then delete those revisions. Verify the live
+revision list and instance counts show no unsafe revision or running
+instance remains. Only then complete the migration and promote Cloud SQL.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
 application traffic, run `mvn compile liquibase:update` against it. First
@@ -704,8 +705,9 @@ keep them paused through the traffic shift.
 
    Use `--clear-tags` instead to remove all tags if none are needed. Confirm
    that only the maintenance revision is routable by percentage or tag. Wait
-   for in-flight requests and writes to finish and confirm no older revision
-   has running instances (set their minimum instances to zero if needed).
+   for in-flight requests and writes to finish, delete the older unsafe
+   revisions, and confirm none is still running. A revision's minimum
+   instance setting cannot be changed in place.
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
