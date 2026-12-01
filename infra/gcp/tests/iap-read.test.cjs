@@ -1,4 +1,5 @@
-const { deepEqual, rejects } = require('node:assert/strict');
+const { deepEqual, equal, rejects } = require('node:assert/strict');
+const { createRequire } = require('node:module');
 const { test } = require('node:test');
 const { signedInRead } = require('../synthetics/iap-read/read');
 
@@ -47,4 +48,46 @@ test('fails without making the API call if token minting fails', async () => {
     signedInRead(endpoint, audience, mockRequests(undefined, new Response(null, { status: 500 }))),
     /Probe identity endpoint returned HTTP 500/,
   );
+});
+
+test('registers snowmanIapRead and returns synthetic results for accepted and rejected reads', async (t) => {
+  const entryPoint = require.resolve('../synthetics/iap-read');
+  const framework = createRequire(entryPoint).resolve('@google-cloud/functions-framework');
+  const registrations = new Map();
+  require.cache[framework] = {
+    exports: { http: (name, handler) => registrations.set(name, handler) },
+  };
+  t.after(() => {
+    delete require.cache[entryPoint];
+    delete require.cache[framework];
+  });
+
+  require(entryPoint);
+  deepEqual([...registrations.keys()], ['snowmanIapRead']);
+  const handler = registrations.get('snowmanIapRead');
+  equal(typeof handler, 'function');
+
+  const originalEnv = { ...process.env };
+  t.after(() => {
+    for (const key of ['IAP_READ_URL', 'IAP_AUDIENCE']) {
+      if (Object.hasOwn(originalEnv, key)) process.env[key] = originalEnv[key];
+      else delete process.env[key];
+    }
+  });
+  process.env.IAP_READ_URL = endpoint;
+  process.env.IAP_AUDIENCE = audience;
+
+  let apiResponse = Response.json({ id: 1, version: '1' });
+  t.mock.method(globalThis, 'fetch', (...args) => mockRequests(apiResponse)(...args));
+  async function invoke() {
+    let result;
+    await handler({ get: () => 'fixture-execution' }, { send: (body) => { result = body; } });
+    return result.synthetic_generic_result_v1;
+  }
+
+  equal((await invoke()).ok, true);
+  apiResponse = new Response(null, { status: 403 });
+  const rejected = await invoke();
+  equal(rejected.ok, false);
+  equal(rejected.generic_error.error_message, 'Protected API returned HTTP 403');
 });
