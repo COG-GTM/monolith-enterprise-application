@@ -161,6 +161,9 @@ with the baseline. This response-shape exception does not grant ARB approval.
   `activemq-client:5.10.0` (CVE-2023-46604). The probe connects only to the
   disposable local broker started by the harness. Upgrade and verify the
   client before shared staging; do not use the local probe against it.
+  **2026-12-01 — superseded by AB-659 for the packaged app:** it pins
+  `activemq-client:6.2.10` and exercises OpenWire against a disposable
+  broker. The historical AB-658 harness still uses 5.10.0 and remains local-only.
 
 ## Cost
 
@@ -189,6 +192,10 @@ capacity and no material cross-region egress. Platform must verify rates/quotas.
   Cloud SQL MySQL instance, including staging, pilot and restore targets,
   and verify it before connecting workloads. Alternatively, correct the
   mapping and verify schema validation on case-sensitive MySQL first.
+  **2026-12-01 — superseded by AB-659 for the packaged app:** its Hibernate
+  mappings match the lowercase changelog tables and were verified on
+  case-sensitive MySQL. `lower_case_table_names=1` remains a baseline
+  requirement, not an AB-659 deployment prerequisite.
 - **Runbook:** [Baseline and staging procedure](../migration/ab-658-baseline-inventory.md#staging-procedure-not-executed-requires-gcp-project).
 - **Dashboards / alarms:** Auth denials, latency/errors, SQL connections and
   backup age, broker backlog or rejects, missed/duplicate Quartz ticks and lease

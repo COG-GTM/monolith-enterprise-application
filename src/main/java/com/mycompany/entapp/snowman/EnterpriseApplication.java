@@ -5,74 +5,89 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanAccessFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
-import org.eclipse.jetty.server.Connector;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
+import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.webapp.WebAppContext;
+import org.eclipse.jetty.server.handler.GracefulHandler;
+import org.springframework.web.context.support.XmlWebApplicationContext;
+import org.springframework.web.servlet.DispatcherServlet;
 
-import java.net.URL;
+import java.util.EnumSet;
 
 public class EnterpriseApplication {
-
-    private static final int DEFAULT_PORT = 8090;
 
     private EnterpriseApplication() {
     }
 
     public static void main(String[] args) throws Exception {
+        try {
+            boolean localDemo = args.length == 2 && "--local-demo".equals(args[1]);
+            if ((args.length == 1 || localDemo) && "migrate".equals(args[0])) {
+                DatabaseMigration.run(RuntimeSettings.database(System.getenv()), localDemo);
+                return;
+            }
+            if (args.length != 0) {
+                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman-jar-with-dependencies.jar [migrate [--local-demo]]");
+            }
+            serve(RuntimeSettings.load(System.getenv(), System.getProperty("port")), new SnowmanAccessFilter());
+        } catch (RuntimeSettings.InvalidSetting e) {
+            System.err.println("Configuration error: " + e.getMessage());
+            System.exit(2);
+        }
+    }
 
-        final Server server = new Server();
-
-        final ServerConnector serverConnector = new ServerConnector(server);
-
-        serverConnector.setPort(resolvePort());
-
-        server.setConnectors(new Connector[]{serverConnector});
-
-        WebAppContext webAppContext = new WebAppContext();
-        webAppContext.setDescriptor(getResource("webapp/WEB-INF/web.xml"));
-        webAppContext.setResourceBase(getResource("webapp"));
-        webAppContext.setContextPath("/");
-        webAppContext.setParentLoaderPriority(true);
-        webAppContext.setErrorHandler(new SnowmanErrorHandler());
+    static void serve(RuntimeSettings settings, Filter accessFilter) throws Exception {
+        Server server = new Server();
+        server.setOpenEarly(false);
+        server.setStopTimeout(8_000);
         server.setErrorHandler(new SnowmanErrorHandler());
 
-        server.setHandler(webAppContext);
-        server.start();
+        ServerConnector connector = new ServerConnector(server);
+        connector.setHost("0.0.0.0");
+        connector.setPort(settings.port());
+        server.addConnector(connector);
 
-        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
-            @Override
-            public void run() {
-                if (server.isStarted()) {
-                    server.setStopAtShutdown(true);
+        XmlWebApplicationContext spring = new XmlWebApplicationContext();
+        spring.setConfigLocation("classpath:/META-INF/application-context.xml");
+        settings.configure(spring);
 
-                    try {
-                        server.stop();
-                    } catch (Exception e) {
-                        throw new RuntimeException(e);
-                    }
-                }
-            }
-        }));
+        ServletContextHandler web = new ServletContextHandler();
+        web.setContextPath("/");
+        web.setErrorHandler(new SnowmanErrorHandler());
+        web.addFilter(new FilterHolder(accessFilter), "/*", EnumSet.of(DispatcherType.REQUEST));
+        ServletHolder dispatcher = new ServletHolder(new DispatcherServlet(spring));
+        dispatcher.setInitOrder(1);
+        web.addServlet(dispatcher, "/");
 
-        server.join();
-
-    }
-
-    private static String getResource(String resourceName) {
-        URL resourceURL = EnterpriseApplication.class.getClassLoader().getResource(resourceName);
-        if (resourceURL == null) {
-            throw new RuntimeException("Unable to fetch specified resource: " + resourceName);
-        }
-        return resourceURL.toString();
-    }
-
-    private static int resolvePort() {
+        GracefulHandler graceful = new GracefulHandler();
+        graceful.setHandler(web);
+        server.setHandler(graceful);
         try {
-            return Integer.parseInt(System.getProperty("port"));
-        } catch (NumberFormatException ex) {
-            return DEFAULT_PORT;
+            server.start();
+        } catch (Exception | Error failure) {
+            stop(server, spring);
+            throw failure;
+        }
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(server, spring), "snowman-shutdown"));
+        server.join();
+    }
+
+    private static void stop(Server server, XmlWebApplicationContext spring) {
+        try {
+            try {
+                server.stop();
+            } finally {
+                spring.close();
+            }
+            System.out.println("Shutdown complete: Jetty stopped and Spring context closed");
+        } catch (Exception e) {
+            System.err.println("Snowman shutdown failed: " + e.getClass().getSimpleName());
         }
     }
 }

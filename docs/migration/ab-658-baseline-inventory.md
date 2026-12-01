@@ -83,6 +83,13 @@ the implicit table name `Client` from the `@Entity` without a `@Table`,
 while Liquibase creates lowercase `client`. The controlled fixture uses
 `lower_case_table_names=1` at database initialization.
 
+**2026-12-01 — superseded by AB-659 for the packaged app:** its Hibernate
+mappings match the lowercase changelog tables and were verified on case-sensitive
+MySQL. AB-659 itself does not require the flag. For any staging database
+that must support legacy rollback, keep `lower_case_table_names=1`: the
+legacy app maps `Client` to the lowercase `client` table through
+case-insensitive lookup. Set the flag at initialization; it cannot be changed later.
+
 ## Integrations and state
 
 | Destination | Producer and intent | Ownership and discovery |
@@ -101,6 +108,10 @@ Both resolved dependency trees include `activemq-client:5.10.0` via
 `JmsProbe.java` connects only to the disposable local broker the harness
 starts, not to a staging or shared broker. Upgrade and verify the client
 before shared staging; the application POM is unchanged here.
+
+**2026-12-01 — superseded by AB-659 for the packaged app:** it pins
+`activemq-client:6.2.10` and exercises OpenWire against a disposable broker.
+The historical harness still uses 5.10.0 and must not target shared brokers.
 
 Quartz uses a 1 s initial delay and 5 s repeat interval via
 `application-context-scheduling.xml`; default in-process RAM job store.
@@ -121,18 +132,20 @@ state only. There is no cross-instance invalidation or durable cache state.
 
 ## Repeat the isolated baseline
 
-Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Start from the
-repo root. The local JMS probe requires Java 8 serialization filtering:
+Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Use a clean
+worktree of the AB-658 merge commit so the harness builds the legacy POM and
+Java sources, not the current Java 21 application. The local JMS probe requires
+Java 8 serialization filtering:
 only the application's messaging DTO package, `ArrayList` and `HashSet`
 and their required backing-array checks, and `java.util.Date` are allowed
 for object deserialization in the probe JVM. The synthetic project fixture
 checks IDs, titles and both project dates.
 The script builds the executable shaded archive, resolves its dependencies,
-starts disposable MySQL/ActiveMQ, runs Liquibase, builds a local-only Docker
-image. On the AB-660 branch, the harness mounts a synthetic verifier only in
-the disposable HTTP probe container; it is neither part of the shaded JAR nor
-the Docker image and does not exercise Google token verification. No privileged
-route is opened by the shipped app. The harness tests loopback-published HTTP routes and deliberate
+starts disposable MySQL/ActiveMQ, runs Liquibase, and builds a local-only Docker
+image. The pinned AB-658 revision predates AB-660 authorization. To exercise
+current authorization with disposable services and no Google credentials,
+use the [container smoke test](ab-659-container-build.md#build-and-verify-locally).
+The baseline harness tests loopback-published HTTP routes and deliberate
 synthetic error cases, runs a test producer/consumer on the isolated broker
 and captures status codes (not user payloads). It does not use any existing
 database/broker or GCP credentials. Each invocation uses a fresh private
@@ -146,7 +159,12 @@ to replace an existing evidence target, including a symlink, and retains
 the private run directory if export fails. Do not commit raw logs.
 
 ```bash
-JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
+git fetch origin devin/ab-657-snowman-gcp-migration
+git worktree add --detach ../snowman-ab658-baseline c0e36f93eb81e4c83d8b25c439caaee81feb87cc
+(
+  cd ../snowman-ab658-baseline
+  JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
+)
 ```
 
 Optional `BASELINE_M2` points at a clean Maven repository if the environment's
@@ -222,6 +240,10 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    initialization. Verify it before connecting workloads. Alternatively,
    correct the Hibernate naming and verify schema validation on case-sensitive
    MySQL before using the corrected mapping on any instance without the flag.
+   **2026-12-01 — superseded by AB-659:** when staging the AB-659 image,
+   its lowercase mappings do not require the flag, but keep
+   `lower_case_table_names=1` at initialization for any database that must
+   support legacy rollback.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the specific private
@@ -324,6 +346,14 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
                        echo 'app failure: expected health status UP'
                        return 1
                    fi ;;
+               503)
+                   if printf '%s\n' "${response%$'\n'*}" |
+                       jq -es 'length == 1 and .[0].status == "DOWN"' >/dev/null 2>&1; then
+                       echo 'app failure: SQL dependency down'
+                       return 1
+                   fi
+                   echo "probe failed: HTTP $status; attribute before counting downtime"
+                   return 3 ;;
                *)
                    echo "probe failed: HTTP $status; attribute before counting downtime"
                    return 3 ;;

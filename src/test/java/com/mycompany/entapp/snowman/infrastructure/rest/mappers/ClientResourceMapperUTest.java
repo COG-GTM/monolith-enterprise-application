@@ -11,10 +11,9 @@ import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.Matchers;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.Mock;
+import org.mockito.MockedStatic;
+import org.mockito.junit.MockitoJUnitRunner;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -23,9 +22,11 @@ import java.util.Set;
 
 import static org.junit.Assert.*;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest({ProjectResourceMapper.class})
+@RunWith(MockitoJUnitRunner.class)
 public class ClientResourceMapperUTest {
+
+    @Mock
+    private MockedStatic<ProjectResourceMapper> projectResourceMapper;
 
     @Test
     public void testMapToClient() throws Exception {
@@ -35,13 +36,12 @@ public class ClientResourceMapperUTest {
         ClientResource clientResource = new ClientResource();
         clientResource.setClientId(clientId);
         clientResource.setClientName(clientName);
+        clientResource.setProjects(List.of(new ProjectResource()));
 
         Set<Project> projects = new HashSet<>();
         projects.add(new Project());
 
-        PowerMockito.mockStatic(ProjectResourceMapper.class);
-
-        PowerMockito.when(ProjectResourceMapper.mapToProjects(Matchers.anyListOf(ProjectResource.class)))
+        projectResourceMapper.when(() -> ProjectResourceMapper.mapToProjects(clientResource.getProjects()))
             .thenReturn(projects);
 
         Client client = ClientResourceMapper.mapToClient(clientResource);
@@ -59,6 +59,7 @@ public class ClientResourceMapperUTest {
         Client client = new Client();
         client.setId(clientId);
         client.setClientName(clientName);
+        client.setProjects(Set.of(new Project()));
 
         List<ProjectResource> projectResources = new ArrayList<>();
         ProjectResource projectResource = new ProjectResource();
@@ -66,9 +67,7 @@ public class ClientResourceMapperUTest {
         projectResource.setTitle("Project");
         projectResources.add(projectResource);
 
-        PowerMockito.mockStatic(ProjectResourceMapper.class);
-
-        PowerMockito.when(ProjectResourceMapper.mapToProjectResources(Matchers.anySetOf(Project.class)))
+        projectResourceMapper.when(() -> ProjectResourceMapper.mapToProjectResources(client.getProjects()))
             .thenReturn(projectResources);
 
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
