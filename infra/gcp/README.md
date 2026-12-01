@@ -643,6 +643,30 @@ retire the temporary Compute certificate through the key-handling workflow.
 
 ### Before cutover to the promoted Cloud SQL instance
 
+**Staging reverse-replication password recovery gate.** Before freezing
+production writes, run this drill against real Secret Manager and Cloud SQL
+resources in an isolated staging environment using the real Terraform
+Google provider, not mocks. Start with an existing replica user, stop the
+reverse channel, and require connector enforcement to be `REQUIRED`.
+Increment `reverse_replication_password_version` and use the gated
+reverse-replication saved plan below to target both the SQL user and secret
+version. Deliberately fail the apply after Secret Manager creates the new
+version but before Cloud SQL updates the user. For example, use a staging-only
+apply identity that can create the secret version but lacks
+`cloudsql.users.update`. Verify and record the new Secret Manager version
+number and the failed SQL user update. If both operations succeeded or
+neither did, the drill did not exercise a partial failure.
+
+Retry with an authorized staging apply identity: increment
+`reverse_replication_password_version` again, generate a fresh gated plan,
+and apply both targets together with the channel still stopped and connectors
+still required. Do not retry the failed plan or reuse its version. Repeat
+the DBA grant check and follow the TLS setup below. From the staging replica,
+require a successful login as `snowman_reverse_replica` using the password
+from the latest Secret Manager version. Record the version numbers and
+login result, never the secret value. Missing evidence or a failed login
+blocks the production write freeze.
+
 Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
@@ -1117,8 +1141,7 @@ an operator from bypassing the saved-plan workflow.
    replace one side with the same version. Re-establish the verified GTID
    baseline below after any such account change before restarting replication.
    Never rotate the replication password during the failback window.
-   Rehearse partial provisioning recovery and credential verification in
-   staging before production failback.
+   Require the staging password recovery gate above before production cutover.
 2. Cloud SQL grants `cloudsqlsuperuser` by default when its API creates a
    built-in user without database roles. Before enabling direct connections
    or retrieving the password for use, have a DBA revoke that role and grant
