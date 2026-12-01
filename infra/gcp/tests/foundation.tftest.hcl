@@ -887,6 +887,7 @@ run "monitoring_only_health_route" {
   assert {
     condition = (
       google_monitoring_uptime_check_config.health.monitored_resource[0].labels.host == lower(var.domain) &&
+      google_monitoring_uptime_check_config.health.monitored_resource[0].labels.project_id == var.project_id &&
       google_monitoring_uptime_check_config.health.http_check[0].path == "/health" &&
       google_monitoring_uptime_check_config.health.http_check[0].port == 443 &&
       google_monitoring_uptime_check_config.health.http_check[0].use_ssl &&
@@ -1007,12 +1008,14 @@ run "failback_switches_only_the_existing_uptime_route" {
       google_monitoring_alert_policy.app_backend_5xx.enabled &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).filter)) == toset([
         "resource.type = \"https_lb_rule\"",
+        "resource.label.project_id = \"${var.project_id}\"",
         "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
         "metric.label.response_code_class = \"500\"",
       ]) &&
       toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_filter)) == toset([
         "resource.type = \"https_lb_rule\"",
+        "resource.label.project_id = \"${var.project_id}\"",
         "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
       ]) &&

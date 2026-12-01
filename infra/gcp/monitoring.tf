@@ -3,6 +3,7 @@ locals {
   app_backend_5xx_alignment_seconds = 60
   app_backend_requests_filter = join(" AND ", [
     "resource.type = \"https_lb_rule\"",
+    "resource.label.project_id = \"${var.project_id}\"",
     "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
     "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
   ])
