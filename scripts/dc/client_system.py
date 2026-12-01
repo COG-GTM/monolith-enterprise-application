@@ -1,4 +1,5 @@
 import json
+import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -21,4 +22,8 @@ class ClientSystem(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("", 8080), ClientSystem).serve_forever()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain("/tls/server.crt", "/tls/server.key")
+    with ThreadingHTTPServer(("", 8080), ClientSystem) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.serve_forever()
