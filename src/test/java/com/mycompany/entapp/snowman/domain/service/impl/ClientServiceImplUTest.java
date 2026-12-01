@@ -5,16 +5,22 @@
  */
 package com.mycompany.entapp.snowman.domain.service.impl;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
@@ -79,15 +85,38 @@ public class ClientServiceImplUTest {
     }
 
     @Test
-    public void returnsLocalClientAfterClientSystemRetriesAreExhausted() {
+    public void returnsLocalClientAndLogsOnlyActualRetriesWhenExhausted() throws Exception {
         Client client = getClient();
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
         Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
                 .thenAnswer(invocation -> response(503, null));
 
-        assertSame(client, classUnderTest.getClient(client.getId()));
+        Logger logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            assertSame(client, classUnderTest.getClient(client.getId()));
+        } finally {
+            logger.detachAppender(logs);
+            logs.stop();
+        }
         assertTrue(client.getProjects().isEmpty());
         Mockito.verify(clientSystemHttpClient, times(4)).sendAsync(any(HttpRequest.class), any());
+        CloudLoggingJsonEncoder encoder = new CloudLoggingJsonEncoder();
+        encoder.setWithFormattedMessage(true);
+        ObjectMapper mapper = new ObjectMapper();
+        int retryCount = 0;
+        for (ILoggingEvent event : logs.list) {
+            var json = mapper.readTree(encoder.encode(event));
+            if ("client_system_rest_retry".equals(json.path("formattedMessage").asText())) {
+                assertEquals("com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl",
+                    json.path("loggerName").asText());
+                assertEquals("WARNING", json.path("severity").asText());
+                retryCount++;
+            }
+        }
+        assertEquals(3, retryCount);
     }
 
     @Test

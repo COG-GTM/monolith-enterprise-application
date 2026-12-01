@@ -89,7 +89,7 @@ public class ClientServiceImpl implements ClientService {
                 break;
             }
             try {
-                ProjectResponse response = fetchProjectAttempt(uri, deadline);
+                ProjectResponse response = fetchProjectAttempt(uri, deadline, attempt);
                 if (response.status() == HttpStatus.OK.value()) {
                     return response.body();
                 }
@@ -119,11 +119,11 @@ public class ClientServiceImpl implements ClientService {
         return null;
     }
 
-    private ProjectResponse fetchProjectAttempt(URI origin, long deadline)
+    private ProjectResponse fetchProjectAttempt(URI origin, long deadline, int retry)
             throws TimeoutException, ExecutionException, InterruptedException {
         URI current = origin;
         for (int redirects = 0; ; redirects++) {
-            ProjectResponse response = requestProjects(current, deadline);
+            ProjectResponse response = requestProjects(current, deadline, redirects == 0 && retry > 0);
             if (!isRedirect(response.status()) || redirects == MAX_REDIRECTS) {
                 return response;
             }
@@ -135,7 +135,7 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private ProjectResponse requestProjects(URI uri, long deadline)
+    private ProjectResponse requestProjects(URI uri, long deadline, boolean retry)
             throws TimeoutException, ExecutionException, InterruptedException {
         long attemptStarted = System.nanoTime();
         if (deadline - attemptStarted <= 0) {
@@ -143,6 +143,9 @@ public class ClientServiceImpl implements ClientService {
         }
         HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
         CompletableFuture<ResponseHeaders> headers = new CompletableFuture<>();
+        if (retry) {
+            LOG.warn("client_system_rest_retry");
+        }
         CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
             int status = response.statusCode();
             String location = isRedirect(status) ? response.headers().firstValue("Location").orElse(null) : null;

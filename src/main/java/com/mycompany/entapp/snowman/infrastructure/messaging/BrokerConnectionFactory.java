@@ -1,7 +1,10 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
 import org.apache.activemq.ActiveMQConnectionFactory;
+import org.apache.activemq.transport.DefaultTransportListener;
 import org.apache.activemq.util.URISupport;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
 import java.net.URI;
@@ -12,6 +15,7 @@ import java.util.Set;
 
 public final class BrokerConnectionFactory {
 
+    private static final Logger LOG = LoggerFactory.getLogger(BrokerConnectionFactory.class);
     private static final Set<String> TLS_SCHEMES = Set.of("ssl", "https");
     private static final Set<String> LOOPBACK_SCHEMES = Set.of("tcp", "nio", "nio+ssl", "http");
 
@@ -26,8 +30,20 @@ public final class BrokerConnectionFactory {
                 throw new IllegalArgumentException("Invalid JMS broker URL");
             }
         }
-        return new ActiveMQConnectionFactory(username.isEmpty() ? null : username,
+        ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(username.isEmpty() ? null : username,
             password.isEmpty() ? null : password, brokerUrl);
+        factory.setTransportListener(new DefaultTransportListener() {
+            @Override
+            public void transportInterupted() {
+                LOG.warn("activemq_transport_interrupted");
+            }
+
+            @Override
+            public void transportResumed() {
+                LOG.info("activemq_transport_resumed");
+            }
+        });
+        return factory;
     }
 
     private static URI secureBrokerUrl(URI url) throws URISyntaxException {
