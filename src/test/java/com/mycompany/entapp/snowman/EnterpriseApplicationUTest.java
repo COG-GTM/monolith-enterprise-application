@@ -2,6 +2,7 @@ package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
 import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
+import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -170,9 +171,12 @@ public class EnterpriseApplicationUTest {
             context.setConfigLocation("classpath:META-INF/application-context-maintenance.xml");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("maintenanceHealthFixture",
                 Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url, "jdbc.username", "sa",
-                    "jdbc.password", "fixture")));
+                    "jdbc.password", "fixture", "jdbc.maximumPoolSize", "10")));
             context.refresh();
 
+            assertEquals(Map.of("healthDataSource", context.getBean("healthDataSource")),
+                context.getBeansOfType(HikariDataSource.class));
+            assertEquals(1, context.getBean("healthDataSource", HikariDataSource.class).getMaximumPoolSize());
             MockMvcBuilders.webAppContextSetup(context).build().perform(get("/health/"))
                 .andExpect(handler().handlerType(HealthCheckRestEndpoint.class))
                 .andExpect(handler().methodName("checkStatus"))
