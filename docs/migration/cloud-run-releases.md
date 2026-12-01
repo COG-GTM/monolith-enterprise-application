@@ -558,8 +558,22 @@ probes, never evidence of health.
    expanded groups and conditional grants, and inspect shared and individual
    backend grants in the IAP console. Stop if access could exceed the intended
    principal and path scopes or if the evidence is incomplete.
-   Before the freeze, if the repositories are separate, have the release
-   operator copy the same-run staging-verified app digest to production
+   Before freezing production writes, the release operator must rehearse
+   the digest-only app copy below between two separate Artifact Registry
+   repositories in isolated staging. Use the production deploy identity
+   for the read from the staging destination: fetch the raw manifest by
+   digest with the same registry API request and Accept header as the
+   workflow's production check, then require the SHA-256 of the response
+   bytes to match the approved staging digest. Record the run link or
+   timestamp, source and destination references, deploy identity, expected
+   and computed digests, and copy and manifest-check results. Do not
+   record credentials. GCP-free CI covers this registry check only with
+   mocks. Do not freeze if the live staging rehearsal fails or its evidence
+   is missing.
+
+   For the actual cutover, if the repositories are separate, have the
+   release operator copy the same-run staging-verified app digest to
+   production before the freeze
    with `crane copy "${STAGING_APP_REPO}@${APP_DIGEST}" "${PROD_APP_REPO}@${APP_DIGEST}"`
    without tagging. Whether shared or separate, require
    `crane digest "${PROD_APP_REPO}@${APP_DIGEST}"` to return `APP_DIGEST`.

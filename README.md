@@ -683,7 +683,14 @@ groups containing only those principals. Do not add read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-Before the freeze, if the registries are separate, have the release
+Before freezing writes, rehearse the digest-only app copy in staging
+between separate Artifact Registry repositories, then run the production
+manifest check against the destination using the production deploy
+identity. Record the repositories, identity, expected and computed
+digests, and results. CI covers this check only with mocks; do not freeze
+without passing live staging evidence. Follow the
+[registry rehearsal gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
+For the actual cutover, if the registries are separate, have the release
 operator copy the same-run staging-verified digest to production by
 digest, without tagging. Verify that it resolves to the same digest in
 production. Before publishing pre-DNS, stage that production image
