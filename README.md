@@ -550,8 +550,16 @@ Liquibase `update` that validates Quartz while writes remain frozen.
 Establish and verify DC reverse replication before switching DNS or allowing
 Cloud Run writes, following the
 [#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
-including the system-schema filter before starting the reverse channel and
-`skip_replica_start=ON` on DC MySQL.
+including the system-schema filter before starting the reverse channel.
+Prevent automatic replication startup on DC MySQL and verify the setting
+after startup:
+
+| DC MySQL version | Startup guard | Verification |
+| --- | --- | --- |
+| 8.0.17–8.0.23 | `skip-slave-start` | Check the effective MySQL server configuration or the running server's `--skip-slave-start` argument. These releases do not expose a system variable. |
+| 8.0.24–8.0.25 | `skip-slave-start` | Require `SHOW GLOBAL VARIABLES LIKE 'skip_slave_start';` to return `ON` (or `SELECT @@skip_slave_start;` to return `1`). |
+| 8.0.26 and later | `skip_replica_start=ON` | Require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
+
 Configure the channel at the verified Cloud SQL GTID or binlog position
 without skipping or replaying writes. Use the commands for the DC MySQL
 version:
