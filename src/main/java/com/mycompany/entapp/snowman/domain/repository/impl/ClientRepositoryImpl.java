@@ -23,6 +23,11 @@ public class ClientRepositoryImpl implements ClientRepository {
     }
 
     @Override
+    public boolean clientExists(int clientId) {
+        return clientDao.findClientRow(clientId) != null;
+    }
+
+    @Override
     public void createClient(Client client){
         clientDao.saveClient(client);
     }

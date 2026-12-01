@@ -15,9 +15,30 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 public class ClientDaoImplUTest {
+
+    @Test
+    public void removalLoadsOnlyTheClientRow() {
+        var entityManager = mock(EntityManager.class);
+        var client = new Client();
+        when(entityManager.find(Client.class, 42)).thenReturn(client);
+        var dao = new ClientDaoImpl() {
+            @Override
+            protected EntityManager getEntityManager() {
+                return entityManager;
+            }
+        };
+
+        dao.removeClient(42);
+
+        var calls = inOrder(entityManager);
+        calls.verify(entityManager).find(Client.class, 42);
+        calls.verify(entityManager).remove(client);
+        verifyNoMoreInteractions(entityManager);
+    }
 
     @Test
     @SuppressWarnings("unchecked")

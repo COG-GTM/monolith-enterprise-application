@@ -364,19 +364,20 @@ public class ClientServiceImplUTest {
     public void testCreateClient() throws Exception {
         Client client = getClient();
 
-        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(null);
+        Mockito.when(clientRepository.clientExists(client.getId())).thenReturn(false);
         Mockito.doNothing().when(clientRepository).createClient(client);
 
         classUnderTest.createClient(client);
 
         Mockito.verify(clientRepository, times(1)).createClient(client);
+        Mockito.verify(clientRepository, Mockito.never()).getClient(client.getId());
     }
 
     @Test(expected = SnowmanException.class)
     public void testCreateClientThrowsException() throws SnowmanException {
         Client client = getClient();
 
-        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientRepository.clientExists(client.getId())).thenReturn(true);
         classUnderTest.createClient(client);
     }
 
@@ -384,12 +385,13 @@ public class ClientServiceImplUTest {
     public void testUpdateClient() throws Exception {
         Client client = getClient();
 
-        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientRepository.clientExists(client.getId())).thenReturn(true);
         Mockito.doNothing().when(clientRepository).updateClient(client);
 
         classUnderTest.updateClient(client);
 
         Mockito.verify(clientRepository, times(1)).updateClient(client);
+        Mockito.verify(clientRepository, Mockito.never()).getClient(client.getId());
         Mockito.verifyNoInteractions(clientSystemHttpClient);
     }
 
@@ -397,12 +399,13 @@ public class ClientServiceImplUTest {
     public void testDeleteClient() throws Exception {
         int clientId = 1;
 
-        Mockito.when(clientRepository.getClient(clientId)).thenReturn(new Client());
+        Mockito.when(clientRepository.clientExists(clientId)).thenReturn(true);
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 
         classUnderTest.deleteClient(clientId);
 
         Mockito.verify(clientRepository, times(1)).deleteClient(clientId);
+        Mockito.verify(clientRepository, Mockito.never()).getClient(clientId);
         Mockito.verifyNoInteractions(clientSystemHttpClient);
     }
 
@@ -410,7 +413,7 @@ public class ClientServiceImplUTest {
     public void testDeleteClientThrowException_whenNothingToDelete() throws SnowmanException {
         int clientId = 1;
 
-        Mockito.when(clientRepository.getClient(clientId)).thenReturn(null);
+        Mockito.when(clientRepository.clientExists(clientId)).thenReturn(false);
 
         classUnderTest.deleteClient(clientId);
     }

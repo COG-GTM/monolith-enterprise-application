@@ -11,6 +11,8 @@ public interface ClientDao {
 
     Client getClient(int clientId);
 
+    Client findClientRow(int clientId);
+
     void saveClient(Client client);
 
     void removeClient(int clientId);

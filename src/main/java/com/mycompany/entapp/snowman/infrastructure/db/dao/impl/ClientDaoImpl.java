@@ -45,6 +45,12 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Client findClientRow(int clientId) {
+        return getEntityManager().find(Client.class, clientId);
+    }
+
+    @Override
     public void saveClient(Client client) {
         if (client.getId() == 0) {
             getEntityManager().persist(client);
@@ -55,7 +61,7 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
 
     @Override
     public void removeClient(int clientId) {
-        Client clientToDelete = getClient(clientId);
+        Client clientToDelete = findClientRow(clientId);
         if (clientToDelete != null) {
             getEntityManager().remove(clientToDelete);
         }
