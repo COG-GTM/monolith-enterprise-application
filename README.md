@@ -148,14 +148,20 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and #92's workflow split between publication and execution
+executor identity and #92's #86-compatible publication and verification workflow
 are merged.
 
-CI publishes the reviewed image digest to the fixed Liquibase `update` job and
-hands off the digest; CI cannot execute the job. The separate Liquibase executor
-checks fresh job JSON against the independently reviewed baseline and digest with
-`infra/gcp/liquibase-job.jq`, runs the checked job with its nonempty v2 `etag`
-and no overrides, and waits for that exact execution to succeed.
+CI publishes the reviewed image to Artifact Registry and records the digest
+and environment, then stops without changing or running the job. The separate
+executor checks for unfinished executions before publication, checks fresh v2
+job JSON against the independent baseline with `infra/gcp/liquibase-job.jq`,
+updates only the image by digest, then re-reads and checks the stored job
+against the baseline and full digest. It runs the checked job by its nonempty
+v2 `etag` without overrides, stops on conflict and polls the exact execution
+to success. The operator records the exact successful execution, digest and
+environment outside CI's write access. A second CI dispatch verifies the
+completion record matches this release before the app deployer rolls out the
+app.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
@@ -199,7 +205,7 @@ See [Scalability](#scalability) for more info.
 1. Failover and Recovery
 2. Disaster and Recovery
 
-For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/dbcbb62796754078729175b77557d6d4e606b66e/infra/gcp/README.md)
+For the GCP deployment, the [operations runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/67abc3a8f78f148b83c00ad046408b4d9603c629/infra/gcp/README.md)
 covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
 failback to the legacy data center during the rollback window.
 
