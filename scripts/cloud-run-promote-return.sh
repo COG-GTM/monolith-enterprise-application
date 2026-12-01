@@ -113,20 +113,28 @@ image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value
 [[ "${image##*@}" == "$digest" ]] ||
   { echo "The verified Ready revision does not match the approved image digest." >&2; exit 1; }
 
-gcloud compute backend-services describe snowman --global --project "$GCP_PROJECT_ID" --format=json |
-  jq --slurp --exit-status --arg project "$GCP_PROJECT_ID" '
-    ("projects/" + $project + "/global/securityPolicies/snowman") as $policy |
-    length == 1 and (.[0].securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy)))
-  ' > /dev/null || { echo "Cannot verify the Cloud Armor policy attached to the Snowman API backend." >&2; exit 1; }
-
+backends=(snowman)
+if jq -e '
+  [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
+    (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique | length > 1
+' <<< "$service" > /dev/null; then
+  backends+=(snowman-predns)
+fi
 method_match="request.method != 'GET' && request.method != 'HEAD'"
-gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format=json |
-  jq --slurp --exit-status --arg match "$method_match" '
-    length == 1 and (.[0].rules | type == "array" and
-      all(.[]; .priority >= 10 or .preview == true) and
-      any(.[]; .priority == 10 and .preview != true and
-        .action == "deny(502)" and .match.expr.expression == $match))
-  ' > /dev/null || { echo "Enable the live priority-10 return API write block through Terraform before shifting traffic." >&2; exit 1; }
+for backend in "${backends[@]}"; do
+  policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
+  gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
+    jq --slurp --exit-status --arg policy "$policy" '
+      length == 1 and (.[0].securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy)))
+    ' > /dev/null || { echo "Cannot verify the Cloud Armor policy attached to $backend." >&2; exit 1; }
+  gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |
+    jq --slurp --exit-status --arg match "$method_match" '
+      length == 1 and (.[0].rules | type == "array" and
+        all(.[]; .priority >= 10 or .preview == true) and
+        any(.[]; .priority == 10 and .preview != true and
+          .action == "deny(502)" and .match.expr.expression == $match))
+    ' > /dev/null || { echo "Enable the live priority-10 return API write block on $backend through Terraform before shifting traffic." >&2; exit 1; }
+done
 
 check_route() {
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |

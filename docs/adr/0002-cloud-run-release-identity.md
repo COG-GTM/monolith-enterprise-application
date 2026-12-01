@@ -137,13 +137,11 @@ deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
-[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
-grants CI only `compute.backendServices.get` on the main `snowman` backend.
-CI verifies that audience against the live main backend and project number.
-When `snowman-predns` is enabled, an operator verifies its live JWT audience
-and copies Terraform's `predns_backend_iap_audience` to the protected
-`PREDNS_BACKEND_IAP_AUDIENCE` variable; CI requires the template to match
-both. CI does not read the separate backend or its IAM policy.
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/identity.tf)
+grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
+`snowman-predns`. CI verifies the configured template audiences against
+the live backend IDs and project number. First cutover requires both
+audiences. CI does not read either IAP IAM policy.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
 CI verifies it without changing it. Only the pre-cutover
@@ -151,16 +149,17 @@ DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https
 keep Quartz off on the hardened instance until the old listener is retired,
 its auto-restart is disabled, and every old JVM has exited. Migrated readers
 use the DC IAP verification hostname until the production DNS move.
-Before routing to the writable API revision, enable the [primary Cloud
+Before routing to the writable API revision, enable `cutover_api_read_only`,
+the [primary Cloud
 Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-block).
 Route 100% of Cloud Run traffic to the verified API revision before DNS
 moves. Confirm an ordinary user's write through the primary load balancer
 gets HTTP 502 with matching deny logs and no database change before any
 writer canary. Keep the block until every writer canary and post-DNS check
-passes. Each reader must pass a read through production Cloud Run IAP before the move, then
-switch to the primary Cloud Run IAP hostname and verify a signed-in
-`GET /user/{id}` there. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
-allows only approved canary callers; its IAP denial check gates the freeze
+passes. Verify pre-DNS reads only with approved write-canary principals.
+Other readers verify their read on the primary Cloud Run IAP hostname
+after DNS moves. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
+allows only those approved canary principals; its IAP denial check gates the freeze
 and writer canaries. Legacy writers use the hardened private Jetty
 endpoint before cutover and authenticated Cloud Run IAP with endpoint
 authorization at cutover.
@@ -242,11 +241,14 @@ Require a healthy public `GET /health` and a matching DC listener log on
 the primary and any pre-DNS hostname before fencing. Start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying
 `maintenance_mode = true` and `quartz_enabled = false`. Pin that revision,
-drain older instances and in-flight work, and verify DC replication catches up.
+drain older instances and in-flight work with public health still on DC,
+and verify DC replication catches up.
 Then fence Cloud SQL workload access, drain sessions, verify the final
 replication boundary, and audit the binlog as described in the runbook.
 Only after the audit passes, remove the reverse-replication channel and
-reopen the DC app with `USER_OWNERSHIP_ENFORCED=true`. Require the
+restore and verify both DC workload accounts' original write grants before
+starting Quartz or enabling the write canary. Reopen the DC app with
+`USER_OWNERSHIP_ENFORCED=true`. Require the
 signed-in write canary before setting `dc_failback.route_api = true`.
 Follow the linked failback guidance for
 route scope and acceptance checks. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
@@ -288,7 +290,8 @@ checkpoint. Disable the default URL before restoring the public invoker
 and routing.
 Only operators move 100% after verification. The helper checks the exact
 successful job execution directly from the Cloud Run v2 API, live image
-digest, and Cloud Armor non-GET/HEAD deny before
+digest, and the `return_api_read_only` Cloud Armor non-GET/HEAD deny on
+both configured Cloud Run API backends before
 the shift. Keep the deny and client write pause through the post-switch
 health, IAP, deny, and fresh serving Quartz check-in checks. Re-pin
 maintenance if a check fails. Only operators can delete the maintenance

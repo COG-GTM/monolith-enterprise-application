@@ -126,8 +126,7 @@ class CloudRunPreflightTest(unittest.TestCase):
              "Cannot audit variables", [repo_call]),
         ]
         for name in ("APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
-                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
-                     "PREDNS_BACKEND_IAP_AUDIENCE"):
+                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED"):
             first_page = {"total_count": 31, "variables": [{"name": f"UNRELATED_{i}"} for i in range(30)]}
             last_page = {"total_count": 31, "variables": [{"name": name.lower(), "value": "do-not-log"}]}
             pages = [first_page, last_page]
@@ -179,28 +178,26 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        digest, complete, drain, iam, predns = (
+        digest, complete, drain, iam = (
             "APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
             "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
-            "PREDNS_BACKEND_IAP_AUDIENCE",
         )
-        audience = "/projects/1/global/backendServices/3"
         for first, returning, values, error in (
-            (True, False, {digest: APP_DIGEST, drain: "maintenance-pin", predns: audience}, ""),
+            (True, False, {digest: APP_DIGEST, drain: "maintenance-pin"}, ""),
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
             (False, True, {complete: "true", iam: "project/region/service"}, ""),
             (True, False, {digest: APP_DIGEST}, drain),
             (False, False, {digest: APP_DIGEST}, complete),
             (False, True, {complete: "true"}, iam),
             (False, False, {complete: "true"}, digest),
-            (False, False, {digest: APP_DIGEST, complete: "true", predns: "bad\nFORGED=1"}, predns),
+            (False, False, {digest: APP_DIGEST, complete: "bad\nFORGED=1"}, complete),
             (False, False, {digest: "", complete: "true"}, digest),
         ):
             with self.subTest(first=first, returning=returning, error=error), tempfile.TemporaryDirectory() as temp:
                 output, calls = Path(temp) / "environment", Path(temp) / "calls"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam, predns), "stale-queued-value"),
+                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam), "stale-queued-value"),
                          "TARGET": "production", "GH_TOKEN": "mock-token", "GITHUB_REPOSITORY": "test/snowman",
                          "GITHUB_ENV": str(output), "CALLS": str(calls), "ENV_VALUES": json.dumps(values),
                          "FIRST_CUTOVER": str(first).lower(), "PREPARE_DC_RETURN": str(returning).lower()},
@@ -211,16 +208,20 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn(f"Cannot read {error}", result.stdout)
                 else:
                     self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
-                                     {name: values.get(name, "") for name in (digest, complete, drain, iam, predns)})
+                                     {name: values.get(name, "") for name in (digest, complete, drain, iam)})
                     self.assertEqual(set(calls.read_text().splitlines()), set(values))
 
-    def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
+    def run_preflight(self, url, audience=None, backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
                       ownership_enforced=None, traffic=None, serving_modes=None, prepare=False,
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
-                      serving_quartz="false", predns_audience=""):
+                      serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True):
         script = self.workflow_script("Check Terraform-managed release settings")
+        if audience is None:
+            audience = "/projects/1/global/backendServices/2"
+            if first_cutover:
+                audience += ",/projects/1/global/backendServices/3"
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
             {"name": "IAP_AUDIENCE", "value": audience},
@@ -255,9 +256,17 @@ class CloudRunPreflightTest(unittest.TestCase):
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
             "run revisions describe") jq -ec --arg name "$4" '.[$name]' <<< "$MOCK_REVISIONS" ;;
             "compute backend-services describe")
-              [[ $# == 8 && "$4" == snowman && "$5" == --global &&
-                "$6" == --project && "$7" == snowman-test && "$8" == '--format=json(id,iap.enabled)' ]] || return 1
-              [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
+              [[ $# == 8 && "$5" == --global && "$6" == --project && "$7" == snowman-test ]] || return 1
+              case "$4 $8" in
+                "snowman --format=json(id,iap.enabled)") [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
+                "snowman-predns --format=json(id,iap.enabled)") [[ -n "$MOCK_PREDNS" ]] && printf '%s\\n' "$MOCK_PREDNS" ;;
+                "snowman --format=json"|"snowman-predns --format=json")
+                  jq -nc --arg path "projects/snowman-test/global/securityPolicies/$4" '{securityPolicy:$path}' ;;
+                *) return 1 ;;
+              esac ;;
+            "compute security-policies describe")
+              [[ "$4" == snowman || ( "$4" == snowman-predns && "$MOCK_PREDNS_FENCE" == true ) ]] || return 1
+              printf '%s\\n' "$MOCK_POLICY" ;;
             *) return 1 ;;
           esac
         }
@@ -270,7 +279,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
-                     "PREDNS_BACKEND_IAP_AUDIENCE": predns_audience,
+                     "MOCK_PREDNS": json.dumps({"id": predns_id, "iap": {"enabled": predns_iap}}) if predns_id else "",
+                     "MOCK_PREDNS_FENCE": str(predns_fence).lower(),
+                     "MOCK_POLICY": json.dumps({"rules": [{"priority": 10, "action": "deny(502)", "match": {
+                         "expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}]}),
                      "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": drain_verified,
                      "MOCK_SERVICE": json.dumps(service), "MOCK_REVISIONS": json.dumps(revisions),
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
@@ -305,7 +317,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         self.assertEqual(wrong_project.returncode, 1)
         self.assertIn("current Snowman IAP project number and backend ID", wrong_project.stderr)
         live_audience = "/projects/1/global/backendServices/2"
-        other_audience = "/projects/1/global/backendServices/3"
+        other_audience = "/projects/1/global/backendServices/4"
         for audiences in (f"{live_audience},{other_audience}", f"{other_audience},{live_audience}"):
             with self.subTest(audiences=audiences):
                 mixed = self.run_preflight(url, audience=audiences)
@@ -331,25 +343,37 @@ class CloudRunPreflightTest(unittest.TestCase):
         self.assertEqual(wrong_target.returncode, 1)
         self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)
 
-    def test_pre_dns_audience_must_match_the_verified_terraform_output(self):
+    def test_pre_dns_audience_must_match_the_live_backend(self):
         main = "/projects/1/global/backendServices/2"
         predns = "/projects/1/global/backendServices/3"
         unexpected = "/projects/1/global/backendServices/4"
-        for values, configured, success in (
-            (f"{main},{predns}", predns, True),
-            (f"{predns}, {main}", predns, True),
-            (main, predns, False),
-            (predns, predns, False),
-            (f"{main},{predns}", "", False),
-            (f"{main},{predns},{unexpected}", predns, False),
-            (f"{main},{predns}", unexpected, False),
-            (main, main, False),
-            (main, "/projects/0/global/backendServices/0", False),
-            (main, "/projects/9/global/backendServices/3", False),
+        for values, backend, enabled, success in (
+            (f"{main},{predns}", "3", True, True),
+            (f"{predns}, {main}", "3", True, True),
+            (main, "", True, True),
+            (predns, "3", True, False),
+            (f"{main},{predns}", "", True, False),
+            (f"{main},{predns},{unexpected}", "3", True, False),
+            (f"{main},{predns}", "4", True, False),
+            (f"{main},{predns}", "2", True, False),
+            (f"{main},{predns}", "3", False, False),
+            (f"{main},{predns}", "0", True, False),
         ):
-            with self.subTest(values=values, configured=configured):
-                result = self.run_preflight("ssl://host:61617", audience=values, predns_audience=configured)
+            with self.subTest(values=values, backend=backend, enabled=enabled):
+                result = self.run_preflight("ssl://host:61617", audience=values, predns_id=backend, predns_iap=enabled)
                 self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_return_requires_the_write_fence_on_the_pre_dns_backend(self):
+        audiences = "/projects/1/global/backendServices/2,/projects/1/global/backendServices/3"
+        for fenced in (True, False):
+            with self.subTest(fenced=fenced):
+                result = self.run_preflight("ssl://host:61617", audience=audiences, prepare=True,
+                                            maintenance="false", quartz="true", predns_fence=fenced,
+                                            traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
+                                            serving_modes={"snowman-maintenance": "true"})
+                self.assertEqual(result.returncode, int(not fenced), result.stderr)
+                if not fenced:
+                    self.assertIn("write block on snowman-predns", result.stderr)
 
     def test_maintenance_mode_blocks_releases(self):
         url = "ssl://host:61617"
@@ -862,8 +886,12 @@ class CloudRunPreflightTest(unittest.TestCase):
                 jq '.status.traffic = [{"revisionName":"snowman-return","percent":100,"tag":"return-check"}]' <<< "$MOCK_SERVICE"
               else printf '%s\\n' "$MOCK_SERVICE"; fi ;;
             "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
-            "compute backend-services describe") printf '%s\\n' "$MOCK_BACKEND" ;;
-            "compute security-policies describe") printf '%s\\n' "$MOCK_POLICY" ;;
+            "compute backend-services describe")
+              if [[ "$4" == snowman-predns ]]; then printf '%s\\n' "$MOCK_PREDNS_BACKEND"
+              else printf '%s\\n' "$MOCK_BACKEND"; fi ;;
+            "compute security-policies describe")
+              if [[ "$4" == snowman-predns ]]; then printf '%s\\n' "$MOCK_PREDNS_POLICY"
+              else printf '%s\\n' "$MOCK_POLICY"; fi ;;
             "run services update-traffic")
               printf '%s\\n' "$*"
               if [[ "${!#}" == --to-revisions=snowman-maintenance=100 ]]; then touch "$MOCK_SHIFTED.restored"; fi
@@ -919,6 +947,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [dict(rule, preview=True)]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [rule, {"priority": 0, "action": "allow"}]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"predns": True}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"predns": True, "predns_rules": []}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "CONDITION_FAILED"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_tag": "https://wrong.run.app"}),
@@ -935,6 +965,10 @@ class CloudRunPreflightTest(unittest.TestCase):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": overrides.get("traffic", [pin, tag])}
             annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "false")}
+            audience = "/projects/1234/global/backendServices/2"
+            if overrides.get("predns"):
+                audience += ",/projects/1234/global/backendServices/3"
+            spec = {"template": {"spec": {"containers": [{"env": [{"name": "IAP_AUDIENCE", "value": audience}]}]}}}
             execution_name = VERIFIER_EXECUTION.replace("snowman-test", "1234") if overrides.get("numeric") else VERIFIER_EXECUTION
             job = execution_name.rsplit("/executions/", 1)[0]
             receipt = {"name": execution_name, "job": overrides.get("verified_job", job),
@@ -957,13 +991,16 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
-                                                     "status": status}),
+                                                     "status": status, "spec": spec}),
                          "MOCK_IMAGE_DIGEST": overrides.get("digest", APP_DIGEST),
                          "MOCK_EXECUTION_URL": "https://run.googleapis.com/v2/" + execution_name,
                          "MOCK_EXECUTION": json.dumps(None if overrides.get("unavailable") else receipt),
                          "MOCK_BACKEND": json.dumps(overrides.get(
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
+                         "MOCK_PREDNS_BACKEND": json.dumps({
+                             "securityPolicy": "projects/snowman-test/global/securityPolicies/snowman-predns"}),
+                         "MOCK_PREDNS_POLICY": json.dumps({"rules": overrides.get("predns_rules", [rule])}),
                          "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
                          "MOCK_TAG_REMAINS": str(overrides.get("tag_remains", False)).lower(),

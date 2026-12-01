@@ -177,9 +177,9 @@ account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account and its WIF binding. The preflight reads the live project
 number from the Cloud Run service's `metadata.namespace`.
-[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
-grants CI only `compute.backendServices.get` on the main `snowman` backend
-for the live IAP backend ID check.
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/identity.tf)
+grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
+`snowman-predns` for the live IAP backend ID checks.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in normal and maintenance
 modes, with no opt-out. CI checks the setting without writing it. The
@@ -221,7 +221,8 @@ set to the approved digest. Keep the read-only DC app serving until Cloud Run
 passes verification and routes switch. Remove the tag and disable the private
 `run.app` URL before restoring the
 public health and API routes. The promotion helper requires the live Cloud
-Armor non-GET/HEAD deny. Keep `return_api_read_only` enabled until post-switch
+Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
+`return_api_read_only` enabled until post-switch
 checks pass; normal releases refuse while maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
@@ -528,11 +529,14 @@ all 14 resolved changelog filenames with DC's `DATABASECHANGELOG` by changeset
 ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
-Use #86's dedicated `snowman-predns` backend with canary-only grants in
+Use #86's dedicated `snowman-predns` backend with grants only for approved
+write-canary principals in
 `predns_iap_access_members` on `predns_hostname`;
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-The serving Cloud Run revision must accept both the main and the verified
-`predns_iap_audience` JWT audiences.
+The placeholder can prove IAP routing only. Prove that Snowman accepts both
+JWT audiences in staging before the production freeze if the placeholder
+still serves production; repeat the check on the first production Snowman
+API revision before writer canaries or DNS cutover.
 
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
@@ -607,15 +611,15 @@ Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
 Before routing any Cloud Run traffic to the writable API revision, enable
-`return_api_read_only` on the primary backend and verify the live
+`cutover_api_read_only` on the primary backend and verify the live
 priority-10 Cloud Armor `deny(502)` for methods other than GET or HEAD.
 Keep the dedicated pre-DNS canary backend isolated from the temporary
-write block. Stop with Cloud Run pinned to maintenance if the two
+write block by leaving `return_api_read_only` off during cutover.
+Stop with Cloud Run pinned to maintenance if the two
 backends cannot be fenced independently.
 Before moving production DNS, route 100% of Cloud Run traffic to the exact
-verified API revision. Verify each migrated reader can make a successful
-call through production main Cloud Run IAP. Verify signed-in reads on
-`predns_hostname` only from approved canary callers. At the DNS move,
+verified API revision. Before DNS, verify signed-in reads on
+`predns_hostname` only from approved write-canary principals. After DNS,
 switch the migrated readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the legacy writers to the primary Cloud Run IAP hostname:
@@ -655,9 +659,9 @@ and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image
 digests have been [checked after apply](docs/migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
 Before any routing change, verify each `iap_access_members` caller has
-access on the production main and DC API IAP backends (not DC verification)
-and completes a read through production main IAP before switching DNS.
-Do not use the dedicated canary backend to satisfy this main-backend check.
+access on the production main and DC API IAP backends (not DC verification).
+Require each reader to complete a read through production main IAP after DNS
+moves. A pre-DNS canary read does not satisfy this main-backend check.
 Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
@@ -691,10 +695,10 @@ comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
 at startup. Each assertion must match a configured audience exactly. With
-`snowman-predns` enabled, configure both audiences and set
-`PREDNS_BACKEND_IAP_AUDIENCE` in the protected GitHub environment to the
-verified Terraform output `predns_backend_iap_audience`. Otherwise use only
-the main Cloud Run API audience and leave that variable unset. For failback, set the DC app's
+`snowman-predns` enabled, configure both Terraform audiences. CI uses
+#86's scoped `snowmanCiBackendReader` bindings to check the live backend
+IDs; no GitHub audience variable is needed. Otherwise use only the main
+Cloud Run API audience. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
 Cloud Run API, DC verification, and DC API audiences in that order. Before
 routing, compare each entry with its own live backend ID using [#86's operator
@@ -860,6 +864,9 @@ leave public uptime and DC alerts active.
    while revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
    fence and binlog audit](docs/migration/cloud-run-releases.md#dc-failback)
    before removing the reverse-replication channel or allowing DC writes.
+   Restore the app and Liquibase write grants revoked on DC at cutover
+   and compare both accounts' `SHOW GRANTS` with the original scopes
+   before starting Quartz or enabling the canary.
    Keep the Quartz-disabled DC listener serving health while starting a
    replacement on a separate upstream port against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,

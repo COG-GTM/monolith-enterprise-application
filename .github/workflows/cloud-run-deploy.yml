@@ -71,7 +71,6 @@ jobs:
             CLOUD_RUN_CUTOVER_COMPLETE
             CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
             CLOUD_RUN_RETURN_IAM_VERIFIED
-            PREDNS_BACKEND_IAP_AUDIENCE
           )
           protected_json=$(printf '%s\n' "${protected[@]}" | jq -R . | jq -s .)
           variable_names() {
@@ -393,18 +392,41 @@ jobs:
           [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] ||
             { echo "::error::The Snowman IAP backend must report a nonzero numeric ID." >&2; exit 1; }
           audience="/projects/$project_number/global/backendServices/$backend_id"
-          predns_audience=${PREDNS_BACKEND_IAP_AUDIENCE:-}
-          if [[ -n "$predns_audience" ]] &&
-            [[ ! "$predns_audience" =~ ^/projects/$project_number/global/backendServices/[1-9][0-9]*$ || "$predns_audience" == "$audience" ]]; then
-            echo "::error::Set PREDNS_BACKEND_IAP_AUDIENCE to the verified Terraform predns_backend_iap_audience for this project, distinct from the main backend." >&2
-            exit 1
+          audiences=$(jq -ec '
+            [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
+              (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique
+          ' <<< "$service")
+          predns_audience=
+          backends=(snowman)
+          if [[ "$FIRST_CUTOVER" == true ]] || jq -e 'length > 1' <<< "$audiences" > /dev/null; then
+            predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
+              --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
+              { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
+            predns_id=$(jq -r 'select(.iap.enabled == true) | .id' <<< "$predns_backend")
+            [[ "$predns_id" =~ ^[1-9][0-9]*$ && "$predns_id" != "$backend_id" ]] ||
+              { echo "::error::Enable IAP on snowman-predns and verify its distinct numeric backend ID." >&2; exit 1; }
+            predns_audience="/projects/$project_number/global/backendServices/$predns_id"
+            backends+=(snowman-predns)
           fi
           jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" '
-              [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
-                (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] |
-              unique == ([$audience, $predns] | map(select(length > 0)) | sort)
-            ' <<< "$service" > /dev/null ||
-            { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID and, if set, PREDNS_BACKEND_IAP_AUDIENCE. Do not include any other audiences." >&2; exit 1; }
+            . == ([$audience, $predns] | map(select(length > 0)) | sort)
+          ' <<< "$audiences" > /dev/null ||
+            { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            method_match="request.method != 'GET' && request.method != 'HEAD'"
+            for backend in "${backends[@]}"; do
+              policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
+              gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
+                jq -e --arg policy "$policy" '.securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy))' > /dev/null &&
+              gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |
+                jq -e --arg match "$method_match" '
+                  .rules | type == "array" and all(.[]; .priority >= 10 or .preview == true) and
+                  any(.[]; .priority == 10 and .preview != true and
+                    .action == "deny(502)" and .match.expr.expression == $match)
+                ' > /dev/null ||
+                { echo "::error::Enable return_api_read_only and verify the live priority-10 write block on $backend." >&2; exit 1; }
+            done
+          fi
       - name: Check the release health route reaches Cloud Run
         if: inputs.target == 'production' && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''
         shell: bash
