@@ -81,6 +81,9 @@ Account User on the app runtime account (`google_service_account_iam_member.app_
 When enabled, the Liquibase job and its runtime account get the corresponding
 bindings `google_cloud_run_v2_job_iam_member.liquibase_ci` and
 `google_service_account_iam_member.liquibase_ci`.
+Terraform owns the deployer's `roles/artifactregistry.writer` grant on the
+image repository. CI checks `artifactregistry.repositories.uploadArtifacts`
+before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub

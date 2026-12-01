@@ -122,6 +122,8 @@ Account User on the app runtime account (`google_service_account_iam_member.app_
 When the Liquibase job is enabled, Terraform grants the corresponding job
 and runtime account roles through `google_cloud_run_v2_job_iam_member.liquibase_ci`
 and `google_service_account_iam_member.liquibase_ci`.
+#86's Terraform also owns the repository-scoped `roles/artifactregistry.writer`
+grant so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).

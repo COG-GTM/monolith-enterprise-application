@@ -89,7 +89,10 @@ Before pushing images, the read-only preflight checks those service grants,
 checks `run.jobs.update` and `run.jobs.run` on the Liquibase job, and verifies
 `iam.serviceAccounts.actAs` on the runtime account configured on each workload.
 
-The deployer also needs Artifact Registry Writer on the repository.
+#86's Terraform also owns `roles/artifactregistry.writer` on the image
+repository, not at the project level. The preflight checks
+`artifactregistry.repositories.uploadArtifacts` on that repository before CI
+pushes either release image.
 Do not issue service-account keys or grant the deployer permission
 to change IAM bindings. The workflow does not change ingress; enforce the
 required ingress through GCP policy.
