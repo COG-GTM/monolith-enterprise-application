@@ -80,13 +80,11 @@ run "exclude_request_logs_with_password_query" {
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
-        AND httpRequest.status >= 400
-        AND httpRequest.status < 600
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude matching Snowman 4xx and 5xx request logs, but keep 2xx and 3xx logs."
+    error_message = "Exclude matching Snowman request logs regardless of response status."
   }
 
   assert {
@@ -98,6 +96,11 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64=example",
         "https://snowman.example.org/user/1?pa%C5%BFsword=example&other=value",
         "https://snowman.example.org/projects?password=&password=example",
+        "https://snowman.example.org/projects?password=;example",
+        "https://snowman.example.org/projects?password=%26example",
+        "https://snowman.example.org/projects?%2570assword=example",
+        "https://snowman.example.org/projects?pass%2577ord=example",
+        "https://snowman.example.org/projects?%2570a%73s%2557%6Fr%2564=example",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -110,8 +113,9 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
         "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
         "https://snowman.example.org/projects?password=&other=value",
-        "https://snowman.example.org/projects?password=;other=value",
         "https://snowman.example.org/projects?password=#fragment",
+        "https://snowman.example.org/projects?%2570assword=",
+        "https://snowman.example.org/projects?old_%2570assword=example",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."

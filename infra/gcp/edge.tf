@@ -226,7 +226,10 @@ resource "google_compute_backend_service" "app" {
     sample_rate = 1.0
   }
 
-  depends_on = [google_cloud_run_v2_service_iam_member.iap]
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.iap,
+    google_logging_project_exclusion.password_query_requests,
+  ]
 }
 
 resource "google_iap_web_backend_service_iam_member" "access" {

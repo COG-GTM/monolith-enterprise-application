@@ -47,20 +47,18 @@ resource "google_org_policy_policy" "cloud_run_ingress" {
 
 locals {
   snowman_name               = "snowman"
-  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%70|%50)(?:a|%61|%41)(?:s|%73|%53|%c5%bf)(?:s|%73|%53|%c5%bf)(?:w|%77|%57)(?:o|%6f|%4f)(?:r|%72|%52)(?:d|%64|%44)=[^&;#]+"
+  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%(?:25)?[57]0)(?:a|%(?:25)?[46]1)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:s|%(?:25)?[57]3|%(?:25)?c5%(?:25)?bf)(?:w|%(?:25)?[57]7)(?:o|%(?:25)?[46]f)(?:r|%(?:25)?[57]2)(?:d|%(?:25)?[46]4)=[^&#]+"
 }
 
 resource "google_logging_project_exclusion" "password_query_requests" {
   project     = var.project_id
   name        = "password-query-requests"
-  description = "Exclude 4xx and 5xx request logs with a non-empty password query value from the default sink."
+  description = "Exclude request logs with a non-empty password query value from the default sink regardless of response status."
   disabled    = false
 
   filter = <<-EOT
     ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${local.snowman_name}") OR
      (resource.type="cloud_run_revision" AND resource.labels.service_name="${local.snowman_name}" AND log_id("run.googleapis.com/requests")))
-    AND httpRequest.status >= 400
-    AND httpRequest.status < 600
     AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
   EOT
 

@@ -289,22 +289,17 @@ or test real service behavior.
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on
-  its first apply. Before the first foundation apply, confirm the
-  `_Default` sink exclusion below is included and configure the equivalent
-  exclusion on any other sink that can retain these entries. If needed,
-  apply only `google_logging_project_exclusion.password_query_requests`
-  first, and verify exclusions before applying the rest of the foundation.
-  The project excludes
-  request entries for the Snowman URL map and Cloud Run service from the
-  `_Default` sink only
-  when the response is HTTP 4xx or 5xx and the URL on any path contains a
-  non-empty `password` query value, including mixed-case or percent-encoded
-  key names. Bare keys and empty values do not suppress logs. A caller can
-  still suppress a matching failed request log by supplying a non-empty
-  value, but cannot hide a successful request this way. The exclusion relies on deploying the app
-  from #89 with rejection of the password query key on every route, so those
-  requests are rejected before the app acts. HTTP 2xx and 3xx entries and
-  entries without a status are not excluded by this rule. The 5xx alert uses
+  its first apply. Before that apply, verify that
+  `google_logging_project_exclusion.password_query_requests` is live on
+  `_Default` and that equivalent exclusions are live on any custom or
+  aggregated sink that can retain these entries. Apply that exclusion
+  separately first if needed. Stop if any applicable exclusion still
+  filters by status. The exclusion covers Snowman load-balancer and Cloud
+  Run request entries with a non-empty `password` query value, regardless
+  of response status or whether status is recorded. It matches mixed-case,
+  single-, double-, and mixed-encoded key names. Bare keys and empty
+  values do not suppress logs. Deploy the app from #89, which rejects
+  password query keys on every route. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
