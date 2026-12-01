@@ -83,11 +83,11 @@ run "bootstrap_monitoring_api_before_health_policy_plans" {
   command = apply
 
   plan_options {
-    target = [google_project_service.foundation["monitoring.googleapis.com"]]
+    target = [google_project_service.monitoring]
   }
 
   assert {
-    condition     = google_project_service.foundation["monitoring.googleapis.com"].service == "monitoring.googleapis.com"
+    condition     = google_project_service.monitoring.service == "monitoring.googleapis.com"
     error_message = "Enable Monitoring before the health policy tests read the checker addresses."
   }
 }

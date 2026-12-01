@@ -5,7 +5,6 @@ resource "google_project_service" "foundation" {
     "iam.googleapis.com",
     "iap.googleapis.com",
     "logging.googleapis.com",
-    "monitoring.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "servicenetworking.googleapis.com",
@@ -20,6 +19,17 @@ resource "google_project_service" "foundation" {
   project            = var.project_id
   service            = each.key
   disable_on_destroy = false
+}
+
+resource "google_project_service" "monitoring" {
+  project            = var.project_id
+  service            = "monitoring.googleapis.com"
+  disable_on_destroy = false
+}
+
+moved {
+  from = google_project_service.foundation["monitoring.googleapis.com"]
+  to   = google_project_service.monitoring
 }
 
 data "google_project" "cloud_run_ingress_policy" {

@@ -16,7 +16,7 @@ locals {
 }
 
 data "google_monitoring_uptime_check_ips" "public" {
-  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+  depends_on = [google_project_service.monitoring]
 }
 
 resource "google_logging_metric" "liquibase_job_changes" {
@@ -65,7 +65,7 @@ resource "google_monitoring_alert_policy" "liquibase_job_changes" {
     }
   }
 
-  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+  depends_on = [google_project_service.monitoring]
 }
 
 resource "google_monitoring_uptime_check_config" "health" {
@@ -101,7 +101,7 @@ resource "google_monitoring_uptime_check_config" "health" {
 
   depends_on = [
     google_cloud_run_v2_service_iam_member.public,
-    google_project_service.foundation["monitoring.googleapis.com"],
+    google_project_service.monitoring,
     google_compute_global_forwarding_rule.https,
   ]
 }
@@ -162,7 +162,7 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
     }
   }
 
-  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+  depends_on = [google_project_service.monitoring]
 }
 
 resource "google_monitoring_alert_policy" "dc_api_backend_5xx" {
@@ -197,5 +197,5 @@ resource "google_monitoring_alert_policy" "dc_api_backend_5xx" {
     }
   }
 
-  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+  depends_on = [google_project_service.monitoring]
 }

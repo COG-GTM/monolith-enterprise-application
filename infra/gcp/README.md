@@ -465,7 +465,7 @@ follow redirects.
   checker IPs even when targeting only the API backend:
 
   ```sh
-  terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'
+  terraform apply -target=google_project_service.monitoring
   ```
 
   Wait for API enablement to take effect. Keep DNS unpublished,
@@ -564,7 +564,7 @@ follow redirects.
   `monitoring.googleapis.com` in the project before the targeted IAP
   bootstrap or first full plan if
   it is not already enabled, using
-  `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
+  `terraform apply -target=google_project_service.monitoring`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on
