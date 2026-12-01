@@ -845,13 +845,17 @@ these controls and the binlog audit in staging before production.
    check-in interval plus a 7.5-second margin.
 4. Apply the Cloud SQL database fence and binlog audit even during planned
    failback; application maintenance is not a database fence. Follow the
-   database portion of [#86's failback fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/11eaca6137fa820f99e9d68e2bdf6a0d03606684/infra/gcp/README.md#outage-forced-failback-fence).
-   Keep the maintenance revision pinned; do not apply the forced edge rule
-   during planned failback.
+   shared [#86 Cloud SQL database fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
+   Keep the maintenance revision pinned and use
+   `cloud_sql_failback_fence = true` with `forced_failback_fence = false`
+   throughout planned failback. The former removes workload IAM access
+   without changing Cloud Armor. The latter flag would also install a
+   blanket Cloud Run API deny returning HTTP 502; reserve it for
+   outage-forced failback.
 
-   - Using the targeted `google_project_iam_member.cloud_sql` apply with
-     `forced_failback_fence = true`, remove Cloud SQL Client and Instance
-     User access from the app and Liquibase service accounts. Wait for IAM
+   - Use a targeted `terraform apply -target=google_project_iam_member.cloud_sql`
+     to remove `roles/cloudsql.client` and `roles/cloudsql.instanceUser`
+     from the app and Liquibase service accounts. Wait for IAM
      propagation and rule out equivalent direct or inherited access.
      Record `SHOW GRANTS` for the exact database accounts for restoration.
      Fence direct operator and other database writers, terminate workload
@@ -920,7 +924,11 @@ these controls and the binlog audit in staging before production.
    backend and the paging probe's exact `GET /app/info` on the primary host.
    Confirm the DC API 5xx alert is active while `route_api` is on. Leave Cloud
    Run in maintenance during and after the shift so callers still reaching
-   it cannot write to Cloud SQL.
+   it cannot write to Cloud SQL. Keep `cloud_sql_failback_fence = true` and
+   `forced_failback_fence = false` in the Terraform inputs for the API route
+   apply and subsequent applies while DC is authoritative. Reject plans
+   that restore either workload grant or add the forced API deny. Restore
+   Cloud SQL access only during the separate return to Cloud Run.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
