@@ -144,7 +144,7 @@ mvn liquibase:rollback -Dliquibase.rollbackCount=1
 #### MySQL → Cloud SQL data parity
 
 Use the read-only checker for ticket 6 of the [GCP migration plan](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
-Install its dependency in a Python 3 virtual environment:
+The pinned connector requires Python 3.10 or newer. Install it in a virtual environment:
 
 ```sh
 python -m pip install -r scripts/migration/requirements.txt
@@ -178,8 +178,10 @@ UTC timestamps. Both samples must be available and within any configured limit.
 This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
 this status before configuring the bot.
 Snapshots are consistent per InnoDB database, not across servers: ongoing writes
-can produce transient drift. Freeze writes and DDL and drain DMS before using this
-as a cutover gate. Full scans are best run in a low-traffic window.
+can produce transient drift. The scan holds metadata locks until its transactions
+end, so run during the schema freeze, with no Liquibase changes mid-scan. Freeze
+writes and drain DMS before using this as a cutover gate. Full scans are best run
+in a low-traffic window.
 
 ### <a name="scalability"></a>Scalability
 
