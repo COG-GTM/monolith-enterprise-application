@@ -613,7 +613,9 @@ restart, and verify every writable DC JVM has exited. Keep the hardened
 endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Remove
 any temporary IAP writer route before fencing the database. Revoke the recorded write grants while preserving
 health reads, verify `super_read_only`, and drain non-replication sessions
-before recording the GTID/binlog
+except verified read-only health connections. Leave DMS connected. Check
+the process list and `information_schema.innodb_trx` to confirm no write
+transactions remain before recording the GTID/binlog
 boundary. Before promotion require fresh zero DMS lag and no errors,
 destination-side evidence that DMS applied through the fenced position,
 and proof that unpromoted Cloud SQL executed the captured DC GTID set.

@@ -414,9 +414,10 @@ all Cloud Run services. Do not grant organization policy access to CI.
    route, DNS, IAP grants and audience, and keep hardened DC in maintenance.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
-   verify `@@GLOBAL.super_read_only = ON` to fence operators. Check the
-   process list and `information_schema.innodb_trx` for remaining write
-   transactions. Leave verified health reads and DMS connected.
+   verify `@@GLOBAL.super_read_only = ON` to fence operators. Drain
+   non-replication sessions except verified read-only health connections.
+   Leave DMS connected. Check the process list and
+   `information_schema.innodb_trx` to confirm no write transactions remain.
    Only then record the source GTID set and binlog
    coordinates with `SHOW MASTER STATUS`. Rehearse the boundary checks in
    staging. Immediately before promotion, require the intended DMS job in
