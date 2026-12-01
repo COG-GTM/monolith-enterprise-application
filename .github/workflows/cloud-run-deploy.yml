@@ -1048,14 +1048,16 @@ jobs:
             select(.name == $job or .name == $numeric) | .template.template.containers[0].env
           ' <<< "$job" | target_matches ||
             { echo "::error::The Terraform verifier target does not match the live tagged revision."; exit 1; }
-          execution=$(run_api --json '{}' "$run_url/$job_resource:run" |
+          etag=$(jq -er '.etag | strings | select(length > 0)' <<< "$job") ||
+            { echo "::error::The checked return verification job has no etag; refusing to run it."; exit 1; }
+          execution=$(run_api --json "$(jq -nc --arg etag "$etag" '{etag:$etag}')" "$run_url/$job_resource:run" |
             jq -er --arg prefix "$job_resource/executions/" --arg numeric "$numeric_job/executions/" '
               select(.error == null) | (.response.name // .metadata.name) |
               select(type == "string" and
                 ((startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) or
                  (startswith($numeric) and (ltrimstr($numeric) | test("^[a-z0-9-]+$")))))
             ') ||
-            { echo "::error::Cloud Run did not report the return verification execution name."; exit 1; }
+            { echo "::error::Return verification could not start against the checked etag. Reverify the job before retrying."; exit 1; }
           for attempt in {1..18}; do
             if receipt=$(run_api "$run_url/$execution") &&
               jq -e --arg job "$job_resource" --arg numeric "$numeric_job" --arg id "${execution##*/}" '
