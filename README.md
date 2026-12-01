@@ -399,7 +399,10 @@ zero-failure gate with a log-based metric on
 This logger stays at ERROR even when `LOG_LEVEL` lowers or turns off the root logger.
 No production code path calls the payroll, invoice or notification ports, so a deployed
 revision never dual-publishes; during the rehearsal these failures are logged by the JVM that
-runs `MessagingHarnessITest`, which uses the same `logback.xml` and JSON encoder. Run the harness
+runs `MessagingHarnessITest`, which uses the same `logback.xml` and JSON encoder. The harness sends
+only payroll and invoice fixtures, so the gate covers those two ports; it does not publish to the
+notification topic, whose third-party subscribers have no test-message agreement, and a zero count
+says nothing about the notification topic. Run the harness
 where its stdout is ingested into the rehearsal project's Cloud Logging (for example a Cloud Run
 job or a VM with the Ops Agent parsing JSON), and point the metric at those logs. Zero counts as a
 pass only after a positive control in that same setup: one harness run with `MESSAGING_PROVIDER=both`
