@@ -307,6 +307,14 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
                        echo 'app failure: expected health status UP'
                        return 1
                    fi ;;
+               503)
+                   if printf '%s\n' "${response%$'\n'*}" |
+                       jq -es 'length == 1 and .[0].status == "DOWN"' >/dev/null 2>&1; then
+                       echo 'app failure: SQL dependency down'
+                       return 1
+                   fi
+                   echo "probe failed: HTTP $status; attribute before counting downtime"
+                   return 3 ;;
                *)
                    echo "probe failed: HTTP $status; attribute before counting downtime"
                    return 3 ;;
