@@ -2396,14 +2396,18 @@ exact image; checking only an older serving revision is insufficient.
 Setting `app_image` alone does not update an existing service because
 Terraform ignores changes to its image.
 
-For outage-forced return, do not assume a maintenance pin exists: the
-outage prevented creating one. Once revision creation is available again,
-have the authorized Cloud Run release operator stage the approved image
-before the freeze. For planned return, preserve the existing pin and
-stage a new revision if the template differs or the pinned maintenance
-revision does not already have the approved digest. In either case keep
-both public routes on DC and the existing fences in force. Stage only a
-maintenance revision, with no traffic shift and Quartz disabled:
+For outage-forced return, once Cloud Run can create revisions again,
+verify that the live forced API deny is still active on the primary and,
+if provisioned, pre-DNS Cloud Run policies. Keep it in place while
+preparing the maintenance pin. Do not assume there is a verified pin
+from before the outage.
+
+For either return path, reuse an existing verified maintenance pin only
+if it and the live template already use the approved digest. Otherwise,
+before the freeze, have the authorized Cloud Run release operator stage
+the approved image as a maintenance revision, with no traffic shift and
+Quartz disabled. Keep both public routes on DC and the existing fences
+in force:
 
 ```sh
 gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
@@ -2411,7 +2415,7 @@ gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic
   --project="$PROJECT_ID" --region="$REGION"
 ```
 
-Verify the staged revision is Ready, its resolved digest is approved, and
+Verify the selected maintenance revision is Ready, its resolved digest is approved, and
 its settings are `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If
 revision creation or verification fails, stop the return and leave DC
 serving. Set `MAINTENANCE_REVISION` to the verified revision's exact name,
@@ -2424,9 +2428,12 @@ gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISIO
 ```
 
 Verify the live named pin, both DC routes, and the unchanged fences.
-Only then continue with the refreshed Terraform plan check before freezing
-writes, even if no staging update was needed. In the production workspace
-with the current environment inputs and fences still in place, run:
+Do not stage the return candidate until the verified maintenance
+revision is recorded as `MAINTENANCE_REVISION` and pinned. Only after
+verifying the pin continue with the refreshed Terraform plan check
+before freezing writes, even if no staging update was needed. In the
+production workspace with the current environment inputs and fences
+still in place, run:
 
 ```sh
 set -o pipefail
