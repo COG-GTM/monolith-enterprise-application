@@ -412,6 +412,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "IAP_ADMIN_SUBJECTS"
+    ]) == ""
+    error_message = "No subject should be granted application admin privileges by default."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }
@@ -436,6 +444,32 @@ run "protected_foundation" {
     )
     error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
   }
+}
+
+run "configure_iap_admin_subjects" {
+  command = plan
+
+  variables {
+    iap_admin_subjects = ["accounts.google.com:12345678", "accounts.google.com:87654321"]
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "IAP_ADMIN_SUBJECTS"
+    ]) == "accounts.google.com:12345678,accounts.google.com:87654321"
+    error_message = "The Cloud Run revision must receive exactly the verified IAP admin subjects."
+  }
+}
+
+run "reject_combined_iap_admin_subjects" {
+  command = plan
+
+  variables {
+    iap_admin_subjects = ["subject-one,subject-two"]
+  }
+
+  expect_failures = [var.iap_admin_subjects]
 }
 
 run "configure_liquibase_socket_timeout" {

@@ -372,6 +372,18 @@ variable "detached_certificate_domains" {
   default     = []
 }
 
+variable "iap_admin_subjects" {
+  description = "Verified IAP sub claims explicitly approved for Snowman application admin privileges."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for subject in var.iap_admin_subjects : can(regex("^[^,[:space:]]+$", subject))])
+    error_message = "Each IAP admin subject must be nonempty and contain neither whitespace nor commas."
+  }
+}
+
 variable "iap_access_members" {
   description = "Google Workspace users or groups and service accounts allowed to access Snowman through IAP."
   type        = set(string)

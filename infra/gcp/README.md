@@ -744,7 +744,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
    A legacy writer that deleted arbitrary users needs its verified IAP
-   `sub` in `IAP_ADMIN_SUBJECTS` on the Cloud Run app. Before resuming
+   `sub` in Terraform's `iap_admin_subjects` list before deploying the
+   cutover revision. Terraform renders that list as `IAP_ADMIN_SUBJECTS`;
+   do not set the env var out of band. Before resuming
    regular writes, require each migrated writer to make one allowed write
    on Cloud Run under its real IAP identity and receive HTTP 200. Use an
    approved canary record and verify the expected result. The live writer

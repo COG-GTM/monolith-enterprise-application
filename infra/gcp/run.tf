@@ -103,6 +103,11 @@ resource "google_cloud_run_v2_service" "app" {
         value = "true"
       }
 
+      env {
+        name  = "IAP_ADMIN_SUBJECTS"
+        value = join(",", var.iap_admin_subjects)
+      }
+
       dynamic "env" {
         for_each = google_secret_manager_secret.app
         content {
