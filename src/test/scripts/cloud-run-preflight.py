@@ -25,6 +25,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for changes, error in (
             ({"FIRST_CUTOVER": "true"}, "first_cutover requires promote_to_production"),
             ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true"}, ""),
+            ({"PROMOTE_TO_PRODUCTION": "true", "ENABLE_GCP_DEPLOY": "True"}, ""),
             ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true", "PREPARE_DC_RETURN": "true"},
              "first_cutover cannot be combined with DC return"),
             ({"PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},

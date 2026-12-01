@@ -55,7 +55,7 @@ jobs:
             exit 1
           fi
           if [[ "$PROMOTE_TO_PRODUCTION" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
-            if [[ "$GITHUB_REF" != refs/heads/master || "$ENABLE_GCP_DEPLOY" != true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/master || "${ENABLE_GCP_DEPLOY,,}" != true ]]; then
               echo "::error::Dispatch deployment from master with ENABLE_GCP_DEPLOY=true."
               exit 1
             fi
