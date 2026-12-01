@@ -188,6 +188,16 @@ required ingress through GCP policy.
    a digest from an earlier staging-only run: a separate dispatch builds again.
    For the first production cutover, start the production dispatch before
    freezing writes and leave production awaiting approval during the checks below.
+   Before dispatching, put a merge hold on `master` (for example, a branch
+   protection rule or ruleset that also prevents direct updates). Keep the hold
+   through production completion. The production job checks that its commit
+   is still the tip of `master` after approval, so a merge while it is waiting
+   invalidates the dispatch. If `master` advances anyway, cancel the stale run
+   and either abort cutover through the migration runbook or re-dispatch from
+   the new tip. For a retry, extend the merge hold and any active write freeze
+   through production completion, repeat the applicable cutover checks with the
+   new run's candidate, and record and approve its staging Liquibase digest
+   before releasing the production job.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
