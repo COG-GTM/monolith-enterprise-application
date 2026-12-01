@@ -129,6 +129,11 @@ a successful staging deploy in that run, and approval on the GitHub
 images built in that run. The Compose-only `dc-app` image is used for smoke tests
 and is never uploaded as a release artifact.
 
+Before enabling deployment, add the `VARIABLE_SCOPE_AUDIT_TOKEN` secret
+to each protected GitHub environment, `staging` and `production`, including
+before the first staging bootstrap. Follow the [release setup and token
+permissions](docs/migration/cloud-run-releases.md#github-environment-configuration).
+
 Before approving a normal production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment
 to the `sha256:…` value from that dispatch's staging job summary. Production
