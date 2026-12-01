@@ -54,6 +54,7 @@ public class ClientDaoImplTransactionUTest {
         @Bean
         static PropertySourcesPlaceholderConfigurer propertySourcesPlaceholderConfigurer() {
             PropertySourcesPlaceholderConfigurer configurer = new PropertySourcesPlaceholderConfigurer();
+            configurer.setLocalOverride(true);
             Properties props = new Properties();
             props.setProperty("jdbc.driverClassName", "org.h2.Driver");
             props.setProperty("jdbc.url", "jdbc:h2:mem:snowman_tx_test;MODE=MySQL;DB_CLOSE_DELAY=-1");

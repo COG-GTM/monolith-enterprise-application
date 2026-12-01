@@ -6,6 +6,7 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -25,6 +26,7 @@ public class MysqlTlsDataSourceUTest {
             var environment = new HashMap<>(settings);
             environment.put(key, "");
             try (var context = new GenericXmlApplicationContext()) {
+                context.getEnvironment().getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture", environment));
                 context.load("classpath:META-INF/application-context.xml");
                 var failure = assertThrows(BeansException.class, context::refresh);
