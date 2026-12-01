@@ -259,10 +259,11 @@ Cloud Run serves normal traffic. Pause and drain other staging writers
 before writing the Cloud SQL primary marker and verify there was no later
 acknowledged write. Inject the outage immediately after acknowledgment.
 Measure RPO from the restore point to that acknowledgment plus the
-measured delay to outage injection. For the healthy-DC rehearsal, wait for
-DC's executed GTID set to cover the former primary's final post-drain
-boundary before stopping replication. If it
-cannot catch up within the RTO budget, the rehearsal fails.
+measured delay to outage injection. For the healthy-DC rehearsal, stop DC
+apply before writing the final marker. Verify its GTID is present in the
+former primary's final boundary and absent on DC and the restored
+instance. Reconcile it from former-primary evidence or record explicit
+data-owner approval for its loss before reseeding.
 Missing evidence, an RPO over five minutes, or an RTO over one hour blocks
 cutover.
 When the read-only DC listener is healthy, move public health to DC in a
@@ -457,7 +458,11 @@ API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. Verify the public DC API
 non-GET/HEAD deny before switching API routes. The read-only staging
-rehearsal has no canary backend. Verify canary-host isolation only for
+rehearsal has no canary backend and skips DC write grants, the Cloud SQL
+fence, reverse-replication changes, DC promotion and DC Quartz. On success
+or abort, restore both routes to the verified normal Cloud Run revision,
+verify the handoff to `LATEST`, then end the snooze and resume staging CI
+and writers. Verify canary-host isolation only for
 write-capable failback, then run its writer canary through the temporary
 backend using the dedicated IAP principal. Verify
 exact-row cleanup and remove that backend before lifting the public deny.
@@ -475,9 +480,10 @@ Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate
 for that hostname while varying the HTTP Host independently. The
 verification backend stays read-only regardless of API routing.
-In staging, also stop a DC Quartz instance mid-execution. Verify its
-peer clears the exact stranded fired-trigger row without replaying the
-interrupted scheduled run.
+In staging, stop only a DC Quartz instance that is not the TLS listener's
+upstream. Require public `/health` to stay HTTP 200 with `status: UP` while
+the surviving peer clears the exact stranded fired-trigger row without
+replaying the interrupted scheduled run.
 Follow the foundation's
 [reverse-replication safeguards](../../infra/gcp/README.md#reverse-replication-to-dc):
 the replica verifies the Cloud SQL shared CA chain and the private
