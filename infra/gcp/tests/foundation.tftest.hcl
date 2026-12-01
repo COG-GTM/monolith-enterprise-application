@@ -2290,11 +2290,11 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       google_monitoring_alert_policy.uptime.enabled &&
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false and dc_failback.route_api = false") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "before applying the Cloud Armor fence on the forced path") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "End the failback snooze before applying the route rollback.") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For planned rollback, apply dc_failback.route_api = false, leave /health on DC, and expect the API maintenance response.") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "keep the Cloud Armor fence active. The API returns HTTP 502 and public health may stay down") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For either rollback, apply dc_failback.route_api = false and leave /health on DC.") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "API maintenance response for planned rollback or HTTP 502 for forced rollback with the Cloud Armor fence active") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing result from this monitor on the serving backend") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
