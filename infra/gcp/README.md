@@ -730,15 +730,17 @@ different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
 Before backfilling any `user.iap_subject`, inventory the legacy listener's
 direct readers and writers and notify them that legacy `/user` deletes
-are being disabled. Have the DC listener owner block DELETE requests under
-`/user` before they reach legacy Jetty on every legacy hostname and port.
-Match the normalized request path and prevent callers from bypassing the
-listener to reach Jetty directly. From a legacy caller network, send an
-unauthenticated `DELETE /user/{id}/delete` for an approved disposable row
-through each legacy entry point. Require a listener rejection, a matching
-listener deny log, no forwarding to Jetty, and an unchanged row. Stop if
-any check is missing or fails. Keep this block active through the freeze
-and do not reopen the legacy listener afterward. Do not move writers
+are being disabled. Have the DC TLS listener owner block DELETE requests
+under `/user` before they reach legacy Jetty on every legacy hostname and
+port. Match the normalized request path. Verify from legacy caller
+networks that direct connections to all legacy Jetty ports fail.
+Before the caller backfill, send an unsigned `DELETE /user/{id}/delete`
+for an approved disposable bound fixture through public DC HTTPS and
+repeat against every other legacy listener entry point. Require a matching
+TLS listener deny log, no forwarding to legacy Jetty, and an unchanged
+row and `iap_subject`. An empty 200 from hardened Jetty is not listener
+evidence. Stop if any check fails. Keep this block active through the
+freeze and any rollback while bindings exist. Do not move writers
 early; legacy deletes remain unavailable until their verified replacement
 is opened at cutover.
 
