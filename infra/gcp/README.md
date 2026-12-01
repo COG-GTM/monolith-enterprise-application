@@ -489,7 +489,8 @@ Liquibase job (or record that a workload does not yet exist). Keep CI paused
 through planning, apply, and the digest checks below.
 
 Review the saved plan and run this gate before applying that same file.
-The gate rejects any change outside its database-resource allowlist, and
+The gate rejects changes outside its database-resource allowlist and
+changes to an existing instance's Cloud SQL database version. It also
 rejects account or secret-version changes unless connector enforcement is
 REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.

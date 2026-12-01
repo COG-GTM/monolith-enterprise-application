@@ -20,21 +20,24 @@ def change(address, *actions, resource_type=None):
     }
 
 
-def state(connector_mode):
+def state(connector_mode, database_version):
     resources = []
     if connector_mode is not None:
         resources.append({
             "address": DATABASE,
-            "values": {"settings": [{"connector_enforcement": connector_mode}]},
+            "values": {
+                "database_version": database_version,
+                "settings": [{"connector_enforcement": connector_mode}],
+            },
         })
     return {"root_module": {"resources": resources}}
 
 
 class ReverseReplicationPlanTest(unittest.TestCase):
-    def check_gate(self, before, after, changes, rejection=None):
+    def check_gate(self, before, after, changes, rejection=None, after_version="MYSQL_8_0"):
         plan = {
-            "prior_state": {"values": state(before)},
-            "planned_values": state(after),
+            "prior_state": {"values": state(before, "MYSQL_8_0")},
+            "planned_values": state(after, after_version),
             "resource_changes": changes,
         }
         result = subprocess.run(
@@ -89,6 +92,13 @@ class ReverseReplicationPlanTest(unittest.TestCase):
             change(DATABASE, "update"),
             change(address, "update"),
         ], f"Changes outside the reverse-replication allowlist: {address}")
+
+    def test_rejects_database_version_change(self):
+        self.check_gate(
+            REQUIRED, REQUIRED, [change(DATABASE, "update")],
+            "Do not change the Cloud SQL database version",
+            after_version="MYSQL_8_4",
+        )
 
     def test_rejects_other_addresses_even_for_allowed_resource_types(self):
         for address in (
