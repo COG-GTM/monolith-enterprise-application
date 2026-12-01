@@ -1024,7 +1024,9 @@ GTID auto-positioning, and verified TLS. After recreating the reset channel
 and while it is still stopped, reinstall its system-schema
 `REPLICATE_IGNORE_DB` filter with `CHANGE REPLICATION FILTER ... FOR CHANNEL`.
 Verify the intended exclusions in `Replicate_Ignore_DB` before starting
-the channel, then verify it applies through the return boundary.
+the channel. Record DC's pre-start `@@GLOBAL.gtid_executed` and its
+`@@GLOBAL.server_uuid`, then verify the channel applies through the
+return boundary.
 Apply `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
@@ -1158,9 +1160,15 @@ Delete only that marker on Cloud SQL in a separate committed transaction
 and record that GTID. On DC require that GTID using `GTID_SUBSET` and
 confirm the row is gone on both databases. Require both replication
 threads to be running with zero lag and no errors. If any check fails,
-keep both denies active and writes frozen. Recheck the recorded final
-DC boundary, both Cloud SQL application checks, and that DC MySQL is
-still write-fenced after the app drain. Then set `return_api_read_only = false` in an
+keep both denies active and writes frozen. After the app drain, verify
+DC MySQL is still write-fenced. Do not compare the full DC GTID set for
+equality with the pre-replication set: require the intervals for DC's
+own `@@GLOBAL.server_uuid` to match the recorded final DC boundary
+exactly. Use `GTID_SUBTRACT` against the pre-start set to verify any
+additions are only Cloud SQL GTIDs applied by the rebuilt channel,
+including the insert and delete marker GTIDs. Retain both Cloud SQL
+application checks against the originally recorded DC boundary. Then
+set `return_api_read_only = false` in an
 interactive apply, verify the lift on both configured API backends, and
 resume client writes and normal CI.
 
