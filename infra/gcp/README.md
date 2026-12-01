@@ -2115,9 +2115,11 @@ writes fenced; do not grant execution back to CI.
    programmatic principal uses its own production credential to exercise
    each supported method and route it uses, including the `/user` cases above.
 
-   Under that scoped control, require each browser writer's supported operations on
-   approved disposable data to pass from the same real origin and
-   identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
+   Under that scoped control, require each browser writer's authorized
+   production write canaries on approved disposable data to pass from the
+   same real origin and identity, without modifying `Sec-Fetch-Site`.
+   The owner-only delete gate below has separate staging and production
+   criteria. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
    unauthorized operations. Each browser-based cross-user delete writer
    must send `DELETE /user/{id}/delete` here, on the final primary hostname,
@@ -2214,10 +2216,15 @@ Application IAP JWT and route authorization checks still apply.
    IAP denial with matching IAP/load balancer evidence, not a priority-10
    deny, no backend write and no data change. Verify a non-primary host
    on that listener is denied by its host fence. Require each approved
-   principal's supported write to succeed with a matching isolated backend
-   response log and the expected disposable data change; observe the
-   separate authorization-denial cases for operations the writer cannot
-   perform. Verify the target row and binding are unchanged after a denial;
+   principal's authorized production write canary to succeed with a matching
+   isolated backend response log and the expected disposable data change.
+   For owner-only `/user` delete writers, require successful self-delete
+   only on an approved disposable row in staging. In production require a
+   signed read of the writer's live row and a backend HTTP 403 when the
+   writer attempts to delete a different user's disposable row, with the
+   browser-origin proof above where applicable. Never attempt production
+   self-delete. Observe the other expected authorization denials and verify
+   the target row and binding are unchanged after a denial;
    require disposable changes to match the authorized operation and verify
    the writer's live row and binding remain intact. Record results without
    cookies or assertions.
