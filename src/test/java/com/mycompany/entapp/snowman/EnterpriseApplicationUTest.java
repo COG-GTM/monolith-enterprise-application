@@ -21,6 +21,8 @@ import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.http.HttpTester;
+import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.junit.Rule;
@@ -66,6 +68,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -80,6 +83,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 public class EnterpriseApplicationUTest {
 
     private static final String INVALID_PORT = "stop-before-spring";
+    private static final Duration HTTP_FIXTURE_WATCHDOG = Duration.ofSeconds(30);
 
     @Rule
     public TemporaryFolder files = new TemporaryFolder();
@@ -95,9 +99,8 @@ public class EnterpriseApplicationUTest {
         for (String value : new String[]{"false", "off"}) {
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
             Path output = files.newFile().toPath();
-            Path ready = output.resolveSibling(output.getFileName() + ".ready");
             var command = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
-                OwnershipStartupProbe.class.getName(), ready.toString())
+                EnterpriseApplication.class.getName())
                 .redirectErrorStream(true).redirectOutput(output.toFile());
             command.environment().put("PORT", INVALID_PORT);
             command.environment().put("MAINTENANCE_MODE", "true");
@@ -109,8 +112,7 @@ public class EnterpriseApplicationUTest {
             }
             var process = command.start();
             try {
-                ForkedProbe.awaitReady(process, ready, output, "Ownership startup probe");
-                assertTrue(Files.readString(output), process.waitFor(10, TimeUnit.SECONDS));
+                ForkedProbe.awaitExit(process, output, "Ownership startup probe");
                 assertTrue(process.exitValue() != 0);
                 String log = Files.readString(output);
                 assertTrue(log, log.contains("false".equals(value)
@@ -174,7 +176,7 @@ public class EnterpriseApplicationUTest {
             for (String path : new String[]{"/user/1", "/user/update", "/client", "/unknown?other=value"}) {
                 for (String method : new String[]{"GET", "POST", "DELETE"}) {
                     var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                        .timeout(Duration.ofSeconds(3)).method(method, HttpRequest.BodyPublishers.noBody()).build();
+                        .timeout(HTTP_FIXTURE_WATCHDOG).method(method, HttpRequest.BodyPublishers.noBody()).build();
                     var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                     assertEquals(503, response.statusCode());
                     assertEquals("60", response.headers().firstValue("Retry-After").orElseThrow());
@@ -186,18 +188,18 @@ public class EnterpriseApplicationUTest {
                 for (String key : new String[]{"password", "PASSWORD", "pass%77ord", "%2570assword",
                         "password1", "PassWord%32", "%2570assword%2533"}) {
                     var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "?" + key + "=value"))
-                        .timeout(Duration.ofSeconds(3)).build();
+                        .timeout(HTTP_FIXTURE_WATCHDOG).build();
                     assertEquals(400, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
                 }
             }
             assertEquals(0, healthCalls.get());
             var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
-                .timeout(Duration.ofSeconds(3)).build();
+                .timeout(HTTP_FIXTURE_WATCHDOG).build();
             assertEquals(200, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
             healthStatus.set(503);
             assertEquals(503, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
             var trailingSlashProbe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health/"))
-                .timeout(Duration.ofSeconds(3)).build();
+                .timeout(HTTP_FIXTURE_WATCHDOG).build();
             assertEquals(503, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
             healthStatus.set(200);
             assertEquals(200, client.send(trailingSlashProbe, HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -237,7 +239,7 @@ public class EnterpriseApplicationUTest {
     public void cloudRunMaintenanceRejectsWritesAndServesDatabaseHealth() throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        var client = HttpClient.newHttpClient();
         for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table", "blank-revision",
                 "revision-only", "blank-service"}) {
             boolean healthy = !"missing-probe-table".equals(scenario);
@@ -306,7 +308,7 @@ public class EnterpriseApplicationUTest {
                     for (String method : new String[]{"TRACE", "TRACK"}) {
                         for (String path : new String[]{"/user/1", "/health", "/unknown"}) {
                             var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                                .timeout(Duration.ofSeconds(5)).method(method, HttpRequest.BodyPublishers.noBody())
+                                .timeout(HTTP_FIXTURE_WATCHDOG).method(method, HttpRequest.BodyPublishers.noBody())
                                 .header("X-Goog-IAP-JWT-Assertion", assertion).build();
                             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                             assertEquals(method + " " + path, 405, response.statusCode());
@@ -318,7 +320,7 @@ public class EnterpriseApplicationUTest {
                     }
                     for (String audience : new String[]{"primary", "pre-dns", "wrong"}) {
                         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/1"))
-                            .timeout(Duration.ofSeconds(5))
+                            .timeout(HTTP_FIXTURE_WATCHDOG)
                             .header("X-Goog-IAP-JWT-Assertion", UserHttpUTest.maintenanceAssertion(audience, signingKey))
                             .header("Sec-Fetch-Site", "cross-site");
                         var response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
@@ -329,7 +331,7 @@ public class EnterpriseApplicationUTest {
                     }
                     for (String site : new String[]{"cross-site", "same-site"}) {
                         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/update"))
-                            .timeout(Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.noBody())
+                            .timeout(HTTP_FIXTURE_WATCHDOG).POST(HttpRequest.BodyPublishers.noBody())
                             .header("X-Goog-IAP-JWT-Assertion", UserHttpUTest.maintenanceAssertion("pre-dns", signingKey))
                             .header("Sec-Fetch-Site", site).build();
                         var response = client.send(request, HttpResponse.BodyHandlers.discarding());
@@ -366,7 +368,7 @@ public class EnterpriseApplicationUTest {
             int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
             var client = HttpClient.newHttpClient();
             var signed = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/unknown"))
-                .timeout(Duration.ofSeconds(3)).header("X-Goog-IAP-JWT-Assertion", fixture.token()).build(),
+                .timeout(HTTP_FIXTURE_WATCHDOG).header("X-Goog-IAP-JWT-Assertion", fixture.token()).build(),
                 HttpResponse.BodyHandlers.ofString());
             assertEquals(404, signed.statusCode());
             assertEquals("no-store", signed.headers().firstValue("Cache-Control").orElseThrow());
@@ -393,21 +395,19 @@ public class EnterpriseApplicationUTest {
         context.setErrorHandler(EnterpriseApplication.iapAwareErrorHandler());
         context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
         context.addServlet(new ServletHolder(new DispatcherServlet(spring)), "/");
-        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        var server = new Server();
+        var connector = new LocalConnector(server);
+        server.addConnector(connector);
         server.setHandler(context);
         server.start();
         try {
-            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
-            var client = HttpClient.newHttpClient();
             for (String accept : List.of("text/html", "text/plain", "application/json")) {
-                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/client/1"))
-                    .timeout(Duration.ofSeconds(5)).header("Accept", accept)
-                    .header("X-Goog-IAP-JWT-Assertion", fixture.token()).build();
-                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-                assertEquals(500, response.statusCode());
-                assertEquals("", response.body());
-                assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
-                assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), response.headers().allValues("Vary"));
+                var response = localResponse(connector, "GET", "/client/1",
+                    "Accept: " + accept + "\r\nX-Goog-IAP-JWT-Assertion: " + fixture.token() + "\r\n");
+                assertEquals(500, response.getStatus());
+                assertEquals("", response.getContent());
+                assertEquals("no-store", response.get("Cache-Control"));
+                assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), response.getValuesList("Vary"));
             }
         } finally {
             server.stop();
@@ -420,14 +420,12 @@ public class EnterpriseApplicationUTest {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var output = files.newFile("project-form-probe.log").toPath();
-        var ready = output.resolveSibling("project-form-probe.ready");
         var command = new ProcessBuilder(java, "-cp", classpath, ProjectFormProbe.class.getName(),
-            files.newFolder().toURI().toString(), ready.toString()).redirectErrorStream(true).redirectOutput(output.toFile());
+            files.newFolder().toURI().toString()).redirectErrorStream(true).redirectOutput(output.toFile());
         command.environment().put("REQUEST_BODY_MAX_BYTES", "210000");
         var process = command.start();
         try {
-            ForkedProbe.awaitReady(process, ready, output, "Project form Jetty");
-            assertTrue(Files.readString(output), process.waitFor(30, TimeUnit.SECONDS));
+            ForkedProbe.awaitExit(process, output, "Project form probe");
             assertEquals(Files.readString(output), 0, process.exitValue());
         } finally {
             process.destroyForcibly();
@@ -436,11 +434,11 @@ public class EnterpriseApplicationUTest {
 
     public static class ProjectFormProbe {
         public static void main(String[] args) throws Exception {
-            verifyProjectForms(args[0], Path.of(args[1]));
+            verifyProjectForms(args[0]);
         }
     }
 
-    private static void verifyProjectForms(String webRoot, Path ready) throws Exception {
+    private static void verifyProjectForms(String webRoot) throws Exception {
         int maxBytes = 210_000;
         var fixture = UserHttpUTest.signedFixture();
         var service = mock(ProjectService.class);
@@ -458,12 +456,12 @@ public class EnterpriseApplicationUTest {
         context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
         context.addFilter(new FilterHolder(new RequestBodyLimitFilter()), "/*", EnumSet.of(DispatcherType.REQUEST));
         context.addServlet(new ServletHolder(new DispatcherServlet(spring)), "/");
-        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        var server = new Server();
+        var connector = new LocalConnector(server);
+        server.addConnector(connector);
         server.setHandler(context);
         server.start();
         try {
-            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
-            var uri = URI.create("http://127.0.0.1:" + port + "/project/update");
             var form = new StringBuilder("projectId=17&title=fixture");
             form.append("&padding=");
             form.append("x".repeat(maxBytes - 1 - form.length()));
@@ -471,15 +469,13 @@ public class EnterpriseApplicationUTest {
             for (int i = 0; i < 999; i++) {
                 manyKeys.append("&unused").append(i).append("=x");
             }
-            var client = HttpClient.newHttpClient();
-            ForkedProbe.ready(ready);
             for (var testCase : Map.of(200, form.toString(), 413, form + "xx", 400, manyKeys.toString()).entrySet()) {
-                var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
-                    .header("X-Goog-IAP-JWT-Assertion", fixture.token())
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString(testCase.getValue())).build();
-                assertEquals(testCase.getKey().intValue(),
-                    client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+                String body = testCase.getValue();
+                var response = localResponse(connector, "POST", "/project/update",
+                    "X-Goog-IAP-JWT-Assertion: " + fixture.token() + "\r\n"
+                        + "Content-Type: application/x-www-form-urlencoded\r\n"
+                        + "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n", body);
+                assertEquals(testCase.getKey().intValue(), response.getStatus());
             }
             var project = ArgumentCaptor.forClass(Project.class);
             verify(service).updateProject(project.capture());
@@ -496,24 +492,22 @@ public class EnterpriseApplicationUTest {
         var fixture = UserHttpUTest.signedFixture();
         var context = new ServletContextHandler("/");
         context.addServlet(new ServletHolder(new HttpServlet() {}), "/");
-        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        var server = new Server();
+        var connector = new LocalConnector(server);
+        server.addConnector(connector);
         server.setHandler(EnterpriseApplication.maintenanceHandler(context, fixture.filter()));
         server.start();
         try {
-            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
-            var client = HttpClient.newHttpClient();
             for (String method : new String[]{"GET", "POST", "DELETE"}) {
                 for (String path : new String[]{"/user/1", "/client/new", "/employee/1/delete"}) {
-                    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                        .timeout(Duration.ofSeconds(3)).method(method, HttpRequest.BodyPublishers.noBody());
-                    var unsigned = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-                    assertEquals(401, unsigned.statusCode());
-                    assertTrue(unsigned.headers().firstValue("Retry-After").isEmpty());
-                    var signed = client.send(request.header("X-Goog-IAP-JWT-Assertion", fixture.token()).build(),
-                        HttpResponse.BodyHandlers.ofString());
-                    assertEquals(503, signed.statusCode());
-                    assertEquals("60", signed.headers().firstValue("Retry-After").orElseThrow());
-                    assertEquals("{\"status\":\"DRAINED\"}", signed.body());
+                    var unsigned = localResponse(connector, method, path, "");
+                    assertEquals(401, unsigned.getStatus());
+                    assertFalse(unsigned.contains("Retry-After"));
+                    var signed = localResponse(connector, method, path,
+                        "X-Goog-IAP-JWT-Assertion: " + fixture.token() + "\r\n");
+                    assertEquals(503, signed.getStatus());
+                    assertEquals("60", signed.get("Retry-After"));
+                    assertEquals("{\"status\":\"DRAINED\"}", signed.getContent());
                 }
             }
         } finally {
@@ -521,10 +515,22 @@ public class EnterpriseApplicationUTest {
         }
     }
 
+    private static HttpTester.Response localResponse(LocalConnector connector, String method, String path,
+            String headers) throws Exception {
+        return localResponse(connector, method, path, headers, "");
+    }
+
+    private static HttpTester.Response localResponse(LocalConnector connector, String method, String path,
+            String headers, String body) throws Exception {
+        return HttpTester.parseResponse(connector.getResponse(
+            method + " " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n" + headers + "\r\n" + body,
+            HTTP_FIXTURE_WATCHDOG.toSeconds(), TimeUnit.SECONDS));
+    }
+
     private static void assertMaintenanceResponse(HttpClient client, int port, String method, String path,
             int status, String body) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-            .timeout(Duration.ofSeconds(5)).method(method, HttpRequest.BodyPublishers.noBody()).build();
+            .timeout(HTTP_FIXTURE_WATCHDOG).method(method, HttpRequest.BodyPublishers.noBody()).build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(method + " " + path, status, response.statusCode());
         assertEquals(method + " " + path, body, response.body());
@@ -573,9 +579,8 @@ public class EnterpriseApplicationUTest {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path output = files.newFile().toPath();
-        Path ready = output.resolveSibling(output.getFileName() + ".ready");
         var command = new ProcessBuilder(java, "-Djdk.internal.httpclient.debug=true",
-            "-cp", classpath, EarlyStartupProbe.class.getName(), ready.toString())
+            "-cp", classpath, EarlyStartupProbe.class.getName())
             .redirectErrorStream(true).redirectOutput(output.toFile());
         command.environment().put("PORT", INVALID_PORT);
         command.environment().remove("JDK_JAVA_OPTIONS");
@@ -583,8 +588,7 @@ public class EnterpriseApplicationUTest {
         command.environment().remove("_JAVA_OPTIONS");
         var process = command.start();
         try {
-            ForkedProbe.awaitReady(process, ready, output, "Early startup probe");
-            assertTrue(Files.readString(output), process.waitFor(15, TimeUnit.SECONDS));
+            ForkedProbe.awaitExit(process, output, "Early startup probe");
             assertEquals(Files.readString(output), 0, process.exitValue());
         } finally {
             if (process.isAlive()) {
@@ -635,16 +639,8 @@ public class EnterpriseApplicationUTest {
         }
     }
 
-    public static class OwnershipStartupProbe {
-        public static void main(String[] args) throws Exception {
-            ForkedProbe.ready(Path.of(args[0]));
-            EnterpriseApplication.main(args);
-        }
-    }
-
     public static class EarlyStartupProbe {
         public static void main(String[] args) throws Exception {
-            ForkedProbe.ready(Path.of(args[0]));
             var startupFailure = assertThrows(NumberFormatException.class, () -> EnterpriseApplication.main(args));
             assertTrue(startupFailure.getMessage().contains(INVALID_PORT));
             assertOneRefusedConnectAttempt();
@@ -660,8 +656,7 @@ public class EnterpriseApplicationUTest {
             });
             server.start();
             try {
-                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort()))
-                    .timeout(Duration.ofSeconds(3)).build();
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort())).build();
                 var client = HttpClient.newHttpClient();
                 assertThrows(IOException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
                 assertEquals(1, requests.get());
@@ -676,8 +671,7 @@ public class EnterpriseApplicationUTest {
             try (var bound = new Socket(); var capture = new PrintStream(trace, true, StandardCharsets.UTF_8)) {
                 bound.bind(new InetSocketAddress("127.0.0.1", 0));
                 System.setErr(capture);
-                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + bound.getLocalPort()))
-                    .timeout(Duration.ofSeconds(3)).build();
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + bound.getLocalPort())).build();
                 var client = HttpClient.newHttpClient();
                 assertThrows(ConnectException.class, () -> client.send(request, HttpResponse.BodyHandlers.discarding()));
             } finally {

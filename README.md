@@ -531,8 +531,15 @@ the read-only `snowman-staging` login path for the **same** staging database
 as `STAGING_JDBC_URL`. Use a dedicated rehearsal database, with no concurrent
 Liquibase runs and synchronized MySQL and Liquibase clocks in UTC.
 Both test schemas must be reachable
-from Docker's default network. For IAM authentication, leave the password unset as described
-in the [Liquibase job setup](#liquibase-job).
+from Docker's default network. For Cloud SQL IAM authentication, use the
+socket-factory URL and leave the password unset as described in the
+[Liquibase job setup](#liquibase-job). Set `LIQUIBASE_ADC_FILE` to the
+absolute path to an ADC file for the rehearsal migration identity (for
+example, ADC created with service-account impersonation). It must be
+readable by the release container user and usable inside the container
+without referring to host-only paths. The snippet mounts only this file,
+read-only, so both `status` and `update` use the same ADC. Do not bake
+credentials into the image or pass a credential value on the command line.
 
 ```bash
 set -euo pipefail
@@ -543,12 +550,22 @@ set -euo pipefail
 : "${DC_SCHEMA:?Set the DC schema name for the snowman-dc login path}"
 : "${STAGING_SCHEMA:?Set the staging schema name for the snowman-staging login path}"
 [[ "$LIQUIBASE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+adc_args=()
+if [[ -n ${LIQUIBASE_ADC_FILE:-} ]]; then
+  [[ "$LIQUIBASE_ADC_FILE" == /* && -r "$LIQUIBASE_ADC_FILE" ]]
+  adc_args=(--mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly"
+    -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json)
+fi
+if [[ "$STAGING_JDBC_URL" == *'enableIamAuth=true'* || "$EMPTY_JDBC_URL" == *'enableIamAuth=true'* ]]; then
+  : "${LIQUIBASE_ADC_FILE:?Set the rehearsal ADC file for Cloud SQL IAM}"
+  unset LIQUIBASE_COMMAND_PASSWORD
+fi
 work=$(mktemp -d)
 trap 'rm -f "$work"/{staging.log,empty.log,staging.tsv,image.tsv,dc.tsv,repeatable.tsv,checksum.log}; rmdir "$work"' EXIT
 release_liquibase() {
   local url=$1
   shift
-  docker run --rm -e "LIQUIBASE_COMMAND_URL=$url" \
+  docker run --rm "${adc_args[@]}" -e "LIQUIBASE_COMMAND_URL=$url" \
     -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
     -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
     -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
