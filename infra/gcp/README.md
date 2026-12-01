@@ -612,7 +612,17 @@ build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
 Use the changelog from PR #89 commit `5479dc1` or later: changeset 008
-rejects undersized Quartz JobStore columns. Stop if validation fails.
+rejects undersized Quartz JobStore columns. Before freezing writes, query
+both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
+13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
+`NEXT_FIRE_TIME`, `PREV_FIRE_TIME`, `START_TIME`, `END_TIME`,
+`REPEAT_COUNT`, `REPEAT_INTERVAL`, `TIMES_TRIGGERED`,
+`LONG_PROP_1`, `LONG_PROP_2`, `FIRED_TIME`, `SCHED_TIME`,
+`LAST_CHECKIN_TIME`, and `CHECKIN_INTERVAL`. Check the exact table and
+column set from changeset 008, require 13 matching rows on each database,
+and stop if any column is missing, signed with the wrong type, or has a
+different type. Do not rely on a successful Liquibase status alone.
+Stop if validation fails.
 Backfill `user.iap_subject` on DC MySQL using each
 caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
@@ -730,8 +740,16 @@ unknown ID. There is no unsigned base-payload response. An unsigned
 `POST /user/update` returns the same empty HTTP 500 for known and unknown
 IDs without a lookup or write; do not count this as a successful update.
 App responses for protected reads and IAP denials carry
-`Cache-Control: no-store`. These are app behaviors, not permission to
+`Cache-Control: no-store` and `Vary: X-Goog-IAP-JWT-Assertion`,
+including successful and error responses and project reads. These are app
+behaviors, not permission to
 expand the DC verification route's allowlist or bypass edge IAP.
+
+Legacy unsigned DC `DELETE /user/{id}/delete` is intentionally narrow:
+it can delete only a user with no IAP binding. Verify one approved
+disposable unbound user is deleted, then verify an approved bound user
+receives HTTP 401 and its `user.iap_subject` binding remains unchanged.
+Do not treat an unsigned delete as a general reader or writer canary.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
 window to affected readers, prepare the production DNS change for
@@ -1950,6 +1968,11 @@ traffic switch to provision the verification hostname.
    retained hosts in the staging routing rehearsal and again after the
    production API route moves; no production host points to the DC API
    backend before that move.
+
+   For the app-info recovery smoke, close both original app-info
+   connections before opening replacement connections. This avoids
+   treating either original connection as evidence that the recovered
+   path is healthy.
 
    Before freezing writes, confirm that the probe account and shared client ID
    are configured in the applied failback environment, that the dedicated
