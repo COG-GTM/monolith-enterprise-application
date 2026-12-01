@@ -17,10 +17,12 @@ class CutoverCertificateTest(unittest.TestCase):
         domain = "snowman.example.org"
         for common_name, san, expected in [
             (domain, f"DNS:{domain}", True),
+            (domain.upper() + ".", f"DNS:{domain.upper()}.", True),
             (None, f"critical,DNS:{domain}", True),
             (domain, None, False),
             (domain, "DNS:*.example.org", False),
             (domain, f"DNS:{domain},DNS:other.example.org", False),
+            (domain, f"DNS:{domain.upper()}.,DNS:{domain}", False),
             (domain, f"DNS:{domain},IP:192.0.2.1", False),
             ("other.example.org", f"DNS:{domain}", False),
         ]:
