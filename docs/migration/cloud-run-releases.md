@@ -57,7 +57,9 @@ to its corresponding GitHub identity. Restrict the provider and binding to
 this repository (prefer immutable repository/owner IDs), `refs/heads/master`
 and the corresponding GitHub environment. The deployer needs Artifact Registry
 Writer on the repository, permission to read and update the existing Cloud Run
-service and job and execute the job, and Service Account User on the respective
+service and job, `run.jobs.run` to execute the Liquibase job, and
+`run.executions.get` so `gcloud run jobs execute --wait` can poll it to completion.
+The deployer also needs Service Account User on the respective
 `snowman-app` and `snowman-liquibase` runtime accounts. Do not issue
 service-account keys or grant permission to change IAM bindings. The workflow
 does not change ingress; enforce the required ingress through GCP policy.
