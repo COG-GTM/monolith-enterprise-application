@@ -132,16 +132,24 @@ jobs:
           import sys
           from urllib.parse import unquote_plus, urlsplit
 
+          def has_credential_keys(query):
+              keys = (unquote_plus(part.partition("=")[0]).lower()
+                      for part in query.rsplit("?", 1)[-1].split("&"))
+              return any(key in {"jms.username", "jms.password"} for key in keys)
+
           def contains_credentials(url):
               if url.lower().startswith("failover:("):
-                  endpoints, _, options = url[len("failover:("):].rpartition(")")
-                  return any(contains_credentials(endpoint.strip()) for endpoint in endpoints.split(",")) or contains_credentials(options)
+                  endpoints, separator, options = url[len("failover:("):].rpartition(")")
+                  if not separator or (options and not options.startswith(("?", "#"))):
+                      raise ValueError
+                  options = urlsplit(options).query
+                  return any(contains_credentials(endpoint.strip()) for endpoint in endpoints.split(",")) or has_credential_keys(options)
               if url.lower().startswith("failover:"):
                   return contains_credentials(url[len("failover:"):])
               parsed = urlsplit(url)
-              keys = (unquote_plus(part.partition("=")[0]).lower()
-                      for part in parsed.query.rsplit("?", 1)[-1].split("&"))
-              return parsed.username is not None or any(key in {"jms.username", "jms.password"} for key in keys)
+              if not parsed.scheme or not parsed.hostname:
+                  raise ValueError
+              return parsed.username is not None or has_credential_keys(parsed.query)
 
           try:
               if any(contains_credentials(url.strip()) for url in sys.stdin):
