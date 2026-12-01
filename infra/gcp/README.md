@@ -166,8 +166,11 @@ before starting DMS. Do not run a full apply during migration.
      (for example, with `curl -I https://sqladmin.googleapis.com`; any HTTP
      response confirms connectivity). Verify TCP access to the instance's
      private IP on port 3307 over the VPN with `nc -vz <private-ip> 3307`.
-   Start the Auth Proxy with `--private-ip`, then prepare the staging database
-   and IAM database grants as above.
+   For automatic IAM login, run
+   `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`
+   as the IAM database user, then prepare the staging database and grants as
+   above. For manual IAM login, omit `--auto-iam-authn` and use a fresh token
+   from `gcloud sql generate-login-token` as the MySQL password.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
 4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
