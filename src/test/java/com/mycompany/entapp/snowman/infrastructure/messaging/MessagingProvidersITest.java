@@ -1,0 +1,186 @@
+package com.mycompany.entapp.snowman.infrastructure.messaging;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.grpc.GrpcTransportChannel;
+import com.google.api.gax.rpc.FixedTransportChannelProvider;
+import com.google.api.gax.rpc.TransportChannelProvider;
+import com.google.cloud.pubsub.v1.SubscriptionAdminClient;
+import com.google.cloud.pubsub.v1.SubscriptionAdminSettings;
+import com.google.cloud.pubsub.v1.TopicAdminClient;
+import com.google.cloud.pubsub.v1.TopicAdminSettings;
+import com.google.pubsub.v1.PubsubMessage;
+import com.google.pubsub.v1.PullResponse;
+import com.google.pubsub.v1.PushConfig;
+import com.google.pubsub.v1.ReceivedMessage;
+import com.google.pubsub.v1.SubscriptionName;
+import com.google.pubsub.v1.TopicName;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import jakarta.jms.Connection;
+import jakarta.jms.MessageConsumer;
+import jakarta.jms.ObjectMessage;
+import jakarta.jms.Session;
+import org.apache.activemq.ActiveMQConnectionFactory;
+import org.junit.Test;
+import org.springframework.context.support.GenericXmlApplicationContext;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+/**
+ * Publishes through the application's messaging ports and consumes what arrives on the broker.
+ * Runs only when PUBSUB_EMULATOR_HOST (Pub/Sub emulator) or IT_ACTIVEMQ_BROKER_URL (ActiveMQ) is set.
+ */
+public class MessagingProvidersITest {
+
+    private static final String PROJECT = "snowman-it";
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    public void pubSubAdaptersPublishJsonThatSubscribersConsume() throws Exception {
+        String emulatorHost = System.getenv("PUBSUB_EMULATOR_HOST");
+        assumeTrue("PUBSUB_EMULATOR_HOST not set", emulatorHost != null && !emulatorHost.isBlank());
+
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, String> topics = Map.of(
+            "PUBSUB_PAYROLL_TOPIC", "payroll-" + suffix,
+            "PUBSUB_INVOICE_TOPIC", "invoice-" + suffix,
+            "PUBSUB_NOTIFICATION_TOPIC", "notification-" + suffix);
+
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(emulatorHost).usePlaintext().build();
+        TransportChannelProvider channelProvider =
+            FixedTransportChannelProvider.create(GrpcTransportChannel.create(channel));
+        try (TopicAdminClient topicAdmin = TopicAdminClient.create(TopicAdminSettings.newBuilder()
+                .setTransportChannelProvider(channelProvider)
+                .setCredentialsProvider(NoCredentialsProvider.create()).build());
+             SubscriptionAdminClient subscriptionAdmin = SubscriptionAdminClient.create(SubscriptionAdminSettings.newBuilder()
+                .setTransportChannelProvider(channelProvider)
+                .setCredentialsProvider(NoCredentialsProvider.create()).build())) {
+
+            for (String topic : topics.values()) {
+                topicAdmin.createTopic(TopicName.of(PROJECT, topic));
+                subscriptionAdmin.createSubscription(SubscriptionName.of(PROJECT, topic + "-sub"),
+                    TopicName.of(PROJECT, topic), PushConfig.getDefaultInstance(), 10);
+            }
+
+            Map<String, Object> properties = new java.util.HashMap<>(topics);
+            properties.put("MESSAGING_PROVIDER", "pubsub");
+            properties.put("PUBSUB_PROJECT_ID", PROJECT);
+            properties.put("PUBSUB_EMULATOR_HOST", emulatorHost);
+
+            try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+                assertTrue(context.getBean(PayrollSystemPort.class) instanceof PubSubPayrollSystemAdapter);
+                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
+                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                context.getBean(NotificationPort.class).broadcastUpdates(client());
+            }
+
+            PubsubMessage payroll = pullOne(subscriptionAdmin, topics.get("PUBSUB_PAYROLL_TOPIC"));
+            assertEquals("EmployeeId-42", payroll.getAttributesOrThrow("correlationId"));
+            assertEquals("true", payroll.getAttributesOrThrow("pristine"));
+            assertEquals("application/json", payroll.getAttributesOrThrow("contentType"));
+            JsonNode employeeJson = JSON.readTree(payroll.getData().toByteArray());
+            assertEquals(42, employeeJson.get("id").asInt());
+            assertEquals("Grace", employeeJson.get("firstName").asText());
+
+            PubsubMessage invoice = pullOne(subscriptionAdmin, topics.get("PUBSUB_INVOICE_TOPIC"));
+            assertEquals("ClientID-9", invoice.getAttributesOrThrow("correlationId"));
+            assertEquals("Acme", JSON.readTree(invoice.getData().toByteArray()).get("clientName").asText());
+
+            PubsubMessage notification = pullOne(subscriptionAdmin, topics.get("PUBSUB_NOTIFICATION_TOPIC"));
+            assertEquals("ClientDTO", notification.getAttributesOrThrow("payloadType"));
+            assertEquals(9, JSON.readTree(notification.getData().toByteArray()).get("clientId").asInt());
+            System.out.println("Pub/Sub emulator consumed: payroll=" + payroll.getData().toStringUtf8()
+                + " " + payroll.getAttributesMap() + "; invoice=" + invoice.getAttributesMap()
+                + "; notification=" + notification.getAttributesMap());
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    @Test
+    public void activeMqAdaptersStillDeliverByDefault() throws Exception {
+        String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
+        assumeTrue("IT_ACTIVEMQ_BROKER_URL not set", brokerUrl != null && !brokerUrl.isBlank());
+
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, Object> properties = Map.of(
+            "JMS_BROKER_URL", brokerUrl,
+            "JMS_PAYROLL_QUEUE", "payroll-" + suffix,
+            "JMS_INVOICE_QUEUE", "invoice-" + suffix,
+            "JMS_NOTIFICATION_TOPIC", "notification-" + suffix);
+
+        ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl);
+        factory.setTrustedPackages(List.of("com.mycompany.entapp.snowman.infrastructure.messaging.dto", "java.util"));
+        Connection connection = factory.createConnection();
+        try {
+            connection.start();
+            Session session = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+            MessageConsumer notifications = session.createConsumer(session.createTopic("notification-" + suffix));
+
+            try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
+                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                context.getBean(NotificationPort.class).broadcastUpdates(client());
+
+                ObjectMessage payroll = (ObjectMessage) session.createConsumer(session.createQueue("payroll-" + suffix)).receive(5000);
+                assertNotNull("payroll message", payroll);
+                assertEquals("EmployeeId-42", payroll.getJMSCorrelationID());
+                assertTrue(payroll.getBooleanProperty("pristine"));
+                assertEquals(42, ((EmployeeDTO) payroll.getObject()).getId());
+
+                ObjectMessage invoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix)).receive(5000);
+                assertNotNull("invoice message", invoice);
+                assertEquals("ClientID-9", invoice.getJMSCorrelationID());
+
+                ObjectMessage notification = (ObjectMessage) notifications.receive(5000);
+                assertNotNull("notification message", notification);
+                assertEquals(9, ((ClientDTO) notification.getObject()).getClientId());
+                System.out.println("ActiveMQ consumed: payroll=" + payroll.getJMSCorrelationID()
+                    + " invoice=" + invoice.getJMSCorrelationID() + " notification=" + notification.getObject());
+            }
+        } finally {
+            connection.close();
+        }
+    }
+
+    private static PubsubMessage pullOne(SubscriptionAdminClient subscriptionAdmin, String topic) {
+        String subscription = SubscriptionName.of(PROJECT, topic + "-sub").toString();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            PullResponse response = subscriptionAdmin.pull(subscription, true, 10);
+            if (response.getReceivedMessagesCount() > 0) {
+                ReceivedMessage received = response.getReceivedMessages(0);
+                subscriptionAdmin.acknowledge(subscription, List.of(received.getAckId()));
+                assertEquals(1, response.getReceivedMessagesCount());
+                return received.getMessage();
+            }
+        }
+        throw new AssertionError("No message on " + subscription);
+    }
+
+    private static EmployeeDTO employee() {
+        EmployeeDTO employee = new EmployeeDTO();
+        employee.setId(42);
+        employee.setFirstName("Grace");
+        employee.setSurname("Hopper");
+        return employee;
+    }
+
+    private static ClientDTO client() {
+        ClientDTO client = new ClientDTO();
+        client.setClientId(9);
+        client.setClientName("Acme");
+        return client;
+    }
+}

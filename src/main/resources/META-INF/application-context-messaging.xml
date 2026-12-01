@@ -4,48 +4,53 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean id="amqConnectionFactory" class="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
-          factory-method="create">
-        <constructor-arg value="${jms.brokerUrl}"/>
-        <constructor-arg value="${jms.username}"/>
-        <constructor-arg value="#{environment.getPropertySources().get('systemEnvironment')?.getProperty('JMS_PASSWORD') ?: ''}"/>
-    </bean>
+    <!-- MESSAGING_PROVIDER selects the profile (see MessagingProviderInitializer); Pub/Sub beans live in PubSubMessagingConfiguration -->
+    <beans profile="messaging-activemq">
 
-    <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">
-        <constructor-arg ref="amqConnectionFactory"/>
-    </bean>
+        <bean id="amqConnectionFactory" class="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
+              factory-method="create">
+            <constructor-arg value="${jms.brokerUrl}"/>
+            <constructor-arg value="${jms.username}"/>
+            <constructor-arg value="#{environment.getPropertySources().get('systemEnvironment')?.getProperty('JMS_PASSWORD') ?: ''}"/>
+        </bean>
 
-    <!-- Begin: Queue allows sending project belonging to Client info to Invoice System (external system) -->
-    <bean id="invoiceSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
-        <constructor-arg index="0" value="${jms.invoiceQueue}"/>
-    </bean>
+        <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">
+            <constructor-arg ref="amqConnectionFactory"/>
+        </bean>
 
-    <bean id="invoiceJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
-        <property name="connectionFactory" ref="connectionFactory"/>
-        <property name="defaultDestination" ref="invoiceSystemQueue"/>
-    </bean>
-    <!-- End: Queue allows sending project belonging to Client info to Invoice System (external system) -->
+        <!-- Begin: Queue allows sending project belonging to Client info to Invoice System (external system) -->
+        <bean id="invoiceSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
+            <constructor-arg index="0" value="${jms.invoiceQueue}"/>
+        </bean>
 
-    <!-- Begin: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
-    <bean id="payrollSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
-        <constructor-arg index="0" value="${jms.payrollQueue}"/>
-    </bean>
+        <bean id="invoiceJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
+            <property name="connectionFactory" ref="connectionFactory"/>
+            <property name="defaultDestination" ref="invoiceSystemQueue"/>
+        </bean>
+        <!-- End: Queue allows sending project belonging to Client info to Invoice System (external system) -->
 
-    <bean id="payrollJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
-        <property name="connectionFactory" ref="connectionFactory"/>
-        <property name="defaultDestination" ref="payrollSystemQueue"/>
-    </bean>
-    <!-- End: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
+        <!-- Begin: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
+        <bean id="payrollSystemQueue" class="org.apache.activemq.command.ActiveMQQueue">
+            <constructor-arg index="0" value="${jms.payrollQueue}"/>
+        </bean>
 
-    <!-- Begin: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems -->
-    <bean id="notificationTopic" class="org.apache.activemq.command.ActiveMQTopic">
-        <constructor-arg index="0" value="${jms.notificationTopic}"/>
-    </bean>
+        <bean id="payrollJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
+            <property name="connectionFactory" ref="connectionFactory"/>
+            <property name="defaultDestination" ref="payrollSystemQueue"/>
+        </bean>
+        <!-- End: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
 
-    <bean id="notificationJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
-        <property name="connectionFactory" ref="connectionFactory"/>
-        <property name="defaultDestination" ref="notificationTopic"/>
-    </bean>
-    <!-- End: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems within the same company -->
+        <!-- Begin: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems -->
+        <bean id="notificationTopic" class="org.apache.activemq.command.ActiveMQTopic">
+            <constructor-arg index="0" value="${jms.notificationTopic}"/>
+        </bean>
+
+        <bean id="notificationJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
+            <property name="connectionFactory" ref="connectionFactory"/>
+            <property name="defaultDestination" ref="notificationTopic"/>
+        </bean>
+        <!-- End: Topic allows notifications of new Employee, Project, Client info to interested 3rd party integrated systems within the same company -->
+
+    </beans>
 
 </beans>

@@ -218,8 +218,12 @@ environment variables with these local development defaults:
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
+| `MESSAGING_PROVIDER` | `activemq`; set `pubsub` to publish through Google Cloud Pub/Sub instead |
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
+| `PUBSUB_PROJECT_ID` | `GOOGLE_CLOUD_PROJECT`; required when `MESSAGING_PROVIDER=pubsub` |
+| `PUBSUB_PAYROLL_TOPIC`, `PUBSUB_INVOICE_TOPIC`, `PUBSUB_NOTIFICATION_TOPIC` | `payroll-system`, `invoice-system`, `notification` |
+| `PUBSUB_EMULATOR_HOST`, `PUBSUB_PUBLISH_TIMEOUT_MS` | Unset (use Application Default Credentials), `5000` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
@@ -364,6 +368,23 @@ On Java 17, test the packaged JAR with
 Use a Classic 5.19.11 distribution for the mixed-version run.
 The smoke reads both messages with Snowman's client and DTOs; it verifies
 broker compatibility, not compatibility with the deployed consumers.
+
+With `MESSAGING_PROVIDER=pubsub`, the same messaging ports publish JSON payloads
+to existing Pub/Sub topics (the app does not create them) and wait for each
+publish to be acknowledged. Every message has a `contentType=application/json`
+attribute. Payroll messages also carry `correlationId=EmployeeId-<id>` and
+`pristine=true`, invoice messages carry `correlationId=ClientID-<id>`, and
+notifications carry `payloadType`. No JMS beans are created in this mode.
+Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
+when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
+`IT_ACTIVEMQ_BROKER_URL` is set:
+
+```
+docker run -d -p 8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+  gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
+docker run -d -p 61616:61616 apache/activemq-classic:6.1.4
+PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
+```
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.

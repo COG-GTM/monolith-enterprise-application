@@ -1,0 +1,98 @@
+package com.mycompany.entapp.snowman.infrastructure.messaging.pubsub;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.grpc.GrpcTransportChannel;
+import com.google.api.gax.rpc.FixedTransportChannelProvider;
+import com.google.cloud.pubsub.v1.Publisher;
+import com.google.protobuf.ByteString;
+import com.google.pubsub.v1.PubsubMessage;
+import com.google.pubsub.v1.TopicName;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import org.springframework.beans.factory.DisposableBean;
+
+import java.io.IOException;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+public class PubSubTopicPublisher implements DisposableBean {
+
+    static final String CONTENT_TYPE_ATTRIBUTE = "contentType";
+    static final String JSON_CONTENT_TYPE = "application/json";
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+    private final TopicName topicName;
+    private final Publisher publisher;
+    private final ManagedChannel emulatorChannel;
+    private final long publishTimeoutMs;
+
+    public PubSubTopicPublisher(String projectId, String topicId, String emulatorHost, long publishTimeoutMs)
+        throws IOException {
+        if (projectId == null || projectId.isBlank()) {
+            throw new IllegalArgumentException("PUBSUB_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is required when MESSAGING_PROVIDER=pubsub");
+        }
+        if (topicId == null || topicId.isBlank()) {
+            throw new IllegalArgumentException("Pub/Sub topic id must not be blank");
+        }
+        this.topicName = TopicName.of(projectId.trim(), topicId.trim());
+        this.publishTimeoutMs = publishTimeoutMs;
+        Publisher.Builder builder = Publisher.newBuilder(topicName);
+        if (emulatorHost != null && !emulatorHost.isBlank()) {
+            emulatorChannel = ManagedChannelBuilder.forTarget(emulatorHost.trim()).usePlaintext().build();
+            builder.setChannelProvider(FixedTransportChannelProvider.create(GrpcTransportChannel.create(emulatorChannel)))
+                .setCredentialsProvider(NoCredentialsProvider.create());
+        } else {
+            emulatorChannel = null;
+        }
+        this.publisher = builder.build();
+    }
+
+    public String publish(Object payload, Map<String, String> attributes) {
+        PubsubMessage message = PubsubMessage.newBuilder()
+            .setData(ByteString.copyFrom(toJson(payload)))
+            .putAllAttributes(attributes)
+            .putAttributes(CONTENT_TYPE_ATTRIBUTE, JSON_CONTENT_TYPE)
+            .build();
+        try {
+            return publisher.publish(message).get(publishTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PubSubPublishException("Interrupted publishing to " + topicName, e);
+        } catch (ExecutionException e) {
+            throw new PubSubPublishException("Failed to publish to " + topicName, e.getCause());
+        } catch (TimeoutException e) {
+            throw new PubSubPublishException("Timed out after " + publishTimeoutMs + " ms publishing to " + topicName, e);
+        }
+    }
+
+    public TopicName getTopicName() {
+        return topicName;
+    }
+
+    static byte[] toJson(Object payload) {
+        try {
+            return OBJECT_MAPPER.writeValueAsBytes(payload);
+        } catch (JsonProcessingException e) {
+            throw new PubSubPublishException("Could not serialize " + payload.getClass().getSimpleName() + " to JSON", e);
+        }
+    }
+
+    @Override
+    public void destroy() throws InterruptedException {
+        try {
+            publisher.shutdown();
+            publisher.awaitTermination(publishTimeoutMs, TimeUnit.MILLISECONDS);
+        } finally {
+            if (emulatorChannel != null) {
+                emulatorChannel.shutdownNow();
+            }
+        }
+    }
+}

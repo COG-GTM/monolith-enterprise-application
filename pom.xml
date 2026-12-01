@@ -41,6 +41,7 @@
         <logback.version>1.5.32</logback.version>
         <nimbus-jwt.version>10.9.1</nimbus-jwt.version>
         <cloud-sql-connector.version>1.31.1</cloud-sql-connector.version>
+        <google-cloud-libraries-bom.version>26.85.1</google-cloud-libraries-bom.version>
     </properties>
 
     <dependencyManagement>
@@ -49,6 +50,13 @@
                 <groupId>com.google.protobuf</groupId>
                 <artifactId>protobuf-java</artifactId>
                 <version>4.36.2</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.cloud</groupId>
+                <artifactId>libraries-bom</artifactId>
+                <version>${google-cloud-libraries-bom.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -301,6 +309,11 @@
             <artifactId>activemq-broker</artifactId>
             <version>${activemq.version}</version>
             <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.google.cloud</groupId>
+            <artifactId>google-cloud-pubsub</artifactId>
         </dependency>
 
         <dependency>
