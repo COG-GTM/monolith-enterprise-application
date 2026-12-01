@@ -1483,18 +1483,9 @@ On failure remove the tag and disable private URL access. On success, keep
 revision has 100% of Cloud Run traffic. Do not restore the public invoker
 or routes before the shift.
 Before invoking the helper, confirm both public routes serve the read-only
-DC app and that the tagged service still has no public invoker. Keep both public routes on the
-read-only DC app until tag cleanup. At the helper prompt clear
-`return_verification_target` and remove the temporary verifier and grants
-through #86's targeted cleanup. After the helper confirms the tag is gone and the revision
-still has 100%, record the database clock in epoch milliseconds
-(`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
-Then apply `return_tag_access = "prepared"` to disable the default URL.
-Verify the URL is disabled and there are no tags before applying
-`return_tag_access = "disabled"` to restore the public health invoker.
-Restore both load-balancer routes to Cloud Run
-(`dc_failback.route_health = false` and `dc_failback.route_api = false`)
-with the write block still active.
+DC app and that the tagged service still has no public invoker. Leave the
+private default URL enabled and keep the `return-check` tag attached for
+the helper's live verification.
 
 Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, `HEALTH_HOST`,
 `CLOUD_SQL_INSTANCE_NAME` (the promoted instance from Terraform),
@@ -1522,7 +1513,19 @@ Quartz and reverse-channel checks, and that Terraform applied
 `reverse_replica_retired = false` (`return-gates-verified`). It rejects
 the retired-replica attestation in this tagged procedure.
 It then moves 100% to the exact verified
-revision. The helper checks exact-revision HTTPS health and waits for the
+revision. At its first prompt, clear `return_verification_target` and
+remove the temporary verifier and grants through #86's targeted cleanup,
+then enter `verifier-removed` so the helper removes the tag and verifies the
+traffic pin. Keep both public routes on read-only DC until this is done.
+At the next prompt, record the database clock in epoch milliseconds
+(`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
+Apply `return_tag_access = "prepared"` to disable the default URL. Verify
+the URL is disabled and there are no tags before applying
+`return_tag_access = "disabled"` to restore the public health invoker.
+Restore both load-balancer routes to Cloud Run
+(`dc_failback.route_health = false` and `dc_failback.route_api = false`)
+with the write block still active, then enter `routes-ready`.
+The helper checks exact-revision HTTPS health and waits for the
 operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD
 deny on both configured backends, and fresh `snowman` check-ins after the database checkpoint and within
 22.5 seconds, matched to serving instances via the revision's logs. CI
