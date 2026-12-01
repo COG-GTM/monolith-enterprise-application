@@ -1461,6 +1461,9 @@ traffic switch to provision the verification hostname.
 
    Before enabling the write canary, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
+   Before applying the removals, use an authorized test credential for
+   each reader grant being removed to confirm a signed-in HTTP 200 on the
+   verification hostname's `GET /user/USER_ID` for an approved record.
    Apply those removals separately with the canary still off and read the
    live policy:
 
@@ -1473,6 +1476,12 @@ traffic switch to provision the verification hostname.
    (still restricted to exact `/app/info`). Check that former readers
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
+   Allow time for IAP to propagate and poll that same read with each
+   removed reader credential, without following redirects. Require an
+   IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`), not an
+   application 403, 401, or redirect. Also require that an approved
+   migration operator still gets HTTP 200. If the negative probes do not
+   pass within the change window, keep the write canary disabled and stop.
    Confirm `dc_failback.canary_write_path = "/client/new"` before setting
    `dc_failback.enable_canary_write = true` and applying with
    `dc_failback.route_api = false`. As an approved IAP migration operator,
