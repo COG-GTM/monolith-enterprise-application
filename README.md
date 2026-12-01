@@ -289,6 +289,10 @@ proceeding. Backfill
 deploying that build. Identify callers that read `password` from any `/user`
 response and notify them before the hardened DC deploy: `/user` responses
 never include `password`, even when ownership enforcement is disabled.
+Before deploying, also identify and notify callers that read `/user` directly
+from DC Jetty. Move those reads to an IAP-protected endpoint and verify that
+the caller is the owner or an allowed admin; direct unauthenticated reads
+return HTTP 401 even in legacy mode.
 Also migrate legacy GET callers of project create, update, and delete before
 that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
