@@ -170,10 +170,9 @@ Before moving API routes, match a public `GET /health` to a fresh entry in
 the DC listener access log. #86 pre-provisions normal IAP callers' access
 on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
-After that proof, Terraform's `dc_failback.route_api` moves the primary and
-all retained API hostnames together to the DC API backend. While it is on,
-verify the paging probe's exact `GET /app/info` on the primary host; #86's
-5xx alert also watches the DC API backend. On return or failed verification,
+After that proof, follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
+for the API switch and acceptance checks. While `dc_failback.route_api` is on,
+#86's 5xx alert also watches the DC API backend. On return or failed verification,
 restore public health and any moved API routes via
 `dc_failback.route_api = false` and `dc_failback.route_health = false`.
 

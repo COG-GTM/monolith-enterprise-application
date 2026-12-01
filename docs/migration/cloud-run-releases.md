@@ -217,6 +217,7 @@ cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/CO
 for the backend layout, routing, Terraform inputs, and resource names.
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
+Before starting the rehearsal, verify #95 and #86 still agree on route scope and the paging probe target; earlier revisions disagreed on both.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Before freezing writes, verify the probe has access and the shared client is
@@ -267,13 +268,11 @@ These grants do not move API routes.
 The first Terraform apply must not change API routing. Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
-entry. A passing uptime check alone does not prove DC served it. Then set
-`dc_failback.route_api = true` and apply through Terraform to move the primary
-and all retained API hostnames' API traffic together to the DC API backend,
-leaving public `/health` on its own route. Disable the verification canary as
-described in the failback procedure. Confirm the paging probe can call exact
-`GET /app/info` on the primary host now serving DC. While `route_api` is on,
-the 5xx alert watches DC API traffic as well as Cloud Run API traffic.
+entry. A passing uptime check alone does not prove DC served it. Then follow
+[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+While `route_api` is on, the 5xx alert watches DC API traffic as well as Cloud
+Run API traffic.
 If post-switch verification fails, freeze DC writes and immediately apply
 `dc_failback.route_health = false` and `dc_failback.route_api = false`
 to restore both routes to Cloud Run. Verify

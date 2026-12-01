@@ -156,10 +156,9 @@ direct health, the signed-in canary, IAP checks, and the same synthetic probe on
 host only. After these checks pass, set `dc_failback.route_health = true`
 and leave `dc_failback.route_api = false`. Require a matching DC listener
 access log entry for the public `GET /health` before setting
-`dc_failback.route_api = true` to move API traffic for the primary and all
-retained hostnames to the DC API backend together. While that flag is on,
-the paging probe can call exact `GET /app/info` on the primary host and the
-5xx alert also watches DC API traffic.
+`dc_failback.route_api = true`. Follow the linked failback guidance for
+route scope and acceptance checks. While that flag is on, the 5xx alert also
+watches DC API traffic.
 #86 pre-provisions `iap_access_members` access on the production main and DC
 API backends before routing changes, not on the separate DC verification
 backend. Each caller must complete one read through production main IAP
