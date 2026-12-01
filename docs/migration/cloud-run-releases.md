@@ -55,6 +55,12 @@ ID changes. The read-only backend lookup requires
 `google_compute_backend_service_iam_member.app_ci` using the custom role
 `google_project_iam_custom_role.ci_backend_reader`.
 
+Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only. Cloud
+Run must enforce ownership; #86 is expected to set
+`USER_OWNERSHIP_ENFORCED=true` explicitly. CI accepts an unset value (the
+app's enabled default) or an explicit `true` and rejects other values.
+Normal releases do not set or clear it.
+
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
 either URL. Use `JDBC_USERNAME` and `JDBC_PASSWORD` for the app, and

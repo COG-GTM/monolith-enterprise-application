@@ -14,7 +14,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         return textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
-                      iap_enabled=True, project="snowman-test", maintenance=None, project_number="1"):
+                      iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",
+                      ownership_enforced=None):
         script = self.workflow_script("Check Terraform-managed release settings")
         settings = [
             {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
@@ -23,6 +24,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         ]
         if maintenance is not None:
             settings.append({"name": "MAINTENANCE_MODE", "value": maintenance})
+        if ownership_enforced is not None:
+            settings.append({"name": "USER_OWNERSHIP_ENFORCED", "value": ownership_enforced})
         service = {"spec": {"template": {"spec": {"containers": [{"env": settings}]}}}}
         if project_number is not None:
             service["metadata"] = {"namespace": project_number}
@@ -96,6 +99,16 @@ class CloudRunPreflightTest(unittest.TestCase):
         self.assertIn("End Cloud Run maintenance mode", drained.stderr)
         active = self.run_preflight(url, maintenance="false")
         self.assertEqual(active.returncode, 0, active.stderr)
+
+    def test_cloud_run_requires_user_ownership(self):
+        for value in (None, "true", "false", "", "invalid"):
+            with self.subTest(value=value):
+                result = self.run_preflight("ssl://host:61617", ownership_enforced=value)
+                if value in (None, "true"):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Set USER_OWNERSHIP_ENFORCED=true", result.stderr)
 
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64

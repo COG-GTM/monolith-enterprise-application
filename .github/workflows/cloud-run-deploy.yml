@@ -122,6 +122,11 @@ jobs:
           ' <<< "$service" > /dev/null ||
             { echo "::error::End Cloud Run maintenance mode through Terraform before releasing." >&2; exit 1; }
           jq --exit-status '
+            all(.spec.template.spec.containers[0].env[]?;
+              .name != "USER_OWNERSHIP_ENFORCED" or .value == "true")
+          ' <<< "$service" > /dev/null ||
+            { echo "::error::Set USER_OWNERSHIP_ENFORCED=true in Cloud Run through Terraform before releasing." >&2; exit 1; }
+          jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
               .name == "CLIENT_SYSTEM_PROJECTS_URL" and
               ((.value // "") | test("^[^:/?#]+://[^/?#]*[/?][^#]*\\{clientId\\}")))

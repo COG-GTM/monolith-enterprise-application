@@ -150,6 +150,9 @@ deploy account and its WIF binding. The preflight reads the live project
 number from the Cloud Run service's `metadata.namespace`.
 #86's `google_compute_backend_service_iam_member.app_ci` grants
 `compute.backendServices.get` on the main backend for the live IAP backend ID check.
+Cloud Run requires user ownership enforcement: #86 is expected to set
+`USER_OWNERSHIP_ENFORCED=true` in Terraform. CI checks the setting without
+writing it. The pre-cutover DC app uses `USER_OWNERSHIP_ENFORCED=false`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).

@@ -97,6 +97,9 @@ bindings and the permissions used by the read-only preflight and release.
 `compute.backendServices.get` so CI can compare the service's IAP audience
 with the project number from the Cloud Run service's `metadata.namespace`
 and the live global Snowman backend ID.
+Cloud Run uses `USER_OWNERSHIP_ENFORCED=true`, expected explicitly from
+#86's Terraform; CI verifies it without changing it. Only the pre-cutover
+DC app uses `USER_OWNERSHIP_ENFORCED=false`.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
