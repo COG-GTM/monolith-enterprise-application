@@ -149,6 +149,15 @@ run "exclude_request_logs_with_password_query" {
         "https://example.test/user/1?id=1;%25%370%61%2573s%257%37%25%34%46r%256%34=x",
         "https://example.test/user/1?passw%254%66rd=x",
         "https://example.test/user/1?pa%25%635%25b%46sword=x",
+        "https://example.test/user/1?password1=x",
+        "https://example.test/user/1?PASSWORD2=x",
+        "https://example.test/user/1?id=1;password3=x",
+        "https://example.test/user/1?password%31=x",
+        "https://example.test/user/1?password%2531=x",
+        "https://example.test/user/1?p%61ssword%32=x",
+        "https://example.test/user/1?%2570a%73s%2557%6Fr%2564%2532=x",
+        "https://example.test/user/1?pass%2577ord%25%33%33=x",
+        "https://example.test/user/1?%25%37%30asswor%256%34%25%333=x",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -167,6 +176,12 @@ run "exclude_request_logs_with_password_query" {
         "https://example.test/user/1?%25%37%30assword=",
         "https://example.test/user/1?pa%25%37%33sword",
         "https://example.test/user/1?%25%37%31assword=x",
+        "https://example.test/user/1?password4=x",
+        "https://example.test/user/1?password%2534=x",
+        "https://example.test/user/1?passwordx=x",
+        "https://example.test/user/1?password10=x",
+        "https://example.test/user/1?password%31=",
+        "https://example.test/user/1#?password3=x",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
@@ -201,6 +216,10 @@ run "exclude_request_logs_with_password_query" {
         { method = "POST", url = "/client/new?%25%37%30assword=x", referer = "/page", excluded = true },
         { method = "GET", url = "/read", referer = "/page?pa%25%37%33sword=x", excluded = true },
         { method = "POST", url = "/client/new", referer = "/page?pa%25%37%33sword=x", excluded = false },
+        { method = "GET", url = "/read", referer = "/page?password%2531=x", excluded = true },
+        { method = "HEAD", url = "/read", referer = "/page?password%32=x", excluded = true },
+        { method = "POST", url = "/client/new", referer = "/page?password3=x", excluded = false },
+        { method = "POST", url = "/client/new?password3=x", referer = "/page", excluded = true },
         ] : (
         can(regex(regex(
           "httpRequest[.]requestUrl =~ \"([^\"]+)\"",

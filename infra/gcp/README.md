@@ -527,7 +527,8 @@ never use those values to bypass the production gate.
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
   filters by status. For Snowman load-balancer and Cloud Run request logs,
-  the exclusion matches a non-empty `password` query value in
+  the exclusion matches a non-empty `password`, `password1`, `password2`,
+  or `password3` query value in
   `httpRequest.requestUrl` for every method and in `httpRequest.referer`
   only for GET and HEAD. Neither match depends on response status or
   whether status is recorded. It matches mixed-case,
@@ -536,7 +537,8 @@ never use those values to bypass the production gate.
   in a write's Referer is retained in request logs unless the request URL
   itself matches the exclusion. This is an accepted risk: callers should
   not send password-bearing page URLs. Deploy the app from #89, which
-  rejects password query parameters on every route. The 5xx alert uses
+  rejects `password` query parameters on every route and rejects all four
+  password keys in MySQL JDBC URLs. The 5xx alert uses
   load-balancer request count metrics, not request logs, so the exclusion does
   not affect it. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
