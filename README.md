@@ -417,8 +417,17 @@ write. With the JDBC settings targeting Cloud SQL, run
 which Liquibase lists because it always reruns. Separately confirm that 008
 is already recorded in `DATABASECHANGELOG`; the status output alone does not
 prove that. Resolve any discrepancy before proceeding; do not apply pending
-changesets to Cloud SQL during cutover. Only then complete the migration
-and promote Cloud SQL.
+changesets to Cloud SQL during cutover.
+
+Before promotion, inventory every Cloud Run revision that can reach the
+primary. Until reverse replication to DC is verified, every such revision
+must run with both `QUARTZ_ENABLED=false` and `MAINTENANCE_MODE=true`.
+This includes prestarted revisions and any reached by traffic tags or
+kept warm by minimum instances, even at 0% of ordinary traffic. Revision
+settings are immutable: replace unsafe revisions, remove their traffic and
+tags, set their minimum instances to zero, and confirm they have no running
+instances and cannot restart or reach the primary. Do not promote until
+these checks pass. Only then complete the migration and promote Cloud SQL.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
 application traffic, run `mvn compile liquibase:update` against it. First
@@ -437,7 +446,26 @@ on MySQL 8.0.17–8.0.21 or `SHOW REPLICA STATUS` on 8.0.22 and later (specify
 the Cloud SQL channel if named). Verify the I/O and SQL threads are both
 running, there are no replication errors, and DC has reached the recorded
 Cloud SQL position. Keep this channel running until the failback catch-up and
-channel removal below. Only then switch DNS and allow Cloud Run writes.
+channel removal below.
+
+Only after reverse replication is verified, query the promoted primary
+before enabling Quartz:
+
+```sql
+SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
+FROM QRTZ_SCHEDULER_STATE;
+```
+
+Require zero rows, including stale rows; investigate any remaining scheduler
+state before proceeding. Then start the Cloud Run API revision without
+opening routine traffic, with
+`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`, CPU always allocated,
+and at least one minimum instance. Confirm at least one instance is running
+and verify that the table contains exactly
+one fresh `snowman` row per running Quartz-enabled Cloud Run instance and
+no other rows. Match `INSTANCE_NAME` to the Quartz instance IDs in the Cloud
+Run startup logs and use the freshness query under [Clustering](#clustering).
+Do not switch DNS or reopen routine writes until these checks pass.
 
 For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
 DC IAP verification hostname. At the DNS move, switch those readers to
