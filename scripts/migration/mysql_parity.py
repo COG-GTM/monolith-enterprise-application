@@ -247,6 +247,7 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
     results = scan_tables(source, target, source_tables, target_tables, names - excluded)
     mismatched = {entry["table"] for entry in results if entry["status"] == "MISMATCH"}
     confirmation = "not_needed"
+    new_mismatches = []
     if mismatched:
         source.rollback()
         target.rollback()
@@ -255,17 +256,22 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
             start_snapshot(source)
             start_snapshot(target)
             retry_position = source_position(source)
-            retry = scan_tables(source, target, tables(source), tables(target), mismatched)
-            by_table = {entry["table"]: entry for entry in retry}
-            results = [by_table.get(entry["table"], entry) for entry in results]
-            if any(entry["status"] == "MISMATCH" for entry in retry):
+            source_tables, target_tables = tables(source), tables(target)
+            results = scan_tables(source, target, source_tables, target_tables,
+                                  (source_tables | target_tables) - excluded)
+            if any(entry["status"] == "MISMATCH" for entry in results):
                 if retry_position is None:
                     confirmation = "position_unavailable"
                 elif retry_position != position:
                     confirmation = "source_advanced"
         for entry in results:
             if entry["status"] == "MISMATCH":
-                entry["status"] = "DRIFT" if confirmation in ("applied", "not_a_replica") else "UNCONFIRMED"
+                if entry["table"] not in mismatched:
+                    new_mismatches.append(entry["table"])
+                    entry["status"] = "UNCONFIRMED"
+                else:
+                    entry["status"] = ("DRIFT" if confirmation in ("applied", "not_a_replica")
+                                       else "UNCONFIRMED")
     after = sample_lag(target)
     lag_ok = max_lag is None or all(
         sample["seconds"] is not None and sample["seconds"] <= max_lag
@@ -276,7 +282,9 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
     return {
         "status": "DRIFT" if drift else "MATCH" if lag_ok and not unconfirmed else "LAG_FAILED",
         "tables": results, "excluded_tables": sorted(excluded),
-        "drift_confirmation": {"state": confirmation, "source_position": position},
+        "drift_confirmation": {
+            "state": confirmation, "source_position": position, "new_mismatches": new_mismatches,
+        },
         "replication_lag": {
             "before": before, "after": after, "maximum_seconds": max_lag,
             "passes": lag_ok if max_lag is not None else None,
@@ -305,6 +313,9 @@ def print_report(report, as_json):
     if report["excluded_tables"]:
         print("Excluded tables: " + ", ".join(map(ascii, report["excluded_tables"])))
     print(f"Drift confirmation: {report['drift_confirmation']['state']}")
+    if report["drift_confirmation"]["new_mismatches"]:
+        print("Mismatches first seen on recheck: "
+              + ", ".join(map(ascii, report["drift_confirmation"]["new_mismatches"])))
     lag = report["replication_lag"]
     for phase in ("before", "after"):
         sample = lag[phase]

@@ -178,8 +178,10 @@ Omit `--json` for the human-readable report.
 
 During replication the checker captures a source binlog position with the first
 source snapshot. On a mismatch it waits for the target channel from that source
-to **apply** through that position, not just receive it. It then reads only the
-mismatched tables again using fresh snapshots. Set `--catch-up-timeout-seconds`
+to **apply** through that position, not just receive it. It then rechecks all
+selected tables using fresh snapshots, so it never mixes old and new results.
+A mismatch first seen on the recheck is `UNCONFIRMED`, not drift.
+Set `--catch-up-timeout-seconds`
 to change the 30-second wait (0 checks immediately without waiting). If a repeated
 mismatch cannot be attributed to the captured position because the source advanced
 before the fresh snapshots aligned, the report marks it `UNCONFIRMED`, not drift.

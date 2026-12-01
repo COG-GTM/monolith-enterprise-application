@@ -172,6 +172,25 @@ class DriftConfirmationTest(unittest.TestCase):
         self.assertEqual(report["tables"][0]["status"], "UNCONFIRMED")
         self.assertEqual(report["drift_confirmation"]["state"], "source_advanced")
 
+    def test_retry_does_not_carry_over_a_match_from_first_scan(self):
+        with (
+            patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
+            patch("mysql_parity.source_position",
+                  side_effect=[("binlog.000001", 100), ("binlog.000001", 200)]),
+            patch("mysql_parity.tables", return_value={"first", "second"}),
+            patch("mysql_parity.table_summary", side_effect=[
+                "source", "pending", "same", "same",
+                "source", "source", "source", "pending",
+            ]),
+            patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
+            patch("mysql_parity.wait_for_position", return_value="applied"),
+        ):
+            report = compare(MagicMock(), MagicMock(), set(), None)
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual({entry["table"]: entry["status"] for entry in report["tables"]},
+                         {"first": "MATCH", "second": "UNCONFIRMED"})
+        self.assertEqual(report["drift_confirmation"]["new_mismatches"], ["second"])
+
 
 if __name__ == "__main__":
     unittest.main()
