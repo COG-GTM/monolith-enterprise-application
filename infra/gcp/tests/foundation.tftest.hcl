@@ -2713,6 +2713,14 @@ run "configure_signed_in_dc_verification" {
 
   assert {
     condition = (
+      one(google_compute_backend_service.dc_api[0].log_config).enable &&
+      one(google_compute_backend_service.dc_api[0].log_config).sample_rate == 1
+    )
+    error_message = "The DC API backend must log every request even before the failback route is enabled."
+  }
+
+  assert {
+    condition = (
       google_network_security_backend_authentication_config.dc_verification[0].well_known_roots == "PUBLIC_ROOTS" &&
       google_network_security_backend_authentication_config.dc_verification[0].location == "global" &&
       one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config == "//networksecurity.googleapis.com/projects/snowman-test/locations/global/backendAuthenticationConfigs/snowman-dc-verification" &&

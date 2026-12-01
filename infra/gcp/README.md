@@ -457,8 +457,8 @@ pausing writers.
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  The primary load-balancer API backend enables full request logging on
-  its first apply. Before that apply, verify that
+  The primary and DC failback load-balancer API backends enable full
+  request logging as soon as they are provisioned. Before either apply, verify that
   `google_logging_project_exclusion.password_query_requests` is live on
   `_Default` and that equivalent exclusions are live on any custom or
   aggregated sink that can retain these entries. Apply that exclusion

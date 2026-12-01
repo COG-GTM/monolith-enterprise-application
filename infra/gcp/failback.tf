@@ -181,7 +181,8 @@ resource "google_compute_backend_service" "dc_api" {
   }
 
   log_config {
-    enable = false
+    enable      = true
+    sample_rate = 1.0
   }
 
   depends_on = [
