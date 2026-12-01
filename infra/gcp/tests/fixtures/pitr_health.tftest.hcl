@@ -88,6 +88,7 @@ variables {
   manage_dc_iap_settings                    = true
   predns_hostname                           = "preflight.snowman.example.org"
   predns_iap_access_members                 = ["user:snowman-canary@example.org"]
+  predns_read_probe_paths                   = ["/user/34"]
   predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
   dc_failback = {
     ip_address              = "10.80.2.25"

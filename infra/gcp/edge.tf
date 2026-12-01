@@ -105,35 +105,17 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = ((each.key == "app" && var.cutover_api_read_only) ||
-    (contains(["app", "predns"], each.key) && var.return_api_read_only)) ? [1] : []
+    for_each = (each.key == "predns" || (each.key == "app" && (var.cutover_api_read_only || var.return_api_read_only))) ? [1] : []
 
     content {
       action      = "deny(502)"
       priority    = 10
       preview     = false
-      description = "Keep the Cloud Run API read-only during traffic verification"
+      description = "Keep pre-DNS permanently and the primary API temporarily read-only"
 
       match {
         expr {
           expression = local.api_read_only_expression
-        }
-      }
-    }
-  }
-
-  dynamic "rule" {
-    for_each = each.key == "predns" && var.predns_iap_verifier_member != null ? [1] : []
-
-    content {
-      action      = "deny(502)"
-      priority    = 11
-      preview     = false
-      description = "Restrict the pre-DNS verifier to exact client reads"
-
-      match {
-        expr {
-          expression = "(request.method != 'GET' && request.method != 'HEAD') || !request.path.matches('^/client/[0-9]+$')"
         }
       }
     }
@@ -496,10 +478,15 @@ locals {
 }
 
 resource "google_iap_web_backend_service_iam_member" "predns" {
-  for_each            = var.predns_hostname == null ? toset([]) : setunion(var.predns_iap_access_members, var.predns_iap_verifier_member[*])
+  for_each            = var.predns_hostname == null ? toset([]) : var.predns_iap_access_members
   web_backend_service = google_compute_backend_service.predns[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
+
+  condition {
+    title      = "snowman-predns-read-probes"
+    expression = "request.host == ${jsonencode(lower(var.predns_hostname))} && (${join(" || ", [for path in var.predns_read_probe_paths : "request.path == ${jsonencode(path)}"])})"
+  }
 }
 
 resource "google_iap_web_backend_service_iam_member" "synthetic_probe" {

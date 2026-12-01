@@ -62,6 +62,7 @@ variables {
   iap_access_members          = ["group:snowman@example.org"]
   dc_verification_iap_members = ["group:snowman-migration@example.org"]
   iap_audience                = "/projects/123456789012/global/backendServices/987654321"
+  predns_read_probe_paths     = ["/client/12", "/user/34"]
   jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
   client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
@@ -4423,10 +4424,10 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
       length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
       toset(google_compute_security_policy.app["predns"].rule) == toset([
-        for rule in google_compute_security_policy.app["app"].rule : rule if !contains([10, 1020], rule.priority)
+        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 1020
       ])
     )
-    error_message = "Log every primary request and keep the primary-only write and probe denies separate from the baseline pre-DNS WAF rules."
+    error_message = "Log every primary request and keep both host write denies and the primary-only paging probe rule."
   }
 
   assert {
@@ -5772,12 +5773,12 @@ run "grant_ci_backend_reader_on_optional_predns_backend" {
   }
 }
 
-run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
+run "deny_predns_writes_after_promotion_without_cutover_fences" {
   command = plan
 
   variables {
     predns_hostname                           = "preflight.snowman.example.org"
-    predns_iap_verifier_member                = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
+    predns_iap_access_members                 = ["serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"]
     predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
     maintenance_mode                          = false
     cutover_reverse_replication_verified      = true
@@ -5805,11 +5806,13 @@ run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
 
   assert {
     condition = (
-      toset(keys(google_iap_web_backend_service_iam_member.predns)) == toset([var.predns_iap_verifier_member]) &&
-      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].web_backend_service == google_compute_backend_service.predns[0].name &&
-      google_iap_web_backend_service_iam_member.predns[var.predns_iap_verifier_member].role == "roles/iap.httpsResourceAccessor"
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.predns :
+        grant.role == "roles/iap.httpsResourceAccessor" &&
+        one(grant.condition).expression == "request.host == \"preflight.snowman.example.org\" && (request.path == \"/client/12\" || request.path == \"/user/34\")"
+      ])
     )
-    error_message = "The verifier must be the sole pre-DNS principal."
+    error_message = "Pre-DNS IAP must admit only configured principals on the exact host and read-probe paths."
   }
 
   assert {
@@ -5817,24 +5820,24 @@ run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
       google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
       one([
         for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
-        if rule.priority == 11 && rule.action == "deny(502)" && !rule.preview
-      ]) == "(request.method != 'GET' && request.method != 'HEAD') || !request.path.matches('^/client/[0-9]+$')"
+        if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
     )
-    error_message = "The verifier must not reach writes even without the cutover or return fences."
+    error_message = "Pre-DNS must deny writes after promotion even without the cutover or return fences."
   }
 }
 
-run "reject_predns_verifier_with_writers" {
+run "reject_predns_probe_path_that_is_not_an_exact_read_fixture" {
   command = plan
 
   variables {
-    predns_hostname            = "preflight.snowman.example.org"
-    predns_iap_access_members  = ["user:snowman-canary@example.org"]
-    predns_iap_verifier_member = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
-    predns_iap_audience        = "/projects/123456789012/global/backendServices/987654325"
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_read_probe_paths   = ["/user/34/delete"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
   }
 
-  expect_failures = [var.predns_iap_access_members]
+  expect_failures = [var.predns_read_probe_paths]
 }
 
 run "fence_predns_and_primary_for_return" {
