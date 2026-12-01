@@ -147,11 +147,12 @@ delivery for other policies that use it. Do not clear `notification_channels`
 while production cutover is attested or another control still requires channels.
 Once those controls are cleared, reconcile the channel change in Terraform
 and review the resulting policy plan.
-Close Ticket 8 (observability) in maintenance once the main signed-in
-probe is configured and an intentional staging rejection delivers a page.
-Do not wait for a successful primary-host `GET /app/info` to close Ticket 8.
-Require a fresh successful primary-host probe in Ticket 9 after DNS handoff
-and normal traffic resumes, before enabling normal probe paging.
+Close Ticket 8 (observability) in maintenance once the configured staging
+probe pages Slack on the expected `GET /app/info` HTTP 503 `DRAINED`.
+Do not stage an IAP rejection in maintenance or wait for a successful read
+to close Ticket 8. In Ticket 9, first require HTTP 200 from a fresh
+primary-host probe after DNS handoff and normal traffic resumes. Then
+enable probe paging and stage the IAP rejection page in staging.
 
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC

@@ -2,6 +2,42 @@ const dns = require('node:dns/promises');
 const https = require('node:https');
 const { isIP, isIPv4 } = require('node:net');
 
+async function readRejectionBody(response) {
+  try {
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of response) {
+      length += chunk.length;
+      if (length > 4096) return null;
+      chunks.push(chunk);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function logRejection(response) {
+  const body = await readRejectionBody(response);
+  const fields = {};
+  const retryAfter = response.headers['retry-after'];
+  const healthOrigin = response.headers['x-snowman-health-origin'];
+  if (typeof body?.status === 'string' && /^[A-Z][A-Z_]{0,31}$/.test(body.status)) {
+    fields.status = body.status;
+  }
+  if (typeof retryAfter === 'string' && (/^[0-9]{1,10}$/.test(retryAfter) ||
+      (retryAfter.length === 29 && new Date(retryAfter).toUTCString() === retryAfter))) {
+    fields.retryAfter = retryAfter;
+  }
+  if (healthOrigin === 'cloud-run') fields.healthOrigin = healthOrigin;
+  if (typeof body?.revision === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(body.revision)) {
+    fields.revision = body.revision;
+  }
+  if (Object.keys(fields).length) {
+    console.warn(JSON.stringify({ message: 'Protected API rejected probe', httpStatus: response.statusCode, ...fields }));
+  }
+}
+
 function requestAppInfo(url, ip, token, get) {
   return new Promise((resolve, reject) => {
     const request = get(url, {
@@ -12,7 +48,7 @@ function requestAppInfo(url, ip, token, get) {
       signal: AbortSignal.timeout(12000),
     }, async (response) => {
       if (response.statusCode !== 200) {
-        response.resume();
+        await logRejection(response);
         reject(new Error(`Protected API returned HTTP ${response.statusCode}`));
         return;
       }

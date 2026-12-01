@@ -172,9 +172,10 @@ with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
 After deploying or re-enabling the probe, open **Snowman signed-in IAP read**
 in Cloud Monitoring. Close Ticket 8 (observability) in maintenance once the
-main probe is configured and an intentional staging rejection delivers a
-page. A successful primary-host `GET /app/info` is a Ticket 9 cutover gate:
-require a fresh passing result after DNS handoff and normal traffic resumes.
+configured staging probe pages Slack on the expected maintenance 503.
+Do not stage an IAP rejection in maintenance. In Ticket 9, require a
+fresh HTTP 200 from the primary-host `GET /app/info` probe after DNS handoff
+and normal traffic resumes, then stage the IAP rejection page.
 Before the [cutover attestation](#reverse-replication-to-dc) the Cloud Run
 revision serves public health but deliberately returns HTTP 503 on
 `/app/info`; that is not a passing first result. If paging is already
@@ -278,8 +279,8 @@ policy before it could be included in the snooze. Enable the probe while
 the main API serves normal traffic, verify a fresh passing result, then
 create the snooze from the updated output before entering maintenance.
 For a new staging bootstrap, provision the probe without paging. Enable
-its staging paging only for the controlled rejection drill below while
-maintenance serves, then detach its channels until the cutover gate passes.
+its paging only for the staging maintenance drill below, then detach its
+channels until the cutover gate passes.
 For first production cutover, follow the
 [production paging preflight](#production-paging-preflight), including
 its bootstrap procedure if the primary already serves maintenance.
@@ -325,20 +326,41 @@ DNS/TLS, app, database and Slack destination are ready:
    and starting Quartz. For Ticket 8, stay in maintenance. After deploying
    the probe functions with `ALLOW_INTERNAL_AND_GCLB` ingress, verify the
    main monitor invokes its function through the default `run.app` URL.
-   In a controlled staging window, set `iap_synthetic_probe_paging_enabled = true`
-   with an approved staging channel and leave the main policy unsnoozed
-   for the drill. With
-   `dc_failback.route_api = false` and staging DNS pointing only to the
-   staging load balancer IPv4, use the maintenance revision's HTTP 503
-   `DRAINED` response to `GET /app/info` as the intentional rejection.
-   Record the failed **Snowman signed-in IAP read** result after rollout
-   and verify that the staging channel received its page. A missing result
-   or invocation error does not prove the rejection path. No successful
-   primary-host read or DC monitor pass is required to close Ticket 8.
+   In a controlled staging window, before the maintenance failure can open
+   an incident, set `iap_synthetic_probe_paging_enabled = true` and apply
+   with the approved staging Slack channel. Verify that the live main
+   policy has that channel attached and is enabled and unsnoozed. If an incident is
+   already open, disable the policy, verify the incident is closed, then
+   re-enable the policy with the channel still attached. If maintenance
+   is already serving, use the same reset to test a new incident without
+   leaving maintenance.
+   With `dc_failback.route_api = false` and staging DNS pointing only to
+   the staging load balancer IPv4, use the maintenance revision's
+   `GET /app/info` response as the expected failure; leave IAP grants
+   unchanged. Record the failed **Snowman signed-in IAP read** result
+   and probe log evidence of
+   HTTP 503, JSON status `DRAINED`, and `Retry-After: 60`. Record the
+   `X-Snowman-Health-Origin: cloud-run` header and matching revision
+   from the probe if present. The current deployment exposes those only
+   on the separate Cloud Run `/health` path: if absent on `/app/info`, verify
+   them on the staging Cloud Run `/health` route and corroborate the 503
+   in the intended maintenance revision's Cloud Run request log.
+   Verify that a new incident opened after the channel was attached and
+   that staging Slack received its page. An old incident, missing result,
+   or invocation error does not prove maintenance paging. No successful
+   primary-host read, staged IAP rejection, or DC monitor pass is required
+   to close Ticket 8.
    Set `iap_synthetic_probe_paging_enabled = false` after the drill.
-   In the Ticket 9 rehearsal, require a fresh successful primary-host probe after DNS
-   handoff and after the verified normal-mode revision takes traffic,
-   before enabling normal probe paging and starting the failback rehearsal.
+   In the Ticket 9 rehearsal, first record a fresh successful primary-host
+   `GET /app/info` probe (HTTP 200 and application info) after DNS handoff
+   and after the verified normal-mode revision takes traffic. Enable normal
+   probe paging, verify the staging Slack channel is attached, and confirm
+   the main policy is unsnoozed and has no open incident before testing IAP.
+   In staging only, temporarily remove only the probe account's
+   `roles/iap.httpsResourceAccessor` grant on the main Cloud Run API
+   backend. Confirm an IAP rejection in the probe result, a new incident,
+   and its page in staging Slack. Restore the grant and require a fresh
+   passing result before starting the failback rehearsal.
    Before the staged write freeze,
    verify the probe's exact `/app/info` grant and shared OAuth client are already
    configured on the DC API backend while `dc_failback.route_api = false`.
@@ -2905,7 +2927,7 @@ If failback is aborted, end it before the route rollback. A later
    the reserved DMS destination during bootstrap.
    For normal observability paging, wait until after the staging migration
    and the [normal-mode smoke](#reverse-replication-to-dc). This does not
-   defer the [Ticket 8 rejection and paging drill](#staging-verification-after-arb-approval).
+   defer the [Ticket 8 maintenance paging drill](#staging-verification-after-arb-approval).
    After the real app returns HTTP 200 with `{"status":"UP"}` at public HTTPS
    `/health` and the uptime monitor has a fresh passing result, populate
    `notification_channels` and apply to enable paging. If the signed-in probe

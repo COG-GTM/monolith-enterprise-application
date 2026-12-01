@@ -35,6 +35,7 @@ function mockRequests(apiResponse, metadataResponse = new Response('fixture-toke
       equal(options.headers.Authorization, 'Bearer fixture-token');
       const response = Readable.from(apiResponse.body ?? []);
       response.statusCode = apiResponse.status;
+      response.headers = Object.fromEntries(apiResponse.headers);
       onResponse(response);
       return new EventEmitter();
     },
@@ -82,6 +83,33 @@ test('reports the planned maintenance response as a failed read', async () => {
     signedInRead(endpoint, audience, mockRequests(Response.json({ status: 'DRAINED' }, { status: 503 }))),
     /^Error: Protected API returned HTTP 503$/,
   );
+});
+
+test('logs only allowlisted evidence from a rejected API response', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const response = Response.json({
+    status: 'DRAINED', revision: 'snowman-00001-abc', ignored: 'fixture-private-data',
+  }, {
+    status: 503,
+    headers: { 'Retry-After': '60', 'X-Snowman-Health-Origin': 'cloud-run', 'Set-Cookie': 'fixture-cookie' },
+  });
+  await rejects(
+    signedInRead(endpoint, audience, mockRequests(response)),
+    /^Error: Protected API returned HTTP 503$/,
+  );
+  await rejects(
+    signedInRead(endpoint, audience, mockRequests(new Response('x'.repeat(4097), { status: 503 }))),
+    /^Error: Protected API returned HTTP 503$/,
+  );
+  equal(warn.mock.callCount(), 1);
+  deepEqual(JSON.parse(warn.mock.calls[0].arguments[0]), {
+    message: 'Protected API rejected probe',
+    httpStatus: 503,
+    status: 'DRAINED',
+    retryAfter: '60',
+    healthOrigin: 'cloud-run',
+    revision: 'snowman-00001-abc',
+  });
 });
 
 test('the DC verification read fails in maintenance and passes once DC reopens', async () => {
