@@ -432,7 +432,11 @@ producer connections and the queue owners, not only Snowman's configuration). Ea
 confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
 covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A publisher
 that is missing from the inventory or not yet confirmed blocks every consumer switch on that
-queue; checking publishers after consumers switch does not count.
+queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
+consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
+subscription, decode the JSON body and match every field of the printed fixture (nested projects
+and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
+confirmed publish or Snowman's own decoding in tests does not count.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
