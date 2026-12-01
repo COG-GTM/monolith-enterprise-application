@@ -1270,7 +1270,8 @@ run "empty_dms_destination" {
       one(google_compute_backend_service_iam_member.app_ci).project == var.project_id &&
       one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
       one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
-      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      length(google_compute_backend_service_iam_member.predns_ci) == 0
     )
     error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }
@@ -2417,6 +2418,7 @@ run "route_primary_api_and_health_to_dc" {
       google_compute_region_network_endpoint_group.predns[0].network_endpoint_type == "SERVERLESS" &&
       google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
       google_compute_backend_service.predns[0].security_policy != google_compute_backend_service.app.security_policy &&
+      length(google_compute_backend_service_iam_member.predns_ci) == 0 &&
       toset([for grant in google_iap_web_backend_service_iam_member.predns : grant.member]) == var.predns_iap_access_members &&
       alltrue([for grant in google_iap_web_backend_service_iam_member.predns :
       grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.predns[0].name]) &&
@@ -3450,6 +3452,41 @@ run "reject_predns_hostname_collision" {
   }
 
   expect_failures = [var.predns_hostname]
+}
+
+run "grant_ci_backend_reader_on_optional_predns_backend" {
+  command = plan
+
+  variables {
+    predns_hostname                 = "preflight.snowman.example.org"
+    predns_iap_access_members       = ["user:snowman-canary@example.org"]
+    predns_iap_audience             = "/projects/123456789012/global/backendServices/987654325"
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.predns_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.predns_ci).name == google_compute_backend_service.predns[0].name &&
+      one(google_compute_backend_service_iam_member.predns_ci).name == "snowman-predns" &&
+      one(google_compute_backend_service_iam_member.predns_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.predns_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured CI identity only backendServices.get on the optional pre-DNS backend."
+  }
 }
 
 run "fence_predns_and_primary_for_return" {

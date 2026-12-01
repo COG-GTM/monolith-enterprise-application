@@ -886,9 +886,10 @@ the Snowman image repository for both image pushes, `snowmanCiAppDeployer` on
 the Snowman service for service and revision reads, updates and operation
 polling, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
-enabled. It also grants a custom role containing only
-`compute.backendServices.get` on the main Snowman load-balancer backend so
-#92 can verify the live IAP audience and that IAP is enabled. With
+enabled. It also grants the `snowmanCiBackendReader` custom role, containing
+only `compute.backendServices.get`, on the main Snowman load-balancer
+backend and on `snowman-predns` when configured. These backend-level grants
+let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
 on the job for reads, updates, execution and polling, and Service Account User
 on the Liquibase runtime account for `actAs`.
@@ -1230,7 +1231,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `snowmanCiAppDeployer` on the app service and
    `snowmanCiLiquibaseDeployer` on the Liquibase job,
    `roles/iam.serviceAccountUser` on each runtime account, and the
-   `snowmanCiBackendReader` custom role on the main backend. Verify that the
+   `snowmanCiBackendReader` custom role on the main backend and, if configured,
+   on `snowman-predns`. Verify that the
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
    update the service (including traffic). Verify the Liquibase role can
