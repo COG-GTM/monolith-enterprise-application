@@ -2046,7 +2046,8 @@ While both API write denies are live and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Freeze DC local and operator writes,
 disable DC Quartz and verify that it has drained. Recreate or verify the
 dedicated Cloud SQL replication account, Secret Manager version and grants,
-using the [reverse replication procedure](#reverse-replication-during-the-rollback-window).
+using the reverse-replication procedure under
+[Before cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
 After reconciliation and account grant changes, capture the executed GTID
 set of a consistent Cloud SQL application-data seed as the return boundary.
 Restore or reconcile DC to that seed and verify the baseline; do not reuse
