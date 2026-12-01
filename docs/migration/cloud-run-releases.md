@@ -335,9 +335,10 @@ Keep other releases, job executions, and Terraform changes paused from
 publication through resume. GitHub's per-environment concurrency covers a
 dispatch, not the gap between dispatches. Publish in the protected target
 environment without resume inputs. CI pushes the images to Artifact Registry
-and records the environment, digest, publication time, run ID and attempt after
-checking the job and idle execution list. For a DC return update it confirms
-the approved image is already in the registry instead of pushing it again.
+and records the environment, digest, publication time, run ID and attempt
+after validating the reviewed job baseline, not the live job or execution
+list. For a DC return update it confirms the approved image is already in
+the registry instead of pushing it again.
 It stops before updating or starting the job, changing the app or moving traffic.
 
 After successful publication, a named operator in
@@ -350,8 +351,9 @@ bash scripts/cloud-run-execute-liquibase.sh "$PROJECT_ID" "$PROJECT_NUMBER" \
 ```
 
 The helper impersonates `snowman-liquibase-executor@$PROJECT_ID.iam.gserviceaccount.com`,
-rejects unfinished executions, and checks the baseline before setting only
-the update job image to the recorded digest. It reads fresh v2 job JSON, runs
+lists executions to reject unfinished ones, and checks the live job against
+the reviewed baseline before setting only the update job image to the
+recorded digest. It reads fresh v2 job JSON, runs
 `infra/gcp/liquibase-job.jq` with the reviewed digest, submits only the
 checked etag (no overrides), and polls the exact operation. Treat a drift,
 etag or polling failure as a stop; do not retry an unverified execution.
@@ -1516,8 +1518,15 @@ pin with Quartz off. Keep `cloud_sql_failback_fence = false`,
 in normal mode with Quartz off. Leave reverse replication and its
 attestation unchanged. Skip
 DC write grants, the Cloud SQL fence, DC promotion and the writer canary.
-Follow #86's read-only staging steps for the signed reads, paging probe
-and signed write-deny checks on DC.
+With public health on DC and the Cloud Run maintenance pin in place,
+follow [#86's step 6 route checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
+skipping only the writer-canary checks. Match fresh public health to the
+DC listener log and verify the live priority-10 DC API write deny. Then
+set `dc_failback.route_api = true` in a separate interactive Terraform apply
+with `dc_failback.route_health = true`. Verify the plan leaves Cloud Run
+and the read-only verification host unchanged while moving the primary
+and retained API hostnames to DC. Follow #86's signed read, exact paging
+probe and signed write-deny checks on DC.
 
 Whether the read-only rehearsal passes or is aborted, leave CI and
 writers paused. With Cloud Run still pinned to maintenance and the
@@ -2787,13 +2796,14 @@ default URL both before and after restoring latest routing.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
-DC verification, and DC API audiences, comma-separated in that order. Record
-that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
+DC verification, and DC API audiences, comma-separated in that order, followed
+by the temporary DC writer audience when `dc_writer_replacement` is configured.
+Record that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
 `iap_audience` unchanged. Cloud Run uses its main API audience followed by
 its own pre-DNS audience when configured, never the DC verification or DC
 API audiences. CI's live audience checks cover only Cloud Run;
 they do not check the DC app. #86's Terraform
-check compares the recorded DC value with the three backend-specific
+check compares the recorded DC value with all configured backend-specific
 audiences in order. It warns on a mismatch but does not read the running DC
 app. Before routing, use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic) to compare each
 output entry with its own live backend ID in order and confirm that the

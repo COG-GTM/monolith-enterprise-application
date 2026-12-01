@@ -27,9 +27,12 @@ reviewed image to Artifact Registry and record its digest, but cannot update
 or run the job, use overrides, act as its runtime account or impersonate
 the executor. The named operator uses the executor identity to update only
 the image, guard the resulting job with `liquibase-job.jq`, run against the
-checked etag without overrides, and poll the exact result. CI can read the
-update job and get and list executions on the two jobs. Resume requires the verified same-commit
-publication record, matching environment and digest, and the latest exact
+checked etag without overrides, and poll the exact result. Before updating,
+the executor checks the live job against the reviewed baseline and rejects
+unfinished executions. CI has only `run.executions.get` and
+`run.executions.list` on `snowman-liquibase` and `snowman-liquibase-status`;
+it cannot read either live job configuration. Resume requires the verified
+same-commit publication record, matching environment and digest, and the latest exact
 successful execution started after publication. See the
 [operator procedure](../migration/cloud-run-releases.md#liquibase-publication-and-resume).
 Production requires manual dispatches, an exact-commit successful staging

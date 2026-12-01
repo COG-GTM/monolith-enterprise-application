@@ -1300,8 +1300,9 @@ and set `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the matching GitHub environment
 to that exact value. Otherwise omit that audience. Never add the DC API or DC verification audiences
 to Cloud Run. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
-Cloud Run API, DC verification, and DC API audiences in that order. Before
-routing, compare each entry with its own live backend ID using [#86's operator
+Cloud Run API, DC verification, and DC API audiences in that order, followed
+by the temporary DC writer audience when `dc_writer_replacement` is configured.
+Before routing, compare each entry with its own live backend ID using [#86's operator
 check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). Follow the
 [release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)
 before starting the DC app. Verify a signed-in `GET /user/{userId}` through the
@@ -1505,11 +1506,18 @@ Before production failback, pass the [staging rehearsals](docs/migration/cloud-r
 For the read-only rehearsal, record the original staging routes, Cloud Run
 traffic policy, image digest and normal Quartz setting before step 1. Keep
 `dc_failback.api_read_only = true`, `dc_failback.write_canary_verified = false`
-and `dc_writer_replacement = null`. Stop before step 4: do not fence Cloud SQL,
-stop or reset DC replication, restore DC write grants, lift either DC
+and `dc_writer_replacement = null`. Run only steps 1–3 of the
+write-capable sequence below, then use this read-only route switch. Do not fence
+Cloud SQL, stop or reset DC replication, restore DC write grants, lift either DC
 MySQL read-only setting, or start Quartz on DC. With public health on DC
-and Cloud Run pinned to maintenance, verify the DC API write deny before
-routing staging API traffic to DC. Require signed reads and the exact
+and Cloud Run pinned to maintenance with Quartz off, follow
+[#86's step 6 route checks](infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+without its writer-canary checks. Match a fresh public health probe to
+the DC listener log and verify the live priority-10 DC API write deny.
+Then set `dc_failback.route_api = true` in a separate interactive Terraform
+apply, keeping `dc_failback.route_health = true`. Verify the plan moves the
+primary and retained API hostnames to DC without changing Cloud Run or
+the read-only verification host. Require signed reads and the exact
 paging probe to succeed, and a signed harmless non-GET/HEAD request to
 receive Cloud Armor HTTP 502 on the primary and each retained API hostname.
 Do not run the write canary.
@@ -1626,7 +1634,9 @@ leave public uptime and DC alerts active.
    against writable DC MySQL with `HTTP_BIND_ADDRESS=127.0.0.1`, `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
-   value (Cloud Run API, DC verification, and DC API, comma-separated),
+   value (the comma-separated Cloud Run API, DC verification, and DC API
+   audiences in order, plus the temporary DC writer audience last when
+   `dc_writer_replacement` is configured),
    and `QUARTZ_ENABLED=true` to start the DC scheduler. Switch the existing
    listener only after the replacement is healthy and its loopback bind
    is verified. Recheck the forwarded-header overwrite and public health
