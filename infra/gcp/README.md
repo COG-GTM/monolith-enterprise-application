@@ -32,9 +32,10 @@ mock the probe's HTTP requests. Neither authenticates to GCP or tests live servi
 The existing public HTTPS probe uses the load balancer's exact `/health` route. It
 requires a successful HTTP response with JSON status `UP`. The rest of the app
 remains behind IAP. The health alert opens when two or more checker locations fail
-for two minutes. During drain and DC startup, `/health` stays on the Cloud Run
-maintenance revision. Move it only after DC passes its Quartz recovery, direct
-health, canary write, and DC verification IAP checks. Leave uptime paging enabled;
+for two minutes. For planned failback, move `/health` to verified read-only DC
+before revoking Cloud SQL workload access. For forced failback, keep `/health`
+on Cloud Run until DC passes Quartz recovery, direct health, canary write, and
+DC verification IAP checks. Leave uptime paging enabled;
 the probe follows the same URL to DC. Before moving the API, use the DC
 listener access-log check in the runbook to prove public `/health` reached DC:
 a green uptime result alone proves neither the backend nor API readiness.
@@ -300,6 +301,9 @@ DNS/TLS, app, database and Slack destination are ready:
    verify the named maintenance revision serves HTTP 503 on the API
    without the Cloud Armor 502 rule. Move public health to verified read-only
    DC and match the listener log before revoking Cloud SQL workload access.
+   For forced failback, leave public health on Cloud Run through the database
+   fence. Move it only after DC Quartz recovery, the write canary, and the
+   signed-in verification reads pass.
    In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
