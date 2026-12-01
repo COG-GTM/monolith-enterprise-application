@@ -265,8 +265,13 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
-After the cutover DNS change, restart the DC app with `MAINTENANCE_MODE=true`
-and keep it listening until the old DNS TTL has expired. All routes except
+Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
+restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
+instances have drained, no writes are in flight, and the DC endpoint now
+rejects application writes. Wait for DMS to catch up through the last DC
+write. Only then complete the migration, promote Cloud SQL, and switch DNS.
+Keep DC in maintenance and listening until the old DNS TTL has expired
+after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
 `Retry-After: 60` for requests without a password query parameter.
 `GET /health` still uses the normal read-only database probe and returns 200
