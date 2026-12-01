@@ -859,7 +859,7 @@ jobs:
           if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
             run_api --head --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
               "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman-liquibase/manifests/$APPROVED_LIQUIBASE_DIGEST" > /dev/null ||
-              { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository."; exit 1; }
+              { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository." >&2; exit 1; }
           fi
           require_migration_slot() {
             local check_image=$1 job timeout page next= remaining reserve=$ROLLOUT_MARGIN_SECONDS
@@ -875,7 +875,7 @@ jobs:
                   --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
                   --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
                   -f scripts/cloud-run-check-database.jq > /dev/null ||
-                { echo "::error::Require the fixed Liquibase update against the promoted database."; return 1; }
+                { echo "::error::Require the fixed Liquibase update against the promoted database." >&2; return 1; }
             fi
             timeout=$(jq -er '
               select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
