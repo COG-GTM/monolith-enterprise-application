@@ -5,11 +5,11 @@
  */
 package com.mycompany.entapp.snowman.application.schedule;
 
-import com.mycompany.entapp.snowman.domain.model.AppInfo;
-import com.mycompany.entapp.snowman.domain.model.Client;
-import com.mycompany.entapp.snowman.domain.model.Employee;
-import com.mycompany.entapp.snowman.domain.model.Project;
-import com.mycompany.entapp.snowman.domain.model.User;
+import com.mycompany.entapp.snowman.domain.appinfo.model.AppInfo;
+import com.mycompany.entapp.snowman.domain.client.model.Client;
+import com.mycompany.entapp.snowman.domain.employee.model.Employee;
+import com.mycompany.entapp.snowman.domain.project.model.Project;
+import com.mycompany.entapp.snowman.domain.user.model.User;
 import org.apache.commons.lang3.builder.EqualsBuilder;
 import org.apache.commons.lang3.builder.HashCodeBuilder;
 import org.apache.commons.lang3.builder.ToStringBuilder;

@@ -5,7 +5,7 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.employee.EmployeeDTO;
 
 public interface PayrollSystemPort {
     void sendEmployeeInfo(EmployeeDTO employeeDTO);

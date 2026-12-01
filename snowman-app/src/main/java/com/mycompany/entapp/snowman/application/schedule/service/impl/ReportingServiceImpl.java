@@ -7,9 +7,9 @@ package com.mycompany.entapp.snowman.application.schedule.service.impl;
 
 import com.mycompany.entapp.snowman.application.schedule.ReportingData;
 import com.mycompany.entapp.snowman.application.schedule.service.ReportingService;
-import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
-import com.mycompany.entapp.snowman.domain.service.ClientService;
-import com.mycompany.entapp.snowman.domain.service.UserService;
+import com.mycompany.entapp.snowman.domain.appinfo.service.ApplicationInfoService;
+import com.mycompany.entapp.snowman.domain.client.service.ClientService;
+import com.mycompany.entapp.snowman.domain.user.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
