@@ -228,7 +228,7 @@ not copy inherited or `allServices` exemptions into this input.
 
 ### API rate-limit preflight
 
-[#86 at `d7c7040`](https://github.com/COG-GTM/monolith-enterprise-application/blob/d7c7040a2ce4bc63ceb9bd38908202183ac3c44b/infra/gcp/README.md#api-rate-limit-preflight)
+[#86 at `0664981`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#api-rate-limit-preflight)
 defines `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`,
 off by default. Rehearse representative peaks, bursts and retries in
 staging, counting callers behind a shared NAT or proxy together. Require
@@ -238,8 +238,14 @@ chosen threshold and staging result.
 Before freezing production writes, apply the rehearsed threshold separately
 and verify the live priority-2000 source-IP throttle on the primary, pre-DNS,
 DC failback API and temporary DC writer policies wherever provisioned. Require
-the rehearsed count and interval, a 429 above the threshold, and no preview
-mode. Health and read-only DC verification policies are unchanged. Missing
+the rehearsed count and interval and no preview mode. Collect evidence of
+HTTP 429 above the threshold on an unfenced backend (in staging, a routed
+rehearsal, or before applying the forced-return fence). Fenced requests
+return HTTP 502 before reaching the throttle and cannot supply that
+evidence. For the DC API, verify 429 during a routed staging failback or
+immediately after switching the API to DC, with routine writers still
+paused; the read-only verification host uses a different policy.
+Health and read-only DC verification policies are unchanged. Missing
 staging evidence or a missing or different live rule blocks the freeze.
 Terraform rejects `cutover_reverse_replication_verified`,
 `cutover_api_read_only`, `return_api_read_only`, and
@@ -1218,6 +1224,8 @@ revision this way even if the template digest already matches. Before
 staging it, verify that the unconditional priority-0 `deny(502)` is live
 on the primary and any configured pre-DNS policy attached to Cloud Run.
 Keep it in force, along with the former database fence and both DC routes.
+Inspect the live throttle settings without lifting the forced deny or
+trying to obtain new 429 evidence through it.
 
 Verify the maintenance revision is Ready at the approved resolved digest
 and that maintenance is on and Quartz off. Record its exact name as
