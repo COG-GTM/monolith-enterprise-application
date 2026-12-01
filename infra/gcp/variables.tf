@@ -431,19 +431,25 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after the DC app passes its health and verification checks. Set verification_domain to opt into the IAP-protected DC user check."
+  description = "Optional private DC app endpoint for failback. Set route_health after DC verification, then route_api after confirming public health reaches DC. Set verification_domain to provision the IAP-protected DC backend."
   type = object({
     ip_address              = string
     port                    = number
     tls_port                = optional(number, 443)
     zone                    = string
     route_health            = optional(bool, false)
+    route_api               = optional(bool, false)
     verification_domain     = optional(string)
     canary_write_path       = optional(string)
     enable_canary_write     = optional(bool, false)
     configured_iap_audience = optional(string)
   })
   default = null
+
+  validation {
+    condition     = !try(var.dc_failback.route_api, false) || try(var.dc_failback.verification_domain, null) != null
+    error_message = "Set a verification domain before routing the primary API to DC."
+  }
 
   validation {
     condition = var.dc_failback == null ? true : (

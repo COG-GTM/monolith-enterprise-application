@@ -251,6 +251,7 @@ resource "google_compute_backend_service" "health" {
 }
 
 locals {
+  active_api_backend           = try(var.dc_failback.route_api, false) ? google_compute_backend_service.dc_verification[0].id : google_compute_backend_service.app.id
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
   attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*]) : lower(domain)])
 }
@@ -266,7 +267,7 @@ resource "google_compute_url_map" "app" {
 
   path_matcher {
     name            = "snowman"
-    default_service = google_compute_backend_service.app.id
+    default_service = local.active_api_backend
 
     path_rule {
       paths   = [local.health_path]
@@ -314,7 +315,7 @@ resource "google_compute_url_map" "app" {
   test {
     host    = lower(var.domain)
     path    = "/user/1"
-    service = google_compute_backend_service.app.id
+    service = local.active_api_backend
   }
 
   test {
@@ -326,7 +327,7 @@ resource "google_compute_url_map" "app" {
   test {
     host    = lower(var.domain)
     path    = "${local.health_path}/other"
-    service = google_compute_backend_service.app.id
+    service = local.active_api_backend
   }
 }
 

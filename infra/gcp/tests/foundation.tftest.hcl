@@ -1644,10 +1644,83 @@ run "grant_primary_api_callers_access_to_dc" {
         one(grant.condition).expression == "request.host == \"snowman.example.org\""
       ]) &&
       toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members &&
-      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
+      { for test in google_compute_url_map.app.test : test.path => test.service if test.host == var.domain && test.path != "/health" } == {
+        "/user/1"       = google_compute_backend_service.app.id
+        "/health/other" = google_compute_backend_service.app.id
+      }
     )
     error_message = "Pre-provision both backends' caller grants without routing the primary hostname to DC or changing the DC operator grants."
   }
+}
+
+run "route_primary_api_and_health_to_dc" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      route_health            = true
+      route_api               = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-verification", generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  assert {
+    condition = (
+      google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_verification[0].id &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "snowman"]) == google_compute_backend_service.dc_health[0].id &&
+      { for test in google_compute_url_map.app.test : test.path => test.service if test.host == var.domain } == {
+        "/user/1"       = google_compute_backend_service.dc_verification[0].id
+        "/health/other" = google_compute_backend_service.dc_verification[0].id
+        "/health"       = google_compute_backend_service.dc_health[0].id
+      } &&
+      one([for test in google_compute_url_map.app.test : test.service if test.host == "verify.snowman.example.org" && test.path == "/user/1"]) == google_compute_backend_service.dc_verification[0].id
+    )
+    error_message = "Failback must update the primary hostname's route and test expectations together without changing the unmatched-host default or verification route."
+  }
+}
+
+run "reject_dc_api_route_without_verification_backend" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address = "10.80.2.25"
+      port       = 8090
+      zone       = "us-central1-a"
+      route_api  = true
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "reject_dc_verification_without_migration_operators" {

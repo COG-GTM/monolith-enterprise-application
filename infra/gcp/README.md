@@ -597,7 +597,7 @@ traffic switch to provision the verification hostname.
    The separate public health backend validates the certificate against the
    same roots, using the primary hostname for SNI and SAN validation.
    HTTPS load-balancer health probes themselves do not authenticate certificates.
-   Leave `route_health` false while preparing. Include the app
+   Leave `route_health` and `route_api` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
    dynamic routing and advertises those return ranges over both VPN tunnels.
@@ -779,7 +779,7 @@ traffic switch to provision the verification hostname.
    `dc_failback.route_health = true`, restore
    connector enforcement and clear the replication host as described above
    now that the reverse channel is gone, and run an interactive Terraform apply
-   **before** moving API routes using the ticket 9 runbook. At the approval
+   with `dc_failback.route_api = false`. At the approval
    prompt, require both the URL map's top-level default service and the
    primary hostname matcher's default service to remain unchanged. Reject
    the plan if it changes either API default or any other API routing; this
@@ -789,11 +789,15 @@ traffic switch to provision the verification hostname.
    listener records. Require HTTP 200 and `{"status":"UP"}`, and match the
    same User-Agent, primary Host and exact path in a fresh DC listener access
    log entry. Do not move API traffic without that proof: the uptime check
-   would also pass on a healthy Cloud Run backend. If ticket 9 changes the URL map
-   outside Terraform, do not apply a plan that would revert those routes;
-   reconcile the Terraform configuration or restore the API routes first.
+   would also pass on a healthy Cloud Run backend.
    Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
-   Use the Terraform-managed DC backend for the primary API route.
+   Then set `dc_failback.route_api = true`, disable the verification canary
+   with `dc_failback.enable_canary_write = false`, and apply in Terraform.
+   Confirm the plan moves only the primary hostname's API default and its
+   URL-map test expectations to the DC backend, retains exact `/health` on
+   the DC health backend, and disables the verification canary POST. Leave
+   the URL map's top-level default on Cloud Run. Do not edit these routes
+   outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on that backend apply only
    to the primary hostname. Keep the Terraform-managed Cloud Armor policy
    attached: it applies WAF checks to both hosts, permits general API requests
@@ -824,11 +828,10 @@ traffic switch to provision the verification hostname.
    expected app-info JSON for `/app/info`. The synthetic checks remain on the
    live Cloud Run host before the freeze and the DC verification host before
    the API switch.
-   If any post-switch verification fails, freeze DC writes and, if the API
-   routes moved, restore them to the Cloud Run maintenance revision using
-   ticket 9. Immediately set `dc_failback.route_health = false` and apply
-   to restore public `/health`, again requiring no API route changes at
-   the approval prompt. Confirm the public uptime probe passes on Cloud Run
+   If any post-switch verification fails, freeze DC writes and immediately
+   set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
+   Apply to restore public `/health` and any moved API traffic to Cloud Run.
+   Confirm the public uptime probe passes on Cloud Run
    and that a restored main API route
    returns the Cloud Run maintenance response. Do not reopen Cloud Run
    writes until the return procedure below is complete.
@@ -838,10 +841,9 @@ traffic switch to provision the verification hostname.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with
-`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If the main API routes
-moved to DC, restore them to Cloud Run using ticket 9. Set
-`dc_failback.route_health = false` and apply to restore public `/health` to
-Cloud Run, requiring no API route changes at the approval prompt. The
+`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
+`dc_failback.route_health = false` and `dc_failback.route_api = false` and
+apply to restore public `/health` and the primary API routes to Cloud Run. The
 primary-hostname grants can remain on the DC backend for future failback. Confirm
 the public uptime probe reaches Cloud Run and passes. If the API routes moved,
 verify a signed-in request through the restored routes returns the Cloud Run
