@@ -629,6 +629,19 @@ variable "dc_vpn" {
     ])
     error_message = "Supply explicit canonical IPv4 prefixes covering DC MySQL, ActiveMQ and client-system; the default route is not allowed."
   }
+
+  validation {
+    condition = alltrue(flatten([
+      for route in var.dc_vpn.route_cidrs : [
+        for subnet in values(var.subnet_cidrs) : try(
+          tonumber(split("/", route)[1]) < tonumber(split("/", subnet)[1]) ||
+          cidrhost("${cidrhost(route, 0)}/${split("/", subnet)[1]}", 0) != cidrhost(subnet, 0),
+          true
+        )
+      ]
+    ]))
+    error_message = "DC VPN routes must not equal or fall inside a workload subnet."
+  }
 }
 
 variable "dc_writer_source_cidrs" {

@@ -1373,6 +1373,36 @@ run "private_dms_routes" {
   }
 }
 
+run "reject_dc_route_equal_to_app_subnet" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn    = 64515
+      route_cidrs = ["10.72.0.0/24"]
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_route_inside_liquibase_subnet" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn    = 64515
+      route_cidrs = ["10.72.1.128/25"]
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
 run "bootstrap_vpn_peer_gateway_after_compute_api" {
   command = plan
 
