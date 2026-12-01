@@ -6,6 +6,10 @@ terraform {
   }
 
   required_providers {
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7.0"
+    }
     external = {
       source  = "hashicorp/external"
       version = "~> 2.3.0"
@@ -21,6 +25,10 @@ terraform {
     random = {
       source  = "hashicorp/random"
       version = "~> 3.7.0"
+    }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.13.0"
     }
   }
 }

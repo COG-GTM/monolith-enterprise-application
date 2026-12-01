@@ -35,6 +35,24 @@ mock_provider "google" {
 }
 mock_provider "google-beta" {}
 mock_provider "external" {}
+mock_provider "time" {}
+mock_provider "archive" {
+  mock_data "archive_file" {
+    defaults = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
+
+provider "archive" {
+  alias = "real"
+}
+
+override_resource {
+  target = google_storage_bucket_object.iap_probe["read"]
+  values = { md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+}
 
 override_resource {
   target          = google_project_service_identity.iap
@@ -51,6 +69,19 @@ override_resource {
   target          = google_compute_backend_service.dc_api
   override_during = plan
   values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-api", generated_id = 987654324 }
+}
+
+override_resource {
+  target          = google_service_account.iap_probe_build["read"]
+  override_during = plan
+  values = {
+    id        = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    name      = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    member    = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    project   = "snowman-test"
+    email     = "snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    unique_id = "123456789012345678901"
+  }
 }
 
 override_resource {
@@ -97,6 +128,16 @@ variables {
     verification_domain     = "verify.snowman.example.org"
     configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     route_health            = true
+  }
+}
+
+run "archive_signed_in_probe_source" {
+  command = plan
+
+  providers = { archive = archive.real }
+
+  plan_options {
+    target = [data.archive_file.iap_probe["read"]]
   }
 }
 

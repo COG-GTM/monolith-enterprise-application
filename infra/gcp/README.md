@@ -1,6 +1,7 @@
 # Snowman GCP foundation
 
-This Terraform root implements [ticket 4 and ADR 0001](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
+This Terraform root implements migration steps 4 (foundation) and 8 (observability) from the
+[GCP migration plan and ADR 0001](https://github.com/COG-GTM/monolith-enterprise-application/pull/85).
 **The GCP exception to the AWS-only infrastructure policy is pending. Do not merge or
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
@@ -28,7 +29,7 @@ verifying its identity, as specified in the
 
 ## Credential-free verification
 
-From `infra/gcp`, using Terraform 1.11.4 and TFLint 0.58.1:
+From `infra/gcp`, using Terraform 1.11.4, TFLint 0.58.1, and Node.js 22:
 
 ```sh
 terraform fmt -check -recursive
@@ -38,10 +39,1067 @@ terraform test
 python -m unittest discover -s tests -v
 tflint --init
 tflint --recursive --config "$PWD/.tflint.hcl"
+npm ci --prefix synthetics/iap-read --ignore-scripts --no-audit --no-fund
+node --test tests/iap-read.test.cjs
 ```
 
-The Terraform tests simulate plans with mocked providers; they do not authenticate to GCP
-or test real service behavior.
+The Terraform tests simulate plans with mocked providers, and the Node tests
+mock the probe's HTTP requests. Neither authenticates to GCP or tests live services.
+
+## Cloud Run observability
+
+The existing public HTTPS probe uses the load balancer's exact `/health` route. It
+requires a successful HTTP response with JSON status `UP`. The rest of the app
+remains behind IAP. The health alert fires when more than one checker
+location fails for 60 seconds.
+Move `/health` to verified read-only DC before revoking
+Cloud SQL workload access on either path, and before applying the API
+outage fence on the forced path. Leave uptime paging enabled;
+the probe follows the same URL to DC. Before moving the API, use the DC
+listener access-log check in the runbook to prove public `/health` reached DC:
+a green uptime result alone proves neither the backend nor API readiness.
+If post-switch verification fails, follow the rollback steps below and
+end the failback snooze before applying the route rollback.
+
+The main signed-in read still requires HTTP 200, so the maintenance revision's
+intentional HTTP 503 `{"status":"DRAINED"}` fails that check. Those 503s still
+count against the availability SLO. Leave the policies enabled and use the
+time-boxed snooze for cutover, failback, return, and PITR maintenance using
+`maintenance_snooze_policy_names`: Cloud Run API backend 5xx, the SLO
+burn-rate policies, and the main signed-in probe if configured.
+Public uptime, DC API backend 5xx, and the Cloud Run p95 alert remain
+unsnoozed. The p95-by-revision
+chart continues to cover the maintenance revision.
+
+The SLOs and their burn-rate alerts use the HTTPS load balancer's backend request
+count and latency metrics, scoped to the Cloud Run API backend service. The
+separate `/health` backend and requests rejected before reaching a backend
+are not counted. The 30-day rolling availability SLO is 99.5% non-5xx, and the
+30-day rolling latency SLO is 95% of requests within
+`request_latency_threshold_ms` (provisional default 1,000 ms; confirm with the
+service owner). The target must be below one hour, the Cloud Run maximum
+request timeout. That cap does not establish the load-balancer histogram
+ceiling; verify the actual bucket bounds in the staging drill. Backend
+latency runs from the proxy sending the request until it receives the
+final response byte. Each SLO has two burn alerts: fast when both the
+1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
+rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the
+two windows don't open separate incidents. The burn queries look back from
+four minutes ago to allow for load balancer metric ingestion.
+A separate Cloud Run container alert covers p95 over the same latency target
+for five minutes. Its input and the Cloud Run request charts cover traffic
+reaching the container across revisions, including `/health` when served by
+Cloud Run. They are diagnostic signals, not the SLO measurements.
+
+Cloud Armor API throttle 429s are rejected before backend dispatch: they do
+not enter either backend SLO or burn alert and are not 5xx errors. Check
+Cloud Armor logs and frontend request counts for these caller-visible
+rejections. Public `/health` has separate policies; the signed-in API
+probe can fail if it receives an API throttle 429.
+The **Snowman Cloud Run observability** dashboard shows the API backend's
+request rate, 5xx fraction, and p95 latency over five-minute windows, with the
+same four-minute ingestion offset as the burn alerts. Compare them with the
+Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
+The dashboard also shows uptime, client-system retries, JMS transport
+events, and unconfirmed Pub/Sub copies. The password-query exclusion affects request logs, not the
+structured application events on stdout that feed these counters. Excluding
+matching request logs regardless of status does not change those events, the native Cloud Run and
+load-balancer metrics, or the uptime and signed-in probe results.
+
+Set `iap_programmatic_client_id` when configuring
+`iap_synthetic_probe_service_account_email`; Terraform rejects a probe
+account without the client ID. With both set, **Snowman signed-in IAP
+read** runs a Cloud Monitoring synthetic monitor every minute. A private Cloud
+Run function uses its dedicated service account to obtain a Google-signed OIDC
+ID token from the metadata server with the same OAuth client ID exported by
+the foundation. It sends the token on HTTPS `GET /app/info` through IAP
+and checks for a 200 application-info response without
+following redirects. The runtime account must belong to `project_id`.
+The foundation grants it IAP access only to exact `/app/info` on the main API
+backend. When `dc_failback.verification_domain` is configured, apply the
+same `iap_synthetic_probe_service_account_email` input during preparation
+with `dc_failback.route_api = false`. That input grants the account access
+to exact `/app/info` on both the DC verification backend and the separate
+`snowman-dc-api` backend. Before failback, verify the live
+`roles/iap.httpsResourceAccessor` binding for that account on
+`snowman-dc-api` has the condition `request.path == "/app/info"` and has
+had time to propagate. A grant on the verification backend alone does not
+pass this check. Do not add the account to either `iap_access_members` or
+`dc_verification_iap_members`. There is no service
+account key or OAuth client secret. The Terraform
+provisioning identity needs permission to deploy the function and act as its
+runtime and build service accounts. It also needs Role Administrator
+(`roles/iam.roleAdmin`) on the project or equivalent permissions, including
+`iam.roles.create` and `iam.roles.get`, to manage the custom build role.
+Project IAM Admin alone does not grant these permissions. Terraform creates
+and binds the role only when both inputs are set. The role ID gets a fresh
+random suffix on re-enable so IAM's deleted-role reservation won't block it.
+An existing unsuffixed role is replaced on upgrade or removed if the probe
+is disabled; the applying identity still needs permissions for that cleanup.
+The role grants only log entry creation at project scope.
+The build account can write to the dedicated `snowman-iap-probe` Docker
+repository and read the probe source bucket. Cloud Functions stages source
+in a Google-managed bucket during deployment. Because that bucket may not
+exist before the first build, a conditional grant allows reads only under
+each probe function's object prefix in that specific bucket. The account
+is not granted write access to the Snowman app image repository or access
+to unrelated objects.
+The source upload checks the stored ZIP's checksum against the saved plan
+before either function can build from its pinned object generation.
+If the checksum check fails, discard the saved plan and regenerate a
+saved plan from the approved source with the default refresh enabled.
+Review that it re-uploads the ZIP and pins the functions to the resulting
+generation before applying. Do not bypass the checksum check.
+Without both inputs, only the existing `/health` probe runs. Terraform
+requires both inputs before enabling a DC verification hostname. Native
+uptime-check OIDC cannot set this custom audience.
+
+Both signed-in probes require their hostname to resolve exclusively to
+the IAP load balancer's IPv4 address before obtaining a token. The request
+connects to that address while retaining the hostname for TLS and HTTP.
+On a DNS mismatch, check both A and AAAA answers. A stray legacy AAAA
+record fails the probe even when the A record points at the load balancer.
+The managed probes require IPv4-only answers, including from their own
+runtime resolver. The DNS64 exception in the cutover procedure applies
+only to operator and reader clients, not to either managed probe.
+The main probe can report this failure before cutover without sending
+credentials to the old listener.
+
+The signed-in read alert does not attach notification channels by default.
+Set `iap_synthetic_probe_paging_enabled = true` only after production DNS
+handoff and a fresh passing probe. In staging, enable probe paging for the
+Ticket 8 maintenance drill, turn it off after the drill, and re-enable it
+only after the [normal-mode checks](#first-staging-rollout-after-arb-approval)
+and a fresh passing signed-in probe against the normal serving API.
+Without channels, the check still runs and
+the policy is still included in the snooze output. Compare it
+with `/health`: for redirects or 401/403, check the registered OAuth client
+and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
+After deploying or re-enabling the probe, open **Snowman signed-in IAP read**
+in Cloud Monitoring. Close Ticket 8 (observability) in maintenance once the
+configured staging probe pages Slack on the expected maintenance 503.
+Do not stage an IAP rejection in maintenance. In Ticket 9, require a
+fresh HTTP 200 from the primary-host `GET /app/info` probe after DNS handoff
+and normal traffic resumes, then stage the IAP rejection page.
+Before the [cutover attestation](#reverse-replication-to-dc) the Cloud Run
+revision serves public health but deliberately returns HTTP 503 on
+`/app/info`; that is not a passing first result. If paging is already
+configured and the primary hostname will serve that maintenance revision,
+use the [snooze creation instructions](#create-a-maintenance-snooze)
+before exposing it. For startup, no prior signed-in pass is required to
+create the snooze. Keep public uptime and DC API backend 5xx unsnoozed.
+Missing-data evaluation can alert only after the
+check has reported at least once. If no first result arrives after allowing
+for the one-minute schedule and ingestion delay, stop verification and check
+Monitoring invocation and function logs; do not wait for a page. Do not
+include tokens or response bodies in incident notes.
+
+The monitor schedules one signed-in read per minute (about 60 per hour).
+Reads that reach the Cloud Run API backend count in its request-based SLOs
+and 5xx telemetry. At low traffic, successful probe reads can lower the
+observed 5xx fraction, probe 5xx responses can raise it, and probe timings
+can materially affect the latency distribution. IAP denials before backend
+dispatch are detected by the probe alert, not counted by the backend SLOs.
+
+The DC verification and DC API backends are outside the Cloud Run API SLOs
+and burn alerts, including when `dc_failback.route_api` sends normal API
+traffic to DC. The foundation creates the separate **Snowman DC API backend
+5xx** policy while routing is enabled. It stays enabled and unsnoozed
+throughout; there are no DC SLOs.
+The paging signed-in monitor stays on the primary hostname in both modes.
+Verify production-host IAP separately with a normal API caller.
+With a DC verification hostname configured, **Snowman signed-in IAP read (DC
+verification)** uses the same identity and audience to call `GET /app/info`
+on that hostname each minute. It is non-paging: failures while DC is offline
+or returns HTTP 503 `DRAINED` in maintenance are expected. If API
+throttling is enabled, its requests share a per-source-IP quota with
+verification readers from the same IP. Each invocation makes one API read,
+but a limit of one request per window can reject probes in windows of a
+minute or longer. Allow headroom for shared traffic and timing variation.
+Do not treat a
+passing DC verification monitor as a cutover gate. Require a successful
+direct DC verification read only after the DC app reopens with
+`MAINTENANCE_MODE=false`. Keep `dc_failback.route_api = false` until then.
+Require passing main-host reads before the freeze and again after API
+cutover, not while the main host serves maintenance.
+The public health route switch alone does not change the probe's IAP grants.
+
+Set `notification_channels` to full resource names for the target
+project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
+In addition to API backend 5xx paging, these channels receive public uptime,
+Cloud Run p95, SLO burn-rate, unconfirmed Pub/Sub copy alerts, and the
+main signed-in read alerts if configured.
+The DC verification monitor does not page.
+Connect the staging Slack channel to the on-call bot out of band. With no channel
+IDs, policies can open incidents but do not notify Slack. Explicit staging
+and local deployments may leave channels empty. Production must configure
+on-call channels before the first production plan; verify
+live paging before the freeze using the
+[production paging preflight](#production-paging-preflight).
+Never put Slack credentials or webhook URLs in Terraform inputs.
+
+The integration counters use the structured Cloud Logging output from the
+[cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89).
+`ClientServiceImpl` emits `client_system_rest_retry` once per actual retry;
+`BrokerConnectionFactory` emits `activemq_transport_interrupted` and
+`activemq_transport_resumed` for transport callbacks, not for each connection
+attempt. Use interruptions as the primary signal that an established broker
+connection dropped. A broker that is unreachable from startup produces no
+interruption event; check the app logs for JMS connection or send errors when
+an adapter tries to publish. Resumed callbacks include initial connections
+during healthy rollouts, so their count alone does not indicate recovery.
+
+The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
+[#96 at `a8968b9`](https://github.com/COG-GTM/monolith-enterprise-application/commit/a8968b9)
+ERROR event emitted once when a Pub/Sub copy is not confirmed after
+ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
+the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
+emitted once per confirmed copy, without a separate alert. Both loggers
+stay at their respective levels regardless of `LOG_LEVEL`. #96 also pins
+gRPC/Netty frame logging at INFO so `LOG_LEVEL=DEBUG` cannot log Pub/Sub
+request headers. The metrics label
+counts by messaging port only; the correlation ID stays in the log. The unconfirmed alert
+uses the configured notification channels and fires on any positive
+five-minute count. Keep it outside maintenance snoozes: a missed
+confirmation is not expected maintenance noise.
+
+No production path calls the payroll, invoice, or notification ports.
+The deployed app does not dual-publish; the JVM running `MessagingHarnessITest`
+emits these outcomes. Run it where its structured stdout reaches the
+rehearsal project's Cloud Logging. Run the Cloud Run harness job with
+`--max-retries=0` so a retry cannot resend fixtures.
+Set `dual_publish_harness_resource_type`
+to the monitored resource type on those entries: use `cloud_run_job` with
+`dual_publish_harness_job_name` equal to the exact `job_name` label, or
+`gce_instance` (a VM exporting structured logs with the Ops Agent) with
+`dual_publish_harness_instance_id` equal to the numeric `instance_id`
+label. Set `dual_publish_harness_location` to the exact Cloud Run
+`location` (region) or Compute Engine `zone` label. With no harness scope
+configured, Terraform omits the dual-publish
+counters, chart and alert. Configure the harness before the positive control.
+If upgrading from the previous type-only filter, set the matching resource
+label before applying to keep the existing dual-publish metrics and alert.
+Restrict rehearsal-project log write access to the approved workloads and
+operators. For gate evidence, trust only the approved harness: filter by
+its exact `logName` and resource labels (such as Cloud Run job name and
+location, or VM instance ID and zone), and verify writer identity where
+available. Logger name and severity alone do not establish provenance.
+
+Pass `-Dharness.send=true` for both the positive control and each rehearsal
+run. In Bash, read the broker password with `read -rs JMS_PASSWORD` and
+export it for the harness; never put it inline. Ordinary `mvn test`,
+`mvn verify`, and `mvn install` skip sending
+without that flag even when the harness environment variables are set;
+those runs do not count.
+
+Before starting the dual-publish rehearsal, deploy the counters and alert
+in that project and run a positive control with the same harness and log
+export. Set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a
+nonexistent topic. Use disposable IDs reserved for the control, never for a
+rehearsal run. Send exactly one invoice harness message and verify
+the deployed counter rises by exactly one for the invoice port. Wait for the
+alert to fire and record the matching incident as control evidence. If
+the increment or incident is missing or wrong, stop; a zero count cannot
+pass. Restore the valid invoice topic before beginning the rehearsal.
+Before switching production
+consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
+requires **exactly one confirmation per harness payroll and invoice message and
+zero unconfirmed copies over the entire rehearsal**. In the measured runs use
+`MESSAGING_PROVIDER=both` and configure `HARNESS_JMS_BROKER_URL`. A run
+counts only if it prints `Pub/Sub target: Google Cloud project <rehearsal project>`
+with the actual rehearsal project ID, the payroll and invoice topics their
+consumers subscribe to, and both fixtures. Verify each printed topic against
+the corresponding consumer subscription; swapped topics do not qualify.
+Each consumer's subscription must exist before the harness run and before
+any publisher first publishes directly or any bridge first publishes to
+its topic. A later subscription does not receive those earlier messages,
+and seeking cannot recover them.
+Consumer instances that split work on the same JMS queue must share one
+Pub/Sub subscription. Separate subscriptions would each receive every message.
+Configure each subscription to retain messages from the earliest allowed
+seek time until the consumer switches. Set `--message-retention-duration`
+to at least the planned gap from the first bridge or direct publish to the
+last consumer switch, plus the longest cutover slip. Enable
+`--retain-acked-messages` if anything acknowledges messages before the
+switch, including harness fixture or bridged-message checks. Subscription
+retention defaults to 7 days and can be set up to 31 days. If the planned
+gap could exceed 31 days, move the switch earlier; do not wait that long.
+Emulator, skipped and JMS-only runs do not count. Record the fixtures and
+measure from the start of the first qualifying run to the end of the last.
+After ingestion catches up, query raw Cloud Logging entries using their
+event timestamps and the exact recorded start and end, not metric buckets.
+Exclude the control IDs. Match each printed message to exactly one
+`DualPublishConfirmed` entry by port and `correlationId`, and require zero
+`DualPublishUnconfirmed` entries across all ports and harness instances in
+that window. The counters and alert help monitor the rehearsal but are not
+the pass/fail evidence. Zero unconfirmed copies alone can mean
+the harness never dual-published (for example, no provider or broker URL).
+If either requirement fails, keep consumers on ActiveMQ and investigate
+before rerunning the rehearsal.
+Before switching either consumer, inventory publishers on the actual
+`JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE` values those consumers read
+(`payroll-system-queue` and `invoice-system-queue` are only defaults).
+Use producer connections on every broker serving those queues (DC and any
+GCE rehost) and consult the queue owners; Snowman's configuration alone is
+not sufficient. Confirm delivery of the same message on the matching Pub/Sub
+topic from every publisher, directly or via a JMS-to-Pub/Sub bridge. For
+each bridged publisher, the production consumer of that queue must decode
+a bridged message and match its full body to what the publisher sent over
+JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
+and every publisher-set JMS property as a same-name Pub/Sub attribute.
+Missing publisher or parity evidence blocks the switch for that queue.
+Before switching a queue's last JMS consumer, require both conditions in order:
+
+1. Verify every JMS send to that queue is stopped or bridged to the matching
+   Pub/Sub topic, including Snowman's own `both` dual-publish sends.
+2. Verify the queue is empty on every broker serving it or its backlog has
+   been bridged to the matching topic. Bridging the backlog does not satisfy
+   the first condition. Recheck every broker for new unhandled messages
+   immediately before switching; if any appear, repeat the drain and recheck.
+
+Before starting Pub/Sub consumption, each consumer must seek its subscription
+no later than the earliest of the time it stopped reading JMS, the first direct
+publish by any publisher that switched to Pub/Sub, and the first publish
+by any bridge to that topic. Omit a publish time only if that type of
+publish never occurred. This prevents the seek from acknowledging unread
+direct or bridged messages. Before seeking, verify with
+`gcloud pubsub subscriptions describe` that retention reaches back past
+the seek time and `retainAckedMessages` is true where required. If the
+seek time is outside the retained window, do not switch.
+Consumers must tolerate duplicates.
+
+Each payroll and invoice consumer must also pull its harness message from
+its own subscription and decode it. Compare every printed fixture field,
+including nested projects and dates, and the `correlationId` message
+attribute. Require `pristine=true` for payroll. A confirmed publish or
+Snowman's own test decoding does not satisfy the consumer check.
+An unconfirmed copy may arrive later; do not assume it is safe to replay.
+The REST and JMS diagnostic counters match the logger and exact
+`formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
+`jms_broker_url`. To exercise reconnection to the same broker, use a
+credential-free URL such as
+`failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3`.
+Replace the example endpoint with your broker's TLS endpoint. Keep
+`reconnectSupported=false` and `updateURIsSupported=false` in the outer query
+to prevent broker-directed reconnects and endpoint updates. This
+single-endpoint drill does not test switchover to another broker; that
+requires a second TLS endpoint in the fixed failover list.
+The example's three reconnect attempts can be exhausted before a broker
+restart completes: ActiveMQ starts with a 10 ms retry delay when connection
+attempts fail immediately. For the drill, set `initialReconnectDelay` and
+`maxReconnectAttempts` in the outer query so the retry window outlasts the
+planned outage and broker startup.
+
+### Create a maintenance snooze
+
+Create time-boxed Cloud Monitoring snoozes in the target project before
+startup maintenance is exposed, planned maintenance begins, or an outage
+fence is applied. The operator needs Monitoring Snooze Editor
+(`roles/monitoring.snoozeEditor`) or equivalent permissions. From `infra/gcp`,
+select the applied Terraform state for the target deployment. DC failback
+does not need to be configured. Set `PROJECT_ID`, `START_UTC` (just before
+expected maintenance or fence responses), and `END_UTC` (the approved window
+deadline). Use RFC 3339 UTC timestamps on minute boundaries at least one
+minute apart. Check that the output contains Cloud Run API backend 5xx, the
+four PromQL burn-rate policies, and the main signed-in probe policy if
+configured. It must exclude public `/health`, DC API backend 5xx, and all
+other policies. Cloud Monitoring allows only one policy per snooze for
+PromQL policies; create a separate snooze for each policy in the output.
+
+Do not enable the signed-in probe for the first time in an apply that
+starts maintenance, or while the main API is already in maintenance,
+if the new policy would attach notification channels. The apply would create a paging
+policy before it could be included in the snooze. Enable the probe while
+the main API serves normal traffic, verify a fresh passing result, then
+create the snooze from the updated output before entering maintenance.
+For a new staging bootstrap, provision the probe without paging. Enable
+paging for the staging maintenance drill below, then detach its channels
+until a fresh probe passes against the normal serving API.
+For first production cutover, follow the
+[production paging preflight](#production-paging-preflight).
+
+```sh
+(
+  OUTPUT=${OUTPUT:-maintenance_snooze_policy_names}
+  POLICY_JSON="$(terraform output -json "$OUTPUT")" || exit 1
+  POLICIES="$(printf '%s\n' "$POLICY_JSON" | jq -er 'if length > 0 then .[] else error("No snooze policies") end')" || exit 1
+  for POLICY in $POLICIES; do
+    gcloud monitoring snoozes create --project="$PROJECT_ID" \
+      --display-name="Snowman maintenance window" \
+      --criteria-policies="$POLICY" --start-time="$START_UTC" --end-time="$END_UTC" || exit 1
+  done
+)
+```
+
+Record every snooze resource name created for the operation, including
+replacements. Stop if any creation fails; verify all policies have coverage
+before proceeding. For each returned name, set `SNOOZE_NAME` and verify
+its single policy and that the current UTC time is at or
+after `interval.startTime` and before `interval.endTime`:
+
+```sh
+gcloud monitoring snoozes describe "$SNOOZE_NAME" --project="$PROJECT_ID" \
+  --format='yaml(interval,criteria.policies)'
+date -u +%Y-%m-%dT%H:%M:%SZ
+```
+
+Do not proceed until every required snooze is active. Do not disable any policies. On
+success or abort, follow [End the freeze snooze](#end-the-freeze-snooze).
+
+### Staging verification after ARB approval
+
+Offline checks cannot exercise GCP API acceptance or a credentials-backed plan,
+provision the resources, or confirm live telemetry. Once the staging project,
+DNS/TLS, app, database and Slack destination are ready:
+
+1. Review the real plan and provision staging after approval. Deploy the
+   [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
+   before the outage drill: it returns HTTP 503 when MySQL is down. Terraform
+   registers the workload IAM database users at staging bootstrap or after DMS
+   promotion; a MySQL administrator must apply the SQL grants before any
+   Liquibase run. Verify
+   external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
+   If both `iap_programmatic_client_id` and
+   `iap_synthetic_probe_service_account_email` are set, confirm the build can
+   fetch its staged source and publish to the dedicated repository. Follow the
+   [staging cutover gates](#reverse-replication-to-dc) before leaving maintenance
+   and starting Quartz. For Ticket 8, stay in maintenance. After deploying
+   the probe functions with `ALLOW_INTERNAL_AND_GCLB` ingress, verify the
+   main monitor invokes its function through the default `run.app` URL.
+   Before attaching the probe channel or starting the drill, create a
+   time-boxed staging snooze per policy for exactly the policies in
+   `terraform output -json ticket_8_staging_snooze_policy_names`: Cloud Run
+   API backend 5xx and all SLO burn policies. Use the
+   [create command](#create-a-maintenance-snooze) with
+   `OUTPUT=ticket_8_staging_snooze_policy_names` instead. Do not use the regular
+   maintenance snooze, which mutes the main probe. Keep the main signed-in
+   probe and public uptime unsnoozed.
+   In a controlled staging window, before the maintenance failure can open
+   an incident, set `iap_synthetic_probe_paging_enabled = true` and apply
+   with the approved staging Slack channel. Verify that the live main
+   policy is enabled and unsnoozed with that channel attached. If an
+   incident is already open, disable the staging policy to stop evaluation,
+   then acknowledge and explicitly close the incident in Cloud Monitoring.
+   If it is still receiving observations, wait until they stop and retry
+   closure. Disabling the policy does not close the incident. Verify it is
+   closed before re-enabling the policy with the channel still attached.
+   Use this reset if maintenance is already serving; do not leave maintenance
+   to get a fresh incident.
+   With `dc_failback.route_api = false` and staging DNS pointing only to
+   the staging load balancer IPv4, use the maintenance revision's
+   `GET /app/info` response as the expected failure; leave IAP grants
+   unchanged. Record the failed **Snowman signed-in IAP read** result
+   and probe log evidence of
+   HTTP 503, JSON status `DRAINED`, and `Retry-After: 60`. Record the
+   `X-Snowman-Health-Origin: cloud-run` header and matching revision
+   from the probe if present. The current deployment exposes those only
+   on the separate Cloud Run `/health` path: if absent on `/app/info`, verify
+   them on the staging Cloud Run `/health` route and corroborate the 503
+   in the intended maintenance revision's Cloud Run request log.
+   Verify that a new incident opened after the channel was attached and
+   that staging Slack received its page. An old incident, missing result,
+   or invocation error does not prove maintenance paging. No successful
+   primary-host read, staged IAP rejection, or DC monitor pass is required
+   to close Ticket 8.
+   Set `iap_synthetic_probe_paging_enabled = false` after the drill.
+   End the drill-specific snooze when backend metrics and burn lookback
+   windows no longer reflect the maintenance 503s; do not carry it into
+   the Ticket 9 paging rehearsal.
+   In the Ticket 9 rehearsal, first record a fresh successful primary-host
+   `GET /app/info` probe (HTTP 200 and application info) after DNS handoff
+   and after the verified normal-mode revision takes traffic. Enable normal
+   probe paging, verify the staging Slack channel is attached, and confirm
+   the main policy is unsnoozed and has no open incident before testing IAP.
+   In staging only, temporarily remove only the probe account's
+   `roles/iap.httpsResourceAccessor` grant on the main Cloud Run API
+   backend. Confirm an IAP rejection in the probe result, a new incident,
+   and its page in staging Slack. Restore the grant and require a fresh
+   passing result before starting the failback rehearsal.
+   Before the staged write freeze,
+   verify the probe's exact `/app/info` grant and shared OAuth client are already
+   configured on the DC API backend while `dc_failback.route_api = false`.
+   Rehearse the [reverse-replication safeguards](#reverse-replication-to-dc)
+   and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
+   for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
+   with the [parallel hardened DC rollout](#before-cutover-to-the-promoted-cloud-sql-instance)
+   and the staging `dc_app_iap_audience` output. At the hardened DC app,
+   verify unsigned `GET /client/{id}` returns HTTP 401 for known and unknown
+   IDs; do not expand the DC verification allowlist to run this check.
+   Keep legacy writers,
+   including direct `/user` callers, on the legacy DC app until the freeze.
+   If rehearsing the optional DC IAP writer canary, run it only after
+   legacy writes drain and all old JVMs exit. Drain any temporary
+   writers and verify removal of their route and JWT audience before
+   capturing the DMS boundary, as in the cutover procedure. Rehearse the
+   cutover procedure's listener retirement gate: verify every required
+   method and route using the staging counterpart
+   of each caller's identity and staging IAP grants. Do not carry staging
+   grants or results into production. Require the evidence and notification
+   record before treating any operation as unsupported by both builds.
+   A failed or missing required check blocks closure; wait for the old DNS TTL to expire.
+   For both first cutover and return, rehearse the
+   [revision-aware health preflight](#revision-aware-health-preflight)
+   with the exact approved app image digest. Route staging health to Cloud
+   Run and record HTTP 200, `status: UP`, and the serving revision from
+   `/health`. Missing evidence or a changed digest blocks the production
+   write freeze until the staging check passes for the selected digest.
+   Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
+   with its managed certificate and dedicated Cloud Run IAP backend. Stage
+   the verified production digest reference without traffic, with maintenance
+   on and Quartz off. If registries are separate, copy by digest before the
+   freeze without retagging and verify that digest resolves in production.
+   Verify the Ready revision, digest, and IAP audiences, then
+   pin it for pre-DNS while leaving the existing DNS on DC. Grant only
+   counterparts of approved programmatic writer canary principals through
+   `predns_iap_access_members`;
+   do not copy the primary API grants. Complete the organization-scoped
+   [IAP inheritance preflight](#iap-inheritance-preflight) separately before
+   opening any pre-DNS, DC verification, or temporary DC writer host mapping.
+   Verify other readers on the primary after DNS moves.
+   An ordinary signed-in user allowed on the primary but
+   not on the canary backend must get HTTP 403 with
+   `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
+   following redirects, before the freeze and again before writer canaries.
+   Rehearse the pre-DNS maintenance check: an approved signed-in read
+   receives HTTP 503 `DRAINED` with `Retry-After: 60` while maintenance is
+   pinned. Require HTTP 200 with the expected authorized row only after
+   promotion, before writer canaries and DNS cutover. An unsigned request
+   through the pre-DNS load balancer must receive an IAP-generated 401 or a 302 to
+   Google sign-in; do not follow redirects or bypass ingress.
+   Confirm the monitors do not switch to that hostname. Probe exact
+   `/health` using `curl --noproxy '*'` with `--resolve` against the new
+   load balancer IP and
+   match the request in the DC listener log before removing the Cloud Run
+   public invoker. Keep the primary-host uptime check enabled while that
+   invoker is absent. Rehearse the foundation's pre-promotion DMS evidence
+   gate: verify DC MySQL has GTID mode and consistency enforcement on.
+   Require zero lag, no errors, and evidence DMS has applied through the
+   fenced binlog position and Cloud SQL has executed the captured DC GTID set.
+   Rehearse the MySQL version and live maintenance deny-period checks
+   before the cutover freeze, and recheck versions after promotion.
+   Complete the [API rate-limit preflight](#api-rate-limit-preflight),
+   configuring the staging threshold separately from production before
+   any staging attestation, fence or DC API switch. Include the read-only
+   DC verification route and its configured probe. Record peak rates,
+   headroom, thresholds and passing no-429 results
+   for representative callers behind shared NATs on all applicable API
+   routes. With the configured probe running, record fresh passing results
+   spanning the configured rate-limit interval under representative
+   traffic on the serving API and the read-only DC verification route
+   when reachable. Check the probe execution status for HTTP 429 and
+   adjust and retest the threshold if legitimate reads are throttled.
+   Verify the live policies match the rehearsal before freezing
+   writes. Use a designated test source IP separate from routine callers.
+   Test the DC API throttle only during the routed failback rehearsal, not
+   through the read-only verification hostname. Record the test source IP,
+   request count and interval, and HTTP results for approved reads below
+   and above the live per-IP threshold: reads should succeed below it and
+   receive HTTP 429 above it. Confirm the live priority-2000 rule is
+   enforced, not in preview, and matches the tested threshold. Corroborate
+   with frontend `https/request_count` if available; do not require a
+   Cloud Armor request log entry, because DC API backend request logging
+   is disabled. Confirm public uptime still passes.
+   Before the first cutover freeze, complete the
+   [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+   with the exact approved Liquibase digest. Missing or failed evidence
+   or a changed digest blocks the freeze. Rehearse the separate
+   post-promotion Liquibase gate in the cutover runbook:
+   the named operator runs the fixed `snowman-liquibase-status` job
+   without overrides, using `run.jobs.run` and execution-monitoring
+   permissions scoped to that job. Read execution logs through the
+   [scoped status log view](#read-the-liquibase-status-execution-logs) and
+   confirm the operator has no broader effective log access. CI only
+   publishes the approved digest. The separate Liquibase executor checks
+   the fixed `snowman-liquibase` job, updates the image by digest if needed,
+   rechecks the job, and runs it by checked etag without overrides.
+   For Cloud SQL schema rollback, use a reviewed forward changeset through
+   that job, or PITR if data was lost: use the
+   [rollback-window procedure](#outage-forced-failback-fence) or the
+   [post-retirement procedure](#recover-with-pitr-after-dc-retirement).
+   Use `liquibase:rollback` only on local or disposable databases. For
+   legacy DC production, use a reviewed forward changeset or restore
+   from backup; changeset 004's rollback truncates the `user` table.
+   Keep writes frozen and traffic pinned to the named maintenance
+   revision; verify repeatable 008 in the guarded `snowman-liquibase` execution logs before
+   enabling Quartz. Neither identity gets execution overrides.
+   Before freezing writes, verify all 13 Quartz JobStore columns in
+   changeset 008 are `bigint` on both DC MySQL and Cloud SQL, as required
+   by the cutover procedure. Liquibase status alone is not enough.
+   Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Verify the required sink exclusions cover non-empty `password`,
+   `password1`, `password2`, and `password3` query values in
+   `httpRequest.requestUrl` for all methods and in
+   `httpRequest.referer` for GET and HEAD before the first apply that
+   enables primary request logging.
+   Apply `cutover_api_read_only = true` before
+   moving traffic to the writable revision. Confirm the ordinary user's
+   disposable primary write gets 502 with a matching deny log and no
+   Cloud SQL row change, not a maintenance 503 or IAP denial. Verify the
+   primary-only block leaves the approved pre-DNS programmatic writer
+   canaries working. After DNS moves, rehearse authorized browser reads and
+   expected HTTP 502 write-deny checks from the real origin on the final
+   hostname with `cutover_api_read_only = true`. Rehearse the
+   principal-scoped control in step 7 below before any production freeze
+   with browser writers. Do not lift the deny to start the browser canaries.
+   Run only authorized canaries; if any fail, restore and verify the full
+   deny before proceeding. Browser admins delete a disposable row on the final hostname,
+   not pre-DNS. Prove owner self-delete in isolated staging with a dedicated
+   non-admin browser identity; for production sign-off verify an authorized
+   read and a signed DELETE of a different disposable row on the final
+   hostname. Require exactly one unmodified browser-generated
+   `Sec-Fetch-Site: same-origin` header, a matching load balancer log
+   showing Cloud Run returned the HTTP 403, and the row still present.
+   Rehearse the [announced first-cutover read outage](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Notify affected DC verification readers and prepare the DNS change
+   before the freeze. Before submitting staging DNS, use the staging
+   counterpart of each employee reader with staging IAP grants. Require
+   each signed `GET /employee/{id}` through the staging primary IAP
+   hostname pinned to the staging load balancer IP to return HTTP 200
+   and the expected staging record. Use the
+   [pinned employee-reader probe](#before-cutover-to-the-promoted-cloud-sql-instance):
+   keep `--noproxy '*'` and `--resolve` and pass the bearer header from
+   stdin with `--header @-`, never as a process argument.
+   A failed or missing employee read blocks staging DNS; do not grant
+   those readers access to the canary-only pre-DNS backend.
+   Keep the primary write deny active for that check. Submit DNS as soon
+   as that check and all other required post-promotion
+   gates and isolated pre-DNS writer canaries pass. Rehearse the production
+   DNS handoff below, including removal of legacy AAAA records and
+   authoritative and client-side A/AAAA checks before sending IAP credentials
+   to the DNS-resolved hostname. If any client uses DNS64, use a
+   representative IPv6-only DNS64/NAT64 network to rehearse those DNS
+   checks and a signed-in read on the staging primary. Record the DNS
+   results, HTTP 200 with the expected authorized response, and the
+   connected peer matching a validated synthesized AAAA. Otherwise record
+   "no DNS64 clients." End the
+   window only after readers' signed-in reads pass on the primary Cloud
+   Run API after DNS moves.
+   Expect the DC verification synthetic to fail while the DC app drains.
+   It does not page, and traffic to that
+   backend is outside the Cloud Run API SLOs and burn-rate alerts.
+   Do not wait for that monitor to pass or change paging for the
+   primary-host probe or public uptime because of the DC-only outage.
+   Use the existing maintenance snooze for any separately planned
+   Cloud Run API maintenance.
+   After DNS and signed-in checks pass, follow the same cutover procedure to
+   release the named API revision pin only if that verified revision is
+   still the latest created and ready revision. Verify the primary-host
+   health and signed-in read again after traffic follows latest.
+   After lifting the primary write deny, verify each writer makes an
+   authorized call through primary IAP with its staging identity before
+   retiring the legacy listener. Keep hardened DC Quartz disabled throughout
+   cutover, including through restarts.
+   Before routing, compare each audience entry in order with its own live
+   Cloud Run, DC verification, or DC API backend ID, as the failback procedure
+   specifies. Follow the same procedure to compare the running DC app's
+   `IAP_ADMIN_SUBJECTS` with the applied `iap_admin_subjects` before the
+   freeze and again before switching public health. Stop on any mismatch.
+   Record passing private HTTPS listener, direct health, and signed-in DC
+   reads while DC is read-only and before Cloud Run enters maintenance. If
+   DC verification is configured, also require a fresh passing **Snowman
+   signed-in IAP read (DC verification)** result after both the ingress
+   rollout and the DC app reopens for reads with `MAINTENANCE_MODE=false`.
+   This verifies Cloud Monitoring can invoke the DC probe through its
+   default `run.app` URL and the probe can complete the signed-in read.
+   If any required check is missing or fails, stop the rehearsal without
+   starting the freeze. Rehearse an
+   outage-forced failback separately: skip the pre-freeze Cloud Run
+   `GET /app/info` and its fresh monitor pass, and record the outage reason.
+   Still require the DC checks to pass. In both rehearsals, move exact
+   `/health` on the primary and configured pre-DNS
+   hosts to the IAP-disabled DC health backend and match both listener logs
+   while DC remains read-only. In the planned-failback rollback rehearsal,
+   after the live URL-map check, run the following for the primary
+   hostname and, whenever `predns_hostname` is set, for that hostname
+   too. Set `HOST` and `LB_IP` to the actual hostname and load balancer IP.
+
+   ```sh
+   curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
+     --noproxy '*' \
+     --resolve "${HOST}:443:${LB_IP}" "https://${HOST}/health"
+   ```
+
+   Require trusted TLS, HTTP 200,
+   `{"status":"UP"}`, and exactly one `X-Snowman-Health-Origin: cloud-run`
+   header on each. If the build reports its revision, confirm it matches
+   a revision serving traffic in the Cloud Run service's live status. If
+   any required probe times out or otherwise fails, the rollback is incomplete.
+   After verifying health on DC again, on the forced path rehearse the
+   [foundation fence](#outage-forced-failback-fence) with
+   `forced_failback_fence = true`. Target only the `app` and, if enabled,
+   `predns` instances of the Cloud Armor API policy; do not target health
+   or DC policies. Record HTTP 502 without
+   `Retry-After` on each Cloud Run API hostname. For planned failback,
+   verify that a signed-in API request to the named maintenance revision
+   returns HTTP 503 with `Retry-After: 60` and `{"status":"DRAINED"}`
+   without the Cloud Armor 502 rule. Keep verified public health on DC
+   throughout the drain and Cloud SQL workload revocation.
+   For both paths, rehearse restoring the exact DC app and Liquibase
+   write grants recorded at cutover. Compare `SHOW GRANTS` with that
+   record before starting DC Quartz or running the write canary. Do not
+   move API traffic until Quartz recovery and the signed-in verification
+   reads pass.
+   In both cases, rehearse the
+   [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
+   with DC read-only. A late commit or missing audit evidence blocks promotion.
+   Verify the staging `api_rate_limit` threshold is configured before the
+   targeted Cloud SQL workload IAM revocation.
+   For forced failback, if Cloud SQL is unreachable for the final
+   GTID/binlog audit and source recheck, keep DC read-only, the API off
+   DC, and any active fences in place. Recover in GCP with Cloud SQL HA
+   failover or PITR. Unaudited DC promotion requires an explicit owner
+   decision and has no runbook procedure.
+   Before production cutover, run both timed staging PITR rehearsals from the
+   [outage-forced failback procedure](#outage-forced-failback-fence).
+   For each, pause staging writers and verify the drain before writing the
+   last acknowledged marker on the Cloud SQL primary. For the healthy-DC
+   rehearsal, stop the whole DC reverse-replication channel before writing
+   that marker. Verify the receiver and applier are stopped and no relay
+   work is queued. Keep the channel stopped through reconciliation.
+   Inject the outage immediately after acknowledgment. Measure RPO from the
+   restore point to that acknowledgment plus the measured delay to outage injection.
+   Time from the simulated outage until the primary canaries
+   and `LATEST` handoff pass and Cloud Run serves normal traffic. An RPO
+   over five minutes, an RTO over one hour, or missing evidence blocks cutover.
+   In the rehearsal with a healthy DC listener, before changing maintenance
+   inputs, pause CI and move public health to verified read-only DC in a
+   separate untargeted saved plan limited to exact `/health` routing and its URL-map
+   tests. Reject any Cloud Run or API route changes.
+   Confirm HTTP 200, `UP`, and a fresh DC listener log entry. Keep the API
+   on Cloud Run. Then set maintenance on and Quartz off before clearing both
+   reverse-replication attestation inputs and adopting the PITR instance.
+   Before applying the forced API deny, verify an active
+   [maintenance snooze](#create-a-maintenance-snooze) for every policy in
+   `maintenance_snooze_policy_names`.
+   Apply and verify the unconditional Cloud Armor deny on each configured
+   Cloud Run API policy before adoption, even if revision rollout works.
+   On the healthy-DC path only, keep public health on DC while return-tag
+   access is prepared or private; restore the public Cloud Run invoker
+   before routing health back.
+   Use a restore point behind DC's already-applied transactions and record
+   that evidence. Remove former-primary tags and verify the revision and
+   scheduler drain before the final commit boundary or any Quartz-on rollout.
+   Verify the marker GTID appears in the former primary's final
+   boundary, but not on DC or the restored instance. Reconcile both the DC
+   and primary-only deltas, and verify the exact marker identifier and
+   contents on the restored instance before reseeding. Loss approval is
+   for actual PITR, not the synthetic marker. Stop
+   with DC untouched if any difference is unaccounted for.
+   Keep the API on Cloud Run and DC read-only. Rehearse the
+   [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence) at the
+   points specified by the PITR procedure: run the workload IAM plan gate
+   and restore grants before applying dependent connector or revision
+   changes. The gate allows missing workload bindings to be created and
+   existing bindings to be replaced only for a change of instance in the
+   IAM condition, with maintenance on, Quartz off, and the forced deny
+   live. Do not use the reverse-replication gate for these replacements.
+   Verify the maintenance pin and workload logins on the restored instance.
+   Terraform permits IAM restoration under an active forced deny only
+   in maintenance with Quartz off and the SQL-only fence cleared.
+   Stop the reused adoption procedure there; do not run its final edge
+   handoff steps together. Install and verify the priority-10 write deny
+   on the primary and any configured pre-DNS API policy before rebuilding
+   reverse replication (handoff step 2). Keep the priority-0 forced deny
+   and snooze active through the rebuild and re-attestation. Verify the
+   rebuilt channel at zero lag, both marker GTIDs executed on DC, and the
+   pre-start Quartz checks before re-attesting for the restored instance.
+   Only after re-attestation, remove the priority-0 deny (handoff step 3)
+   while leaving the priority-10 deny live. Keep the maintenance pin and
+   check that a signed `GET /user/{id}` on the primary hostname returns
+   HTTP 503, `Retry-After: 60`, and `{"status":"DRAINED"}`.
+   Separate saved-plan reviews and live checks enforce the order;
+   Terraform does not.
+
+   Continue with the [PITR recovery checks](#outage-forced-failback-fence).
+   Stage the Quartz-on recovery revision only after the former-primary drain
+   is verified, even if the revision will receive no traffic.
+   Do not stop the timer until the verified normal-mode revision
+   passes the foundation's primary-host PITR canaries. Once that revision
+   serves, require health, Quartz, a signed GET returning HTTP 200 with
+   the expected record, and a signed write returning the
+   `return_api_read_only` Cloud Armor 502. Do not send PITR writes via pre-DNS.
+   Keep that pin through write-deny removal and the writer canary and
+   cleanup. If a canary POST gets no response, restore the write deny,
+   drain in-flight writes and repeat the exact-name lookup without retrying
+   the POST. Keep the snooze active during this recovery work. Then verify
+   the handoff to latest and repeat health and the signed read.
+   End the snooze only after the recovery checks and signed-in reads pass,
+   including a fresh monitor pass if configured. Rehearse
+   [snooze cleanup on PITR abort](#end-the-freeze-snooze) without lifting fences.
+
+   Separately rehearse the
+   [Cloud Run-only PITR branch](#recover-when-dc-cannot-serve-health)
+   starting with public `/health` on read-only DC and then making the DC
+   listener unavailable. Move health back to Cloud Run before the forced
+   deny if possible. If the targeted deny is already live and former-primary
+   workload IAM deletions remain pending, apply those separately without
+   changing routes or the deny. Apply the untargeted health-only saved plan
+   and verify the live URL map. Keep the API on Cloud Run and skip private
+   tag access. Use the same snooze before the forced deny; leave public uptime
+   unsnoozed. Stop the shared adoption procedure after verifying the new
+   maintenance pin and both workload logins; do not complete its edge
+   handoff. Keep priority 0 live through reconciliation and verification
+   of the pinned recovery revision. Drain former-primary revisions and
+   schedulers, establish the final commit boundary, and reconcile before
+   serving normal traffic.
+   Verify primary-host health and the exact pinned maintenance and recovery
+   revisions in turn under the forced deny, with signed API reads still
+   returning 502. Only after verifying the former-primary drain, stage the
+   recovery revision with maintenance off and Quartz on. Before removing
+   the forced deny, verify the 100% named pin and
+   live template and revision against the approved digest, restored connector
+   and environment. For the production handoff gate, rehearse with the
+   forced deny on and reverse-replication attestation cleared. Record the
+   live non-preview priority-10 `deny(502)` with
+   the [write-deny expression](#hand-off-the-cloud-run-api-fence) on the
+   primary API policy and on pre-DNS only if configured, before removing
+   priority 0. Verify the rule is
+   unchanged after removal. Reject any Cloud Run change in the saved plan
+   that removes priority 0. Run the primary-host recovery
+   canaries and follow the same snooze success or abort steps. Leave DC failback
+   unavailable until DC is repaired and reverse replication is rebuilt
+   and re-attested against the current Cloud SQL instance; this later work
+   is outside the Cloud Run-only RTO.
+
+   Rehearse restoring the workload grants under the applicable API fence without
+   changing the replication account. Confirm the time-boxed snooze covers
+   Cloud Run API backend 5xx, the four burn policies and the configured
+   main-host probe, not public uptime or DC API backend 5xx. Complete the
+   staging-only read-only routing rehearsal with no canary backend, without
+   restoring DC write grants, fencing Cloud SQL, stopping reverse replication,
+   promoting DC, or starting DC Quartz. Verify signed reads and the write
+   deny. On success or abort, verify and pin the normal Cloud Run revision,
+   restore both routes, and verify that `LATEST` still serves it before
+   ending the snooze and resuming CI and writers. Do not run the writer
+   canary in that rehearsal. In production, repeat the DC API reads
+   immediately after the API switch. Before switching API traffic, rehearse the
+   separate removal of temporary verification reader grants and confirm the
+   live policy retains only approved operators and the dedicated probe,
+   as described in the failback procedure. Keep the verification backend
+   read-only and verify the public DC API denies non-GET/HEAD and legacy
+   project deletes on any method before setting
+   `dc_failback.route_api`. In the write-capable rehearsal only, check
+   canary-host isolation before the switch. After verifying the primary
+   API route on DC, rehearse step 7 using the dedicated principal and temporary
+   writer backend, verify exact-row cleanup, then remove that backend
+   before lifting the public deny. Rehearse the abort path as well. Restore
+   connector enforcement only after both DC routes pass the post-switch checks.
+   After a successful staged API switch, end the freeze snooze and repeat
+   the drill against the probe account's grant on the **DC API backend**,
+   not the Cloud Run or DC verification grant. Confirm failure and
+   notification delivery from **Snowman signed-in IAP read**, then restore
+   the DC API grant and confirm recovery. The separate DC verification check
+   remains non-paging and should be unaffected by either revocation.
+   While `dc_failback.route_api = true` and before rehearsing the return
+   or retiring the DC resources, generate controlled, authenticated 5xx
+   responses on protected API paths served by DC through the primary
+   hostname. Sustain the configured 5xx ratio for the configured duration
+   and verify that **Snowman DC API backend 5xx** opens its own incident,
+   delivers to the configured on-call channel, and recovers when the
+   errors stop. Revoking the probe's IAP grant tests the signed-in alert,
+   not this backend policy. Keep the DC 5xx policy enabled and outside the
+   freeze snooze.
+   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run). For
+   outage-forced return, wait until Cloud Run can create revisions again
+   and verify the forced API deny is still live on the primary and any
+   pre-DNS Cloud Run policies. With the deny in place, create and verify
+   the Ready maintenance revision from the approved digest, with
+   maintenance on and Quartz off. Record its exact name as
+   `MAINTENANCE_REVISION` and verify the 100% named pin before staging
+   the return candidate. On failure, stop and leave both routes on DC.
+   Before freezing writes, verify the live Cloud Run template references
+   the exact approved return image. If needed, stage it without shifting
+   traffic, with Quartz off and Cloud Run pinned to maintenance; keep both
+   public routes on DC and the write fence in force. Verify the approved
+   image in the refreshed saved plan, which is evidence only and must not
+   be applied. Keep the DC listener serving health and reads while draining
+   and stopping DC Quartz, then fence DC writes and capture the GTID and
+   binlog boundary.
+   Rehearse the operator-managed DMS job to a fresh Cloud SQL target. Use
+   the runbook's live version and maintenance deny-period checks before
+   the freeze, and recheck versions after promotion before rebuilding
+   reverse replication. Require fresh zero lag, no errors, containment
+   of the full fenced DC GTID set, and proof the destination applier
+   reached the fenced DC binlog position before promotion. After the
+   state handoff, verify the `cloud_sql_instance_name` and
+   `cloud_sql_connection_name` outputs name the promoted instance.
+   Rehearse the same [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence)
+   without changing either route. Gate and apply the workload IAM plan
+   before the dependent connector and revision changes. Verify the new
+   maintenance pin, its live JDBC URL, Quartz off, and both workloads'
+   login access to the promoted instance only before the edge handoff.
+   Verify the live priority-10 write deny
+   before removing any forced deny. In staging and production, collect
+   the [priority-10 log evidence](#hand-off-the-cloud-run-api-fence)
+   for a signed project-delete GET and a signed non-GET write on the
+   primary hostname during return. If `predns_hostname` is set and the
+   hostname is still in use for return, repeat on pre-DNS using the
+   linked temporary logging procedure. Otherwise skip its probes,
+   logging steps, and policy evidence. Also require
+   an ordinary signed read to return HTTP 200 on each hostname once it
+   reaches the verified non-maintenance Cloud Run revision; traffic
+   still routed to DC cannot verify this rule.
+   Keep Cloud Run traffic pinned to maintenance. Before opening private
+   tag access, verify the live service invoker policy and complete the
+   organization-scoped inherited IAM analysis in the return procedure.
+   When the signed-in probe is configured, its Google-managed Cloud
+   Functions service agent is expected only under the documented exact
+   same-project identity, role, and scope allowlist in that procedure.
+   After the rebuilt reverse channel and pre-start Quartz checks pass,
+   set `cutover_reverse_replication_verified = true` and set
+   `cutover_reverse_replication_instance_name` to the promoted
+   `cloud_sql_instance_name`. Repeat the saved-plan image check with those
+   candidate inputs before applying interactively. Then check the tag
+   mapping and resolved image
+   digest, run the in-VPC job
+   as the dedicated verifier (not a probe, IAP caller, admin, or writer),
+   with no overrides and only GET checks of `/health` and `/app/info`.
+   The DC unsigned-read concurrency limit does not apply to the Cloud
+   Run verifier. A 503 still fails that execution; investigate, then run
+   the same fixed job again within the verification deadline without
+   changing routes or fences.
+   Require `/health` to report the exact expected revision before promotion,
+   and promote the verified revision before clearing the verifier target.
+   The `--operator-verified` invocation must pass the independently
+   approved `APPROVED_RETURN_VERIFIER_DIGEST` and the adopted
+   `CLOUD_SQL_INSTANCE_NAME` from the current Terraform workspace.
+   Confirm a fresh Quartz check-in after verifier cleanup. Keep public
+   health routed to DC during prepared and private tag access; remove the
+   tag, disable the default URL, and restore the Cloud Run health invoker
+   before restoring Cloud Run routes. Keep public uptime and DC API 5xx
+   active; verify the maintenance snooze covers the route change and
+   post-switch checks. Confirm the return procedure switches from the temporary
+   maintenance pin to 100% following latest on the verified revision.
+   Require fresh public uptime and signed-in checks, including the main
+   monitor if configured. Before lifting the write deny, confirm the
+   serving DC JVM has exited and DC reverse replication executed both
+   marker GTIDs and applied the marker insert and delete. Rehearse retiring
+   the reverse replica before permanent DC shutdown at rollback-window closure.
+   If retiring after Cloud Run-only PITR, clear `pitr_cloud_run_only` in
+   the same saved plan that closes the rollback window and sets
+   `reverse_replica_retired = true`. Stop if it changes Cloud Run or the URL map.
+   After removing DC failback resources and clearing the migration controls,
+   rehearse normal API and Quartz operation with `reverse_replica_retired = true`.
+   Keep `api_rate_limit` configured in production even with all fences off.
+   Verify Cloud Run SLOs, burn alerts, public uptime, and main-host paging
+   if configured. The maintenance snooze list still covers Cloud Run API
+   5xx, all four burn alerts, and the configured main-host probe. Confirm
+   no DC verification synthetic or DC API paging policy remains.
+   Rehearse the separate [PITR path after DC retirement](#recover-with-pitr-after-dc-retirement):
+   keep retirement set; install the priority-10 write deny before
+   adoption and use it for the IAM handoff. Keep DC routes, failback fences
+   and private tag access disabled. Remove former-primary tags and verify
+   the instance and scheduler drain before establishing the final commit
+   boundary and reconciling post-restore commits. Unreadable transactions
+   require recorded approval for unknown loss. If the boundary is unknown,
+   stop unless the data owner explicitly approves the unbounded loss and
+   that approval is recorded. Do not stage the Quartz-on revision, even
+   without traffic, until the drain and reconciliation checks pass.
+   If the former primary
+   is unreachable, record post-drain metrics and logs and prove there is
+   no remaining workload connector path instead of checking live Quartz
+   tables. Verify through the primary hostname.
+   If the probe account input is unset, skip the synthetic drill. Verify that no signed-in
+   synthetic monitor or alert policy is provisioned and that the public
+   `/health` probe and uptime policy remain active. Offline tests cannot verify
+   the function build or invocation, real token minting, IAP authorization,
+   synthetic metric population, or incident delivery.
+   Confirm the uptime signal, both SLOs and the dashboard populate under
+   representative traffic in the intended project. Check that both SLOs
+   measure the Cloud Run API backend and exclude the public primary-host
+   `/health` probe, which uses a separate health backend. A signed-in
+   `/health` request on a retained hostname uses the API backend and
+   contributes to the SLOs when that API backend is Cloud Run.
+   The public uptime check matches the JSON status, not an origin header,
+   so it works on either backend. During each handoff, check exact
+   `/health` on the primary and any configured pre-DNS hostname: require
+   exactly one `X-Snowman-Health-Origin: cloud-run` header for Cloud Run
+   and correlate DC responses with the DC listener log instead. Rehearse
+   both health backends under controlled non-checker traffic: confirm
+   that it can reach the aggregate quota and receive HTTP 429 while fresh
+   Cloud Monitoring uptime results still pass while checker traffic is
+   below its separate quota of 10 requests per minute per source IP.
+   If uptime reports 429, identify the matching rule and check the
+   deployed priority and published ranges, or whether traffic from other
+   customers sharing the checker IP exhausted its quota. A manual 429
+   does not imply uptime is failing. Health 429s do not enter the API
+   backend SLOs or API 5xx numerator. The signed-in monitors call
+   `/app/info`, not `/health`.
+   Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
+   outside the failback window and confirm the on-call reminder and next
+   rotation deadline.
+2. In a controlled staging exercise, interrupt database connectivity and check
+   that `/health` returns 503, the uptime policy opens an incident, Slack receives
+   it and the on-call bot triages it. Restore connectivity and verify recovery.
+3. Generate controlled 5xx with authenticated requests to protected API
+   paths that reach the Cloud Run container. Do not use the public
+   primary-host `/health` to generate these errors: its separate health
+   backend does not count toward `app_backend_5xx`. Signed-in health
+   requests on retained hostnames count toward the 5xx metrics of the
+   serving API backend, Cloud Run or DC.
+   The API backend alert requires the load balancer's 5xx fraction to exceed
+   `app_backend_5xx_ratio_threshold` (default 5%) for
+   `app_backend_5xx_duration_seconds` (default five minutes). The fast
+   availability burn alert separately requires more than 7.2% 5xx in the
+   Cloud Run API backend request count over both the 5-minute and 1-hour
+   windows. Keep sending failing requests until both windows exceed that
+   threshold; earlier healthy traffic can dilute
+   the hour-long window. An edge-only failure doesn't count toward the SLO.
+   Verify both incidents and Slack delivery after metric ingestion.
+   Separately, with the sink exclusions already verified, record the UTC
+   time of the staged primary `cutover_api_read_only` write deny and
+   correlate its Cloud Armor log with the load balancer's frontend
+   `https/request_count` 5xx series. Check whether the deny is attributed
+   to the `snowman` backend target and appears in `app_backend_5xx`.
+   Compare the same interval with `https/backend_request_count`: the
+   denied write never reaches the backend, so it does not enter either
+   part of the availability ratio, the burn alerts, or the API backend
+   dashboard series. Do not exclude the cutover window from the SLOs.
+4. With representative authenticated traffic reaching the staging Cloud Run
+   API backend, inspect the bucket labels in Cloud Monitoring using PromQL.
+   Replace `STAGING_PROJECT_ID` with the staging project ID:
+
+   ```promql
+   count by (le) (
+     {"loadbalancing.googleapis.com/https/backend_latencies_bucket",
+      monitored_resource="https_lb_rule", project_id="STAGING_PROJECT_ID",
+      backend_target_name="snowman"} offset 4m
+   )
+   ```
+
+   Confirm the `+Inf` bucket exists and record the largest finite numeric
+   `le` (in milliseconds) and the configured `request_latency_threshold_ms`.
+   Require that the recorded boundary is strictly above the target: PromQL
+   returns that boundary when the burn quantile lands in the overflow bucket,
+   and the alert compares it to the target with `>`. If the buckets are
+   missing or the target is at or above that boundary, resolve the issue
+   before relying on the latency burn alerts.
+   Generate slow authenticated requests separately. The p95 latency alert
+   requires Cloud Run container request p95 to exceed
+   `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
+   The fast latency burn alert separately requires more than 72% of requests
+   to the Cloud Run API backend to exceed that threshold in both the 5-minute
+   and 1-hour windows, based on load balancer backend latency.
+   Make the slow requests take at least twice the threshold and long enough
+   to exceed the next latency histogram bucket boundary above it. The fast
+   burn query interpolates within buckets, so requests just above the threshold
+   can still leave its estimated percentile below the threshold. Sustain
+   enough slow traffic to meet both alerts' criteria, then verify both
+   incidents and Slack delivery after metric ingestion.
+5. Run the messaging harness to invoke an adapter and establish the JMS
+   connection, then stop the broker. Verify the interruption in the
+   harness JVM's structured logs, not the revision-scoped JMS counters:
+   no deployed path calls these adapters. If the harness exports to Cloud
+   Logging, filter on its approved log and resource as above and use
+   `jsonPayload.loggerName="com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"`
+   with `jsonPayload.formattedMessage="activemq_transport_interrupted"`
+   or `jsonPayload.formattedMessage="activemq_transport_resumed"`.
+   Restore the broker before retries are
+   exhausted. Verify from the client transport logs that the interrupted
+   connection reconnected before invoking the adapter again to verify a
+   successful send. A successful new connection or a resumed count alone
+   does not prove reconnection. Induce a retryable client-system failure and
+   verify the REST retry counter.
 
 For the operational runbooks below, use curl 7.82.0 or later
 (`--json` requires 7.82.0; `--fail-with-body` requires 7.76.0).
@@ -173,13 +1231,121 @@ destination bootstrap, set `notification_channels` to a non-empty list of
 on-call Cloud Monitoring channel resource names. Keep the list populated even
 after retiring reverse replication with all fences off. Before the production
 write freeze, verify the live Snowman HTTPS health uptime policy is enabled,
-lists those channels, and can page the on-call team. Complete the
+lists those channels, and can page the on-call team. If
+`iap_synthetic_probe_service_account_email` is set, also complete the
 [paging probe isolation check](#paging-probe-isolation-check) only after
 verifying that 100% of Cloud Run traffic is pinned to the approved
 `MAINTENANCE_REVISION` and before starting the production write freeze.
 Do not freeze writes if these checks fail. Staging and local plans may leave the list empty if their
 tfvars set `deployment_environment` to `"staging"` or `"local"`, respectively;
 never use those values to bypass the production gate.
+
+Whenever the primary hostname serves the maintenance
+revision, an active [cutover snooze](#create-a-maintenance-snooze) is
+required **before enabling** any paging policy on the snooze list or
+applying channels to an already enabled policy on that list. The probe setting
+does not change this requirement. Verify coverage for every policy in
+`maintenance_snooze_policy_names` through the approved cutover window.
+Keep public uptime and DC API backend 5xx unsnoozed.
+
+Before first cutover, create the observability policies before the first
+maintenance pin while the primary still serves normal traffic, and before
+freezing writes. Leave `iap_synthetic_probe_paging_enabled` at its default
+`false` before applying the policies, even if the primary serves normal
+legacy traffic: the probe rejects legacy DNS. Keep paging off in every
+first-cutover apply until the post-DNS checks
+below pass. Read the updated output and activate the cutover snooze
+before exposing maintenance on the primary.
+
+If the primary already serves startup maintenance and any required policy
+is missing, bootstrap the missing policies before freezing writes:
+
+1. Keep the approved production `notification_channels` configured and
+   leave probe paging off until DNS handoff. Cloud Monitoring assigns
+   policy resource names on creation, so stage missing snooze-listed
+   policies disabled until their resource names can be snoozed. Set
+   `startup_maintenance_pending_snooze_policies` to **only** the keys for
+   the missing snooze-listed policies: `app-backend-5xx`,
+   `availability-fast`, `availability-slow`, `latency-fast`, `latency-slow`,
+   and `iap-probe` if configured and missing. Review a full saved plan
+   before applying. From `infra/gcp`, check that existing alert policies
+   can only receive in-place updates to documentation, display name, or
+   user labels, with channels and enabled state unchanged:
+
+   ```bash
+   set -o pipefail
+   terraform show -json startup-maintenance.tfplan | jq -e --arg mode startup-maintenance -f iap-probe-bootstrap-plan.jq
+   ```
+
+   Review the rest of the plan: it must only create the missing policies
+   and their prerequisites, apart from those metadata updates. Reject
+   changes to routes, revisions, or fences. The new policies retain their
+   configured channels, except the pre-handoff probe policy.
+2. Compare `terraform output -json maintenance_snooze_policy_names` with
+   the full resource names of **all** live snooze-listed policies,
+   including those just created. Stop if any are missing or unexpected.
+   Create one [cutover snooze](#create-a-maintenance-snooze) per policy in
+   that exact set. Verify all are active through the approved window before
+   enabling the staged policies.
+3. Clear `startup_maintenance_pending_snooze_policies`. Apply a saved plan
+   that only enables the staged policies and verify live policy status,
+   channel attachments and on-call delivery as described below before
+   freezing writes. Do not remove the snooze to test delivery against
+   expected maintenance responses.
+
+For later upgrades outside first cutover, defer creating any missing
+snooze-listed policy until the primary serves normal traffic. If the main
+probe is configured, require both `iap_synthetic_probe_dns_handoff_verified`
+and `iap_synthetic_probe_paging_enabled` to be `true` in production tfvars.
+Before proceeding, verify the live probe policy is enabled with every
+approved on-call channel and the probe has a fresh passing result.
+An expected maintenance 503 is not a pass.
+
+If the production rollback window has already closed and the signed-in
+probe has never been deployed, first verify the primary serves normal
+traffic and DNS points only to the load balancer IPv4. Keep the approved
+`notification_channels` configured before the bootstrap plan. Set
+`iap_synthetic_probe_bootstrap = true` with both
+`iap_synthetic_probe_dns_handoff_verified = false` and
+`iap_synthetic_probe_paging_enabled = false`. Save a full plan with
+refresh enabled, then run this gate from `infra/gcp`:
+
+```bash
+set -o pipefail
+terraform show -json probe-bootstrap.tfplan | jq -e -f iap-probe-bootstrap-plan.jq
+```
+
+Proceed only if the gate confirms creation of a new main probe policy.
+Existing alert policies may receive in-place updates to documentation,
+display name, or user labels only (for example, new runbook text on
+`health_uptime`). Their notification channels and enabled state must be
+unchanged. Review the rest of the plan: when upgrading directly from the
+foundation it may also create the observability dashboard, log-based
+metrics, Monitoring service and SLOs, and the SLO burn, latency and
+dual-publish alerts. Use the approved channels for the new alerts and keep
+public uptime and the dual-publish alert unsnoozed. If the primary enters maintenance before apply,
+stop and re-plan once it serves normal traffic again. Reject any traffic
+changes or unrelated upgrades, then apply that exact saved plan.
+Require a fresh passing main-host
+result. In the next saved plan, clear the bootstrap flag and set both
+attestation and paging to `true` with the approved notification channels.
+Verify live attachment. Do not use bootstrap for a deployed probe or
+leave it set in production tfvars.
+
+In the production project, inspect the live Cloud
+Monitoring policies and record each policy's resource name, enabled state,
+and `notificationChannels`. Require enabled policies with every approved on-call channel on
+the HTTPS health uptime policy, Cloud Run API backend 5xx, all four SLO
+burn policies, and Cloud Run p95 latency. Include DC API backend 5xx if
+deployed. If the main signed-in read policy is configured, require it
+enabled and present in the snooze output, but verify its live channel
+list is empty before the first DNS handoff. This is the only pre-freeze
+exception to the channel attachment check; for later upgrades require
+its approved channels too. A targeted fence
+plan with non-empty inputs does not update or verify these live policies.
+Record a test notification or recent confirmed delivery on each approved
+channel and verify on-call receipt. Do not freeze writes with missing or
+disabled policies, missing required channel attachments, or unproven delivery.
 
 ### Paging probe isolation check
 
@@ -282,7 +1448,7 @@ follow redirects.
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
-  Never apply a saved Terraform plan that can change Cloud Run or routing:
+  Do not apply saved plans that change Cloud Run or general routing:
   Cloud Run updates can send the whole template and overwrite an image CI
   deployed after planning. The only exceptions for applying a saved plan
   are the targeted reverse-replication database workflow and outage-forced
@@ -299,7 +1465,8 @@ follow redirects.
   deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
-  in one invocation; review its plan at the approval prompt. Before resuming
+  in one invocation; review its plan at the approval prompt. Keep CI paused
+  from before planning through apply and image verification. Before resuming
   CI, verify the Cloud Run service and update job still reference the
   recorded digests, and the status job references its intended Terraform
   digest (or the intended initial digests on first creation).
@@ -377,7 +1544,14 @@ follow redirects.
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
   1,080 seconds (18 minutes) by default for both the update and status jobs.
-  Terraform caps `liquibase_task_timeout_seconds` at 1,180 seconds. The named operator runs Liquibase outside CI, so publication and resume do not deduct that timeout from the 1,500-second CI job budget. CI checks only the applicable app rollout reserve when it rolls out the app.
+  The operator runs Liquibase outside CI; Terraform caps the task timeout
+  at 1,180 seconds. Neither CI publication nor resume charges the
+  operator's task timeout to its 1,500-second budget. On resume, elapsed
+  CI time plus the rollout reserve must total strictly less than 1,500
+  seconds. The reserve is 320 seconds
+  for a normal release or staging bootstrap (90 for rollout and 230 for
+  the health probe), and 90 seconds for `first_cutover`.
+  The Liquibase-only `update_dc_return` does not roll out the app.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
@@ -516,6 +1690,8 @@ follow redirects.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
+  Do not reuse either workload account, the CI deployer, the return verifier,
+  or the synthetic build account.
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
   backend and the separate DC API backend before either DC route moves.
@@ -530,8 +1706,10 @@ follow redirects.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
-  Cloud Run. The same client is registered on the optional pre-DNS and DC
-  verification backends; it does not change the public health route.
+  Cloud Run. The same client is registered on the optional pre-DNS, DC verification,
+  and DC API backends when enabled. Each backend sends its own IAP
+  assertion audience to the app; the probes mint caller tokens with the shared
+  OAuth client ID, not those backend audience values.
 
   Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
@@ -876,6 +2054,8 @@ cache-clear endpoint separately requires a verified IAP admin.
 Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration
 throughout cutover, including through restarts.
 
+<a id="signed-in-dc-user-read-canary"></a>
+
 Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
@@ -1005,9 +2185,13 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 and [Liquibase executor preflight](#production-liquibase-executor-preflight)
 for the approved Liquibase digest, and pass the
-[API rate-limit preflight](#api-rate-limit-preflight). Before the
-freeze, identify which client networks use DNS64 and record the NAT64
-prefix for each of their DNS64 resolvers. If none uses DNS64, record that
+[API rate-limit preflight](#api-rate-limit-preflight). Create the
+required observability policies before the first maintenance pin if the
+primary still serves normal traffic; otherwise finish the
+[paging preflight's bootstrap](#production-paging-preflight) after verifying
+the maintenance pin and before the freeze. Identify which client
+networks use DNS64 and record the NAT64 prefix for each of their DNS64
+resolvers. If none uses DNS64, record "no DNS64 clients"
 instead of running the NAT64 rehearsal. Otherwise, rehearse the step 6 DNS
 checks and post-DNS signed-in probe on the staging primary hostname from
 a representative IPv6-only network that uses DNS64 and requires NAT64 to
@@ -1156,8 +2340,9 @@ that the pre-DNS backend serves it.
 With the approved `MAINTENANCE_REVISION` verified as the sole live Cloud
 Run traffic target, complete the
 [production paging preflight](#production-paging-preflight), including the
-probe isolation check on that pinned revision. Do not pause legacy writes
-or start the freeze until this check passes.
+probe isolation check on that pinned revision if the probe identity is
+configured. Do not pause legacy writes or start the freeze until the
+preflight passes.
 
 Publish its A record using `terraform output -raw load_balancer_ip` and
 wait for the certificate to be active. Verify trusted HTTPS. In staging,
@@ -1177,10 +2362,11 @@ that the revision accepted the IAP assertion before draining the request;
 it does not verify access to the requested row.
 Require the signed-in HTTP 200 with the expected authorized data after
 promotion and before DNS, as in step 5 below.
-Stop before the freeze if any check fails. Leave the hostname attached
-through the pre-DNS canaries. To retire it, remove its DNS record, wait
-for traffic and the TTL to drain, and clear `predns_iap_access_members`,
-`predns_read_probe_paths`, and
+Stop before the freeze if any of the maintenance or IAP checks above fails.
+The post-promotion read and writer canaries do not gate the freeze.
+Leave the hostname attached through the pre-DNS canaries. To retire it,
+remove its DNS record, wait for traffic and the TTL to drain, and clear
+`predns_iap_access_members`, `predns_read_probe_paths`, and
 `predns_iap_audience` when moving `predns_hostname` to
 `detached_certificate_domains`. Apply before deleting the certificate.
 
@@ -1301,12 +2487,23 @@ Before promotion, keep `cutover_reverse_replication_verified = false`,
 `cutover_reverse_replication_instance_name = null`,
 `reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). If a maintenance rollout is needed, start time-bounded snoozes
-for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
-alerts after the write freeze and before applying the rollout. A service
-following latest can serve the maintenance revision as soon as it is ready.
-Keep public uptime and DC alerts active. End both snoozes after the
-post-DNS signed-in checks pass, or immediately if cutover is abandoned.
+defaults). Paging policies, channel attachments, and delivery must
+already have passed the [production paging preflight](#production-paging-preflight).
+If the primary already served maintenance before the freeze, keep that
+snooze active. If a maintenance rollout is needed and the snooze is not
+active yet,
+[activate it before applying the rollout](#create-a-maintenance-snooze).
+Cover every policy in `maintenance_snooze_policy_names`: Cloud Run API
+backend 5xx, all four SLO burn policies, and the main signed-in IAP paging
+policy if configured. A service following latest can serve the maintenance
+revision as soon as it is ready. Keep public uptime and DC alerts active.
+[End the snooze](#end-the-freeze-snooze) after the post-DNS signed-in checks
+pass and the configured probe's paging is attached, or immediately if
+cutover is abandoned. If aborting the first cutover requires reverting
+DNS to the legacy listener, clear `iap_synthetic_probe_dns_handoff_verified`
+and restore `iap_synthetic_probe_paging_enabled = false` before reverting
+DNS. Do not clear the handoff attestation for failback or return through
+the load balancer.
 Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
@@ -1324,6 +2521,7 @@ the non-preview priority-10 `deny(502)` for non-GET/HEAD requests and the
 legacy project-delete path on any method. Verify the pre-DNS policy has
 its permanent priority-10 deny and its IAP grants are still read-probe-only.
 
+#### Reverse replication to DC
 Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
@@ -1558,7 +2756,8 @@ an operator from bypassing the saved-plan workflow.
    Quartz tables exist there. Keep Cloud Run in maintenance with Quartz
    off until the Liquibase and Quartz gates in cutover step 3 pass.
 4. On failback, after removing the reverse channel **and** confirming public
-   API and health traffic on DC, set `require_cloud_sql_connector = true` in a
+   API and health traffic on DC with the post-switch checks, set
+   `require_cloud_sql_connector = true` in a
    separate gated plan targeting only `google_sql_database_instance.snowman`
    that leaves the user and secret untouched. Leaving
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
@@ -1598,6 +2797,23 @@ their trust independently: the app deployer must not be able to impersonate
 the publisher, and the publisher must not inherit app deploy access. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
+When following #92's release guide for **DC failback**, use this branch's
+[failback procedure](#verify-dc-failback-before-shifting-api-traffic) for the
+monitoring gates. Require a fresh passing **Snowman signed-in IAP read**
+result on the main hostname before the freeze if configured, except when
+a Cloud Run outage forces failback; record the reason in that case.
+For either failback path, verify the live main signed-in probe policy is
+enabled and has every approved on-call channel before freezing writes.
+Immediately before entering maintenance, activate a time-boxed snooze for
+Cloud Run API backend 5xx, the four SLO burn policies, and the main-host
+probe policy if configured. Keep public `/health` and DC API backend 5xx paging unsnoozed.
+After API cutover, require a fresh passing result from the same paging
+monitor on the primary hostname now served by DC, plus a successful signed-in read
+by an ordinary caller on the primary hostname. Reverify the probe policy's
+live channel attachments before ending the snooze.
+If failback is aborted, end it before the route rollback. A later
+[return to Cloud Run](#return-traffic-to-cloud-run) has its own recovery checks.
+
 #### Liquibase job drift gate
 
 Both jobs pin `/liquibase/docker-entrypoint.sh` in Terraform. The update
@@ -1621,6 +2837,10 @@ and job configuration when it fires; an alert is not a substitute for
 blocking an execution. Rehearse delivery in staging with an approved
 image-only update.
 
+Keep Liquibase job change paging active during maintenance. A job change
+is not an expected result of draining the API and may indicate tampering.
+This policy is not in `maintenance_snooze_policy_names`.
+
 With CI and executions paused, apply Terraform and confirm a refreshed
 plan has no Liquibase job drift. From Cloud Run v2, capture each job's
 full JSON configuration and store it as that environment's reviewed
@@ -1628,7 +2848,9 @@ baseline, outside the CI writer's control. Reapprove the baseline after
 any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
-Before enabling Liquibase releases, require #92 to separate publishing
+Before enabling Liquibase releases, require
+[#92 at `ad41446`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ad41446)
+to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
 
@@ -1670,7 +2892,9 @@ write access.
    release environment and digest. Fetch the exact named execution from
    Cloud Run v2 under that environment's `snowman-liquibase` job, require
    terminal success and confirm its container image matches the reviewed
-   digest. Verify the record is from this release, not an earlier execution
+   digest. Resume rejects an execution whose container environment,
+   including the changelog file, differs from the reviewed baseline.
+   Verify the record is from this release, not an earlier execution
    of the same digest. Missing, stale, unreadable or mismatched evidence
    blocks the app rollout. The second dispatch verifies execution; it
    does not update or run a Liquibase job. Only after verification does
@@ -2039,15 +3263,16 @@ writes fenced; do not grant execution back to CI.
    Before sending credentials on the DNS-resolved hostname, check A and
    AAAA answers from the authoritative servers and from the resolvers used
    by the signed-in probe and migrated readers. Require the load balancer's
-   IPv4 to be the only A answer in both checks. The authoritative servers
-   must return no AAAA answers. A client resolver may return no AAAA
-   answers or only DNS64-synthesized AAAA answers that encode exactly the
+   IPv4 to be the only A answer in every check. The authoritative servers
+   and managed probe resolver must return no AAAA answers. An operator's
+   or reader's client resolver may return no AAAA answers or only
+   DNS64-synthesized AAAA answers that encode exactly the
    load balancer's IPv4 according to RFC 6052 using the NAT64 prefix
    recorded for that resolver before the freeze (the well-known
    `64:ff9b::/96` if used, or its documented prefix).
    Any other AAAA answer fails the check. Wait out cached legacy answers
    and recheck; do not send IAP credentials or end the read outage until
-   both checks pass.
+   all checks pass.
    Then direct migrated readers to the **primary IAP-protected API hostname
    backed by Cloud Run**. Verify a signed-in
    `GET /user/{id}` on the primary hostname returns the expected
@@ -2063,6 +3288,16 @@ writes fenced; do not grant execution back to CI.
    Require trusted TLS, `HTTP status: 200` with the expected authorized
    record, and a `Remote IP` matching one of the validated synthesized
    AAAA answers. An IPv4 or proxied success does not count.
+   For Ticket 9 cutover, if the main signed-in probe is configured, require
+   a fresh passing monitor result sampled after the DNS checks pass and normal Cloud Run
+   traffic is serving. With the cutover snooze still active, set
+   `iap_synthetic_probe_dns_handoff_verified = true` and
+   `iap_synthetic_probe_paging_enabled = true`. Review and apply a saved
+   plan that only attaches the approved notification channels to the main
+   signed-in read policy. Verify those channels on the live policy and
+   persist both values as `true` in production tfvars for normal operations,
+   failback, return, and recovery. Do not end the cutover
+   snooze until paging is attached and the remaining cutover checks pass.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
    primary hostname. Keep routine writes paused through step 7 and keep
@@ -2279,8 +3514,9 @@ for another rehearsal, leave its configured audiences in place.
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Set staging `liquibase_executor_impersonators` to
-   the approved guarded release principals. Follow the IAP audience setup
-   above. Review the full
+   the approved guarded release principals. Set `notification_channels = []`
+   for this first staging apply so the placeholder deployment cannot page
+   on-call. Follow the IAP audience setup above. Review the full
    plan for the `ci_writer`, `app_ci`, and Liquibase IAM grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
@@ -2403,6 +3639,15 @@ for another rehearsal, leave its configured audiences in place.
    Bootstrap ends after the Liquibase execution and health checks. Do not
    enable normal mode or Quartz, or run the post-migration smoke, against
    the reserved DMS destination during bootstrap.
+   For normal observability paging, wait until after the staging migration
+   and the [normal-mode smoke](#reverse-replication-to-dc).
+   After the real app returns HTTP 200 with `{"status":"UP"}` at public HTTPS
+   `/health` and the uptime monitor has a fresh passing result, populate
+   `notification_channels` and apply to enable paging. In staging, enable
+   probe paging for the [Ticket 8 maintenance drill](#staging-verification-after-arb-approval),
+   turn it off after the drill, and re-enable it only after the normal-mode
+   checks above and a fresh passing signed-in probe against the normal
+   serving API.
 
 ### Rehearse the Liquibase status job in staging
 
@@ -2683,9 +3928,11 @@ backend and stop if anyone other than the canary principal has access.
    change, repeat these checks before routing. This does not expose
    unauthenticated public `/health` on retained hostnames.
 
-   Through the IAP-protected DC verification hostname, require HTTP 200
-   and the expected user data for `GET /user/USER_ID` both as a permitted
-   signed-in browser user and separately as an authorized service caller.
+   Through the IAP-protected DC verification hostname, repeat the
+   [signed-in DC user-read canary](#signed-in-dc-user-read-canary) as an
+   authorized migration operator using `dc_verification_iap_members`, not
+   a temporary reader grant. Separately, require HTTP 200 and the expected
+   user data for `GET /user/USER_ID` as an authorized service caller.
    For the service call, use a Google-signed OIDC ID token including the
    caller's email with `iap_programmatic_client_id` as its audience.
    Do not follow redirects; verify the request reached the DC app, not just
@@ -2701,31 +3948,45 @@ backend and stop if anyone other than the canary principal has access.
    treating either original connection as evidence that the recovered
    path is healthy.
 
-   Before freezing writes, confirm that the probe account and shared client ID
-   are configured in the applied failback environment, that the dedicated
-   exact-path probe grant is present and the shared client is registered on
-   Cloud Run, DC verification, and DC API. Do not freeze writes
-   if any prerequisite is missing.
+   With `dc_failback.route_api = false`, inspect the live backend policies in
+   the IAP console. On **snowman-dc-api**, require the dedicated probe account's
+   `roles/iap.httpsResourceAccessor` binding managed by
+   `google_iap_web_backend_service_iam_member.dc_api_synthetic_probe`, with
+   `request.path == "/app/info"`; seeing the grant on the verification backend
+   is not sufficient. Confirm the exact-path grants and shared programmatic
+   client registration on all three IAP backends. Apply these grants during
+   preparation and allow for
+   [IAM propagation](https://cloud.google.com/iam/docs/access-change-propagation)
+   before freezing writes. Stop if a policy or client registration is missing
+   or was just changed. The policy check is not a live read through the DC API
+   route; require that result after cutover.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
    as audience. Send it as an Authorization bearer token on `GET /app/info`
-   to both the live main hostname backed by Cloud Run and the verification
-   hostname backed by the read-only DC. Do not probe the main hostname while
-   it serves the Cloud Run maintenance revision, which returns HTTP 503
-   with `Retry-After: 60` on `/app/info`. On each host require HTTP 200 and
-   app-info JSON with an integer `id` and string or null `version`, without following
-   redirects. For a planned failback, stop before maintenance if any preflight
-   check fails. In an outage that prevents Cloud Run from rolling a
-   maintenance revision, a failed Cloud Run-side probe does not replace
-   any of the DC checks; all DC checks must still pass.
+   to the verification hostname backed by the read-only DC and, for a
+   planned failback, to the live main hostname backed by Cloud Run. For each
+   read require HTTP 200 and app-info JSON with an integer `id` and a string
+   or null `version`, without following redirects. Also require a fresh passing
+   **Snowman signed-in IAP read** result on the main hostname. Verify the
+   live main signed-in probe policy is enabled and lists every approved
+   on-call channel. In production, verify
+   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars
+   before either failback path proceeds. If a Cloud Run
+   outage forces failback, skip only the Cloud Run read and fresh main-host
+   result, and record why. The outage does not waive the live paging policy
+   check. Do not probe the maintenance revision, which
+   returns HTTP 503 with `Retry-After: 60` on `/app/info`. If any required
+   preflight check fails, stop before
+   creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. **In both paths, move public health to the verified read-only DC app
    before applying either fence.** Require the DC preflight in step 3
    to have passed and still be current. With DC MySQL read-only and DC
    Quartz off, apply only `dc_failback.route_health = true` in a separate
    interactive plan; keep `dc_failback.route_api = false`. Verify the
    plan changes only exact `/health` routing and its URL-map tests, not
-   API routing. On the primary hostname and any configured pre-DNS
-   hostname, make an unauthenticated `GET /health`, require HTTP 200 and
+   API routing, Cloud SQL settings, or replication credentials. On the
+   primary hostname and any configured pre-DNS hostname, make an
+   unauthenticated `GET /health`, require HTTP 200 and
    `{"status":"UP"}`, and match a unique non-secret User-Agent, Host, and
    exact path in a fresh DC listener access log. If verification fails
    after moving health but before applying either fence or rolling a
@@ -2769,23 +4030,28 @@ backend and stop if anyone other than the canary principal has access.
    keep health on DC for the remainder of failback; fenced Cloud Run cannot
    reliably serve database-backed health.
 
+   Immediately before entering maintenance or applying the outage fence,
+   [create a maintenance snooze](#create-a-maintenance-snooze).
+
    If Cloud Run cannot roll a maintenance revision, use the
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
    from PR #89 commit `26433f5` or later that retains the maintenance and
    Quartz switches.
-   Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
-   the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
-   paging alert. Keep public uptime and DC alerts active. End both snoozes
-   if the failback is abandoned; do not leave them running until expiry.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
    the maintenance revision is ready, before the explicit pin.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
-   then apply with `dc_failback.route_health = true`. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
-   and `QUARTZ_ENABLED=false`, and record it as `MAINTENANCE_REVISION`.
-   Pin 100% of Cloud Run traffic to the maintenance revision by name.
+   keeping `dc_failback.route_health = true`.
+   Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
+   wait for in-flight CI deploys to finish and record the service and enabled
+   Liquibase job image digests before planning. Run `terraform apply` without
+   a plan file and reject changes to routing, Cloud SQL, or replication
+   credentials at the approval prompt. Verify that the workload images
+   still match the recorded digests and that the latest ready revision has
+   `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`, record it as
+   `MAINTENANCE_REVISION`, then pin 100% of Cloud Run traffic to it by name.
    In maintenance, Cloud Run checks IAP assertions on protected paths
    before draining requests; missing assertions that reach the app get
    HTTP 401. Requests that reach the drain get HTTP 503 with
@@ -2944,6 +4210,17 @@ backend and stop if anyone other than the canary principal has access.
    pass within the change window, stop. The verification hostname remains
    read-only throughout.
 
+   Before changing API routing, repeat the signed-in reads through the
+   verification hostname against the running DC app. Require
+   HTTP 200 and app-info JSON with an integer `id` and a string or null
+   `version` from `GET /app/info` as the dedicated probe service account,
+   using the same token requirements as the pre-freeze check. Repeat the
+   [signed-in `GET /user/{id}` canary](#signed-in-dc-user-read-canary)
+   as an approved migration operator who is the owner or an allowed admin,
+   and require the expected row without a `password` field. Do not follow
+   redirects. If either read fails, stop and keep the existing health
+   route; do not move API traffic.
+
 6. **Only after all applicable gates above pass**, including a fresh comparison
    of the running DC app's `IAP_ADMIN_SUBJECTS` with `iap_admin_subjects`,
    leave the verified DC health route in place and repeat the step 4
@@ -2962,6 +4239,7 @@ backend and stop if anyone other than the canary principal has access.
    read to succeed and an ordinary API caller's signed read to receive an
    IAP-generated 403 on the canary host. Stop if that isolation fails.
    Then set `dc_failback.route_api = true` and apply in Terraform.
+   At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary and configured
@@ -2973,14 +4251,14 @@ backend and stop if anyone other than the canary principal has access.
    Armor policies attached: the DC API backend uses the production WAF,
    with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
    read-only method and path limits.
-   The Cloud Run API backend's 5xx alert is always enabled, including during
-   failback, and its policy does not change when routing switches. While
+   The Cloud Run API backend's 5xx alert stays enabled during failback,
+   and its policy does not change when routing switches. While
    `route_api` is on, a separate policy covers the DC API backend. Each
    divides 5xx responses by all requests to its backend
    in one-minute windows and fires when the ratio stays above 5% for five minutes
    by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
-   `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
-   uses live load-balancer traffic, so it does not detect outages with no
+   `app_backend_5xx_duration_seconds` (in whole minutes) as needed. These
+   policies use live load-balancer traffic, so they do not detect outages with no
    requests. Load-balancer request metrics can take up to 210 seconds to
    appear after sampling. Time to page is roughly the configured duration
    plus metric lag, with additional time possible for evaluation and
@@ -2999,33 +4277,38 @@ backend and stop if anyone other than the canary principal has access.
    authorized to read that record and granted IAP access via
    `iap_access_members`, not a migration operator or the synthetic probe.
    Require HTTP 200 for both requests without following redirects, and the
-   expected app-info JSON for `/app/info`. Confirm retained hostnames also
-   serve authenticated API requests from DC. After the switch, confirm the
-   dedicated paging probe also gets HTTP 200 and app-info JSON from the
-   primary hostname now routed to DC. If not verified during the routed
-   staging rehearsal, check that approved read requests over the limit
+   expected app-info JSON for `/app/info` (integer `id` and string or null
+   `version`). Confirm retained hostnames also
+   serve authenticated API requests from DC. If the paging probe is configured,
+   confirm it gets HTTP 200 and app-info JSON from the primary hostname
+   now routed to DC, and require a fresh passing **Snowman signed-in IAP
+   read** result sampled after routing takes effect. Verify the live
+   probe policy is still enabled with every approved on-call channel
+   before ending the snooze. Keep the
+   pre-freeze checks on read-only DC through the verification hostname; the
+   Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
+   `GET /app/info` while either backend is in maintenance.
+   If not verified during the routed staging rehearsal, check that
+   approved read requests over the limit
    get HTTP 429 from the DC API Cloud Armor policy. Use a designated test
    source IP that does not share a NAT quota with routine callers. Before
    resuming writers, record the source IP, request count, interval, and
    HTTP results both below and above the threshold: approved requests
    succeed below it and receive HTTP 429 above it. DC API backend request
    logging is disabled; load-balancer logs are not required as evidence.
-   Once the DC API 5xx alert is active,
-   end the Cloud Run API 5xx snooze. End the synthetic paging snooze after
-   a fresh passing primary-host probe through DC. Keep the pre-switch synthetic checks
-   on the live Cloud Run host and on the read-only DC verification hostname
-   before the freeze; do not target the Cloud Run maintenance revision.
+   For the write-capable rehearsal and production failback, once the DC
+   API 5xx alert is active and these checks pass,
+   [end the freeze snooze](#end-the-freeze-snooze).
    If any post-switch verification fails in the write-capable rehearsal
    or production failback, freeze DC writes and immediately
    set `dc_failback.route_api = false`, clear
    `dc_failback.write_canary_verified`, and remove the temporary canary
    route if present. In both paths, keep public
    `/health` on DC; do not route it to the fenced Cloud SQL workload.
-   Before applying the rollback, end both
-   failback snoozes if still active. Confirm in Cloud Monitoring that the
-   Cloud Run API backend 5xx and main signed-in IAP synthetic paging
-   policies are enabled and no longer snoozed. Apply without restoring
-   Cloud SQL access. Verify the canary route is gone and let in-flight
+   If the failback snooze is still active,
+   [end it](#end-the-freeze-snooze) and verify that paging has resumed
+   before applying the route rollback. Apply without restoring Cloud SQL access.
+   Verify the canary route is gone and let in-flight
    canary writes drain before looking up the exact disposable record.
    Keep the Cloud SQL database fence in place for either path. The restored
    API must return the maintenance response on planned failback or HTTP 502
@@ -3049,7 +4332,7 @@ backend and stop if anyone other than the canary principal has access.
    passes. Verify the normal revision is still the latest ready revision,
    run `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`,
    and confirm 100% follows latest and still resolves to that revision.
-   End both snoozes if still active before resuming staging CI and writers.
+   [End the freeze snooze](#end-the-freeze-snooze) before resuming staging CI and writers.
    A failed rehearsal still blocks production failback.
 
 7. Once the primary API route is verified on DC, keep routine writers
@@ -3150,17 +4433,25 @@ and maintenance revision steps only; do not run DMS promotion or switch
 the API to DC. In both the healthy-DC and Cloud Run-only PITR branches,
 stop the linked adoption procedure after verifying the new maintenance
 pin and both workload logins. Do not follow its final instruction to
-complete fence handoff steps 2 and 3;
-follow the applicable PITR branch below. Keep priority 0 live until
-reverse replication is re-attested (healthy DC), or until reconciliation
-is complete and the pinned recovery revision is verified (Cloud Run-only).
-If the unconditional deny is not already live, apply
-just the Cloud Armor policy change in
-[step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
-on every configured Cloud Run API policy. Do not run the shared database
-fence or switch the API to DC. With that deny live, set
-`cloud_sql_instance_name` and import the restored instance into the existing
-Terraform resource address. Recreate or import the app and Liquibase IAM
+complete fence handoff steps 2 and 3; follow the applicable PITR branch
+below. Keep priority 0 live until reverse replication is re-attested
+(healthy DC), or until reconciliation is complete and the pinned
+recovery revision is verified (Cloud Run-only).
+
+Before applying the unconditional deny, verify an active
+[maintenance snooze](#create-a-maintenance-snooze) covering every policy
+in `maintenance_snooze_policy_names`; the expected 502 fails the signed-in
+probe. If the deny is already live, verify or start the snooze before
+continuing. Keep public uptime and DC API paging unsnoozed. If PITR is
+aborted, follow the [snooze cleanup](#end-the-freeze-snooze) without lifting the fences.
+If the deny is not already live, apply just the Cloud Armor policy change
+in [step 1 below](#apply-the-forced-api-deny). This PITR-only use does not
+require a completed probe DNS handoff; leave the DC API route off.
+Verify the priority-0 deny on every configured Cloud Run API policy.
+Do not run the shared database fence or switch the API to DC.
+With that deny live, set `cloud_sql_instance_name` and import the restored
+instance into the existing Terraform resource address.
+Recreate or import the app and Liquibase IAM
 database users. Restore and verify workload IAM using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
 and the forced deny still live, before applying the connector and revision
@@ -3217,8 +4508,16 @@ If either delta is unaccounted for, stop and preserve DC untouched.
 Before rebuilding DC reverse replication, complete step 2 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
 the priority-10 write deny on the primary and any configured pre-DNS
-Cloud Run API policies. Keep the priority-0 deny live through the rebuild
-and re-attestation.
+Cloud Run API policies. Set `pitr_healthy_dc = true` in the same plan
+that installs `return_api_read_only`. Keep the priority-10 deny in place
+for ordinary writers throughout the canary; only approved users on the
+[closed-by-default isolated listener](#verify-pitr-recovery-on-the-primary-hostname)
+may write. Close the listener and complete the verification below before
+lifting the public deny. Keep `pitr_healthy_dc = true` through that apply
+so an abort can restore the deny. Do not use this input for a return from
+DC. Neither rollback-window PITR path requires a completed probe DNS
+handoff to install the write deny. Keep the DC API route off and keep the
+priority-0 deny live through the healthy-DC rebuild and re-attestation.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
@@ -3243,6 +4542,10 @@ place, complete step 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
+While the maintenance revision still serves after the forced deny is
+removed, require a signed `GET /user/{id}` on the primary hostname to return the
+maintenance HTTP 503 with `Retry-After: 60` and `{"status":"DRAINED"}`.
+Do not require HTTP 200 until the verified non-maintenance revision serves.
 Require the verified DC health route before setting `return_tag_access`
 to `prepared` or `private`, and keep it there until tag access is
 `disabled` and the public Cloud Run invoker is restored. Complete the
@@ -3407,12 +4710,16 @@ service and require 100% `LATEST` traffic resolves to that same revision.
 Run health, the signed read, and the ordinary public write-deny checks
 again through the primary hostname. Only then review and apply removal
 of the recovery write denies, with no changes to Cloud Run or routing.
+On the healthy-DC path, keep `pitr_healthy_dc = true` in this apply.
 If the handoff or any check fails, restore the write deny and verified
 recovery pin; keep CI paused and stop.
 
 If any other check fails, close the isolated listener, keep or restore
 the public write deny and restore the verified maintenance pin;
 keep writers paused and, if it has not been retired, DC fenced.
+On an abort of healthy-DC recovery, keep `pitr_healthy_dc = true` and
+restore the write deny with `return_api_read_only = true` even if probe
+DNS handoff has not been attested. Verify the priority-10 deny is live.
 Never retry a POST whose outcome is unknown. If a POST gets no response,
 close the isolated listener and verify the public write deny is still live,
 then wait for in-flight write work to drain. Only then rerun the lookup
@@ -3421,16 +4728,31 @@ restored Cloud SQL; an earlier absence does not rule out a late commit.
 If the response was lost or API cleanup is unavailable, have the DBA
 delete only the verified ID and name after confirming a single match
 with no referencing projects. If identity or uniqueness is uncertain,
-stop without deleting anything. Resume routine writes and CI only after
-all canary and cleanup checks pass.
+stop without deleting anything. Keep the PITR snooze active through the
+drain, lookup and cleanup while recovery continues within the approved
+window. After the canary, cleanup and handoff checks pass, require a fresh
+passing main-host monitor result if configured and the probe DNS handoff
+is attested. Before DNS handoff, the monitor still follows primary DNS and
+does not verify the recovered Cloud Run revision. Instead, repeat the
+signed primary-host read pinned to the Cloud Run load balancer IP with
+`--resolve` and `--noproxy '*'`, and require HTTP 200 with the expected
+record and evidence that the verified recovery revision served the read.
+Clear `pitr_healthy_dc`
+only after those checks pass, then
+[end the PITR snooze](#end-the-freeze-snooze). Then resume routine writes
+and CI. If PITR is aborted instead, keep the applicable fences in place
+and follow the [abort snooze cleanup](#end-the-freeze-snooze) without waiting
+for a passing read.
 
 Before production cutover, run two separate timed staging rehearsals
 with the rollback window open:
 
 - **Healthy DC:** Use a restore point behind the DC replica's already-applied
   transactions and keep DC MySQL read-only and fenced. Record evidence
-  that DC was ahead. Preserve and reconcile the DC delta, rebuild reverse
-  replication, and verify and re-attest it before restoring normal traffic.
+  that DC was ahead. Preserve and reconcile the DC delta. Before rebuilding
+  reverse replication, install and verify the priority-10 write deny on
+  the primary and any configured pre-DNS API policies. Keep the priority-0
+  forced deny live through the rebuild and re-attestation.
 - **[Cloud Run-only](#recover-when-dc-cannot-serve-health):** Start with
   public `/health` routed to the read-only DC listener, then make that
   listener unavailable. Include the separate health-only saved-plan
@@ -3481,6 +4803,10 @@ pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
+Before fencing Cloud Run for DC failback, confirm the step 3 preflight.
+If the production signed-in probe is configured, stop unless
+`iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
+
 #### Apply the forced API deny
 
 1. Set `forced_failback_fence = true` and
@@ -3519,13 +4845,26 @@ enable private tag verification. Keep `return_tag_access = "disabled"`
 and verify through the primary hostname.
 
 1. Pause CI deployments, Liquibase runs, and routine writers;
-   wait for in-flight deploys and migrations to finish. Set
+   wait for in-flight deploys and migrations to finish. Before exposing
+   maintenance responses, verify an active
+   [maintenance snooze](#create-a-maintenance-snooze) for every policy in
+   `maintenance_snooze_policy_names`. Set
    `maintenance_mode = true`, `quartz_enabled = false`, and
    `return_api_read_only = true`. Save and apply a targeted API policy
    plan that adds only the priority-10 write deny to the primary policy.
    Verify it is live, and that the permanent pre-DNS deny is unchanged if
    configured, before adopting the restored instance;
    leave both DC routes and both failback fences off.
+   With this post-retirement write deny selected, Terraform can plan
+   recovery without a prior passing-probe attestation. Do not clear an
+   existing attestation or disable already-attested probe paging.
+   If the first probe is already deployed with bootstrap still set, keep
+   bootstrap set through recovery until a fresh pass. Do not use the
+   recovery plan to create the first probe: if the bootstrap plan has not
+   been applied and no probe resources exist, leave the probe inputs unset
+   (and bootstrap off) through the deny lift. Use the first-probe
+   procedure in [production paging preflight](#production-paging-preflight)
+   after normal service returns.
 2. Restore Cloud SQL into a fresh instance. Use only the instance import
    and IAM database user steps of
    [return-target adoption](#adopt-and-verify-the-return-target). Restore
@@ -3589,12 +4928,18 @@ and verify through the primary hostname.
    no-op. Review only; do not apply the saved plan. When opening and
    closing the isolated listener or removing the recovery deny, stop
    unless each plan leaves Cloud Run unchanged.
+   For a deployed probe without a prior attestation, require a fresh
+   pass against the pinned normal revision while the deny is still live.
+   Clear bootstrap if set, attest, and enable paging with the approved channels
+   in the plan that lifts the deny. An unattested first-probe configuration must not
+   be used to bypass the normal-mode paging checks.
    Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
    verify the exact serving revision and Quartz before opening the
    isolated listener, then require the signed checks, cleanup and closure
    before lifting the public deny or resuming. If a check
    fails, keep or restore the write deny and verified maintenance pin; do
-   not fall back to DC.
+   not fall back to DC. If PITR is aborted, follow the
+   [snooze cleanup](#end-the-freeze-snooze) without lifting the fences.
 
 ### Cloud SQL database fence for both failback paths
 
@@ -3608,7 +4953,11 @@ unreachable at any point, keep DC fenced and follow the GCP recovery
 path above; do not remove the channel or make DC writable without the
 completed audit and final live source checks.
 
-1. For planned failback, set `cloud_sql_failback_fence = true` and leave
+1. Before planning or applying the workload IAM fence, if the production
+   signed-in probe is configured, verify
+   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
+   Stop if the attestation is missing or false.
+   For planned failback, set `cloud_sql_failback_fence = true` and leave
    `forced_failback_fence = false` only after step 4 verifies public
    health on DC. Preserve the verified maintenance pin.
    For outage-forced failback, keep `forced_failback_fence = true`.
@@ -3729,6 +5078,58 @@ completed audit and final live source checks.
    not promote; reconcile before proceeding. Keep the fence active while
    DC is authoritative.
 
+The main-host signed-in probe can report the expected HTTP 502 without
+`Retry-After` while the API is blocked. This is not evidence the database
+fence or binlog audit passed. Cloud Run API 5xx and the burn policies are also in the
+time-boxed snooze; verify
+whether an edge response appears in the API 5xx policy's load-balancer series.
+An edge rejection does not reach the backend and does not count against the
+backend SLOs. Keep public uptime and DC API 5xx paging unsnoozed: the API-only
+block does not intercept health requests, but lost database access can still
+make Cloud Run `/health` fail before health moves to DC.
+
+### End the freeze snooze
+
+After successful cutover, return, or PITR, end the snooze once the required checks
+pass, including a manual signed-in main-host read against the serving API
+even without probe inputs. Require a fresh passing monitor result only when
+the signed-in monitor is configured. For first cutover, also verify its
+required channel attachments after the DNS handoff before ending the snooze.
+
+If return to Cloud Run is aborted after either public route moves to
+Cloud Run, keep the snooze active until both read-only DC routes are
+verified in the live URL map and have propagated. If both routes still
+serve DC when return is abandoned, end the snooze immediately.
+Do not wait for a passing signed-in read. If the read fails, page on-call
+and escalate with writers frozen; do not extend or recreate the snooze.
+
+If failback is aborted, freeze DC writes and end any active failback
+snooze **before applying the route rollback**. Do not wait for a passing
+read from the fenced API. Confirm in Cloud Monitoring that Cloud Run API
+backend 5xx, the four SLO burn policies, and the main signed-in IAP
+policy, if configured, are enabled and no longer snoozed. If those
+policies were snoozed separately, end all their active failback snoozes.
+
+If PITR is aborted, keep routine writers and CI paused and keep the
+applicable recovery fences in place. End all active PITR snoozes and cancel
+any scheduled replacements without waiting for a passing read. Confirm the
+policies in `maintenance_snooze_policy_names` are enabled and no longer
+snoozed so any continuing outage can page on-call.
+
+For every recorded snooze for this operation, including superseded ones,
+end it if still active. Use Monitoring > Alerting > Snoozes >
+**End now**, or
+`gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
+where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
+before it began, cancel the scheduled snooze. For each recorded name, rerun the `gcloud monitoring
+snoozes describe` and UTC-time checks in
+[Create a maintenance snooze](#create-a-maintenance-snooze): the end must be
+at or before the current time, or the interval must have zero duration if
+canceled before it began. Google retains the record. If the deadline arrives first, the
+snooze expires and alerting resumes; the post-switch checks still must pass.
+Burn alerts can still see maintenance 503s in their lookback windows after
+the snooze ends.
+
 ### Upgrade to MySQL 8.4 LTS after the rollback window
 
 Keep `cloud_sql_database_version = "MYSQL_8_0"` and
@@ -3811,6 +5212,12 @@ Security > Manage certificates**. Record the expiration of the active
 server certificate, not that of its CA, and schedule rotation at least
 60 days before expiry. Rehearse in staging and schedule a maintenance
 window outside migration or failback.
+
+The monthly reminder is the control for the 60-day deadline. The
+[Cloud SQL Monitoring metrics](https://cloud.google.com/monitoring/api/metrics_gcp_c#gcp-cloudsql)
+do not expose the active server certificate's expiry. Cloud SQL's
+[built-in expiration notices](https://cloud.google.com/sql/docs/mysql/configure-ssl-instance#server-certificates)
+are supplemental; this stack does not deploy a custom collector or expiry alert.
 
 1. Create a replacement certificate if Cloud SQL does not already have
    one available:
@@ -4017,11 +5424,17 @@ GTID containment and capture a fresh fenced DC boundary for the replication
 applier to prove before proceeding. Do not mark unapplied GTIDs as executed.
 
 Before any maintenance revision apply or route change that can expose
-maintenance on the main API, start time-bounded Cloud Monitoring snoozes
-for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
-alerts. Keep public uptime and DC alerts active, and continue checking
-signed-in reads while the main hostname still serves DC. End both snoozes
-if return is abandoned, before any route rollback. Complete step 1 of the
+maintenance on the main API, [create a time-bounded maintenance snooze](#create-a-maintenance-snooze)
+for every policy in `maintenance_snooze_policy_names`: Cloud Run API
+backend 5xx, all four SLO burn policies, and the main signed-in IAP
+paging policy if configured. Keep public uptime and DC alerts active,
+and continue checking signed-in reads while the main hostname still
+serves DC. If return is abandoned while both routes still serve DC,
+[end the snooze](#end-the-freeze-snooze) immediately. If either route has
+moved to Cloud Run, follow the applicable rollback in step 3 or 4 below:
+end the snooze as soon as both read-only DC routes are verified and have
+propagated. In either case, do not wait for a successful
+signed-in read; page on-call and escalate if it fails. Complete step 1 of the
 API fence handoff below before applying the connector and revision changes
 that depend on workload IAM.
 In both planned and forced return, keep both DC routes and any active
@@ -4070,6 +5483,9 @@ primary or `snowman-predns` on pre-DNS,
 `jsonPayload.statusDetails="denied_by_security_policy"`. A 502 by itself
 does not prove that Cloud Armor enforced this rule. Keep routine writers
 and CI paused and the fence in place if either log is missing or differs.
+Do not substitute TRACE or TRACK for the write canary. For separate
+method-hardening checks, Cloud Armor may return 502 or 403 before Jetty
+can return 405; an edge rejection does not verify Jetty's 405 behavior.
 
 Keep maintenance on, Quartz off, both routes unchanged,
 and routine Liquibase runs, client writes and CI paused. For each step,
@@ -4316,6 +5732,8 @@ still has 100%. Do not route any load-balancer hostname to the tag. Read
 `TAG_URL` from the exact `return-check` traffic target and `SERVICE_URL`
 from the live untagged service URL corresponding to that tag URL
 (the same hostname without the `return-check---` prefix).
+The public uptime and main-host signed-in monitor still check the serving
+DC routes; neither verifies the tagged revision.
 Check the live tag-to-revision mapping using the Cloud Run API, not the
 health response. Run the following immediately before and after executing
 the job; require it to print `true` both times:
@@ -4417,7 +5835,7 @@ in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
 and perform the verifier, tag, and IAM cleanup below without invoking
-promotion or moving routes. End both paging snoozes if return is abandoned.
+promotion or moving routes. End the maintenance snooze if return is abandoned.
 Do not stop the serving DC app or resume its scheduler while the Cloud Run
 scheduler could be active.
 
@@ -4459,7 +5877,18 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    to restore the health invoker. If promotion passed and
    `RETURN_REVISION` still has 100%, set both `dc_failback.route_health`
    and `dc_failback.route_api` to false and clear
-   `dc_failback.write_canary_verified` in an interactive apply. Acknowledge
+   `dc_failback.write_canary_verified` in an interactive apply. Just before
+   that apply, recheck the [maintenance snooze](#create-a-maintenance-snooze).
+   Require an active snooze per policy covering every name in the
+   current `maintenance_snooze_policy_names` output through the approved
+   route apply, propagation, and post-switch check window. If it is
+   missing, expired, or has incomplete coverage, recreate the affected
+   snoozes; if an interval is too short, extend that snooze in place or
+   replace it. If replacing a snooze, verify the replacement is active
+   for its policy, then end the superseded snooze if still active before
+   applying the route change. Keep both names for
+   [cleanup](#end-the-freeze-snooze).
+   Keep public uptime and DC API 5xx unsnoozed. Acknowledge
    `routes-ready` only after the routes are on Cloud Run. Do not route the
    public API to the maintenance revision during promotion.
 3. Require the helper's HTTPS health check to report `UP` for the exact
@@ -4470,13 +5899,21 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen, confirm the
    maintenance pin is restored, and restore both public routes to the
-   still-running DC app. In the same interactive apply, set
+   still-running DC app. If either route moved to Cloud Run, verify that
+   the maintenance snooze is active and covers every policy in
+   `maintenance_snooze_policy_names` through rollback propagation. In the
+   same interactive apply, set
    `dc_failback.route_health = true`, `dc_failback.route_api = true`,
    `dc_failback.api_read_only = true`, and
    `dc_failback.write_canary_verified = false`, even if the failed switch
-   left the prior canary attestation in place. End both snoozes before
-   applying the rollback; confirm DC health and signed-in reads before
-   investigating.
+   left the prior canary attestation in place. Verify the health route
+   and each API route point to their DC backends in the live URL map and
+   confirm both routes have propagated. [End the snooze](#end-the-freeze-snooze)
+   then if it is still active, without waiting for a successful signed-in
+   read. Check public health and a signed-in `GET /app/info` on the
+   primary hostname, with evidence both reached DC. If the signed-in
+   read fails, page on-call and escalate; do not extend or recreate the snooze. Leave DC read-only
+   and stop to investigate.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
    `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.
@@ -4484,8 +5921,31 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    the verified revision, and confirms that 100% latest-ready traffic still
    resolves to it. If the check fails, keep the verified pin, maintenance
    available, and writes frozen. Recheck public health, signed-in reads,
-   and the write deny before ending both snoozes. Then drain and stop
-   the DC app and confirm its JVM has exited.
+   and the write deny before ending the snoozes. Require a fresh passing
+   uptime result, a manual signed-in GET /app/info from each production
+   API caller, and a fresh passing main-host monitor result if configured.
+   If configured, also verify the live probe policy is enabled with every
+   approved on-call channel before ending the snoozes.
+   If any of these post-switch checks fails after traffic follows latest,
+   keep writers frozen and the Cloud Run write deny enabled. Verify that
+   the [maintenance snooze](#create-a-maintenance-snooze) is active and
+   covers every policy in `maintenance_snooze_policy_names` through
+   rollback propagation, in case Cloud Run serves maintenance before the
+   DC routes take effect. Restore
+   read-only DC routing first: in one interactive apply set
+   `dc_failback.route_health = true`, `dc_failback.route_api = true`,
+   `dc_failback.api_read_only = true`, and
+   `dc_failback.write_canary_verified = false`. Reject Cloud Run changes in
+   that apply. Verify the health route and each API route point to their DC
+   backends in the live URL map and confirm the routes have propagated.
+   [End the snooze](#end-the-freeze-snooze) then, without waiting for a
+   successful signed-in read. Check public health and a signed-in
+   `GET /app/info` on the primary hostname. If the signed-in read fails,
+   page on-call and escalate; do not extend or recreate the snooze. Require
+   both checks to pass with evidence they reached DC before pinning
+   `MAINTENANCE_REVISION`. Leave the DC API read-only and stop to investigate.
+   If all final return checks pass instead,
+   drain and stop the DC app and confirm its JVM has exited.
 
 #### Verify live reverse replication
 
@@ -4509,13 +5969,17 @@ DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
 
 For a return from DC, keep `return_api_read_only = true` through this
-check. If browser writers are in scope, run their production canaries
+check. When the production signed-in probe is configured, keep its DNS
+handoff attestation and paging enabled through the return, including
+after the API route moves back to Cloud Run. If browser writers are in
+scope, run their production canaries
 using the isolated final-hostname listener after this check passes.
 After all applicable canaries pass,
 [close the isolated listener](#close-the-isolated-browser-listener) if used.
 Only then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
-temporary Cloud Armor read grant. Then resume
+temporary Cloud Armor read grant.
+[End the freeze snooze](#end-the-freeze-snooze) if still active, then resume
 client writes and CI. Restore any needed revision tags only after verifying
 which revisions they expose.

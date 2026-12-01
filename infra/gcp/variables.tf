@@ -148,7 +148,7 @@ variable "require_cloud_sql_connector" {
 }
 
 variable "forced_failback_fence" {
-  description = "Block Cloud Run API traffic and remove Cloud SQL access for the app and Liquibase service accounts during outage-forced failback."
+  description = "Block Cloud Run API traffic and remove Cloud SQL access for the app and Liquibase service accounts during outage-forced failback or PITR."
   type        = bool
   default     = false
   nullable    = false
@@ -161,8 +161,18 @@ variable "cloud_sql_failback_fence" {
   nullable    = false
 
   validation {
-    condition     = !var.cloud_sql_failback_fence || !var.pitr_cloud_run_only
-    error_message = "Do not apply the Cloud SQL failback fence during Cloud Run-only PITR recovery."
+    condition     = !var.cloud_sql_failback_fence || !(var.pitr_cloud_run_only || var.pitr_healthy_dc)
+    error_message = "Do not apply the Cloud SQL failback fence during PITR recovery."
+  }
+
+  validation {
+    condition     = !var.cloud_sql_failback_fence || local.production_iap_probe_handoff_ready
+    error_message = "Set iap_synthetic_probe_dns_handoff_verified before applying the production database fence when the signed-in IAP probe is configured."
+  }
+
+  validation {
+    condition     = !var.cloud_sql_failback_fence || !var.reverse_replica_retired
+    error_message = "Do not apply the Cloud SQL failback fence after retiring the reverse replica."
   }
 }
 
@@ -179,14 +189,14 @@ variable "restore_workload_iam_under_forced_deny" {
 }
 
 variable "return_api_read_only" {
-  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
+  description = "Deny non-GET/HEAD requests and legacy project deletes on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
   type        = bool
   default     = false
   nullable    = false
 }
 
 variable "cutover_api_read_only" {
-  description = "Deny non-GET/HEAD requests on the primary Cloud Run API backend only during initial cutover canaries."
+  description = "Deny non-GET/HEAD requests and legacy project deletes on the primary Cloud Run API backend only during initial cutover canaries."
   type        = bool
   default     = false
   nullable    = false
@@ -609,7 +619,7 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend and Liquibase job alerts."
+  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend 5xx, Liquibase job, SLO burn-rate, latency, Pub/Sub dual publish, and optional signed-in probe alerts."
   type        = list(string)
   default     = []
   nullable    = false
@@ -752,7 +762,7 @@ variable "iap_access_members" {
 }
 
 variable "iap_synthetic_probe_service_account_email" {
-  description = "Existing service account email in this project used by the authenticated synthetic probe on the main API and optional DC verification backends."
+  description = "Existing dedicated service account email in this project used by the authenticated synthetic probe on the main API and optional DC verification backends."
   type        = string
   default     = null
 
@@ -783,6 +793,88 @@ variable "iap_synthetic_probe_service_account_email" {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : lower(var.iap_synthetic_probe_service_account_email) != local.return_verifier_email
     error_message = "Do not reuse the dedicated return verifier as the synthetic probe."
   }
+
+  validation {
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(concat(
+      [for workload in keys(local.workload_service_accounts) : "snowman-${workload}@${var.project_id}.iam.gserviceaccount.com"],
+      var.ci_deploy_service_account_email[*]
+    ), var.iap_synthetic_probe_service_account_email)
+    error_message = "Use a dedicated synthetic probe service account, not a Snowman workload or CI deploy service account."
+  }
+
+  validation {
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(
+      [for member in setunion(var.liquibase_executor_impersonators, toset([
+        "serviceAccount:${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com",
+        coalesce(var.liquibase_status_operator_member, "-"),
+      ])) : try(lower(member), "")],
+      "serviceaccount:${var.iap_synthetic_probe_service_account_email}"
+    )
+    error_message = "Do not reuse the Liquibase executor, an executor impersonator, or a status operator service account as the synthetic probe."
+  }
+}
+
+variable "iap_synthetic_probe_paging_enabled" {
+  description = "Attach notification channels to the main signed-in IAP probe policy. Defaults off; enable after a passing probe on the normal serving API (and DNS handoff in production), or during the staging paging drill."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !(var.iap_synthetic_probe_dns_handoff_verified || local.iap_probe_post_handoff) || (
+      var.iap_synthetic_probe_paging_enabled && length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    )
+    error_message = "Enable paging with non-empty on-call channels for the production signed-in IAP probe after DNS handoff and during failback, return, or recovery."
+  }
+
+  validation {
+    condition     = !var.iap_synthetic_probe_bootstrap || !var.iap_synthetic_probe_paging_enabled
+    error_message = "Leave probe paging disabled during first-probe bootstrap."
+  }
+}
+
+variable "iap_synthetic_probe_dns_handoff_verified" {
+  description = "Attest that primary DNS points to the IAP load balancer and the signed-in probe passes. Persist true in production tfvars after first cutover, including during DC failback and return."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !local.iap_probe_post_handoff || var.iap_synthetic_probe_dns_handoff_verified
+    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC, returning it to Cloud Run, or after closing the rollback window outside first-probe bootstrap."
+  }
+
+  validation {
+    condition     = !var.iap_synthetic_probe_bootstrap || !var.iap_synthetic_probe_dns_handoff_verified
+    error_message = "Clear first-probe bootstrap when attesting to a passing probe."
+  }
+}
+
+variable "iap_synthetic_probe_bootstrap" {
+  description = "Temporarily allow first deployment of an unattested, non-paging production probe after the rollback window has closed. Clear after the first passing result."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.iap_synthetic_probe_bootstrap || (
+      var.deployment_environment == "production" && !var.rollback_window_open && length(local.iap_probe) > 0 &&
+      !local.iap_probe_dc_transition && !var.forced_failback_fence &&
+      (!var.return_api_read_only || local.iap_probe_retired_pitr_fence)
+    )
+    error_message = "Use first-probe bootstrap only for a configured production probe after the rollback window closes, with no active transition fences except the post-retirement PITR write deny."
+  }
+}
+
+locals {
+  production_iap_probe_handoff_ready = var.deployment_environment != "production" || length(local.iap_probe) == 0 || var.iap_synthetic_probe_dns_handoff_verified
+
+  iap_probe_retired_pitr_fence = !var.rollback_window_open && var.reverse_replica_retired && var.return_api_read_only
+  iap_probe_dc_transition = try(var.dc_failback.route_api, false) || (
+    var.return_api_read_only && !var.pitr_cloud_run_only && !var.pitr_healthy_dc && !local.iap_probe_retired_pitr_fence
+  )
+  iap_probe_post_handoff = local.iap_probe_dc_transition || (!var.rollback_window_open && !var.iap_synthetic_probe_bootstrap && !local.iap_probe_retired_pitr_fence)
 }
 
 variable "manage_app_iap_settings" {
@@ -1177,6 +1269,21 @@ variable "pitr_cloud_run_only" {
   }
 }
 
+variable "pitr_healthy_dc" {
+  description = "Identify rollback-window PITR with healthy DC through recovery canary verification, including while the shared Cloud Run write fence is temporarily lifted."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.pitr_healthy_dc || (
+      var.rollback_window_open && !var.pitr_cloud_run_only &&
+      try(var.dc_failback.verification_domain != null && !var.dc_failback.route_api, false)
+    )
+    error_message = "Use healthy-DC PITR only during the open rollback window with a DC verification hostname and no DC API routing."
+  }
+}
+
 variable "cutover_reverse_replication_verified" {
   description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the active primary had no Quartz check-ins newer than 22.5 seconds. Reset before adopting another instance."
   type        = bool
@@ -1213,7 +1320,7 @@ variable "reverse_replica_retired" {
 
   validation {
     condition = !var.reverse_replica_retired || (
-      !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
+      !var.forced_failback_fence &&
       !var.cutover_api_read_only &&
       var.return_tag_access == "disabled" &&
       !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)

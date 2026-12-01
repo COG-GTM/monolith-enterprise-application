@@ -34,6 +34,7 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
+mock_provider "time" {}
 mock_provider "external" {}
 
 override_resource {
@@ -292,6 +293,32 @@ run "programmatic_iap_is_opt_in" {
   }
 
   assert {
+    condition = (
+      length(google_monitoring_uptime_check_config.iap_probe) == 0 &&
+      length(google_monitoring_alert_policy.iap_probe) == 0 &&
+      length(google_cloudfunctions2_function.iap_probe) == 0 &&
+      length(output.maintenance_snooze_policy_names) == 5 &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
+    )
+    error_message = "Without a programmatic client, keep public health monitoring and paging available for health-only rollback without a signed-in probe."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_custom_role.iap_probe_build) == 0 &&
+      length(random_id.iap_probe_build_role) == 0 &&
+      length(google_project_iam_member.iap_probe_build) == 0 &&
+      length(google_artifact_registry_repository.iap_probe) == 0 &&
+      length(google_artifact_registry_repository_iam_member.iap_probe_build) == 0 &&
+      length(google_storage_bucket_iam_member.iap_probe_build) == 0 &&
+      length(google_project_iam_member.iap_probe_staged_source) == 0 &&
+      length(time_sleep.iap_probe_build_iam) == 0
+    )
+    error_message = "Do not create the custom build role, its ID suffix, probe build grants, or IAM propagation wait when the probe is disabled."
+  }
+
+  assert {
     condition     = length(google_iap_web_backend_service_iam_member.synthetic_probe) == 0
     error_message = "Do not grant IAP access for an unconfigured synthetic probe."
   }
@@ -356,19 +383,44 @@ run "reject_duplicate_synthetic_probe_grant" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
-run "reject_duplicate_predns_synthetic_probe_grant" {
+run "reject_synthetic_probe_as_predns_writer" {
   command = plan
 
   variables {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
-    predns_hostname                           = "predns.snowman.example.org"
-    predns_iap_audience                       = "/projects/123456789012/global/backendServices/54321"
-    predns_iap_access_members                 = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+    predns_hostname                           = "pre.snowman.example.org"
+    predns_iap_access_members                 = ["serviceAccount:Snowman-Probe@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_synthetic_probe_as_dc_writer" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324,/projects/123456789012/global/backendServices/987654326"
+    }
+    dc_writer_replacement = {
+      hostname    = "writers.snowman.example.org"
+      iap_members = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+    }
+  }
+
+  expect_failures = [var.dc_writer_replacement]
 }
 
 run "reject_duplicate_dc_synthetic_probe_grant" {
@@ -394,6 +446,529 @@ run "reject_invalid_synthetic_probe_email" {
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_builder_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [google_service_account.iap_probe_build["read"]]
+}
+
+run "reject_app_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-app@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_executor_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-liquibase-executor@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_status_operator_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-status-operator@snowman-test.iam.gserviceaccount.com"
+    enable_liquibase_job                      = true
+    liquibase_status_operator_member          = "serviceAccount:snowman-status-operator@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_executor_impersonator_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    enable_liquibase_job                      = true
+    liquibase_executor_impersonators          = ["serviceAccount:Snowman-Probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_ci_deployer_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-ci@snowman-test.iam.gserviceaccount.com"
+    ci_deploy_service_account_email           = "snowman-ci@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_return_verifier_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "monitor_signed_in_iap_read" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  override_resource {
+    target          = google_compute_global_address.app
+    override_during = plan
+    values          = { address = "192.0.2.10" }
+  }
+
+  override_resource {
+    target          = random_id.iap_probe_build_role["read"]
+    override_during = plan
+    values          = { hex = "0123456789abcdef" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.iap_probe_build["read"]
+    override_during = plan
+    values = {
+      name = "projects/snowman-test/roles/snowmanIapProbeBuilder_0123456789abcdef"
+    }
+  }
+
+  override_resource {
+    target          = google_service_account.iap_probe_build["read"]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target          = google_artifact_registry_repository.iap_probe["read"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/locations/us-central1/repositories/snowman-iap-probe"
+    }
+  }
+
+  override_resource {
+    target          = google_cloudfunctions2_function.iap_probe["read"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe"
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.iap_probe["read"]
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-iap-read-test"
+    }
+  }
+
+  assert {
+    condition     = google_project_service.iap_probe["pubsub.googleapis.com"].service == "pubsub.googleapis.com"
+    error_message = "Enable the Pub/Sub API required by Cloud Monitoring synthetic monitors."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.iap_probe_build["read"].role_id == "snowmanIapProbeBuilder_0123456789abcdef" &&
+      toset(google_project_iam_custom_role.iap_probe_build["read"].permissions) == toset(["logging.logEntries.create"]) &&
+      google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build["read"].name &&
+      google_project_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
+      one(google_cloudfunctions2_function.iap_probe["read"].build_config).service_account == google_service_account.iap_probe_build["read"].name
+    )
+    error_message = "Grant only logging permissions at project scope to the dedicated function build account."
+  }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository.iap_probe["read"].format == "DOCKER" &&
+      google_artifact_registry_repository.iap_probe["read"].repository_id != google_artifact_registry_repository.snowman.repository_id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].build_config).docker_repository == google_artifact_registry_repository.iap_probe["read"].id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].repository == google_artifact_registry_repository.iap_probe["read"].repository_id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].project == var.project_id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].location == var.region &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].role == "roles/artifactregistry.writer" &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member
+    )
+    error_message = "Write probe images to the dedicated Docker repository; do not grant the builder access to the Snowman application repository."
+  }
+
+  assert {
+    condition = (
+      one(one(one(google_cloudfunctions2_function.iap_probe["read"].build_config).source).storage_source).bucket == google_storage_bucket.iap_probe["read"].name &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].bucket == google_storage_bucket.iap_probe["read"].name &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].role == "roles/storage.objectViewer" &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
+      google_project_iam_member.iap_probe_staged_source["read"].role == "roles/storage.objectViewer" &&
+      google_project_iam_member.iap_probe_staged_source["read"].member == google_service_account.iap_probe_build["read"].member &&
+      one(google_project_iam_member.iap_probe_staged_source["read"].condition).expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-123456789012-us-central1/objects/snowman-iap-probe/')"
+    )
+    error_message = "Grant object reads on the probe source bucket and limit reads on the managed staging bucket to this function's objects."
+  }
+
+  assert {
+    condition = (
+      time_sleep.iap_probe_build_iam["read"].create_duration == "120s" &&
+      toset(keys(time_sleep.iap_probe_build_iam["read"].triggers)) == toset(["logs", "images", "source", "staged_source"])
+    )
+    error_message = "Wait for all four categories of build grants before deploying the probe functions."
+  }
+
+  assert {
+    condition = (
+      toset([for source in data.archive_file.iap_probe["read"].source : source.filename]) ==
+      toset(["index.js", "read.js", "package.json", "package-lock.json"])
+    )
+    error_message = "Package only the probe entry point, read handler, and npm manifests."
+  }
+
+  assert {
+    condition = (
+      basename(data.archive_file.iap_probe["read"].output_path) ==
+      "snowman-iap-probe-${sha256(jsonencode({
+        for source in data.archive_file.iap_probe["read"].source : source.filename => source.content
+      }))}.zip" &&
+      google_storage_bucket_object.iap_probe["read"].source == data.archive_file.iap_probe["read"].output_path &&
+      google_storage_bucket_object.iap_probe["read"].name == "${data.archive_file.iap_probe["read"].output_sha256}.zip"
+    )
+    error_message = "Isolate the local ZIP by packaged source content while naming the uploaded object by the ZIP's SHA-256."
+  }
+
+  assert {
+    condition = (
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_LB_IP"] == output.load_balancer_ip &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:${var.iap_synthetic_probe_service_account_email}" &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
+      one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\""
+    )
+    error_message = "Use the foundation OAuth audience and keep the signed-in read within the probe account's exact-path IAP grant."
+  }
+
+  assert {
+    condition = (
+      one(one(google_monitoring_uptime_check_config.iap_probe["read"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["read"].id &&
+      google_monitoring_uptime_check_config.iap_probe["read"].period == "60s" &&
+      toset(keys(google_monitoring_uptime_check_config.iap_probe)) == toset(["read"]) &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
+    )
+    error_message = "Run the synthetic function every minute alongside the separate /health check."
+  }
+
+  assert {
+    condition = (
+      contains(google_monitoring_alert_policy.iap_probe["read"].notification_channels, "projects/snowman-test/notificationChannels/12345") &&
+      strcontains(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).filter, "metric.label.check_id = \"snowman-iap-read-test\"") &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).threshold_value == 1 &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "401/403")
+    )
+    error_message = "Alert through the existing channels on probe failure, with IAP triage guidance."
+  }
+
+  assert {
+    condition = (
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).duration == "120s" &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE" &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "only after the check has emitted its first result")
+    )
+    error_message = "Treat missing data as a failure for an established series and document the first-result prerequisite."
+  }
+
+  assert {
+    condition = (
+      one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE" &&
+      one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_MIN" &&
+      toset(one(one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).aggregations).group_by_fields) == toset(["metric.label.check_id"]) &&
+      one(one(google_monitoring_alert_policy.iap_probe["read"].conditions).condition_threshold).comparison == "COMPARISON_LT"
+    )
+    error_message = "Evaluate one series per check, not per revision, and preserve failures from any reporting revision."
+  }
+}
+
+run "reject_upload_with_mismatched_probe_source_checksum" {
+  command   = apply
+  state_key = "mismatched_probe_archive"
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  }
+
+  plan_options {
+    target = [google_storage_bucket_object.iap_probe["read"]]
+  }
+
+  override_resource {
+    target = google_storage_bucket_object.iap_probe["read"]
+    values = { md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  expect_failures = [google_storage_bucket_object.iap_probe["read"]]
+}
+
+run "defer_signed_in_iap_paging_before_dns_cutover" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    maintenance_mode                          = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.iap_probe["read"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/12345" }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0 &&
+      contains(keys(google_monitoring_uptime_check_config.iap_probe), "read") &&
+      contains(output.maintenance_snooze_policy_names, google_monitoring_alert_policy.iap_probe["read"].name)
+    )
+    error_message = "Keep the signed-in probe running and snoozable without attaching on-call channels before DNS cutover."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in concat(
+        values(google_monitoring_alert_policy.slo_burn),
+        [google_monitoring_alert_policy.app_backend_5xx, google_monitoring_alert_policy.health_uptime, google_monitoring_alert_policy.latency],
+      ) : toset(policy.notification_channels) == toset(var.notification_channels)
+    ])
+    error_message = "Deferring signed-in probe paging must not detach other policies' notification channels."
+  }
+}
+
+run "reject_muted_signed_in_probe_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
+run "reject_missing_signed_in_probe_channels_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = []
+  }
+
+  expect_failures = [var.project_id]
+}
+
+run "attach_signed_in_probe_channels_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "The live probe policy must have the approved on-call channels after handoff."
+  }
+}
+
+run "bootstrap_first_production_probe_after_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      contains(keys(google_monitoring_uptime_check_config.iap_probe), "read") &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+    )
+    error_message = "The first production probe after rollback-window closure must be able to run before its passing result enables paging."
+  }
+}
+
+run "reject_cleared_probe_handoff_after_production_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "reject_muted_probe_after_production_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
+run "reject_cleared_handoff_and_muted_probe_during_production_return_to_cloud_run" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    return_api_read_only                      = true
+    rollback_window_open                      = true
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = false
+      route_api    = false
+    }
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "reject_cleared_probe_handoff_on_production_dc_route" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = true
+      route_api               = true
+      api_read_only           = true
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
 }
 
 run "reject_cross_project_synthetic_probe_email" {
@@ -544,6 +1119,11 @@ run "protected_foundation" {
       ])
     )
     error_message = "The app must receive the credential-free broker URL and the two pinned Secret Manager credentials separately."
+  }
+
+  assert {
+    condition     = strcontains(file("${path.module}/README.md"), format("`%s`", var.jms_broker_url))
+    error_message = "The README broker URL example must match the fixture validated by this plan."
   }
 
   assert {
@@ -1295,6 +1875,102 @@ run "prepare_private_return_tag_access" {
   }
 }
 
+run "prepare_predns_verification_with_only_health_on_dc" {
+  command = plan
+
+  variables {
+    predns_hostname                           = "preflight.snowman.example.org"
+    predns_iap_access_members                 = ["user:canary@example.org"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+    iap_access_members                        = ["user:ordinary@example.org"]
+    additional_certificate_domains            = ["old.snowman.example.org"]
+    manage_cloud_run_ingress_policy           = true
+    return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access                         = "prepared"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      route_health            = true
+      route_api               = false
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.app
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman", generated_id = 987654321 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-predns", generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_cloud_run_v2_service_iam_member.public) == 0 &&
+      one(google_compute_backend_service.app.iap).enabled &&
+      one(google_compute_backend_service.predns[0].iap).enabled &&
+      !one(google_compute_backend_service.dc_health[0].iap).enabled &&
+      { for matcher in google_compute_url_map.app.path_matcher : matcher.name => matcher.default_service
+        if contains(["snowman", "snowman-predns", "snowman-retained-api"], matcher.name) } == {
+        "snowman"              = google_compute_backend_service.app.id
+        "snowman-predns"       = google_compute_backend_service.predns[0].id
+        "snowman-retained-api" = google_compute_backend_service.app.id
+      } &&
+      toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members &&
+      length(setintersection(toset(keys(google_iap_web_backend_service_iam_member.predns)), var.iap_access_members)) == 0 &&
+      { for test in google_compute_url_map.app.test : test.host => test.service if test.path == "/health" } == {
+        "snowman.example.org"           = google_compute_backend_service.dc_health[0].id
+        "preflight.snowman.example.org" = google_compute_backend_service.dc_health[0].id
+        "old.snowman.example.org"       = google_compute_backend_service.app.id
+      }
+    )
+    error_message = "While preparing the verifier, remove the public invoker, route exact primary and pre-DNS /health to unauthenticated DC health, and isolate pre-DNS API grants from primary callers."
+  }
+
+  assert {
+    condition = (
+      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "snowman.example.org" &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
+    )
+    error_message = "Moving only health to DC must not retarget the uptime check or either signed-in probe."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_cloudfunctions2_function.iap_probe)) == toset(["read", "dc"]) &&
+      alltrue([for probe in google_cloudfunctions2_function.iap_probe :
+        one(probe.service_config).ingress_settings == "ALLOW_INTERNAL_AND_GCLB"
+      ])
+    )
+    error_message = "Both probe functions must use internal and Cloud Load Balancing ingress to satisfy run.allowedIngress."
+  }
+}
+
 run "reject_quartz_before_reverse_replication_is_verified" {
   command = plan
 
@@ -1654,15 +2330,208 @@ run "reject_targeted_production_fence_without_paging_channels" {
   expect_failures = [var.project_id]
 }
 
+run "allow_targeted_production_pitr_deny_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+    pitr_cloud_run_only                       = true
+  }
+
+  plan_options {
+    target = [google_compute_security_policy.app["app"]]
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["app"].rule :
+      rule.action == "deny(502)" &&
+      one(rule.match).versioned_expr == "SRC_IPS_V1" &&
+      toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"])
+      if rule.priority == 0
+    ])
+    error_message = "A targeted PITR plan must install the unconditional Cloud Run API deny before the probe DNS handoff."
+  }
+}
+
+run "allow_production_healthy_dc_pitr_write_deny_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+    return_api_read_only                      = true
+    pitr_healthy_dc                           = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      route_api               = false
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+    )
+    error_message = "Healthy-DC PITR must install the write deny under priority 0 before the probe DNS handoff."
+  }
+}
+
+run "healthy_dc_pitr_keeps_recovery_mode_when_opening_writes_for_canary" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    pitr_healthy_dc                           = true
+    return_api_read_only                      = false
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition     = !anytrue([for rule in google_compute_security_policy.app["app"].rule : rule.priority == 10 && rule.action == "deny(502)"])
+    error_message = "Healthy-DC PITR must retain recovery mode while allowing the write canary."
+  }
+}
+
+run "healthy_dc_pitr_abort_restores_write_deny_before_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    pitr_healthy_dc                           = true
+    return_api_read_only                      = true
+    forced_failback_fence                     = false
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+    }
+  }
+
+  plan_options {
+    target = [google_compute_security_policy.app["app"]]
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+    )
+    error_message = "Aborting the PITR canary must be able to restore the write deny alone before probe DNS handoff."
+  }
+}
+
+run "allow_production_cloud_run_only_pitr_write_deny_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+    return_api_read_only                      = true
+    pitr_cloud_run_only                       = true
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+    )
+    error_message = "Cloud Run-only PITR must install the write deny under priority 0 before the probe DNS handoff."
+  }
+}
+
+run "reject_targeted_production_database_fence_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    cloud_sql_failback_fence                  = true
+  }
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  expect_failures = [var.cloud_sql_failback_fence]
+}
+
 run "allow_production_cutover_fence_with_paging_channels" {
   command = plan
 
   variables {
-    deployment_environment = "production"
-    api_rate_limit         = { count = 1200, interval_sec = 60 }
-    cutover_api_read_only  = true
-    notification_channels  = ["projects/snowman-test/notificationChannels/123"]
-    iap_access_members     = ["user:writer@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only                     = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members                        = ["user:writer@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
   }
 
   assert {
@@ -1690,6 +2559,59 @@ run "allow_production_cutover_fence_with_paging_channels" {
     ])
     error_message = "The cutover fence must also deny the legacy project-delete path on GET and HEAD."
   }
+
+  assert {
+    condition = alltrue([
+      for policy in concat(values(google_monitoring_alert_policy.slo_burn), [
+        google_monitoring_alert_policy.latency,
+      ]) : toset(policy.notification_channels) == toset(var.notification_channels)
+    ]) && length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+    error_message = "Production SLO burn and latency alerts must use on-call channels while the pre-handoff probe remains unpaged."
+  }
+}
+
+run "stage_missing_production_alerts_with_channels_before_startup_snooze" {
+  command = plan
+
+  variables {
+    deployment_environment                      = "production"
+    notification_channels                       = ["projects/snowman-test/notificationChannels/123"]
+    startup_maintenance_pending_snooze_policies = ["app-backend-5xx", "availability-fast", "iap-probe"]
+    iap_programmatic_client_id                  = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email   = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                     = true
+  }
+
+  assert {
+    condition = (
+      !google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels) &&
+      alltrue([
+        for key, policy in google_monitoring_alert_policy.slo_burn :
+        policy.enabled == (key != "availability-fast") && toset(policy.notification_channels) == toset(var.notification_channels)
+      ]) &&
+      !google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0 &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      length(output.maintenance_snooze_policy_names) == 6
+    )
+    error_message = "Stage only the missing policies without changing paging channels or excluding them from the snooze output."
+  }
+}
+
+run "reject_production_cutover_fence_with_pending_snooze_policies" {
+  command = plan
+
+  variables {
+    deployment_environment                      = "production"
+    notification_channels                       = ["projects/snowman-test/notificationChannels/123"]
+    api_rate_limit                              = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only                       = true
+    startup_maintenance_pending_snooze_policies = ["app-backend-5xx"]
+  }
+
+  expect_failures = [var.startup_maintenance_pending_snooze_policies]
 }
 
 run "allow_nonproduction_fence_without_paging_channels" {
@@ -1979,11 +2901,16 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
   command = plan
 
   variables {
-    rollback_window_open    = false
-    reverse_replica_retired = true
-    pitr_cloud_run_only     = false
-    maintenance_mode        = false
-    quartz_enabled          = true
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    pitr_cloud_run_only                       = false
+    maintenance_mode                          = false
+    quartz_enabled                            = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
+    manage_app_iap_settings                   = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
   }
 
   assert {
@@ -1992,6 +2919,28 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
       if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
     }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" }) && length(google_sql_user.reverse_replication) == 0
     error_message = "A retired replica permits normal API and Quartz operation without a reverse-replication account or verified live channel."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_slo.availability.goal == 0.995 &&
+      google_monitoring_slo.latency.goal == 0.95 &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue([for policy in google_monitoring_alert_policy.slo_burn : policy.enabled]) &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels) &&
+      toset(keys(google_monitoring_uptime_check_config.iap_probe)) == toset(["read"]) &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_monitoring_alert_policy.dc_api_backend_5xx) == 0 &&
+      length(output.maintenance_snooze_policy_names) == 6
+    )
+    error_message = "Retirement must preserve Cloud Run SLOs, normal paging, and the maintenance snooze list without DC verification or DC paging resources."
   }
 }
 
@@ -2044,6 +2993,19 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   expect_failures = [var.reverse_replica_retired]
 }
 
+run "reject_cloud_sql_failback_fence_after_reverse_replica_retirement" {
+  command = plan
+
+  variables {
+    rollback_window_open     = false
+    reverse_replica_retired  = true
+    cloud_sql_failback_fence = true
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+  }
+
+  expect_failures = [var.cloud_sql_failback_fence]
+}
+
 run "reject_reverse_replica_retirement_with_cutover_fence" {
   command = plan
 
@@ -2077,6 +3039,191 @@ run "post_retirement_pitr_keeps_health_public_and_fences_api_writes" {
     )
     error_message = "PITR after retirement must keep Cloud Run health public through the load balancer, retain workload grants, and fence writes without DC or tag access."
   }
+}
+
+run "plan_post_retirement_pitr_fence_before_probe_attestation" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition     = toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    error_message = "An unattested probe must not prevent the post-retirement PITR write deny."
+  }
+}
+
+run "deploy_probe_before_post_retirement_pitr" {
+  command   = apply
+  state_key = "retired_pitr_probe"
+
+  plan_options {
+    target = [google_cloudfunctions2_function.iap_probe["read"]]
+  }
+
+  override_resource {
+    target = google_service_account.iap_probe_build["read"]
+    values = { member = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  override_resource {
+    target = google_storage_bucket_object.iap_probe["read"]
+    values = { md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  override_resource {
+    target = google_cloudfunctions2_function.iap_probe["read"]
+    values = { id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe" }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+}
+
+run "plan_post_retirement_pitr_during_first_probe_bootstrap" {
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  plan_options {
+    target = [google_compute_security_policy.app, google_cloudfunctions2_function.iap_probe["read"]]
+  }
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
+      google_cloudfunctions2_function.iap_probe["read"].id == "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe"
+    )
+    error_message = "Post-retirement PITR must permit the write deny without replacing the deployed first probe."
+  }
+}
+
+run "reject_post_retirement_pitr_deny_lift_without_probe_attestation" {
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "plan_post_retirement_pitr_deny_lift_after_probe_attestation" {
+  command   = plan
+  state_key = "retired_pitr_probe"
+
+  override_data {
+    target = data.archive_file.iap_probe["read"]
+    values = {
+      output_md5    = "d41d8cd98f00b204e9800998ecf8427e"
+      output_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = false
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      !contains([for rule in google_compute_security_policy.app["app"].rule : rule.priority], 10) &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "After a passing probe is attested, the deny can lift with probe paging attached."
+  }
+}
+
+run "reject_muted_attested_probe_during_post_retirement_pitr" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    reverse_replica_retired                   = true
+    return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
 }
 
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
@@ -2738,6 +3885,11 @@ run "grant_ci_access_to_liquibase" {
       one(one(one(google_monitoring_alert_policy.liquibase_job_changes).conditions).condition_threshold).filter == "resource.type = \"cloud_run_job\" AND metric.type = \"logging.googleapis.com/user/${one(google_logging_metric.liquibase_job_changes).name}\""
     )
     error_message = "Alert on updates to either Liquibase job by any writer other than Terraform, including CI, and notify the configured channels."
+  }
+
+  assert {
+    condition     = length(output.maintenance_snooze_policy_names) == 5
+    error_message = "Liquibase job changes must stay outside the maintenance snooze list."
   }
 
   assert {
@@ -3742,6 +4894,328 @@ run "monitoring_only_health_route" {
   }
 }
 
+run "cloud_run_observability" {
+  command = plan
+
+  variables {
+    notification_channels              = ["projects/snowman-test/notificationChannels/12345"]
+    request_latency_threshold_ms       = 800
+    dual_publish_harness_resource_type = "gce_instance"
+    dual_publish_harness_instance_id   = "1234567890"
+    dual_publish_harness_location      = "us-central1-a"
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_slo.availability.goal == 0.995 &&
+      google_monitoring_slo.availability.rolling_period_days == 30 &&
+      google_monitoring_slo.availability.service == google_monitoring_custom_service.snowman.service_id &&
+      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter == "metric.type = \"loadbalancing.googleapis.com/https/backend_request_count\" AND resource.type = \"https_lb_rule\" AND resource.label.project_id = \"snowman-test\" AND resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"" &&
+      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).bad_service_filter == "${one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter} AND metric.label.response_code_class = \"500\"" &&
+      google_monitoring_slo.latency.goal == 0.95 &&
+      google_monitoring_slo.latency.rolling_period_days == 30 &&
+      google_monitoring_slo.latency.service == google_monitoring_custom_service.snowman.service_id &&
+      one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter == "metric.type = \"loadbalancing.googleapis.com/https/backend_latencies\" AND resource.type = \"https_lb_rule\" AND resource.label.project_id = \"snowman-test\" AND resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"" &&
+      one(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).range).max == 800
+    )
+    error_message = "Both rolling SLOs must use HTTPS load balancer metrics for the Cloud Run API backend only."
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue(flatten([
+        for key, expected in {
+          availability-fast = { windows = ["1h", "5m"], metric = "backend_request_count", signal = "response_code_class=\"500\"", threshold = " > 0.07200000" }
+          availability-slow = { windows = ["6h", "30m"], metric = "backend_request_count", signal = "response_code_class=\"500\"", threshold = " > 0.03000000" }
+          latency-fast      = { windows = ["1h", "5m"], metric = "backend_latencies_bucket", signal = "histogram_quantile(0.28000000,", threshold = " > 800" }
+          latency-slow      = { windows = ["6h", "30m"], metric = "backend_latencies_bucket", signal = "histogram_quantile(0.70000000,", threshold = " > 800" }
+          } : [
+          for index, window in expected.windows :
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "[${window}] offset 4m") &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "\"loadbalancing.googleapis.com/https/${expected.metric}\", monitored_resource=\"https_lb_rule\", project_id=\"snowman-test\", backend_target_name=\"${google_compute_backend_service.app.name}\"") &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.signal) &&
+          endswith(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.threshold) &&
+          length(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)) == 2
+        ]
+      ])) &&
+      alltrue([
+        for policy in concat(
+          values(google_monitoring_alert_policy.slo_burn),
+          [
+            google_monitoring_alert_policy.health_uptime,
+            google_monitoring_alert_policy.latency,
+          ]
+        ) :
+        toset(policy.notification_channels) == toset(var.notification_channels) &&
+        length(one(policy.documentation).content) > 0
+      ])
+    )
+    error_message = "Both objectives need one API-backend-scoped condition per tier joining the correct windows; policies must route to the existing channel and include triage documentation."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      endswith(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter, "metric.label.check_id = \"snowman-health-test\"") &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_COUNT_FALSE" &&
+      one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).threshold_value == 800 &&
+      one(one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_PERCENTILE_95"
+    )
+    error_message = "Direct incidents must fire on public uptime failures or service-wide p95."
+  }
+
+  assert {
+    condition = (
+      google_project_service.foundation["logging.googleapis.com"].service == "logging.googleapis.com" &&
+      length(google_logging_metric.integration_events) == 5 &&
+      alltrue([
+        for key, event in {
+          jms_transport_interrupted = "activemq_transport_interrupted"
+          jms_transport_resumed     = "activemq_transport_resumed"
+          rest_retries              = "client_system_rest_retry"
+        } :
+        strcontains(google_logging_metric.integration_events[key].filter, "resource.labels.service_name = \"snowman\"") &&
+        endswith(google_logging_metric.integration_events[key].filter, "jsonPayload.formattedMessage = \"${event}\"") &&
+        one(google_logging_metric.integration_events[key].metric_descriptor).metric_kind == "DELTA" &&
+        one(google_logging_metric.integration_events[key].metric_descriptor).value_type == "INT64" &&
+        strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${google_logging_metric.integration_events[key].name}")
+      ]) &&
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 12
+    )
+    error_message = "The dashboard must present uptime, request health and all four scoped integration event counters."
+  }
+
+  assert {
+    condition = alltrue([
+      for metric in [google_logging_metric.integration_events["dual_publish_unconfirmed"]] :
+      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND resource.labels.zone = \"us-central1-a\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
+      one(metric.metric_descriptor).metric_kind == "DELTA" &&
+      one(metric.metric_descriptor).value_type == "INT64" &&
+      one(one(metric.metric_descriptor).labels).key == "port" &&
+      metric.label_extractors == tomap({ port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" }) &&
+      one([
+        for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter
+        if widget.title == "Pub/Sub dual publishes unconfirmed (5m count)"
+      ]) == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND resource.label.zone = \"us-central1-a\" AND project = \"snowman-test\"" &&
+      alltrue([
+        for alert in [one(google_monitoring_alert_policy.dual_publish_unconfirmed)] :
+        alert.enabled &&
+        toset(alert.notification_channels) == toset(var.notification_channels) &&
+        length(output.maintenance_snooze_policy_names) == 5 &&
+        alltrue([
+          for threshold in one(alert.conditions).condition_threshold :
+          threshold.filter == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND resource.label.instance_id = \"1234567890\" AND resource.label.zone = \"us-central1-a\" AND project = \"snowman-test\"" &&
+          threshold.comparison == "COMPARISON_GT" &&
+          threshold.threshold_value == 0 &&
+          threshold.duration == "0s" &&
+          one(threshold.aggregations).alignment_period == "300s" &&
+          one(threshold.aggregations).per_series_aligner == "ALIGN_SUM"
+        ])
+      ])
+    ])
+    error_message = "Count scoped unconfirmed Pub/Sub copies by port only and page on any count without snoozing the alert."
+  }
+
+  assert {
+    condition = alltrue([
+      for metric in [google_logging_metric.integration_events["dual_publish_confirmed"]] :
+      metric.filter == "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"1234567890\" AND resource.labels.zone = \"us-central1-a\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishConfirmed\" AND severity = INFO" &&
+      one(metric.metric_descriptor).metric_kind == "DELTA" &&
+      one(metric.metric_descriptor).value_type == "INT64" &&
+      one(one(metric.metric_descriptor).labels).key == "port" &&
+      metric.label_extractors == tomap({ port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" })
+    ])
+    error_message = "Count confirmed Pub/Sub copies from the same harness resource with a port label only."
+  }
+
+  assert {
+    condition = alltrue([
+      for scope in ["monitored_resource=\"https_lb_rule\", project_id=\"snowman-test\", backend_target_name=\"${google_compute_backend_service.app.name}\""] :
+      alltrue([
+        for rate in ["sum(rate({\"loadbalancing.googleapis.com/https/backend_request_count\", ${scope}}[5m] offset 4m))"] :
+        alltrue([
+          for title, query in {
+            "API backend request rate (req/s)" = rate
+            "API backend 5xx fraction"         = "(sum(rate({\"loadbalancing.googleapis.com/https/backend_request_count\", ${scope}, response_code_class=\"500\"}[5m] offset 4m)) or 0 * ${rate}) / (${rate} > 0)"
+            "API backend p95 latency (ms)"     = "histogram_quantile(0.95, sum by (le) (rate({\"loadbalancing.googleapis.com/https/backend_latencies_bucket\", ${scope}}[5m] offset 4m)))"
+          } :
+          one([
+            for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+            widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery if widget.title == title
+          ]) == query
+        ])
+      ])
+    ])
+    error_message = "The dashboard must chart request rate, zero-filled 5xx fraction, and p95 latency for the Cloud Run API backend only."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_logging_metric.integration_events["jms_transport_resumed"].description, "including initial connections") &&
+      one([
+        for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter, "logging.googleapis.com/user/${google_logging_metric.integration_events["jms_transport_resumed"].name}")
+        if widget.title == "JMS transport resumed (includes initial connects; 5m count)"
+      ])
+    )
+    error_message = "The resumed metric and its chart must identify initial connections as part of the count."
+  }
+
+  assert {
+    condition = one([
+      for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+      (
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter == one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).filter &&
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.aggregation.crossSeriesReducer == "REDUCE_PERCENTILE_95" &&
+        toset(widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.aggregation.groupByFields) == toset(["resource.label.revision_name"])
+      )
+      if widget.title == "Cloud Run p95 latency by revision (ms)"
+    ])
+    error_message = "The dashboard must show p95 grouped by revision using the same metric filter as the latency alert."
+  }
+
+  assert {
+    condition = one([
+      for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+      (
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, "response_code_class=\"5xx\"") &&
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, " or 0 * sum(rate(") &&
+        endswith(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, " > 0)")
+      )
+      if widget.title == "Cloud Run 5xx fraction"
+    ])
+    error_message = "The 5xx chart must show zero without a 5xx series when there is traffic and leave the fraction undefined without traffic."
+  }
+}
+
+run "reject_harness_resource_type_that_changes_in_monitoring" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "dataflow_step"
+  }
+
+  expect_failures = [var.dual_publish_harness_resource_type]
+}
+
+run "scope_dual_publish_metrics_to_cloud_run_job" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_job_name      = "snowman-harness"
+    dual_publish_harness_location      = "us-central1"
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["dual_publish_confirmed", "dual_publish_unconfirmed"] :
+      startswith(google_logging_metric.integration_events[key].filter, "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"snowman-harness\" AND resource.labels.location = \"us-central1\" AND ")
+      ]) && strcontains(
+      one(one(one(google_monitoring_alert_policy.dual_publish_unconfirmed).conditions).condition_threshold).filter,
+      "resource.label.job_name = \"snowman-harness\" AND resource.label.location = \"us-central1\""
+    )
+    error_message = "Dual-publish metrics and paging must only match the configured Cloud Run job."
+  }
+}
+
+run "reject_cloud_run_harness_without_job_name" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_location      = "us-central1"
+  }
+
+  expect_failures = [var.dual_publish_harness_job_name]
+}
+
+run "reject_gce_harness_without_instance_id" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "gce_instance"
+    dual_publish_harness_location      = "us-central1-a"
+  }
+
+  expect_failures = [var.dual_publish_harness_instance_id]
+}
+
+run "reject_cloud_run_harness_without_location" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_job_name      = "snowman-harness"
+  }
+
+  expect_failures = [var.dual_publish_harness_location]
+}
+
+run "reject_gce_harness_without_zone" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "gce_instance"
+    dual_publish_harness_instance_id   = "1234567890"
+  }
+
+  expect_failures = [var.dual_publish_harness_location]
+}
+
+run "omit_dual_publish_monitoring_without_harness" {
+  command = plan
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
+  assert {
+    condition = (
+      !contains(keys(google_logging_metric.integration_events), "dual_publish_confirmed") &&
+      !contains(keys(google_logging_metric.integration_events), "dual_publish_unconfirmed") &&
+      length(google_monitoring_alert_policy.dual_publish_unconfirmed) == 0 &&
+      !strcontains(google_monitoring_dashboard.snowman.dashboard_json, "Pub/Sub dual publishes")
+    )
+    error_message = "No dual-publish metrics, alert or dashboard chart should exist without a scoped harness."
+  }
+}
+
+run "reject_invalid_monitoring_inputs" {
+  command = plan
+
+  variables {
+    request_latency_threshold_ms = 0
+  }
+
+  expect_failures = [var.request_latency_threshold_ms]
+}
+
+run "reject_latency_threshold_at_one_hour" {
+  command = plan
+
+  variables {
+    request_latency_threshold_ms = 3600000
+  }
+
+  expect_failures = [var.request_latency_threshold_ms]
+}
+
 run "public_health_uptime_pages_the_on_call_channels" {
   command = plan
 
@@ -3782,6 +5256,11 @@ run "failback_prepares_dc_without_switching_health" {
   command = plan
 
   variables {
+    maintenance_mode                          = true
+    quartz_enabled                            = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address = "10.80.2.25"
       port       = 8090
@@ -3819,6 +5298,36 @@ run "failback_prepares_dc_without_switching_health" {
       one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id
     )
     error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "before applying the Cloud Armor fence on the forced path") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "DC listener access log") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "while return tag access is prepared or private") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "X-Snowman-Health-Origin: cloud-run") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "10 requests per minute per source IP throttle on Cloud Run and DC") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "current published checker ranges and deployed rule priority") &&
+      alltrue([for alert in google_monitoring_alert_policy.slo_burn :
+        strcontains(one(alert.documentation).content, "maintenance_snooze_policy_names") &&
+        strcontains(one(alert.documentation).content, "applied both marker transactions") &&
+        strcontains(one(alert.documentation).content, "Cloud Armor API throttle 429s also stop at the edge and do not enter either backend SLO.")
+      ]) &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "End the failback snooze before applying the route rollback.") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "For either rollback, apply dc_failback.route_api = false and leave /health on DC.") &&
+      strcontains(one(google_monitoring_alert_policy.health_uptime.documentation).content, "API maintenance response for planned rollback or HTTP 502 for forced rollback with the Cloud Armor fence active") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "Protected API returned HTTP 429") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "frontend `https/request_count` if available") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "HTTP results below and above the threshold") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "do not require a Cloud Armor request log") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing result from this monitor on the serving backend") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "If failback is aborted, end the snooze before applying the route rollback; do not wait for a passing read.") &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
+    )
+    error_message = "Keep both alerts enabled during the drain, and document the expected maintenance response and health route rollback."
   }
 }
 
@@ -3966,6 +5475,118 @@ run "failback_switches_only_the_existing_uptime_route" {
     condition     = toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
     error_message = "The Cloud Run API backend alert must use the configured notification channels."
   }
+
+  assert {
+    condition     = google_monitoring_alert_policy.health_uptime.enabled
+    error_message = "Public uptime paging must stay enabled after the health route switches to DC."
+  }
+}
+
+run "keep_alerting_after_dc_health_handoff" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    maintenance_mode                          = true
+    quartz_enabled                            = false
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["availability-fast"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/1" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["availability-slow"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/2" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["latency-fast"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/3" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["latency-slow"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/4" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.iap_probe["read"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/5" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.app_backend_5xx
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/6" }
+  }
+
+  assert {
+    condition = (
+      length(output.maintenance_snooze_policy_names) == 6 &&
+      toset(output.maintenance_snooze_policy_names) == toset([
+        for id in range(1, 7) : "projects/snowman-test/alertPolicies/${id}"
+      ])
+    )
+    error_message = "The freeze snooze must target only Cloud Run API backend 5xx, the four SLO burn policies, and the main signed-in policy."
+  }
+
+  assert {
+    condition = toset(output.ticket_8_staging_snooze_policy_names) == toset([
+      for id in [1, 2, 3, 4, 6] : "projects/snowman-test/alertPolicies/${id}"
+    ])
+    error_message = "The Ticket 8 staging snooze must exclude the signed-in policy while covering backend 5xx and all burn policies."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue([
+        for policy in google_monitoring_alert_policy.slo_burn :
+        policy.enabled && strcontains(one(one(policy.conditions).condition_prometheus_query_language).query, "backend_target_name=\"snowman\"")
+      ]) &&
+      strcontains(google_monitoring_dashboard.snowman.dashboard_json, "resource.label.revision_name")
+    )
+    error_message = "Keep public uptime and Cloud Run API alerting enabled after DC takes the health route, with revision diagnostics intact."
+  }
 }
 
 run "configure_signed_in_dc_verification" {
@@ -3987,6 +5608,24 @@ run "configure_signed_in_dc_verification" {
       verification_domain     = "verify.snowman.example.org"
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
+  }
+
+  override_resource {
+    target          = google_storage_bucket_object.iap_probe["read"]
+    override_during = plan
+    values          = { generation = 1735689600123456, md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  override_data {
+    target          = data.archive_file.iap_probe["read"]
+    override_during = plan
+    values          = { output_md5 = "d41d8cd98f00b204e9800998ecf8427e" }
+  }
+
+  override_resource {
+    target          = google_cloudfunctions2_function.iap_probe["dc"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe-dc" }
   }
 
   override_resource {
@@ -4151,6 +5790,44 @@ run "configure_signed_in_dc_verification" {
     )
     error_message = "Pre-provision exact-path probe grants on both DC IAP backends, separately from migration callers and before API routing moves."
   }
+
+  assert {
+    condition     = one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
+    error_message = "Enabling DC verification must not retarget the signed-in synthetic read from the main API."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_object.iap_probe["read"].source_md5hash == null &&
+      google_storage_bucket_object.iap_probe["read"].md5hash == local.iap_probe_archive_base64md5["read"]
+    )
+    error_message = "Use the planned archive MD5 for the upload check without overriding the provider's drift detection."
+  }
+
+  assert {
+    condition = alltrue([
+      for probe in google_cloudfunctions2_function.iap_probe :
+      one(one(one(probe.build_config).source).storage_source).generation == google_storage_bucket_object.iap_probe["read"].generation
+    ])
+    error_message = "Pin both signed-in probe builds to the exact generation of the uploaded archive."
+  }
+
+  assert {
+    condition = (
+      google_cloudfunctions2_function.iap_probe["dc"].name == "snowman-iap-probe-dc" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables == tomap({
+        IAP_READ_URL = "https://verify.snowman.example.org/app/info"
+        IAP_AUDIENCE = output.iap_programmatic_client_id
+        IAP_LB_IP    = output.load_balancer_ip
+      }) &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
+      one(one(google_monitoring_uptime_check_config.iap_probe["dc"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["dc"].id &&
+      google_monitoring_uptime_check_config.iap_probe["dc"].period == "60s" &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      one(google_project_iam_member.iap_probe_staged_source["dc"].condition).expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-123456789012-us-central1/objects/snowman-iap-probe-dc/')"
+    )
+    error_message = "Monitor the DC read with the existing IAP identity and narrowly scoped build access, without paging for DC verification."
+  }
 }
 
 run "reject_dc_verification_without_synthetic_probe" {
@@ -4308,6 +5985,21 @@ run "grant_primary_api_callers_access_to_dc" {
       }
     )
     error_message = "Pre-provision both backends' caller grants without routing the primary hostname to DC or changing the DC operator grants."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      strcontains(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      alltrue([
+        for policy in google_monitoring_alert_policy.slo_burn :
+        strcontains(one(one(policy.conditions).condition_prometheus_query_language).query, "backend_target_name=\"${google_compute_backend_service.app.name}\"")
+      ]) &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info" &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"])
+    )
+    error_message = "Granting primary callers access on DC must not retarget Cloud Run SLOs or either signed-in monitor, or add a DC verification alert."
   }
 }
 
@@ -4512,6 +6204,17 @@ run "route_primary_api_and_health_to_dc" {
 
   assert {
     condition = (
+      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "new.snowman.example.org" &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      one([for route in google_compute_url_map.app.test : route.service if route.host == "new.snowman.example.org" && route.path == "/health"]) == google_compute_backend_service.dc_health[0].id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://new.snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
+    )
+    error_message = "Keep uptime on primary /health through the DC route move and keep both signed-in probes on their own hostnames when a pre-DNS host is configured."
+  }
+
+  assert {
+    condition = (
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
       alltrue([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "allow"])
     )
@@ -4582,6 +6285,37 @@ run "route_primary_api_and_health_to_dc" {
       ])
     )
     error_message = "Keep the Cloud Run alert unchanged and create a separate DC API alert when routing moves."
+  }
+
+  assert {
+    condition = (
+      toset(one(one(one(google_iap_settings.dc_api_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      toset(one(one(one(google_iap_settings.dc_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == var.iap_programmatic_client_id &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_AUDIENCE"] == var.iap_programmatic_client_id
+    )
+    error_message = "Both probes must mint caller ID tokens for the shared OAuth client registered on the two distinct DC IAP backends, not for their assertion audiences."
+  }
+
+  assert {
+    condition = (
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://new.snowman.example.org/app/info" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info" &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      strcontains(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      strcontains(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter, "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"") &&
+      alltrue([
+        for policy in google_monitoring_alert_policy.slo_burn :
+        strcontains(one(one(policy.conditions).condition_prometheus_query_language).query, "backend_target_name=\"${google_compute_backend_service.app.name}\"")
+      ])
+    )
+    error_message = "After API failback, the existing paging probe must stay on the primary hostname while the SLOs and burn alerts remain Cloud Run-only."
+  }
+
+  assert {
+    condition     = length(output.maintenance_snooze_policy_names) == 6
+    error_message = "Routing the API to DC must not add the separate DC 5xx policy to the freeze snooze."
   }
 }
 

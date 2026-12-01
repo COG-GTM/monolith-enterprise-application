@@ -23,11 +23,31 @@ output "predns_backend_iap_audience" {
   value       = local.predns_backend_audience
 }
 
+
+locals {
+  api_maintenance_snooze_policy_names = concat(
+    [for policy in google_monitoring_alert_policy.slo_burn : policy.name],
+    [google_monitoring_alert_policy.app_backend_5xx.name],
+  )
+}
+
+output "maintenance_snooze_policy_names" {
+  description = "Create one cutover, failback, or return snooze per policy name: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
+  value = concat(
+    local.api_maintenance_snooze_policy_names,
+    [for key, policy in google_monitoring_alert_policy.iap_probe : policy.name if key == "read"],
+  )
+}
+
+output "ticket_8_staging_snooze_policy_names" {
+  description = "Create one staging-only Ticket 8 snooze per policy name: API backend 5xx and all SLO burn policies, excluding the main signed-in probe so it can page."
+  value       = var.deployment_environment == "staging" ? local.api_maintenance_snooze_policy_names : []
+}
+
 output "cloud_sql_instance_name" {
   description = "Name of the active Cloud SQL instance for administration."
   value       = google_sql_database_instance.snowman.name
 }
-
 output "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name for administration through a connector."
   value       = google_sql_database_instance.snowman.connection_name
