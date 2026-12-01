@@ -114,7 +114,7 @@ jobs:
       - name: Build simulated DC and Liquibase images
         run: docker compose build
       - name: Build the production application image
-        if: '!inputs.prepare_dc_return && !inputs.update_dc_return'
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
         run: docker build --target app --tag snowman-ci-release-app .
       - name: Start the simulated DC
         run: docker compose up --no-build --force-recreate -d
@@ -129,7 +129,7 @@ jobs:
           MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
           python3 scripts/dc/smoke.py --maintenance
       - name: Smoke-test the production application entrypoint
-        if: '!inputs.prepare_dc_return && !inputs.update_dc_return'
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
         run: |
           set -euo pipefail

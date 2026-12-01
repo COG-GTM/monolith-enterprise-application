@@ -722,7 +722,11 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
         for step in ("Build the production application image", "Smoke-test the production application entrypoint"):
             block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
-            self.assertIn("if: '!inputs.prepare_dc_return && !inputs.update_dc_return'", block)
+            self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
+        for step in ("Build simulated DC and Liquibase images", "Smoke-test all Snowman endpoints",
+                     "Smoke-test enforced user ownership", "Smoke-test maintenance mode"):
+            block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+            self.assertNotIn("if:", block)
         for step in ("- name: Export the release images", "- uses: actions/upload-artifact@"):
             block = caller.split(step, 1)[1].split("\n      - ", 1)[0]
             self.assertRegex(block, r"(?m)^ *if: .*&& !inputs\.prepare_dc_return &&")
