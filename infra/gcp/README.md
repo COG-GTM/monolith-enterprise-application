@@ -546,7 +546,9 @@ through planning, apply, and the digest checks below.
 
 Review the saved plan and run this gate before applying that same file.
 The gate rejects changes outside its database-resource allowlist and
-changes to an existing instance's Cloud SQL database version. It also
+changes to an existing instance's Cloud SQL database version. It rejects
+deletion or replacement of app or Liquibase Cloud SQL grants and IAM
+database users. It also
 rejects account or secret-version changes unless connector enforcement is
 REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
