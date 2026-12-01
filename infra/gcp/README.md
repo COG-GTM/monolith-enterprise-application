@@ -1556,12 +1556,13 @@ write access.
 Set `liquibase_executor_impersonators` only to named users or service
 accounts that operate the guarded execution flow outside CI's control.
 The default is empty. The executor can read, run and poll only the two
-Liquibase jobs, without overrides or updates. Running the stored job
-without overrides does not require `actAs` on its runtime account.
+Liquibase jobs, without execution overrides. It can update only the
+update job, not the status job.
 IAM does not enforce the jq guard. Before enabling releases, verify
 effective IAM, including inherited and group grants: CI and principals
-it controls must not be able to execute either job, directly or through
-impersonation. Keep the guard, baseline, and executor access outside CI's
+it controls must not be able to update or execute either job or act as
+the Liquibase runtime, directly or through impersonation.
+Keep the guard, baseline, and executor access outside CI's
 control; do not make executor credentials available to the CI publish step.
 
 Apply the same check before running the status job, using
