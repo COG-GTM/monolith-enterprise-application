@@ -21,12 +21,14 @@ DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
 
 def request(method, path, *, payload=None, payload_size=None, form=None, plain_text=None,
-            assertion=None, sec_fetch_site=None, timeout=10):
+            assertion=None, sec_fetch_site=None, origin=None, timeout=10):
     req = Request(BASE_URL + path, method=method)
     if assertion is not None:
         req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
     if sec_fetch_site is not None:
         req.add_header("Sec-Fetch-Site", sec_fetch_site)
+    if origin is not None:
+        req.add_header("Origin", origin)
     if payload is not None:
         req.data = json.dumps(payload).encode()
         if payload_size is not None:
@@ -331,14 +333,16 @@ def check_legacy_user_access():
         missing_update = expect("POST", "/user/update", 500, payload={**update, "userId": missing_id})
         check(existing_update == missing_update == b"", "Unsigned legacy user updates did not return empty bodies")
         check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned legacy update changed the user")
-        expect("DELETE", f"{path}/delete", 401)
+        bound_delete = expect("DELETE", f"{path}/delete", 200)
         check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned delete changed the bound user")
         check(sql(f"SELECT iap_subject FROM user WHERE id = {user_id}") == subject, "Unsigned delete changed the IAP binding")
     with user_fixture(bound=False) as (user_id, _, _):
         path = f"/user/{user_id}"
-        expect("DELETE", f"{path}/delete", 200)
+        unbound_delete = expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
-        expect("DELETE", f"{path}/delete", 200)
+        missing_delete = expect("DELETE", f"{path}/delete", 200)
+        check(bound_delete == unbound_delete == missing_delete == b"",
+              "Unsigned legacy user deletes did not return empty bodies")
     with user_fixture() as (user_id, _, _):
         path = f"/user/{user_id}"
         admin = sign_iap_assertion("smoke-admin")
@@ -346,8 +350,8 @@ def check_legacy_user_access():
         expect("GET", path, 404, assertion=admin)
     print("Legacy /user smoke passed (unsigned read 401, signed owner read 200 without password, "
           "signed non-owner update/delete 403, signed owner update 500, signed admin delete 200; "
-          "unsigned create/update 500, unsigned bound delete 401 with binding preserved, "
-          "unsigned unbound first and repeat delete 200)", flush=True)
+          "unsigned create/update 500, unsigned bound, unbound, and missing deletes return empty 200; "
+          "bound user and binding preserved)", flush=True)
 
 
 def check_user_ownership():
@@ -470,6 +474,9 @@ def main():
             expect("POST", "/client/new", 403, payload=create, assertion=writer, sec_fetch_site=site)
             check(sql(f"SELECT COUNT(*) FROM client WHERE client_name = '{client_name}'") == "0",
                   f"{site} write created a client despite HTTP 403")
+        expect("POST", "/client/new", 403, payload=create, assertion=writer, origin="https://other.example.test")
+        check(sql(f"SELECT COUNT(*) FROM client WHERE client_name = '{client_name}'") == "0",
+              "Disallowed Origin write created a client despite HTTP 403")
         expect("POST", "/client/new", 200, payload=create, assertion=writer)
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         client_path = f"/client/{client_id}"

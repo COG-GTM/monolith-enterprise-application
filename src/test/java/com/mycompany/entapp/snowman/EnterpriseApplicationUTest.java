@@ -108,6 +108,21 @@ public class EnterpriseApplicationUTest {
     }
 
     @Test
+    public void connectorBindsToLoopbackOnlyWhenConfigured() throws Exception {
+        var server = new Server();
+        assertEquals(null, EnterpriseApplication.httpConnector(server, 0, null).getHost());
+        assertEquals(null, EnterpriseApplication.httpConnector(server, 0, " ").getHost());
+        var connector = EnterpriseApplication.httpConnector(server, 0, "127.0.0.1");
+        connector.open();
+        try {
+            var listener = (java.nio.channels.ServerSocketChannel) connector.getTransport();
+            assertTrue(((InetSocketAddress) listener.getLocalAddress()).getAddress().isLoopbackAddress());
+        } finally {
+            connector.close();
+        }
+    }
+
+    @Test
     public void drainOnlyAcceptsExplicitBooleanValues() {
         assertTrue(EnterpriseApplication.applicationHandler(null) instanceof WebAppContext);
         assertTrue(EnterpriseApplication.applicationHandler("false") instanceof WebAppContext);

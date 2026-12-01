@@ -50,6 +50,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -125,6 +126,11 @@ public class UserHttpUTest {
 
     private MockMvc resourceMvc(boolean enforced, boolean cloudRun, UnsignedApiReadBudget budget,
             ApplicationInfoService appInfoService) {
+        return resourceMvc(enforced, cloudRun, budget, appInfoService, "", false);
+    }
+
+    private MockMvc resourceMvc(boolean enforced, boolean cloudRun, UnsignedApiReadBudget budget,
+            ApplicationInfoService appInfoService, String allowedWriteOrigins, boolean loopbackProxy) {
         var identity = new IapIdentity(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         var clientEndpoint = new ClientRestEndpoint();
@@ -138,7 +144,8 @@ public class UserHttpUTest {
         var builder = appInfoService == null
             ? MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint)
             : MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint, appInfoEndpoint);
-        builder.addFilters(cloudRun ? new CloudRunIapFilter(identity) : new CloudRunIapFilter());
+        builder.addFilters(new CloudRunIapFilter(cloudRun ? identity : null,
+            AUDIENCE + ", https://verification.example.test:8443/iap", allowedWriteOrigins, loopbackProxy));
         return builder.addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
                 new UserIapInterceptor(identity, enforced, budget, cloudRun), new RequestBodyLimitFilter.Enforce()).build();
@@ -219,6 +226,77 @@ public class UserHttpUTest {
         app.perform(head("/unknown").header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", "same-site"))
             .andExpect(status().isNotFound());
         verify(clientService, times(2)).deleteClient(1);
+    }
+
+    @Test
+    public void originAndRefererFallbackAppliesToSignedWritesInBothModes() throws Exception {
+        String jwt = assertion(OWNER);
+        for (var app : List.of(resourceMvc(true, true), resourceMvc(false, false))) {
+            for (String origin : List.of("https://evil.test", "http://localhost:81", "null",
+                    "https://verification.example.test", "http://localhost/path", "https:opaque")) {
+                app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt).header("Origin", origin)
+                        .header("Referer", "http://localhost/"))
+                    .andExpect(status().isForbidden()).andExpect(header().string("Cache-Control", "no-store"));
+            }
+            app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+                    .header("Referer", "https://evil.test/path"))
+                .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(clientService);
+        for (var app : List.of(resourceMvc(true, true), resourceMvc(false, false))) {
+            app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt).header("Origin", "http://LOCALHOST:80"))
+                .andExpect(status().isOk());
+            app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+                    .header("Origin", "https://verification.example.test:8443"))
+                .andExpect(status().isOk());
+            app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+                    .header("Referer", "http://localhost/form?draft=1"))
+                .andExpect(status().isOk());
+        }
+        verify(clientService, times(6)).deleteClient(1);
+    }
+
+    @Test
+    public void tlsForwardingUsesThePublicOriginOnlyFromTrustedSources() throws Exception {
+        String jwt = assertion(OWNER);
+        var budget = new UnsignedApiReadBudget(4, 10);
+        var cloud = resourceMvc(true, true, budget, null, "https://predns.example.test", false);
+        var dc = resourceMvc(false, false, budget, null, "", true);
+        var directDc = resourceMvc(false, false);
+        String host = "api.example.test";
+        String origin = "https://" + host;
+        for (var app : List.of(cloud, dc)) {
+            app.perform(delete("/client/1").with(request -> {
+                request.setServerName(host);
+                request.setRemoteAddr("127.0.0.1");
+                return request;
+            }).header(ASSERTION_HEADER, jwt).header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", host).header("Origin", origin)).andExpect(status().isOk());
+            app.perform(delete("/client/1").with(request -> {
+                request.setServerName(host);
+                request.setRemoteAddr("127.0.0.1");
+                return request;
+            }).header(ASSERTION_HEADER, jwt).header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", host).header("Origin", "https://foreign.example.test"))
+                .andExpect(status().isForbidden());
+        }
+        cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+            .header("Origin", "https://predns.example.test")).andExpect(status().isOk());
+        for (String site : List.of("same-site", "cross-site")) {
+            cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+                .header("Origin", "https://predns.example.test").header("Sec-Fetch-Site", site))
+                .andExpect(status().isForbidden());
+        }
+        cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt).header("X-Forwarded-Proto", "https")
+            .header("X-Forwarded-Host", host).header("Origin", origin)).andExpect(status().isForbidden());
+        for (var entry : List.of(Map.entry(dc, "192.0.2.8"), Map.entry(directDc, "127.0.0.1"))) {
+            entry.getKey().perform(delete("/client/1").with(request -> {
+                request.setRemoteAddr(entry.getValue());
+                return request;
+            }).header(ASSERTION_HEADER, jwt).header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", host).header("Origin", origin)).andExpect(status().isForbidden());
+        }
+        verify(clientService, times(3)).deleteClient(1);
     }
 
     @Test
@@ -407,7 +485,6 @@ public class UserHttpUTest {
             .andReturn().getResponse().getContentAsString();
         assertFalse(body.contains("password"));
         assertFalse(body.contains("never-serialize-this"));
-        when(service.deleteUnboundUser(2)).thenReturn(true);
         dc.perform(delete("/user/2/delete")).andExpect(status().isOk());
         dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
         dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
@@ -452,7 +529,6 @@ public class UserHttpUTest {
     @Test
     public void userReadAndWriteResponsesNeverExposePasswordsInEitherMode() throws Exception {
         String owner = assertion(OWNER);
-        when(service.deleteUnboundUser(1)).thenReturn(true);
         when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true);
         for (String setting : new String[]{"true", "false"}) {
             boolean enforced = UserOwnership.resolve(setting, null);
@@ -683,7 +759,6 @@ public class UserHttpUTest {
     @Test
     public void legacyDeleteIsIdempotentButEnforcedAdminStillGetsNotFound() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
-        when(service.deleteUnboundUser(1)).thenReturn(true);
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         verify(service, times(2)).deleteUnboundUser(1);
@@ -693,14 +768,16 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void legacyUnsignedDeleteOfBoundUserRequiresIap() throws Exception {
+    public void legacyUnsignedDeleteDoesNotDistinguishUserIds() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
-        var response = dc.perform(delete("/user/1/delete")).andExpect(status().isUnauthorized())
-            .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
-        assertEquals("", response.getContentAsString());
-        verify(service).deleteUnboundUser(1);
-        verify(service, never()).deleteUser(1);
-        verify(service, never()).findUser("1");
+        for (int id : List.of(1, 2, 999999)) {
+            var response = dc.perform(delete("/user/" + id + "/delete")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
+            assertEquals("", response.getContentAsString());
+            verify(service).deleteUnboundUser(id);
+            verify(service, never()).deleteUser(id);
+            verify(service, never()).findUser(Integer.toString(id));
+        }
     }
 
     @Test

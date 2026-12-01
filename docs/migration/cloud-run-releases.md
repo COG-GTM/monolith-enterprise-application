@@ -512,8 +512,9 @@ probes, never evidence of health.
    Keep the verification hostname read-only during the parallel rollout.
    In the staging legacy-DC smoke with ownership enforcement off, verify
    an unsigned `DELETE /user/{id}/delete` removes an approved disposable
-   unbound user (HTTP 200). For an approved bound fixture, require
-   HTTP 401 and confirm both the row and its `user.iap_subject` remain.
+   unbound user (empty HTTP 200). Require the same empty HTTP 200 for
+   missing and bound users; for an approved bound fixture, confirm both
+   the row and its `user.iap_subject` remain.
    Do not use unsigned deletes as a general reader or writer canary.
    Before retiring the old listener, verify that all client and project
    readers have moved to an approved replacement serving their routes.

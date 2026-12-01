@@ -77,7 +77,7 @@ The packaged JAR does not supply defaults; containers launch Java directly.
 ### Simulate the data center locally
 
 With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
-ActiveMQ Classic, and a stub for the legacy client-system:
+ActiveMQ Classic 6.3.3, and a stub for the legacy client-system:
 
 ```sh
 docker compose up --build --force-recreate -d
@@ -92,7 +92,10 @@ the HTTPS stub and MySQL on the Compose network. Snowman and Liquibase use
 that CA to verify MySQL's identity.
 ActiveMQ only listens for OpenWire on the Compose network; the web console and
 Jolokia are disabled. Only Snowman is published to the host, at
-`http://127.0.0.1:8090`. The database credentials and seeded records are for
+`http://127.0.0.1:8090`. This simulator has no TLS listener; Jetty binds
+inside the container so Docker can publish it on host loopback. Hardened DC
+instead uses the same-host loopback bind and TLS listener described below.
+The database credentials and seeded records are for
 this disposable local setup only. On stack startup, the certs service renews
 the certificates and Java truststore if any certificate expires within 24
 hours. Use `--force-recreate` when bringing up an existing stack so MySQL,
@@ -422,8 +425,9 @@ mvn compile liquibase:update
 The Maven Liquibase plugin requires `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD`. The password may be unset or empty only for Cloud SQL IAM
 socket-factory URLs. There are no local database defaults.
-Do not embed credentials in the URL; pass them separately so Liquibase does not
-log them.
+Do not embed credentials (including MySQL MFA keys `password1`,
+`password2`, and `password3`) in the URL; pass credentials separately so
+Liquibase does not log them.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
@@ -460,6 +464,7 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
+| `HTTP_BIND_ADDRESS` | Unset (all interfaces); bind hardened DC behind its same-host TLS listener to `127.0.0.1` |
 | `JDBC_URL` | Required |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
@@ -473,6 +478,7 @@ environment variables with these local development defaults:
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared unsigned read limit for DC `/project` and `/app/info`, capped at one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
+| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins without paths, consulted only when `Sec-Fetch-Site` is absent |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before route and method matching; DC matches first. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
@@ -557,9 +563,16 @@ Every Cloud Run response to an IAP-verified request carries
 `Cache-Control: no-store` and `Vary: X-Goog-IAP-JWT-Assertion`.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
-return HTTP 403 if `Sec-Fetch-Site` is `cross-site` or `same-site`.
-Same-origin forms remain supported. Programmatic IAP clients do not need
-to send fetch metadata.
+return HTTP 403 if `Sec-Fetch-Site` is `cross-site` or `same-site`, even
+for an allowlisted origin. Without `Sec-Fetch-Site`, a present `Origin` (or
+`Referer` if `Origin` is absent) must match the request origin, an absolute
+HTTP(S) `IAP_AUDIENCE` origin, or an origin in `ALLOWED_WRITE_ORIGINS`.
+Backend resource-path audiences do not add an origin. Cloud Run uses the
+GFE's forwarded HTTPS scheme and the request host, not
+`X-Forwarded-Host`. DC trusts the forwarded scheme and host only when
+Jetty binds to loopback and the immediate peer is loopback; the TLS listener
+must overwrite both headers. Same-origin forms remain supported.
+Programmatic IAP clients may omit all three browser headers.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
@@ -572,6 +585,12 @@ Before allowing broker traffic over HA VPN, verify every DC broker runs
 ActiveMQ Classic 5.19.11+ in 5.x or 6.3.2+ in 6.x and record the oldest
 verified version in `dc_vpn.broker_version`. Follow the
 [foundation's broker checks](infra/gcp/README.md) before opening access.
+This revision uses ActiveMQ Classic client 6.1.8; changing the app client
+does not patch a separate broker. To test the packaged JAR against a local
+ActiveMQ Classic 5.19.0 distribution on Java 17, run
+`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-5.19.0`.
+This tests compatibility with that broker only, not with deployed consumers
+or with the production broker version gate above.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
@@ -622,8 +641,9 @@ Resolve any mismatch before allowing Cloud Run writes.
 Before the DMS full dump starts and before deploying the hardened build on
 DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 `user.iap_subject` (007), and Quartz schema validation (008). It validates the
-eleven named Quartz JobStore base tables, including signed `BIGINT`
-timestamp and long-value columns; other `QRTZ_`-prefixed tables and views
+eleven named Quartz JobStore base tables, including exact primary-key
+columns and order and signed `BIGINT` timestamp and long-value columns;
+other `QRTZ_`-prefixed tables and views
 do not block it. Resolve any incompatibilities in those JobStore tables
 and backfill `user.iap_subject` only for existing `/user` callers with
 verified owner mappings as described below. Notify callers that relied on `password` in
@@ -643,9 +663,9 @@ switching. Unsigned `/project` and `/app/info` reads share a bounded
 budget in DC mode. An unsigned `POST /user/update` returns an empty
 HTTP 500 before lookup only with ownership enforcement off; hardened DC
 returns HTTP 401. With ownership enforcement off, unsigned
-`DELETE /user/{id}/delete` still returns HTTP 200 for unbound or missing
-users, but returns HTTP 401 for a bound user without changing its row
-or IAP binding. On Cloud Run, every path except
+`DELETE /user/{id}/delete` returns an empty HTTP 200 for bound, unbound,
+and missing users. It deletes only an unbound row and leaves bindings
+intact. On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
@@ -667,6 +687,11 @@ hostname. Keep that hostname read-only during the parallel rollout.
 Before retiring the old listener, verify that all client and project readers
 have moved to an approved replacement serving their routes. Writes on the
 hardened app do not invalidate the old JVM-local EhCache.
+Before moving writers, the invoice-system and payroll-system owners must
+each verify that their deployed consumer reads its fixture from the deployed
+broker. Produce fixtures with the packaged Snowman client, include nested
+projects in both, and have each owner confirm the complete message body.
+The local broker smoke does not satisfy this gate.
 Before the production freeze, require the
 [real-provider staging password recovery drill](infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
 a partial reverse-replication password rotation, a fresh retry with a

@@ -1,6 +1,5 @@
 package com.mycompany.entapp.snowman.infrastructure.db;
 
-import com.mysql.cj.conf.ConnectionUrlParser;
 import org.h2.util.StringUtils;
 
 import java.net.URI;
@@ -26,9 +25,7 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
         if (super.acceptsURL(url)) {
-            if (hasMysqlUrlCredentials(url)) {
-                rejectUrlCredentials();
-            }
+            MysqlTlsPolicy.parseCredentialFreeUrl(url);
             requireCredentials(url, info);
             return super.connect(url, info);
         }
@@ -37,7 +34,7 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
             return null;
         }
         if (hasOtherUrlCredentials(url)) {
-            rejectUrlCredentials();
+            throw new IllegalArgumentException(MysqlTlsPolicy.URL_CREDENTIALS_ERROR);
         }
         requireCredentials(url, info);
         return driver.connect(url, info);
@@ -69,26 +66,7 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
             return false;
         }
         String key = option.substring(0, separator);
-        return isCredentialKey((encoded ? URLDecoder.decode(key, StandardCharsets.UTF_8) : key).trim());
-    }
-
-    private static boolean hasMysqlUrlCredentials(String url) {
-        try {
-            var parsed = ConnectionUrlParser.parseConnectionString(url);
-            return parsed.getProperties().keySet().stream().anyMatch(LiquibaseJdbcDriver::isCredentialKey)
-                || parsed.getHosts().stream().anyMatch(host -> host.getUser() != null || host.getPassword() != null
-                    || host.getHostProperties().keySet().stream().anyMatch(LiquibaseJdbcDriver::isCredentialKey));
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException("Invalid MySQL JDBC_URL");
-        }
-    }
-
-    private static boolean isCredentialKey(String key) {
-        return "user".equalsIgnoreCase(key) || "username".equalsIgnoreCase(key) || "password".equalsIgnoreCase(key);
-    }
-
-    private static void rejectUrlCredentials() {
-        throw new IllegalArgumentException("Do not put credentials in JDBC_URL; use JDBC_USERNAME and JDBC_PASSWORD");
+        return MysqlTlsPolicy.isCredentialKey((encoded ? URLDecoder.decode(key, StandardCharsets.UTF_8) : key).trim());
     }
 
     private static Driver findDriver(String url) throws SQLException {
