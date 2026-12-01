@@ -399,6 +399,9 @@ DNS/TLS, app, database and Slack destination are ready:
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.
+   Before freezing writes, verify all 13 Quartz JobStore columns in
+   changeset 008 are `bigint` on both DC MySQL and Cloud SQL, as required
+   by the cutover procedure. Liquibase status alone is not enough.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
    Verify the required sink exclusions cover non-empty password query
    values in `httpRequest.requestUrl` and `httpRequest.referer` before the
@@ -415,7 +418,8 @@ DNS/TLS, app, database and Slack destination are ready:
    employee reader's signed `GET /employee/{id}` through the primary IAP
    hostname pinned to the load balancer IP to return HTTP 200 and the
    expected record. With curl, use `--noproxy '*'` with `--resolve`.
-   Submit DNS as soon as that check and all other required post-promotion
+   Keep the primary write deny active for that check. Submit DNS as soon
+   as that check and all other required post-promotion
    gates and writer canaries pass. End the window only after the readers'
    signed-in reads pass on the primary Cloud Run API after DNS moves.
    Expect the DC verification synthetic to fail while the DC app drains.
@@ -483,7 +487,8 @@ DNS/TLS, app, database and Slack destination are ready:
    transactions and DC fenced and read-only. Record the restore point,
    evidence that DC was ahead, start and end times, and proof Cloud Run
    serves normal traffic again. More than one hour blocks cutover.
-   Clear both reverse-replication attestation inputs before adopting the
+   Set the Terraform inputs to maintenance on and Quartz off before
+   clearing both reverse-replication attestation inputs and adopting the
    PITR instance. Preserve and reconcile DC commits newer than the restore
    point before reseeding; stop with DC untouched if any difference is
    unaccounted for. Verify the rebuilt channel at zero lag, both executed
@@ -494,9 +499,10 @@ DNS/TLS, app, database and Slack destination are ready:
    method-specific write deny before clearing `forced_failback_fence` in a
    separate reviewed apply if it was set. Keep the API on Cloud Run and DC
    read-only. Do not stop the timer until the verified normal-mode revision
-   serves health and signed-in reads, including HTTP 200 app-info JSON
-   instead of the fence's HTTP 502, Quartz is verified, and the write deny
-   is lifted and writer canaries pass.
+   passes the foundation's primary-host PITR canaries, including the
+   signed read, blocked write and verified handoff to latest. Require
+   health and Quartz evidence and successful writer canaries and cleanup
+   after lifting the write deny.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
@@ -574,10 +580,10 @@ DNS/TLS, app, database and Slack destination are ready:
    digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`.
-   The unsigned `/app/info` read shares the app's default four-request
-   concurrency limit. A 503 fails that execution; let competing reads
-   drain, then run the same fixed job again within the verification
-   deadline without changing routes or fences.
+   The DC unsigned-read concurrency limit does not apply to the Cloud
+   Run verifier. A 503 still fails that execution; investigate, then run
+   the same fixed job again within the verification deadline without
+   changing routes or fences.
    Require `/health` to report the exact expected revision before promotion,
    and promote the verified revision before clearing the verifier target.
    Confirm a fresh Quartz check-in after verifier cleanup. Keep public
@@ -1268,7 +1274,17 @@ build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
 Use the changelog from PR #89 commit `5479dc1` or later: changeset 008
-rejects undersized Quartz JobStore columns. Stop if validation fails.
+rejects undersized Quartz JobStore columns. Before freezing writes, query
+both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
+13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
+`NEXT_FIRE_TIME`, `PREV_FIRE_TIME`, `START_TIME`, `END_TIME`,
+`REPEAT_COUNT`, `REPEAT_INTERVAL`, `TIMES_TRIGGERED`,
+`LONG_PROP_1`, `LONG_PROP_2`, `FIRED_TIME`, `SCHED_TIME`,
+`LAST_CHECKIN_TIME`, and `CHECKIN_INTERVAL`. Check the exact table and
+column set from changeset 008, require 13 matching rows on each database,
+and stop if any column is missing, signed with the wrong type, or has a
+different type. Do not rely on a successful Liquibase status alone.
+Stop if validation fails.
 Backfill `user.iap_subject` on DC MySQL using each
 caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
@@ -1388,8 +1404,16 @@ unknown ID. There is no unsigned base-payload response. An unsigned
 `POST /user/update` returns the same empty HTTP 500 for known and unknown
 IDs without a lookup or write; do not count this as a successful update.
 App responses for protected reads and IAP denials carry
-`Cache-Control: no-store`. These are app behaviors, not permission to
+`Cache-Control: no-store` and `Vary: X-Goog-IAP-JWT-Assertion`,
+including successful and error responses and project reads. These are app
+behaviors, not permission to
 expand the DC verification route's allowlist or bypass edge IAP.
+
+Legacy unsigned DC `DELETE /user/{id}/delete` is intentionally narrow:
+it can delete only a user with no IAP binding. Verify one approved
+disposable unbound user is deleted, then verify an approved bound user
+receives HTTP 401 and its `user.iap_subject` binding remains unchanged.
+Do not treat an unsigned delete as a general reader or writer canary.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
 window to affected readers, prepare the production DNS change for
@@ -2166,12 +2190,22 @@ If failback is aborted, end it before the route rollback. A later
 
    Before submitting DNS, require **each production employee reader** to
    use its own production credential for a signed `GET /employee/{id}`
-   on the primary IAP backend, pinned to the load balancer IP while DNS
-   still points at the legacy endpoint. Use trusted HTTPS with the
-   primary hostname and SNI (for curl, use `--noproxy '*'` and
-   `--resolve` as in the pinned health probe). Require HTTP 200 and the
-   expected authorized employee record. A failed or missing reader check
-   blocks DNS. Do not add these readers to the write-canary allowlist.
+   through the **primary IAP backend on the new load balancer**. Keep DNS
+   unchanged and the primary `cutover_api_read_only` write deny active.
+   Use the existing pinned probe pattern, with the reader's production IAP
+   credential and employee ID:
+
+   ```sh
+   curl --silent --show-error --noproxy '*' \
+     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
+     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```
+
+   Require trusted TLS, HTTP 200 without redirects, and the expected
+   authorized employee record. A failed or missing reader check blocks
+   DNS. Do not use pre-DNS or the DC verification hostname, or add these
+   readers to the write-canary allowlist.
 
    Submit the prepared production DNS change as soon as all required
    post-promotion cutover gates and writer canaries pass. Do not schedule
@@ -2633,6 +2667,11 @@ status job uses its intended Terraform digest.
    production API route moves; no production host points to the DC API
    backend before that move.
 
+   For the app-info recovery smoke, close both original app-info
+   connections before opening replacement connections. This avoids
+   treating either original connection as evidence that the recovered
+   path is healthy.
+
    With `dc_failback.route_api = false`, inspect the live backend policies in
    the IAP console. On **snowman-dc-api**, require the dedicated probe account's
    `roles/iap.httpsResourceAccessor` binding managed by
@@ -2945,8 +2984,9 @@ using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
 instance. HA failover preserves the same Cloud SQL instance and connection
 name, so it does not require Terraform adoption.
 
-For PITR during the rollback window, first clear
-`cutover_reverse_replication_verified` and set
+For PITR during the rollback window, set the recovery Terraform inputs
+`maintenance_mode = true` and `quartz_enabled = false` before clearing
+`cutover_reverse_replication_verified` and setting
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
 off the restored instance until it passes the
@@ -3008,15 +3048,46 @@ verified non-maintenance revision by name, clean up the tag and verifier
 access, and move public health to Cloud Run. Do not switch the API to DC.
 
 With the write deny still live, require public health to report the
-recovered revision as UP, signed-in reads to return expected data, and
-fresh Quartz check-ins from only the serving recovery revision. Then
-review and apply removal of any remaining Cloud Armor recovery write
-denies and verify that the live API policy permits writes again. Keep
-routine writers paused while running the signed disposable writer
-canaries and cleanup described in the cutover checks. Resume routine
-writes and CI only if those checks pass. If any recovery check fails,
-restore the write deny and verified maintenance pin; keep writes paused
-and DC fenced.
+recovered revision as UP and require fresh Quartz check-ins from only
+that revision. Run the PITR canaries through the **primary IAP API
+hostname only**; neither pre-DNS nor the DC verification hostname is needed.
+Keep routine writers and CI paused throughout:
+
+1. With the deny in place, require a signed `GET /user/{id}` to return
+   HTTP 200 with the expected authorized record. Use an approved IAP
+   identity authorized to create and delete clients for the write
+   canary. Record a unique disposable client name of at most 30
+   characters and verify it is absent from restored Cloud SQL. Send a
+   signed JSON `POST /client/new` with `clientId: 0`, that
+   `clientName`, and `projects: []`, without `Sec-Fetch-Site`. Require
+   HTTP 502 from the primary Cloud Armor write rule (correlate the
+   request in the load-balancer log) and verify the name remains absent.
+2. While the write deny is still active and CI and other revision changes
+   are paused, release the recovery revision pin. First require that 100%
+   of traffic is still pinned to the verified recovery revision and that
+   both the latest created and latest ready revision names match it. Then
+   run `gcloud run services update-traffic snowman --to-latest
+   --project="$PROJECT_ID" --region="$REGION"`. Describe the service again
+   and require that 100% latest-ready traffic still resolves to that exact
+   revision. Recheck public health for that revision. If the handoff cannot
+   be verified, keep or restore the verified recovery pin, leave the write
+   deny on, and stop without resuming CI or routine writes.
+3. Review and apply removal of the recovery write denies. Repeat the
+   signed read and require HTTP 200 with the expected record. Reconfirm
+   the name is absent, then send the same signed write once. Require
+   HTTP 200 and exactly one matching row in restored Cloud SQL; record
+   its generated ID. Verify the ID still matches the exact recorded name
+   and no projects reference it, then send signed `DELETE /client/{id}`
+   for that ID. Require HTTP 200 and verify the row is gone.
+
+If any check fails, restore the write deny and verified maintenance pin;
+keep writers paused and DC fenced. Never retry a POST whose outcome is
+unknown. If the response was lost or API cleanup is unavailable, have
+the DBA look up the exact recorded name on restored Cloud SQL and delete
+only the verified ID and name after confirming a single match with no
+referencing projects. If identity or uniqueness is uncertain, stop
+without deleting anything. Resume routine writes and CI only after all
+canary and cleanup checks pass.
 
 Before production cutover, demonstrate the one-hour recovery time objective
 (RTO) with a timed staging rehearsal of this PITR path. Use a restore point
@@ -3384,6 +3455,12 @@ if provisioned, pre-DNS Cloud Run policies. Keep it in place while
 preparing the maintenance pin. Do not assume there is a verified pin
 from before the outage.
 
+As part of preparing the maintenance revision, set `maintenance_mode =
+true` and `quartz_enabled = false` in the environment's Terraform inputs
+before running the refreshed preflight plan. The live rollout below does
+not change these inputs. Keep the failback fences and both DC routes in
+place; do not apply unrelated changes.
+
 For either return path, reuse an existing verified maintenance pin only
 if it and the live template already use the approved digest. Otherwise,
 before the freeze, have the authorized Cloud Run release operator stage
@@ -3475,8 +3552,12 @@ or the DC boundary has changed, keep writes frozen and do not proceed.
 
 #### Adopt and verify the return target
 
-Before adopting the fresh destination, clear both reverse-replication
-attestation inputs. Pause concurrent Terraform runs and
+Before adopting the fresh destination, confirm the Terraform inputs
+still set `maintenance_mode = true` and `quartz_enabled = false`, then set
+`cutover_reverse_replication_verified = false` and
+`cutover_reverse_replication_instance_name = null`. Clearing the
+attestation while keeping the former normal-mode inputs would fail
+Terraform validation. Pause concurrent Terraform runs and
 back up state via the approved backend workflow. Detach the former instance
 from state without deleting it. Reconcile its instance-scoped SQL user
 state too: do not let Terraform delete users from the fenced former
@@ -3651,13 +3732,13 @@ tag access after verification and promotion as described below.
 
 The verifier's `GET /app/info` carries a Cloud Run invoker token but no
 IAP assertion. The app's shared `API_UNSIGNED_MAX_CONCURRENT_READS`
-limit (default 4) covers unsigned `/project` and `/app/info` reads.
-Excess reads return HTTP 503 with `Retry-After: 1`; signed reads and
-`/health` are exempt. Run one verifier execution at a time. The pinned
-job does not retry internally: a 503 fails the execution. Leave public
-routing and write fences unchanged, let competing unsigned reads drain, and, within the
-verification deadline, run the same fixed job again without overrides.
-Require a new, successful execution against the same candidate.
+limit (default 4) covers unsigned DC `/project` and `/app/info` reads,
+not Cloud Run requests. Excess DC reads return HTTP 503 with
+`Retry-After: 1`; signed reads and `/health` are exempt. The pinned
+job does not retry internally: any 503 fails the execution. Leave public
+routing and write fences unchanged. After investigating, run the same
+fixed job again without overrides within the verification deadline.
+Require a fresh, successful execution against the same candidate.
 
 Keep the read-only DC listener serving public traffic. Before starting
 Cloud Run with Quartz enabled, record the stopped DC scheduler's

@@ -1467,6 +1467,28 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   }
 }
 
+run "plan_forced_return_with_cleared_reverse_replication_attestation" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                     = true
+    cloud_sql_instance_name                   = "snowman-restored"
+    cutover_reverse_replication_instance_name = null
+    cutover_reverse_replication_verified      = false
+    maintenance_mode                          = true
+    quartz_enabled                            = false
+  }
+
+  assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
+    }) == tomap({ QUARTZ_ENABLED = "false", MAINTENANCE_MODE = "true" })
+    error_message = "A forced return must be plannable with a cleared attestation, maintenance on, and Quartz off."
+  }
+}
+
 run "reject_reverse_replication_attestation_for_former_primary" {
   command = plan
 

@@ -161,6 +161,9 @@ not project-wide log access. Only CI runs the fixed update job with the
 same approved digest.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
+Before freezing writes, verify that both DC MySQL and Cloud SQL have all
+13 Quartz JobStore columns from changeset 008 as `bigint` rather than
+relying on Liquibase status alone.
 
 Complete the organization-scoped [IAP inheritance preflight](../../infra/gcp/README.md#iap-inheritance-preflight)
 before opening any pre-DNS, DC verification, or temporary DC writer host
@@ -243,7 +246,8 @@ Before production cutover, demonstrate the one-hour PITR RTO with a
 restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
-Clear both attestation inputs before adopting the restored Cloud SQL
+Set maintenance on and Quartz off in Terraform, then clear both
+attestation inputs before adopting the restored Cloud SQL
 instance. Preserve and reconcile later DC commits before any reseed; stop
 with DC untouched if any difference cannot be accounted for. Verify the
 rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
@@ -251,7 +255,9 @@ DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. Follow the foundation recovery checks to replace the
 forced deny with the verified write-only fence before normal-mode health,
 signed-in reads, and Quartz checks; lift the write deny and pass writer
-canaries before declaring recovery.
+canaries and their cleanup through the primary IAP hostname before
+declaring recovery. Verify that following latest still serves the verified
+revision while the write deny is active.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
@@ -313,10 +319,10 @@ the tag mapping and image digest separately from the in-VPC job's HTTP
 checks. The distinct verifier identity is not in IAP,
 admin or writer grants. Its fixed job sends only GET to `/health` and
 `/app/info` without execution overrides and requires `/health` to report
-the exact expected revision. The unsigned `/app/info` read shares the
-default limit of four concurrent unsigned reads. HTTP 503 fails that
-execution; rerun the same fixed job within the deadline after competing
-reads drain, leaving routes and fences unchanged. Neither check replaces
+the exact expected revision. The DC unsigned-read concurrency limit
+does not apply to the Cloud Run verifier. HTTP 503 still fails that
+execution; investigate and rerun the same fixed job within the deadline,
+leaving routes and fences unchanged. Neither check replaces
 the Quartz check. Drain DC Quartz before fencing DC and capturing the final boundary.
 The operator-managed DMS job to a fresh Cloud SQL target must show zero
 lag, no errors, full DC GTID containment and destination application
