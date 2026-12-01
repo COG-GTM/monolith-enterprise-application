@@ -15,11 +15,15 @@ target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   { echo "Supply the approved app image digest." >&2; exit 1; }
-job="projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/snowman-return-verification"
-jq --slurp --exit-status --arg revision "$revision" --arg job "$job" '
+service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json)
+project_number=$(jq -er '.metadata.namespace | select(type == "string" and test("^[1-9][0-9]*$"))' <<< "$service")
+job_suffix="locations/$GCP_REGION/jobs/snowman-return-verification"
+jq --slurp --exit-status --arg revision "$revision" --arg job "projects/$GCP_PROJECT_ID/$job_suffix" \
+  --arg numeric "projects/$project_number/$job_suffix" '
     length == 1 and (.[0] |
-      ($job + "/executions/") as $prefix |
-      (.name | type == "string" and startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) and
+      def execution_of($job):
+        ($job + "/executions/") as $prefix | startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"));
+      (.name | type == "string" and (execution_of($job) or execution_of($numeric))) and
       (.completionTime | type == "string" and length > 0) and
       .taskCount == 1 and .succeededCount == 1 and
       any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
@@ -27,8 +31,7 @@ jq --slurp --exit-status --arg revision "$revision" --arg job "$job" '
         length == 1 and .[0].value == $revision and .[0].valueSource == null))
   ' -- "$receipt" > /dev/null || { echo "Require a saved successful in-VPC job execution for the exact return revision." >&2; exit 1; }
 
-gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
-  jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
+jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
     length == 1 and (.[0] |
     $revision != $maintenance and
     .metadata.annotations["run.googleapis.com/default-url-disabled"] == "true" and
@@ -36,7 +39,7 @@ gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     ([.status.traffic[] | select((.percent // 0) > 0)] |
       length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
     all(.status.traffic[]; (.tag // "") == ""))
-  ' > /dev/null || { echo "Require the verified Ready revision behind the maintenance pin, with no tags and the default URL disabled." >&2; exit 1; }
+  ' <<< "$service" > /dev/null || { echo "Require the verified Ready revision behind the maintenance pin, with no tags and the default URL disabled." >&2; exit 1; }
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||

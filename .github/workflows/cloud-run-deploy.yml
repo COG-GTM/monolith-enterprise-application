@@ -292,6 +292,7 @@ jobs:
           project_number=$(jq --raw-output '.metadata.namespace // ""' <<< "$service")
           [[ "$project_number" =~ ^[1-9][0-9]*$ ]] ||
             { echo "::error::The Cloud Run service metadata.namespace must contain the deployment project's nonzero numeric project number." >&2; exit 1; }
+          printf 'project_number=%s\n' "$project_number" >> "$GITHUB_OUTPUT"
           [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
             jq --exit-status --arg audience "/projects/$project_number/global/backendServices/$backend_id" '
               [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
@@ -471,6 +472,7 @@ jobs:
         if: inputs.prepare_dc_return || inputs.verify_dc_return_digest != ''
         shell: bash
         env:
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
           RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
@@ -521,20 +523,28 @@ jobs:
               <<< "Authorization: Bearer $token"
           }
           run_url=https://run.googleapis.com/v2
-          job_resource="projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$RETURN_VERIFICATION_JOB"
-          run_api "$run_url/$job_resource" |
-            jq -e --arg job "$job_resource" 'select(.name == $job) | .template.template.containers[0].env' | target_matches ||
+          job_suffix="locations/$GCP_REGION/jobs/$RETURN_VERIFICATION_JOB"
+          job_resource="projects/$GCP_PROJECT_ID/$job_suffix"
+          numeric_job="projects/$GCP_PROJECT_NUMBER/$job_suffix"
+          job=$(run_api "$run_url/$job_resource")
+          jq -e --arg job "$job_resource" --arg numeric "$numeric_job" '
+            select(.name == $job or .name == $numeric) | .template.template.containers[0].env
+          ' <<< "$job" | target_matches ||
             { echo "::error::The Terraform verifier target does not match the live tagged revision."; exit 1; }
           execution=$(run_api --json '{}' "$run_url/$job_resource:run" |
-            jq -er --arg prefix "$job_resource/executions/" '
+            jq -er --arg prefix "$job_resource/executions/" --arg numeric "$numeric_job/executions/" '
               select(.error == null) | (.response.name // .metadata.name) |
-              select(type == "string" and startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$")))
+              select(type == "string" and
+                ((startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) or
+                 (startswith($numeric) and (ltrimstr($numeric) | test("^[a-z0-9-]+$")))))
             ') ||
             { echo "::error::Cloud Run did not report the return verification execution name."; exit 1; }
           for attempt in {1..18}; do
             if receipt=$(run_api "$run_url/$execution") &&
-              jq -e --arg execution "$execution" '.name == $execution and
-                (.completionTime | type == "string" and length > 0)' <<< "$receipt" > /dev/null; then
+              jq -e --arg job "$job_resource" --arg numeric "$numeric_job" --arg id "${execution##*/}" '
+                (.name == ($job + "/executions/" + $id) or .name == ($numeric + "/executions/" + $id)) and
+                (.completionTime | type == "string" and length > 0)
+              ' <<< "$receipt" > /dev/null; then
               jq -e '.taskCount == 1 and .succeededCount == 1 and
                 any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
               ' <<< "$receipt" > /dev/null || break

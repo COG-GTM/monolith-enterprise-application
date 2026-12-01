@@ -401,6 +401,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for ready, tag_url, probe, expected, called in (
             ("snowman-return", tag, "prepare", 0, False),
             ("snowman-return", tag, "success", 0, True),
+            ("snowman-return", tag, "numeric-project", 0, True),
             ("snowman-return", tag, "propagation", 0, True),
             ("snowman-return", tag, "wrong-execution", 1, True),
             ("snowman-return", tag, "failure", 1, True),
@@ -421,8 +422,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                         else tag.replace("return-check---", "")},
                        {"name": "EXPECTED_REVISION", "value": "other" if probe == "wrong-target" else "snowman-return"}]
                 task = {"containers": [{"env": env}]}
-                job = {"name": VERIFIER_JOB, "template": {"template": task}}
-                receipt = {"name": VERIFIER_EXECUTION, "template": task, "completionTime": "2026-01-01T00:00:00Z",
+                job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
+                execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
+                job = {"name": job_name, "template": {"template": task}}
+                receipt = {"name": execution, "template": task, "completionTime": "2026-01-01T00:00:00Z",
                            "taskCount": 1, "succeededCount": int(probe != "failure"), "conditions": [
                                {"type": "Completed", "state":
                                 "CONDITION_FAILED" if probe == "failure" else "CONDITION_SUCCEEDED"}]}
@@ -431,7 +434,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
                          "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
-                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
                          "RETURN_VERIFICATION_JOB": "snowman-return-verification", "MOCK_PROBE": probe,
                          "RELEASE_REVISION": "snowman-return" if probe == "prepare" else "",
                          "RELEASE_DIGEST": APP_DIGEST if probe == "prepare" else "",
@@ -439,7 +442,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MAINTENANCE_REVISION": "snowman-maintenance",
                          "MOCK_IMAGE_DIGEST": "sha256:" + "b" * 64 if probe == "wrong-digest" else APP_DIGEST,
                          "MOCK_JOB": json.dumps(job), "MOCK_EXECUTION": json.dumps(receipt),
-                         "MOCK_JOB_NAME": VERIFIER_JOB, "MOCK_EXECUTION_NAME": VERIFIER_EXECUTION,
+                         "MOCK_JOB_NAME": VERIFIER_JOB, "MOCK_EXECUTION_NAME": execution,
                          "MOCK_MOVED": str(Path(temp) / "moved"),
                          "MOCK_SERVICE": json.dumps({"status": status})},
                     capture_output=True, text=True,
@@ -639,7 +642,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
-                         "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations}, "status": status}),
+                         "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
+                                                     "status": status}),
                          "MOCK_IMAGE_DIGEST": overrides.get("digest", APP_DIGEST),
                          "MOCK_BACKEND": json.dumps(overrides.get(
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
