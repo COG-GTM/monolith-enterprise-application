@@ -16,7 +16,7 @@ class PitrHealthPlanTest(unittest.TestCase):
             config = Path(directory)
             for source in ROOT.glob("*.tf"):
                 (config / source.name).symlink_to(source)
-            for name in (".terraform", ".terraform.lock.hcl", "modules", "verify-return-revision.py"):
+            for name in (".terraform", ".terraform.lock.hcl", "modules", "synthetics", "verify-return-revision.py"):
                 (config / name).symlink_to(ROOT / name)
             # Allow teardown of mocked IAP settings without editing the real configuration.
             (config / "iap_cleanup_override.tf.json").write_text(json.dumps({

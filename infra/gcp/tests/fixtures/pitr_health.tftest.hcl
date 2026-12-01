@@ -53,6 +53,19 @@ override_resource {
   values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-api", generated_id = 987654324 }
 }
 
+override_resource {
+  target          = google_service_account.iap_probe_build["read"]
+  override_during = plan
+  values = {
+    id        = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    name      = "projects/snowman-test/serviceAccounts/snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    member    = "serviceAccount:snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    project   = "snowman-test"
+    email     = "snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+    unique_id = "123456789012345678901"
+  }
+}
+
 variables {
   deployment_environment      = "staging"
   project_id                  = "snowman-test"
