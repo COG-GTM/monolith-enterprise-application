@@ -596,8 +596,8 @@ DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 eleven named Quartz JobStore base tables, including signed `BIGINT`
 timestamp and long-value columns; other `QRTZ_`-prefixed tables and views
 do not block it. Resolve any incompatibilities in those JobStore tables
-and backfill `user.iap_subject` for verified owner
-mappings as described below. Notify callers that relied on `password` in
+and backfill `user.iap_subject` only for existing `/user` callers with
+verified owner mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
 even when ownership enforcement is off. Identify callers that read `/user`
 directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers of
@@ -677,8 +677,10 @@ DNS64 resolver's NAT64 prefix and rehearse the DNS checks and a signed-in
 staging read from a representative IPv6-only DNS64 network. Record the
 DNS results, NAT64 peer address, and authorized response, or record
 "no DNS64 clients" if none uses DNS64. After production DNS moves, require the authorized read
-from each affected DNS64 client network over NAT64, with the connected
-peer matching a validated synthesized AAAA answer. Do not widen pre-DNS
+from each affected DNS64 client network over NAT64. Record HTTP 200
+and the connected peer matching a validated synthesized AAAA answer
+using the [runbook probe](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
+Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this

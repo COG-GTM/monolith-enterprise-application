@@ -423,7 +423,8 @@ probes, never evidence of health.
    before releasing the production job.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
-   on DC MySQL before the DMS full dump starts and before deploying the
+   on DC MySQL before the DMS full dump starts. Backfill only existing
+   `/user` callers, using their verified IAP subjects. Complete this before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
    window. Before freezing writes, query `information_schema.COLUMNS`
    on both DC MySQL and Cloud SQL. Require all 13 exact Quartz
@@ -1050,10 +1051,11 @@ probes, never evidence of health.
    or end the read outage until these checks pass.
    Then recheck public health and signed-in IAP on the production host.
    From each affected production DNS64 client network, run the signed-in
-   probe over NAT64. Use `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'`
-   with the signed request to the primary hostname, without `--resolve`
-   or redirects. Require trusted TLS, HTTP 200 with the expected authorized
-   record, and a connected peer matching a validated synthesized AAAA
+   probe over NAT64. Use `curl --ipv6 --noproxy '*'` with the signed
+   request to the primary hostname, without `--resolve` or redirects. Use a
+   single `--write-out '\nHTTP status: %{http_code}\nRemote IP: %{remote_ip}\n'`.
+   Require trusted TLS, `HTTP status: 200` with the expected authorized
+   record, and a `Remote IP` matching a validated synthesized AAAA
    answer. An IPv4 or proxied success does not count. Keep the read outage
    open until these checks pass.
    Keep CI and Terraform changes paused. Restore
