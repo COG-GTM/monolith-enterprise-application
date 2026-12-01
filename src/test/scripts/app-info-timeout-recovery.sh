@@ -81,7 +81,7 @@ echo '$ curl /app/info (MySQL resumed)'
 result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
 printf '%s\n' "$result"
 [[ "$result" == $'{"id":1,"version":"recovered"}\nHTTP 200' ]]
-replacement_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME';")
+replacement_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME' AND ID <> CONNECTION_ID();")
 [[ "$replacement_id" =~ ^[0-9]+$ && "$replacement_id" != "$broken_id" ]]
 printf 'Replacement MySQL connection: %s\n' "$replacement_id"
 
