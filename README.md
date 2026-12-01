@@ -572,8 +572,20 @@ traffic is on that exact API revision.
 
 After Quartz verification succeeds and before changing DNS, verify the
 named `API_REVISION` is still the exact ready revision from the preflight
-and has `MAINTENANCE_MODE=false`. Assign 100% of production traffic to that
-revision, not to `LATEST`:
+and has `MAINTENANCE_MODE=false`. Before moving any Cloud Run traffic to
+that writable revision, use #86's `return_api_read_only = true` in a
+separate interactive Terraform apply. Verify the live primary Cloud Run
+API backend (`snowman`) has the non-preview priority-10 Cloud Armor
+`deny(502)` for every method except GET and HEAD. This must also protect
+the retained API hostnames and URL-map default when they route to
+`snowman`. The dedicated canary backend must not inherit this temporary
+write block; it must retain its canary-only IAP policy and normal WAF
+controls. Stop while Cloud Run is still pinned to maintenance if the two
+backends cannot be fenced independently. Do not rely on unchanged DNS or
+on the canary's IAP restrictions to protect the primary backend.
+
+With the primary write block verified, assign 100% of Cloud Run service
+traffic to the candidate revision, not to `LATEST`:
 
 ```sh
 gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
@@ -646,6 +658,11 @@ after these and the post-tag Quartz check pass, remove any remaining
 maintenance revision tags, wait for in-flight requests to drain, delete
 the maintenance revision, and confirm it is absent and no longer running.
 Keep routine writes and CI paused until all these checks pass.
+Keep the primary write block in place until the writer canary gate and
+all the post-DNS checks pass. Then set `return_api_read_only = false` in
+a separate interactive apply. Verify the temporary primary write block
+is gone and the normal WAF rules and isolated canary IAP policy remain.
+Resume routine writes and CI only after verifying the lift.
 
 **Writer canary gate (before DNS and routine writes):** Inventory every
 production writer and the methods and routes it uses, including non-`/user`
@@ -657,6 +674,23 @@ DC verification hostname nor the private `return-check` tag counts.
 Recheck the canary-only IAP policy and the ordinary production user's IAP
 403 before sending any writer canary. Keep the isolated policy in place
 until routine writes resume.
+
+After the writable revision gets traffic but **before any writer
+canary**, have an ordinary signed-in production user who is allowed on
+the primary backend and is not approved for canaries send a write to the
+primary API hostname. If public DNS still points to DC, pin the
+connection to the production load balancer IP while retaining the
+primary hostname for TLS and HTTP routing. Confirm a signed-in read
+works on that same endpoint first. For the write, use a valid
+`POST /client/new` with `clientId: 0`, an approved unique disposable
+name, and an empty projects list. Require HTTP 502 from the primary
+Cloud Armor rule, not an IAP denial, DC maintenance response, or
+application error. Correlate the request with the load balancer's
+Cloud Armor deny log (enable request logging for this check), and
+verify that the disposable name has zero matching rows in Cloud SQL
+both before and after the probe. A failed or inconclusive check blocks
+writer canaries.
+
 Each writer must use its own intended production
 credential (browser sign-in or approved programmatic IAP credentials) and
 verify an authorized call for each route it uses. Use approved disposable
@@ -679,9 +713,10 @@ data for write canaries and confirm the expected result. A direct
   disposable row bound to it. Require HTTP 200 and confirm the disposable
   row was deleted; do not grant admin access for this check.
 
-If the pre-cutover endpoint is not ready, routine traffic cannot be kept
-paused, or any writer's check fails, stop the handoff. Keep routine writes
-frozen and DNS unchanged; pin Cloud Run traffic back to the named
+If the pre-cutover endpoint or either write fence check fails, routine
+traffic cannot be kept paused, or any writer's check fails, stop the
+handoff. Keep the primary write block enabled, routine writes frozen,
+and DNS unchanged; pin Cloud Run traffic back to the named
 maintenance revision if already switched, and keep DC in maintenance. Do
 not reopen the private listener for writes as a fallback. Resolve the
 failure and pass the checks before moving DNS or resuming routine writes.
