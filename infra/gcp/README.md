@@ -1340,6 +1340,16 @@ image digests before resuming CI.
    succeeds and is recorded on DC. If it fails, stop and leave public
    `/health` on Cloud Run.
 
+   Before changing either route, repeat the signed-in reads through the
+   verification hostname against the restarted, writable DC app. Require
+   HTTP 200 and app-info JSON with an integer `id` and a string or null
+   `version` from `GET /app/info` as the dedicated probe service account,
+   using the same token requirements as the pre-freeze check. Repeat the
+   [signed-in `GET /user/{id}` canary](#signed-in-dc-user-read-canary)
+   as the owner or an allowed admin and require the expected row without
+   a `password` field. Do not follow redirects. If either read fails, stop
+   and leave both public routes on Cloud Run.
+
 6. **Only after all the above gates pass**, set
    `dc_failback.route_health = true` and run `terraform apply` without a plan
    file, with `dc_failback.route_api = false`. At the approval prompt,
