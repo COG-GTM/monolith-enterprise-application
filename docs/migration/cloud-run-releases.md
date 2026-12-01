@@ -26,7 +26,7 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | Output `liquibase_job` (`snowman-liquibase` after enabling the job). |
 | `HEALTH_HOST` | Terraform `domain`: the load balancer hostname, with working DNS and a valid TLS certificate. |
-| `JMS_BROKER_URL` | Broker `ssl://` endpoint reachable over the rollout network; the runtime must trust its certificate. Keep credentials in the Terraform-managed `JMS_USERNAME` and `JMS_PASSWORD` secret references. |
+| `JMS_BROKER_URL` | A reachable `ssl://` broker endpoint or a fixed `failover:(ssl://broker1:61617,ssl://broker2:61617)` list. The runtime must trust each certificate. Keep credentials in the Terraform-managed `JMS_USERNAME` and `JMS_PASSWORD` secret references. |
 | `CLIENT_SYSTEM_PROJECTS_URL` | Reachable `https://` endpoint template including `{clientId}`. |
 | `IAP_AUDIENCE` | IAP JWT audience for the protected load balancer backend service. |
 

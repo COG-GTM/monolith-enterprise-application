@@ -65,8 +65,10 @@ jobs:
             { echo "::error::Artifact Registry URL does not match the target project and region"; exit 1; }
           [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
             { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
-          [[ "$JMS_BROKER_URL" == ssl://?* ]] ||
-            { echo "::error::JMS_BROKER_URL must use ssl://"; exit 1; }
+          broker='ssl://[^/?#(),[:space:]]+[^(),[:space:]]*'
+          failover="^failover:\(${broker}(,${broker})*\)(\?[^[:space:]]*)?$"
+          [[ "$JMS_BROKER_URL" =~ ^${broker}$ || "$JMS_BROKER_URL" =~ $failover ]] ||
+            { echo "::error::JMS_BROKER_URL must use ssl:// for every broker"; exit 1; }
           [[ "$CLIENT_SYSTEM_PROJECTS_URL" == https://?* ]] ||
             { echo "::error::CLIENT_SYSTEM_PROJECTS_URL must use https://"; exit 1; }
           separator='|ROLLOUT|'
