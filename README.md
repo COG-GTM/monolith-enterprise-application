@@ -172,7 +172,7 @@ on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
 After that proof, follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
 for the API switch and acceptance checks. While `dc_failback.route_api` is on,
-#86's 5xx alert also watches the DC API backend. On return or failed verification,
+#86's separate DC 5xx policy watches the DC API backend. On return or failed verification,
 restore public health and any moved API routes via
 `dc_failback.route_api = false` and `dc_failback.route_health = false`.
 
@@ -388,8 +388,9 @@ Both values must be `ON`. If either is not, complete the MySQL GTID
 transition and verify DMS is healthy before scheduling cutover. For the
 reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
 and binary logging enabled, with retention long enough for DC to catch up.
-Verify DC can reach Cloud SQL over TLS using the replication account and
-that the servers have distinct replication identities. Before using GTID
+Verify DC can reach Cloud SQL over TLS using the replication account, that
+the DC replica trusts the Cloud SQL server CA and verifies the server
+identity, and that the servers have distinct replication identities. Before using GTID
 auto-positioning for DC, verify that its executed GTID set matches the
 cutover baseline and that Cloud SQL retains any transactions DC needs.
 Resolve any mismatch before allowing Cloud Run writes.
@@ -425,7 +426,10 @@ digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 for both checks. Establish and verify DC reverse
 replication before switching DNS or allowing Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+Changing Cloud SQL client-certificate mode restarts the instance; pause
+releases and use the runbook's separate database-only apply and connection
+check, not a release or routing apply.
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.
@@ -581,7 +585,9 @@ keep them paused through the traffic shift.
 4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
    and DC replication has caught up through the last Cloud Run write. Remove
    the reverse-replication channel as directed by #95 before allowing DC
-   writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   writes. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
+   for the separate Cloud SQL restart apply and connectivity check before
+   reopening DC. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
    and `QUARTZ_ENABLED=true` to start the DC scheduler.

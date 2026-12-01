@@ -81,6 +81,14 @@ the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
 and configure Connector/J to trust the database CA.
 
+Pause CI releases and manual Liquibase executions before changing Cloud SQL
+client-certificate mode. Entering or leaving that mode restarts Cloud SQL.
+Use [#86's database-only maintenance apply](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance);
+do not bundle it with bootstrap, a release, digest reconciliation, or a
+routing apply. Wait for Cloud SQL to recover and verify an IAM-authenticated
+connector connection before proceeding. Keep releases paused if a cutover or
+failback is still in progress.
+
 Ticket 0 creates each CI deploy service account and binds
 `roles/iam.workloadIdentityUser` to its corresponding GitHub identity. Restrict the provider and
 binding to this repository (prefer immutable repository/owner IDs),
@@ -215,16 +223,19 @@ apply, confirm the new revision receives 100% of traffic.
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
-cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 for the backend layout, routing, Terraform inputs, and resource names.
+All DC backends use `dc_failback.verification_domain` for TLS SNI and
+server certificate validation, independent of the HTTP host.
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
 Before starting the rehearsal, verify #95 and #86 still agree on route scope and the paging probe target; earlier revisions disagreed on both.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
-Before freezing writes, verify the probe has access and the shared client is
-registered on the Cloud Run API and DC verification backends, as described
-by #86. Require the authenticated synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
+Before freezing writes, verify the probe's grants and the shared client's
+registration on the Cloud Run API, DC verification, and separate DC API
+backends, as described by #86. Require the authenticated synthetic probe's
+`GET /app/info` on the main API host to return HTTP 200 and
 app-info JSON without redirects before freezing writes.
 Pause all Liquibase job runs against Cloud SQL during failback: pause CI
 deployments, ensure queued or in-flight deploy jobs cannot make changes, and
@@ -242,16 +253,22 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
-Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
+Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
 to create the built-in `snowman_reverse_replica` user after promotion. A DBA
 must revoke `cloudsqlsuperuser` and confirm only the required replication
-privileges before the temporary `require_cloud_sql_connector = false` opt-out.
-Start the reverse channel from the verified Cloud SQL GTID set after the DBA
-checks. #86 provisions the password through write-only inputs without storing
+privileges before the temporary `require_cloud_sql_connector = false` opt-out
+in the separate database-only apply. After the restart and connector check,
+start the reverse channel from the verified Cloud SQL GTID set; the DC
+replica must trust the Cloud SQL server CA and verify the server identity.
+#86 provisions the password through write-only inputs without storing
 new passwords in Terraform state. Verify any in-flight Liquibase executions
 have finished before recording the final Cloud SQL GTID set and
 confirm DC has applied it. Before allowing writes on DC, follow #95's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
+With both route flags still false, restore `require_cloud_sql_connector = true`
+and clear `reverse_replication_host` to remove the user and its secret in a
+separate database-only apply. Wait for Cloud SQL to recover and verify the
+IAM-authenticated connector connection and Cloud Run health before reopening DC.
 Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`, and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
@@ -260,10 +277,7 @@ probe must also receive HTTP 200 and app-info JSON without redirects from
 maintenance during the switch.
 
 After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
-with `dc_failback.route_api = false`,
-restore `require_cloud_sql_connector = true`,
-and clear `reverse_replication_host` to remove the user and its secret now
-that the channel is gone. #86 pre-provisions `iap_access_members` grants on
+with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
 verification backend uses `dc_verification_iap_members` for operator grants.
 These grants do not move API routes.
@@ -271,10 +285,10 @@ The first Terraform apply must not change API routing. Before the API switch, re
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then follow
-[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/c66f72d502a97bd97f6dbb852c98b91396657816/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
-While `route_api` is on, the 5xx alert watches DC API traffic as well as Cloud
-Run API traffic.
+While `route_api` is on, a separate 5xx alert policy watches DC API traffic
+without changing the Cloud Run API policy.
 If post-switch verification fails, freeze DC writes and immediately apply
 `dc_failback.route_health = false` and `dc_failback.route_api = false`
 to restore both routes to Cloud Run. Verify
