@@ -3,7 +3,7 @@ package com.mycompany.entapp.snowman.infrastructure.rest;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.read.ListAppender;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
@@ -12,7 +12,9 @@ import org.junit.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -23,6 +25,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -62,62 +66,70 @@ public class ClientSystemHttpConfigurationUTest {
     }
 
     @Test
-    public void logsExactlyOneRetryWhenTheFirstConnectionIsRefused() throws Exception {
+    public void logsExactlyOneRetryForTwoTransportAttemptsWhenTheFirstConnectionCloses() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
-        int port;
         try (var socket = new ServerSocket(0, 1, loopback)) {
-            port = socket.getLocalPort();
-        }
-        var server = HttpServer.create();
-        var retries = new AtomicInteger();
-        server.createContext("/client/42/projects", exchange -> {
-            try (exchange) {
-                byte[] body = "{\"project\":[{\"projectId\":1,\"title\":\"Remote project\"}]}"
-                    .getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+            socket.setSoTimeout(5000);
+            var attempts = new AtomicInteger();
+            var upstream = CompletableFuture.runAsync(() -> {
+                try {
+                    serveProjectResponse(socket, attempts);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+
+            var clientService = new ClientServiceImpl();
+            var repository = mock(ClientRepository.class);
+            var client = new Client();
+            client.setId(42);
+            when(repository.getClient(42)).thenReturn(client);
+            ReflectionTestUtils.setField(clientService, "clientRepository", repository);
+            ReflectionTestUtils.setField(clientService, "clientSystemHttpClient",
+                new ClientSystemHttpConfiguration().clientSystemHttpClient(2000));
+            ReflectionTestUtils.invokeMethod(clientService, "setProjectsUrl",
+                "http://127.0.0.1:" + socket.getLocalPort() + "/client/{clientId}/projects");
+
+            var logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
+            var previousLevel = logger.getLevel();
+            var logs = new ListAppender<ILoggingEvent>();
+            logs.start();
+            logger.addAppender(logs);
+            logger.setLevel(Level.WARN);
+            try {
+                var projects = clientService.getClient(42).getProjects();
+                upstream.get(5, TimeUnit.SECONDS);
+                assertEquals(2, attempts.get());
+                assertEquals(1, logs.list.stream()
+                    .filter(event -> "client_system_rest_retry".equals(event.getFormattedMessage()))
+                    .count());
+                assertEquals(1, projects.size());
+                assertEquals("Remote project", projects.iterator().next().getProjectTitle());
+            } finally {
+                logger.setLevel(previousLevel);
+                logger.detachAppender(logs);
+                logs.stop();
             }
-        });
+        }
+    }
 
-        var clientService = new ClientServiceImpl();
-        var repository = mock(ClientRepository.class);
-        var client = new Client();
-        client.setId(42);
-        when(repository.getClient(42)).thenReturn(client);
-        ReflectionTestUtils.setField(clientService, "clientRepository", repository);
-        ReflectionTestUtils.setField(clientService, "clientSystemHttpClient",
-            new ClientSystemHttpConfiguration().clientSystemHttpClient(2000));
-        ReflectionTestUtils.invokeMethod(clientService, "setProjectsUrl",
-            "http://127.0.0.1:" + port + "/client/{clientId}/projects");
-
-        var logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
-        var previousLevel = logger.getLevel();
-        var retryObserver = new AppenderBase<ILoggingEvent>() {
-            @Override
-            protected void append(ILoggingEvent event) {
-                if ("client_system_rest_retry".equals(event.getFormattedMessage()) && retries.incrementAndGet() == 1) {
-                    try {
-                        server.bind(new InetSocketAddress(loopback, port), 0);
-                        server.start();
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e);
-                    }
+    private static void serveProjectResponse(ServerSocket server, AtomicInteger attempts) throws IOException {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (var connection = server.accept()) {
+                attempts.incrementAndGet();
+                connection.setSoTimeout(5000);
+                var input = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII));
+                for (String line; (line = input.readLine()) != null && !line.isEmpty(); ) {
+                }
+                if (attempt == 1) {
+                    byte[] body = "{\"project\":[{\"projectId\":1,\"title\":\"Remote project\"}]}"
+                        .getBytes(StandardCharsets.UTF_8);
+                    var output = connection.getOutputStream();
+                    output.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                    output.write(body);
                 }
             }
-        };
-        retryObserver.start();
-        logger.addAppender(retryObserver);
-        logger.setLevel(Level.WARN);
-        try {
-            var projects = clientService.getClient(42).getProjects();
-            assertEquals(1, retries.get());
-            assertEquals(1, projects.size());
-            assertEquals("Remote project", projects.iterator().next().getProjectTitle());
-        } finally {
-            logger.setLevel(previousLevel);
-            logger.detachAppender(retryObserver);
-            retryObserver.stop();
-            server.stop(0);
         }
     }
 }
