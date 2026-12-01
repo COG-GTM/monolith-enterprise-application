@@ -10,12 +10,17 @@ import subprocess
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 
+class NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 BASE_URL = "http://127.0.0.1:8090"
-DIRECT_OPENER = build_opener(ProxyHandler({}))
+DIRECT_OPENER = build_opener(ProxyHandler({}), NoRedirectHandler())
 USER_PASSWORD_FIXTURE = "smoke-password-value"
 DEFAULT_REQUEST_BODY_MAX_BYTES = 64 * 1024
 
