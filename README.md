@@ -302,8 +302,8 @@ On IAP-protected API hostnames, the approved IAP group is the only access
 gate for `/client`, `/project` and `/employee` in this rollout. In all deployment
 modes, `/employee` and `/client` reads and writes and `/project` writes require a
 verified `X-Goog-IAP-JWT-Assertion` for one of the comma-separated
-`IAP_AUDIENCE` values, including the pre-DNS
-backend audience when configured. Missing, invalid, and wrong-audience
+`IAP_AUDIENCE` values, including each configured cutover canary
+backend's distinct audience. Missing, invalid, and wrong-audience
 assertions return HTTP 401. No owner, admin, or additional role is required.
 Jetty intentionally returns an empty HTTP 405 for TRACE and TRACK before
 IAP checks, password-query validation, or maintenance handling in every
@@ -502,8 +502,9 @@ have exited; the Quartz table cannot confirm that a RAMJobStore
 scheduler has stopped.
 Cloud Run must leave ownership enforcement unset or set it to `true`.
 Set its `IAP_AUDIENCE` to the exact primary Cloud Run API backend audience
-and, while the dedicated pre-DNS backend is in use, its exact audience
-as a second comma-separated value. Do not add either DC backend audience.
+and the exact pre-DNS and isolated browser canary backend audiences while
+those backends are in use. Separate values with commas. Do not add either
+DC backend audience.
 DMS copies the schema, Liquibase changelog, and backfilled
 rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
 DC schema is ready with this read-only check. It must return one row:
@@ -556,21 +557,27 @@ if [[ -n ${LIQUIBASE_ADC_FILE:-} ]]; then
   adc_args=(--mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly"
     -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json)
 fi
-if [[ "$STAGING_JDBC_URL" == *'enableIamAuth=true'* || "$EMPTY_JDBC_URL" == *'enableIamAuth=true'* ]]; then
-  : "${LIQUIBASE_ADC_FILE:?Set the rehearsal ADC file for Cloud SQL IAM}"
-  unset LIQUIBASE_COMMAND_PASSWORD
-fi
 work=$(mktemp -d)
 trap 'rm -f "$work"/{staging.log,empty.log,staging.tsv,image.tsv,dc.tsv,repeatable.tsv,checksum.log}; rmdir "$work"' EXIT
-release_liquibase() {
+release_liquibase() (
   local url=$1
+  local -a auth_args=()
   shift
-  docker run --rm "${adc_args[@]}" -e "LIQUIBASE_COMMAND_URL=$url" \
-    -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
+  shopt -s nocasematch
+  if [[ "$url" =~ [\?\&]enableIamAuth=true(\&|$) ]]; then
+    : "${LIQUIBASE_ADC_FILE:?Set the rehearsal ADC file for Cloud SQL IAM}"
+    unset LIQUIBASE_COMMAND_PASSWORD
+    auth_args=("${adc_args[@]}")
+  else
+    : "${LIQUIBASE_COMMAND_PASSWORD:?Export the rehearsal database password}"
+    auth_args=(-e LIQUIBASE_COMMAND_PASSWORD)
+  fi
+  docker run --rm "${auth_args[@]}" -e "LIQUIBASE_COMMAND_URL=$url" \
+    -e LIQUIBASE_COMMAND_USERNAME \
     -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
     -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
     "$LIQUIBASE_IMAGE" "$@"
-}
+)
 staging_sql() {
   mysql --login-path=snowman-staging --database="$STAGING_SCHEMA" --batch --raw --skip-column-names -e "$1"
 }
@@ -649,7 +656,8 @@ validation, the live URL map, and the effective IAP policy. Verify the
 live revision's `IAP_AUDIENCE` contains the exact primary and pre-DNS
 backend assertion audiences from production Terraform state
 (`iap_audience` and `predns_backend_iap_audience`, the latter matching
-`predns_iap_audience`). Verify programmatic IAP access using the OAuth
+`predns_iap_audience`), plus the isolated browser audience if configured
+as described in the browser writer gate. Verify programmatic IAP access using the OAuth
 client ID registered on the canary backend for caller tokens. Do not send
 browser credentials, cookies, or `Sec-Fetch-Site` in approved canary requests.
 Using a signed-in ordinary production user who is allowed on the primary
@@ -720,10 +728,18 @@ If this gate fails for any writer, stop before freeze until its
 replacement passes. Separate-origin browser writes are unsupported;
 `ALLOWED_WRITE_ORIGINS` does not override browser Fetch Metadata checks.
 
-If there are browser writers, require #86 to provide and rehearse the
-principal-scoped primary write fence before production freeze. If the control is
-unavailable or cannot be verified, keep the full fence and do not start
-cutover; pausing known writers is not an access control.
+If there are browser writers, provision and rehearse #86's isolated browser
+canary path before production freeze. Provision the `snowman-browser-canary`
+backend for only the approved `browser_writer_canary_members`, with
+`browser_writer_canary_enabled = false`. Verify effective IAP access, including
+inherited grants. Read the isolated IP and distinct backend assertion
+audience from Terraform output `browser_writer_canary_endpoint`
+(`ip_address` and `iap_audience`). Verify the latter against the live backend's
+numeric `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`
+resource path. Set `browser_writer_canary_iap_audience` to that exact value
+and verify it is in the serving revision's `IAP_AUDIENCE` alongside the
+primary and configured pre-DNS audiences before opening the listener.
+If the control cannot be verified, do not start cutover.
 
 **Production freeze (stop legacy Jetty):** Before freezing, require every
 writer principal to pass the primary-host production IAP gate above.
@@ -1098,7 +1114,7 @@ blocks cutover sign-off.
 
 **Browser writer canary gate (after DNS, before routine writes):** If
 there are no browser writers, keep the full fence until the applicable
-post-DNS checks pass and skip the scoped-fence steps. Otherwise, use
+post-DNS checks pass and skip the isolated listener steps. Otherwise, use
 each writer's actual browser, real application origin, and production IAP
 identity on the final primary hostname. Check the actual write request in
 the browser's network inspector: it must go directly to that hostname
@@ -1108,26 +1124,29 @@ metadata. With the primary block still enabled, verify an authorized read
 and require a disposable write probe to receive Cloud Armor HTTP 502
 with no data change.
 
-With routine writes and CI still paused, switch from the full primary
-write deny to #86's verified principal-scoped fence without any interval
-of unrestricted writes. Keep normal WAF controls and pre-DNS IAP isolation
-unchanged. The fence must allow writes only from explicitly approved
-browser-canary principals on the final primary hostname and retain the
-primary Cloud Armor HTTP 502 deny for ordinary users' writes, including
-via retained hostnames or default routes. Do not base an exception on
-an email or JWT header supplied by the caller: Cloud Armor evaluates
-before IAP, and the pre-DNS backend's separate IAP policy cannot scope
-writes on the primary backend. #86's current `cutover_api_read_only`
-is all-or-nothing; #86 must provide a trusted, fail-closed control with
-no bypass and proof that ordinary users still receive the edge deny.
-Do not set `cutover_api_read_only = false` as a standalone step to start canaries.
+Keep `cutover_api_read_only = true` and public DNS pointing at the ordinary
+load balancer throughout the canaries. Recheck that the serving revision
+accepts the isolated listener's distinct IAP assertion audience.
 
-Repeat the ordinary-user write fence probe above on the final hostname
-under the full deny, then under the scoped fence before sending any
-approved browser writes and again during the canary window. For each
+After DNS and public read checks pass, open only the isolated HTTPS listener
+with `browser_writer_canary_enabled = true`. Keep routine writes, CI, public
+policy, WAF controls and pre-DNS isolation unchanged. In approved browser
+profiles only, override resolution of the final primary hostname to the
+isolated IP, bypassing proxies and DNS-over-HTTPS. Verify the connected IP
+without changing the URL, TLS validation, or real origin. Never publish the
+isolated IP in DNS. Its separate IAP backend, not the IP or a caller-supplied
+header, restricts access to approved principals.
+
+Repeat the ordinary-user write fence probe via normal public DNS before
+opening the listener and again while it is open, before and during approved
+browser writes. Check retained hostnames and the default route cannot reach
+the isolated backend. For each public probe,
 probe, use a fresh disposable name, require HTTP 502 with the matching
 Cloud Armor deny log, and verify zero exact matches in Cloud SQL before
-and after. A failed or inconclusive probe stops the gate.
+and after. Through the isolated listener, require an IAP denial with matching
+edge evidence and no row change for an unapproved authenticated user, and
+verify a non-primary hostname is denied. A failed or inconclusive probe stops
+the gate.
 
 Verify every browser writer's supported operations using the same
 browser, origin, and identity, and
@@ -1139,12 +1158,15 @@ confirm the row remains. Correlate the 403 with the matching load balancer
 log (`statusDetails: response_sent_by_backend`). Keep the staging-only
 self-delete rehearsal; do not delete the writer's live row.
 
-If any post-DNS browser check fails, restore and verify the full primary write
-block immediately, stop and drain canaries, and keep routine writes and CI
+If any post-DNS browser check fails, close the isolated listener, verify the
+full primary write block remains active, drain canaries, and keep routine writes and CI
 paused. Reconcile any disposable writes and follow the existing failback
 procedure; do not reopen legacy Jetty. Lift the temporary write fence for
 all authorized users only after all browser canaries and post-DNS checks
-pass. Verify the lift preserves normal WAF controls and pre-DNS isolation.
+pass. Before lifting it, set `browser_writer_canary_enabled = false` in a
+separate apply, verify the forwarding rule is gone and the isolated policy
+denies all requests, and remove browser overrides and verify normal DNS.
+Verify the lift preserves normal WAF controls and pre-DNS isolation.
 Then remove remaining maintenance revision tags, wait for in-flight requests
 to drain, delete the maintenance revision and confirm it is gone. Resume
 routine writes and CI only through the verified IAP-backed paths.
@@ -1188,7 +1210,7 @@ client IDs. Whitespace around entries is trimmed; empty list entries are rejecte
 at startup. Each assertion must match a configured audience exactly. During
 failback, use the DC restart and signed-in canary steps below before shifting
 traffic. The same verified subject owns the same user
-row through any of the three backends. Configure and allowlist a client for programmatic IAP access at
+row through any authorized backend. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User writes accept JSON request bodies; `POST /user/update` also

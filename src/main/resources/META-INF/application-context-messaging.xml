@@ -8,7 +8,7 @@
           factory-method="create">
         <constructor-arg value="${jms.brokerUrl}"/>
         <constructor-arg value="${jms.username}"/>
-        <constructor-arg value="${jms.password}"/>
+        <constructor-arg value="#{environment.getPropertySources().get('systemEnvironment')?.getProperty('JMS_PASSWORD') ?: ''}"/>
     </bean>
 
     <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">

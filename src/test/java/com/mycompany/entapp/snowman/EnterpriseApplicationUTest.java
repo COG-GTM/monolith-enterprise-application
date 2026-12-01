@@ -212,16 +212,19 @@ public class EnterpriseApplicationUTest {
     @Test
     public void trailingSlashHealthUsesTheRealMaintenanceController() throws Exception {
         String url = "jdbc:h2:mem:maintenance_health";
-        try (var connection = DriverManager.getConnection(url, "sa", "fixture");
+        String password = "fixture-${x}";
+        try (var connection = DriverManager.getConnection(url, "sa", password);
                 var statement = connection.createStatement();
                 var context = new XmlWebApplicationContext()) {
             statement.execute("CREATE TABLE app_info (version VARCHAR(20))");
             statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
             context.setServletContext(new MockServletContext());
             context.setConfigLocation("classpath:META-INF/application-context-maintenance.xml");
+            context.getEnvironment().getPropertySources().replace("systemEnvironment",
+                new MapPropertySource("systemEnvironment", Map.of("JDBC_PASSWORD", password)));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("maintenanceHealthFixture",
                 Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url, "jdbc.username", "sa",
-                    "jdbc.password", "fixture", "jdbc.maximumPoolSize", "10")));
+                    "jdbc.maximumPoolSize", "10", "x", "expanded")));
             context.refresh();
 
             assertEquals(Map.of("healthDataSource", context.getBean("healthDataSource")),

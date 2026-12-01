@@ -104,13 +104,28 @@ if [[ -n "$failed_session" ]]; then
     exit 1
 fi
 printf 'Pool retired failed API connection %s without manual intervention\n' "$broken_id"
+for id in "${initial_ids[@]}"; do
+    [[ "$id" =~ ^[0-9]+$ ]]
+    [[ "$id" != "$broken_id" ]] || continue
+    if [[ $(api_sessions "AND p.ID = $id") == "$id" ]]; then
+        mysql <<< "KILL CONNECTION $id;"
+    fi
+done
+for id in "${initial_ids[@]}"; do
+    [[ -z $(api_sessions "AND p.ID = $id") ]]
+done
 mysql <<< "INSERT INTO app_info (id, version) VALUES (1, 'recovered');"
 echo '$ curl /app/info (MySQL resumed)'
 result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
 printf '%s\n' "$result"
 [[ "$result" == $'{"id":1,"version":"recovered"}\nHTTP 200' ]]
-failed_session=$(api_sessions "AND p.ID = $broken_id")
-[[ -z "$failed_session" ]]
+replacement_sessions=$(api_sessions)
+[[ -n "$replacement_sessions" ]]
+while read -r id; do
+    [[ "$id" =~ ^[0-9]+$ ]]
+    [[ " ${initial_ids[*]} " != *" $id "* ]]
+done <<< "$replacement_sessions"
+printf 'Recovery used a replacement; remaining API connection IDs: %s\n' "${replacement_sessions//$'\n'/ }"
 echo '$ curl /health (MySQL resumed)'
 status=$(health)
 printf '%s\n' "$status"

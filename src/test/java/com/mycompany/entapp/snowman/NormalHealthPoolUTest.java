@@ -66,6 +66,7 @@ public class NormalHealthPoolUTest {
             env.put("K_SERVICE", service);
         }
         env.put("MAINTENANCE_MODE", "false");
+        env.put("JDBC_PASSWORD", "fixture");
         env.remove("K_REVISION");
         if (revision != null) {
             env.put("K_REVISION", revision);
@@ -111,7 +112,7 @@ public class NormalHealthPoolUTest {
             context.setConfigLocation("classpath:META-INF/application-context.xml");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("healthPoolFixture",
                 Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url + ";IFEXISTS=TRUE",
-                    "jdbc.username", "sa", "jdbc.password", "fixture", "jdbc.maximumPoolSize", "1",
+                    "jdbc.username", "sa", "jdbc.maximumPoolSize", "1",
                     "jdbc.connectionTimeoutMs", "500", "hibernate.hbm2ddl.auto", "none",
                     "hibernate.dialect", "org.hibernate.dialect.H2Dialect", "iap.audience", "",
                     "QUARTZ_ENABLED", "false")));

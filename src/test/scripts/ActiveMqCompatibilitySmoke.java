@@ -80,8 +80,10 @@ class ActiveMqCompatibilitySmoke {
         try (var app = new GenericXmlApplicationContext()) {
             broker = startBroker(brokerHome, work, config, port, "first");
             String brokerUrl = "failover:(" + endpoint + ")?initialReconnectDelay=100&timeout=5000&maxReconnectAttempts=50";
+            app.getEnvironment().getPropertySources().replace("systemEnvironment",
+                new MapPropertySource("systemEnvironment", Map.of()));
             app.getEnvironment().getPropertySources().addFirst(new MapPropertySource("smoke", Map.of(
-                "jms.brokerUrl", brokerUrl, "jms.username", "", "jms.password", "",
+                "jms.brokerUrl", brokerUrl, "jms.username", "",
                 "jms.invoiceQueue", "smoke.invoice", "jms.payrollQueue", "smoke.payroll",
                 "jms.notificationTopic", "smoke.notification")));
             var properties = new PropertySourcesPlaceholderConfigurer();
