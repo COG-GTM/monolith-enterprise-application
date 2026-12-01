@@ -442,7 +442,10 @@ probes, never evidence of health.
    [#86's real-provider staging password recovery drill](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
    a new Secret Manager version paired with a failed Cloud SQL user update,
    a fresh gated retry with another password version bump and both targets,
-   and a successful replica login using the latest secret. Record versions
+   and a successful replica login using the latest secret. Before that login,
+   repeat the DBA grant check, switch to direct TLS in a separate gated
+   database-only apply targeting only `google_sql_database_instance.snowman`,
+   wait for readiness, and verify connector access. Record versions
    and outcomes, never the secret value. Mocked results do not pass this gate.
    <a id="liquibase-status-pre-freeze"></a>
    Before freezing writes, verify the live staging jobs defined by [#86 at `1ea109fb`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/run.tf).
@@ -780,8 +783,9 @@ probes, never evidence of health.
    system-schema filter on the stopped reverse channel before starting it.
    Use the [replication commands for the DC MySQL version](../../README.md#mysql-replication-commands-by-version).
    Reapply and verify the filter before starting the channel after any DC MySQL
-   restart. Start the reverse channel from
-   the verified Cloud SQL GTID set. The DC replica must trust the shared
+   restart. Before starting the reverse channel, require
+   `GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
+   on DC for the verified Cloud SQL seed. The DC replica must trust the shared
    Google-managed Cloud SQL CA bundle and use the instance's private
    `*.sql-psa.goog` DNS name with `MASTER_SSL_VERIFY_SERVER_CERT=1`
    through MySQL 8.0.22 or `SOURCE_SSL_VERIFY_SERVER_CERT=1` from 8.0.23.
@@ -922,7 +926,11 @@ probes, never evidence of health.
    authorized employee record. Missing or failed checks block DNS. Do not
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
-   Do not send `Sec-Fetch-Site` in programmatic writes or canary commands.
+   For browser writers, run each canary from the real application origin
+   against the approved IAP endpoint with the browser-generated
+   `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
+   origin or header blocks writer sign-off. Headerless CLI canaries
+   (omit `Sec-Fetch-Site`) qualify only for programmatic writers.
    The hardened build with #89 `5479dc1` returns HTTP 403 for signed writes
    with `cross-site` or `same-site` before the write handler. Signed
    `/employee` create and update return HTTP 500 on legacy main too; record
@@ -1097,14 +1105,22 @@ all DC backends use it for TLS SNI and certificate validation, independent
 of the HTTP host.
 Before production failback, pass and record
 [#86's staging Quartz rehearsal](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Before killing the executing Cloud Run instance, record its exact
+`QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including entry ID,
+instance, fired and scheduled times, and trigger name and group.
 After the DC scheduler clears the trigger stranded by the Cloud Run
 instance, kill a clustered DC scheduler mid-execution in staging only
 if it is not the TLS listener's active upstream. Poll public
 `GET /health` on the primary hostname through the listener before, during,
 and after recovery; require HTTP 200 and `status: UP` throughout. Record the
-owning instance, fired entry ID and scheduled fire time from
-`QRTZ_FIRED_TRIGGERS`. Require the surviving peer to clear that exact row
-without replaying that scheduled run; a later normal fire is not a replay.
+exact fired row from `QRTZ_FIRED_TRIGGERS`, the matching
+`QRTZ_TRIGGERS` row's previous and next fire times, and the starting
+DC row-based binlog position before the kill. Require the surviving peer
+to clear that exact row. Use the Quartz tables and DC binlog through a
+subsequent normal fire, not app logs, to prove there was no fired row for
+the interrupted job at its original scheduled time or in the recovery
+trigger group, and no regression in fire times. The subsequent normal
+fire must have a later scheduled time.
 
 For the separate read-only staging rehearsal, start with both routes on
 Cloud Run and record its normal revision, digest and Quartz setting.
@@ -1385,7 +1401,9 @@ stop with DC untouched.
 
 Before leaving maintenance or enabling Quartz, rebuild DC replication
 from a consistent seed and fresh GTID boundary on reconciled Cloud SQL,
-not the old channel.
+not the old channel. Before starting the rebuilt channel, use the
+[version-specific channel setup](../../README.md#mysql-replication-commands-by-version)
+and verify on DC that `GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`.
 Require both replication threads healthy, the new boundary applied, zero lag,
 the DC scheduler stopped, and no Quartz check-ins on the restored instance
 newer than 22.5 seconds. With routine writes fenced, run the
@@ -1651,7 +1669,11 @@ and Liquibase write grants, then turn it back on. Do not alter the
 replication account. Compare both accounts' `SHOW GRANTS` against the
 original scopes; stop if any grant is missing or broader. Reconfirm that
 the Cloud SQL fence holds, the source GTIDs and workload sessions are
-unchanged, and the reverse channel is stopped and reset. Only then clear
+unchanged, and the reverse channel is stopped and reset. In the
+write-capable staging drill, require the exact first fired-trigger row
+recorded on Cloud SQL to be present on DC while DC Quartz is still off.
+If it is missing or differs, rerun the drill with a new stranded row
+instead of starting DC Quartz. Only then clear
 both DC read-only flags and verify both global values are 0 before starting
 Quartz or the canary.
 Start the Quartz-enabled DC app on a separate upstream with
@@ -1971,8 +1993,10 @@ Cloud Run Quartz or allowing Cloud Run writes. Recreate the dedicated
 Cloud SQL replication account and secret, reconcile the databases, and
 capture the Cloud SQL GTID set of the consistent application-data seed.
 Use DC data verified against that seed and boundary, not the old cutover
-GTIDs. Use the [version-specific channel setup](../../README.md#mysql-replication-commands-by-version),
-GTID auto-positioning, and verified TLS. After recreating the reset channel
+GTIDs. Use the [version-specific channel setup](../../README.md#mysql-replication-commands-by-version)
+and verified TLS. Before starting the channel, require
+`GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
+on DC. After recreating the reset channel
 and while it is still stopped, reinstall its system-schema
 `REPLICATE_IGNORE_DB` filter with `CHANGE REPLICATION FILTER ... FOR CHANNEL`.
 Verify the intended exclusions in `Replicate_Ignore_DB` before starting

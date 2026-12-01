@@ -630,7 +630,8 @@ and projects after a write to the hardened app.
 Before the production freeze, require the
 [real-provider staging password recovery drill](infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
 a partial reverse-replication password rotation, a fresh retry with a
-bumped version, and a successful replica login with the latest secret.
+bumped version, and a successful replica login with the latest secret
+after the separate database-only TLS apply and connector check.
 Keep unauthenticated writers, including `/user` writers, on the legacy DC
 app until the production freeze, then drain them there. Before retiring the old listener or starting
 cutover, verify an IAP-backed replacement for every writer and method/route
@@ -642,9 +643,12 @@ Disable the replacement writer route and verify it no longer admits
 writes. Reconcile or delete any disposable canary writes and verify the
 database result before allowing legacy DC to resume as the only writer
 until cutover. Do not reopen the legacy
-listener as a fallback after the production freeze. Leave `Sec-Fetch-Site`
-unset in programmatic writer and canary requests; the hardened build with
-#89 `5479dc1` rejects signed writes carrying `cross-site` or `same-site`.
+listener as a fallback after the production freeze. Run browser writer
+canaries from the real application origin with the browser-generated
+`Sec-Fetch-Site` unchanged. A 403 or a canary requiring a different origin
+or modified header blocks writer sign-off. Headerless CLI canaries count
+only for programmatic writers. The hardened build with #89 `5479dc1`
+rejects signed writes carrying `cross-site` or `same-site`.
 Signed `/employee` create and update still return the pre-existing HTTP
 500 seen on legacy main. Do not count either as a successful canary.
 
@@ -783,9 +787,11 @@ after startup:
 
 <a id="mysql-replication-commands-by-version"></a>
 
-Configure the channel at the verified Cloud SQL GTID or binlog position
-without skipping or replaying writes. Use the commands for the DC MySQL
-version:
+Before starting the channel, require
+`GTID_SUBSET('<SEED_EXECUTED_GTID_SET>', @@GLOBAL.gtid_executed) = 1`
+on DC for the verified Cloud SQL seed. Use `SOURCE_AUTO_POSITION=1` on
+MySQL 8.0.23 or later and `MASTER_AUTO_POSITION=1` on older supported
+minors. Use the commands for the DC MySQL version:
 
 | DC MySQL version | Configure | Filter before start | Start | Check | Stop | Remove |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1117,10 +1123,12 @@ Before production failback, pass the [staging rehearsals](docs/migration/cloud-r
 the read-only API switch uses no writer backend and skips DC write
 grants, the Cloud SQL fence, DC promotion and Quartz on DC. Verify the
 normal Cloud Run revision and restore both routes and `LATEST` before
-resuming staging CI. In the write-capable rehearsal, kill only a
-non-upstream Quartz instance mid-execution. Public `/health` must remain
-HTTP 200 `UP` while the surviving peer clears the exact stranded
-fired-trigger row without replaying the interrupted run.
+resuming staging CI. In the write-capable rehearsal, verify that the
+exact fired-trigger row recorded on Cloud SQL is present on DC before
+starting DC Quartz; rerun the drill if it is missing or differs. Kill
+only a non-upstream DC Quartz instance mid-execution. Public `/health`
+must remain HTTP 200 `UP` while the peer clears the exact stranded row.
+Prove no replay using the Quartz tables and DC binlog, not app logs.
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the
