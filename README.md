@@ -510,8 +510,10 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
-instances have drained, DC rejects application writes, and DMS has caught
-up through the last DC write. Before promotion, require only repeatable 008
+instances have drained, fence DC MySQL writes and drain non-replication
+sessions before recording the GTID/binlog boundary. Keep DMS connected and
+verify it has applied that boundary and the source GTID set is unchanged.
+Before promotion, require only repeatable 008
 to appear pending on a fresh DC snapshot with the same image, and compare
 the final DC changelog with the pre-freeze manifest. Do not run Liquibase
 on the unpromoted DMS destination.
@@ -562,7 +564,9 @@ On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
 check applies to IAP-authenticated `/user` writes even with ownership
 enforcement off. Only direct writes without IAP retain legacy behavior.
 Before DNS or routine writes, require each writer to use its own production
-IAP credential to verify access on its routes. On failure, re-pin maintenance and keep DNS and
+IAP credential on #86's `predns_hostname` (with its active managed
+certificate on the production Cloud Run IAP backend) to verify access on
+its routes. On failure, re-pin maintenance and keep DNS and
 writes frozen. Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).

@@ -673,7 +673,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         script = (root / "scripts/cloud-run-promote-return.sh").read_text()
         mock = """gcloud() {
-          case "$1 $2 $3" in
+          case "$1 $2 ${3:-}" in
             "auth print-access-token ") printf '%s\\n' mock-token ;;
             "run services describe")
               if [[ -f "$MOCK_SHIFTED.restored" ]]; then printf '%s\\n' "$MOCK_SERVICE"
@@ -689,7 +689,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             "run services update-traffic")
               printf '%s\\n' "$*"
               if [[ "${!#}" == --to-revisions=snowman-maintenance=100 ]]; then touch "$MOCK_SHIFTED.restored"; fi
-              if [[ "${!#}" == --remove-tags=return-check ]]; then touch "$MOCK_SHIFTED.removed"; fi
+              if [[ "${!#}" == --remove-tags=return-check && "$MOCK_TAG_REMAINS" != true ]]; then
+                touch "$MOCK_SHIFTED.removed"
+              fi
               if [[ "${!#}" == --to-revisions=snowman-return=100 ]]; then
                 touch "$MOCK_SHIFTED"
                 if [[ "$MOCK_SIGNAL_STAGE" == update ]]; then
@@ -728,6 +730,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
+            ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
             ("snowman-return", "snowman-other", "", "", 1, [shift, remove_tag, restore], {}),
             ("snowman-return", "snowman-return", "INT", "health", 130, [shift, remove_tag, restore], {}),
             ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, remove_tag, restore], {}),
@@ -785,8 +788,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
                          "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
+                         "MOCK_TAG_REMAINS": str(overrides.get("tag_remains", False)).lower(),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
-                    input="checkpoint-recorded\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
+                    input="verifier-removed\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)

@@ -294,7 +294,16 @@ required ingress through GCP policy.
    Stop before freezing writes if either status command fails, the copy lists
    any unexpected pending change, or the comparison fails. Keep the sorted
    image changelog as the pre-freeze manifest.
-   Once DC writes are frozen and DMS has drained, compare the final DC
+   At the freeze, fence DC MySQL with `super_read_only` or equivalent
+   controls covering application, Liquibase and operator writers. Drain
+   non-replication sessions except the DBA's read-only inspection session.
+   Verify there are no unresolved transactions or new writer sessions;
+   leave DMS connected. Only then record the source GTID set and binlog
+   coordinates with `SHOW MASTER STATUS`. Verify DMS has applied the
+   recorded boundary and the source GTID set is still identical (using
+   `GTID_SUBSET` in both directions) before promotion. Keep the fence active
+   and stop if any check fails.
+   Once DC writes are fenced and DMS has drained, compare the final DC
    `DATABASECHANGELOG` with that manifest again. Re-run the same image's
    `liquibase status --verbose` against a fresh DC snapshot and require no
    pending changesets apart from repeatable 008. Do not promote if either
@@ -330,11 +339,10 @@ required ingress through GCP policy.
    run's staging summary in `APPROVED_LIQUIBASE_DIGEST`; for the first cutover
    that exact image must have passed the post-promotion checks. If a new run
    publishes a different digest, do not reuse the previous candidate's
-   validation or approval. The workflow token cannot verify which scope
-   supplied the value. Before approving production, have a GitHub admin
-   confirm the variable exists in the protected `production` environment
-   and that no repository or organization variable of the same name is
-   available to this repository. The approver must verify the value for the
+   validation or approval. The production scope audit rejects repository
+   and applicable organization copies but does not read environment values.
+   Before approving, confirm the variable exists in protected `production`.
+   The approver must verify the value for the
    first cutover and every normal production release and update it when the
    approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
@@ -419,16 +427,24 @@ required ingress through GCP policy.
    frozen while Terraform creates the
    candidate with `maintenance_mode = false`, `quartz_enabled = true`,
    instance-based billing, and a revision-level minimum of one instance.
-   Verify the Ready revision's settings and digest. Use [#86's private tag
+   Verify the Ready revision's settings and digest. Before removing the
+   public Cloud Run invoker, route only public `/health` to the read-only,
+   Quartz-off DC app (`dc_failback.route_health = true`,
+   `dc_failback.route_api = false`). Verify HTTP 200/UP and match a unique
+   User-Agent in the DC listener log. Keep that health route until the tag
+   is gone, the default URL is disabled, and the Cloud Run invoker is restored.
+   Use [#86's private tag
    procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
    at 0% behind `return-check`; do not route a public hostname to the tag.
    Require one fresh `snowman` row per running Quartz-enabled instance,
    matching startup logs, with no other fresh rows. On failure, clean up the
    verifier, tag and private URL access; keep maintenance pinned and writes
    frozen. On success, route 100% of Cloud Run traffic to the exact verified
-   API revision and confirm `return-check` still points to it. Record
-   the database's current time in epoch milliseconds, remove the verifier and
-   tag, and disable private URL access before restoring the public invoker.
+   API revision and confirm `return-check` still points to it. Remove the
+   verifier and tag, then confirm the tag is gone and the revision still has
+   100% before recording the database's current time in epoch milliseconds.
+   Disable private URL access before restoring the public invoker and then
+   moving public health back to Cloud Run in a separate apply.
    Confirm the API revision still has 100% and passes exact-revision public
    health and signed-in IAP checks. Rerun the freshness query and require one
    fresh `snowman` check-in per serving instance after the recorded checkpoint,
@@ -459,8 +475,11 @@ required ingress through GCP policy.
    Before changing DNS or resuming routine writes, inventory every production
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; allow only approved canary
-   calls through the pre-cutover HTTPS endpoint on the production Cloud Run
-   API IAP backend. Each writer uses its own production credentials to
+   calls through [#86's optional `predns_hostname`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0166cd9a28a368fa076606cd171152815af2d29f/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
+   on the production Cloud Run API IAP backend. Provision it before the
+   freeze, wait for its managed TLS certificate, and verify DNS, IAP
+   enforcement, and signed-in access without moving primary DNS. Each
+   writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only
    delete writer, require a signed-in `GET /user/{id}` of its own row to
    return HTTP 200 and `POST /user/update` targeting another user's ID to
@@ -471,7 +490,9 @@ required ingress through GCP policy.
    Each migrated cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
-   each row was deleted; a shared canary does not count.
+   each row was deleted; a shared canary does not count. If cache clear is
+   part of the handoff, also verify that approved operators are in
+   `iap_admin_subjects` and can use that route through IAP.
    If any writer, health or Quartz check fails, leave DNS unchanged and
    routine writes frozen and re-pin to maintenance:
 
@@ -611,11 +632,18 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
-Use the reverse-replication channel established at cutover. Verify any
-in-flight Liquibase executions have finished before recording the final
-Cloud SQL GTID set and confirm DC has applied it. Before allowing writes
-on DC, follow #95's failback procedure to drop DC MySQL's replication channel
-from Cloud SQL (`RESET REPLICA ALL`).
+Use the reverse-replication channel established at cutover. For planned
+failback the named maintenance pin is the API fence; leave
+`forced_failback_fence = false` (no HTTP 502 rule) and set
+`cloud_sql_failback_fence = true`. With DC still read-only, follow
+[#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/0166cd9a28a368fa076606cd171152815af2d29f/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
+finish Liquibase runs, revoke workload connection and write privileges as
+directed, drain Cloud SQL sessions and verify DC applied the captured
+boundary. Stop the replica channel without resetting it and audit the
+binlog interval and final Cloud SQL state before removing the channel or
+letting DC accept writes. Stop if the fence, catch-up or audit cannot be
+verified. The separate return-to-Cloud-Run path below still uses its own
+write block.
 Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
 Before routing, verify the running DC process's `IAP_ADMIN_SUBJECTS` exactly
@@ -679,7 +707,9 @@ support policy-level IAM) only while the write block is on. Terraform grants
 on the temporary verifier job, not on other jobs. These grants do not allow
 execution overrides, job updates, or Cloud Armor list or write access.
 
-Use #86's `return_tag_access = "prepared"` to remove the public invoker.
+Confirm public `/health` still reaches the DC listener (HTTP 200/UP and a
+matching User-Agent in the DC access log) before using #86's
+`return_tag_access = "prepared"` to remove the public invoker.
 An authorized operator must verify live IAM, including inherited grants,
 before opening the default `run.app` URL. Stop if `roles/run.invoker` includes
 `allUsers` or `allAuthenticatedUsers` or if another unapproved principal
@@ -762,9 +792,11 @@ revision has 100% of Cloud Run traffic. This replaces #86's earlier traffic
 ordering: do not restore the public invoker or routes before the shift.
 Before invoking the helper, confirm both public routes serve the read-only
 DC app and that the tagged service still has no public invoker. Keep both public routes on the
-read-only DC app until tag cleanup. At the helper prompt record the
-database's epoch-millisecond time before removing the tag. After it removes
-the tag, apply `return_tag_access = "prepared"` to disable the default URL.
+read-only DC app until tag cleanup. At the helper prompt remove the temporary
+verifier and grants. After the helper confirms the tag is gone and the revision
+still has 100%, record the database clock in epoch milliseconds
+(`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
+Then apply `return_tag_access = "prepared"` to disable the default URL.
 Verify the URL is disabled and there are no tags before applying
 `return_tag_access = "disabled"` to restore the public health invoker.
 Restore both load-balancer routes to Cloud Run

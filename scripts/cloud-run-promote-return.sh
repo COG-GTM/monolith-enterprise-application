@@ -157,11 +157,11 @@ trap 'exit 143' TERM
 if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100" &&
   check_route return-check; then
   echo "Confirmed 100% Cloud Run traffic on $revision with return-check retained."
-  read -r -p "Record the database clock checkpoint now. Enter checkpoint-recorded to remove return-check: " answer
-  [[ "$answer" == checkpoint-recorded ]] || exit 1
+  read -r -p "Remove the temporary verifier job and grants now. Enter verifier-removed to remove return-check: " answer
+  [[ "$answer" == verifier-removed ]] || exit 1
   gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --remove-tags=return-check
   check_route ""
-  read -r -p "Confirm private URL cleanup and restore the Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
+  read -r -p "Tag removal confirmed. Record the database clock checkpoint now. Then complete private URL cleanup and restore the Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
   [[ "$answer" == routes-ready ]] || exit 1
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
