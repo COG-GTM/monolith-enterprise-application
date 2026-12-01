@@ -532,11 +532,20 @@ Before capturing the final DC GTID and binlog
 position, have the DBA revoke the recorded DC app and Liquibase write
 privileges, preserving the read access needed for health. Enable
 `super_read_only` on DC MySQL or verify an equivalent fence for operator
-and other writes. Drain and disconnect all non-replication sessions and verify
+and other writes. For this initial cutover only, pause DC health probes
+and stop the hardened DC maintenance process before draining sessions:
+its one-connection health pool can reconnect even if probes are paused.
+Expect a brief DC health interruption; do not redirect to unverified
+Cloud Run. Drain and disconnect all non-replication sessions and verify
 there are no unresolved transactions and no remaining non-replication
-sessions except the DBA's fence-check session. Stop if the fence or
-drain cannot be verified. Keep the fence active.
-Record the final DC GTID set and binlog file and position. Immediately
+sessions except the DBA's fence-check session, including no sessions
+from the health pool. Keep the process stopped until the final DC GTID
+set and binlog file and position are recorded. Stop if the fence or
+drain cannot be verified. Then restart only the hardened DC app in
+maintenance with Quartz off and the database write fence still active.
+Verify DB-backed DC health is restored before resuming the probes and
+before continuing to promotion. The separate failback procedure keeps
+public health on DC throughout its drain. Immediately
 before promotion, verify the correct DMS job is in CDC with fresh zero
 lag and no replication errors. Require both destination checks from the
 staging rehearsal:
