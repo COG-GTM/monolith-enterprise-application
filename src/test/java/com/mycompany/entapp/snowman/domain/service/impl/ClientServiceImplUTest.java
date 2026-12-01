@@ -20,12 +20,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.net.URI;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
@@ -97,6 +99,46 @@ public class ClientServiceImplUTest {
 
         assertSame(client, classUnderTest.getClient(client.getId()));
         Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void followsRelativeRedirectOnTheConfiguredOrigin() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "/canonical"))
+            .thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                assertEquals(URI.create("http://localhost:8080/canonical"), request.uri());
+                return response(200, "{\"project\":[{\"projectId\":42}]}");
+            });
+
+        assertEquals(42, classUnderTest.getClient(client.getId()).getProjects().iterator().next().getId());
+        Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
+    public void treatsRedirectToDifferentSchemeHostOrPortAsTerminal() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "https://localhost:8080/canonical"))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "//other.example.test:8080/canonical"))
+            .thenAnswer(invocation -> redirect(invocation.getArgument(1), "http://localhost:8081/canonical"))
+            .thenThrow(new AssertionError("Unexpected request"));
+
+        for (int i = 1; i <= 3; i++) {
+            assertSame(client, classUnderTest.getClient(client.getId()));
+            Mockito.verify(clientSystemHttpClient, times(i)).sendAsync(any(HttpRequest.class), any());
+        }
+    }
+
+    private static CompletableFuture<HttpResponse<String>> redirect(HttpResponse.BodyHandler<String> handler, String location) {
+        HttpResponse.ResponseInfo info = mock(HttpResponse.ResponseInfo.class);
+        Mockito.when(info.statusCode()).thenReturn(302);
+        Mockito.when(info.headers()).thenReturn(HttpHeaders.of(Map.of("Location", List.of(location)), (name, value) -> true));
+        handler.apply(info);
+        return new CompletableFuture<>();
     }
 
     @Test

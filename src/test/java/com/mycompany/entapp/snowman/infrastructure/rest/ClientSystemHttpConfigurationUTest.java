@@ -9,8 +9,8 @@ import static org.junit.Assert.assertEquals;
 public class ClientSystemHttpConfigurationUTest {
 
     @Test
-    public void followsRedirectsWithoutAllowingHttpsDowngrades() {
-        assertEquals(HttpClient.Redirect.NORMAL,
+    public void leavesRedirectHandlingToTheClientService() {
+        assertEquals(HttpClient.Redirect.NEVER,
             new ClientSystemHttpConfiguration().clientSystemHttpClient(2000).followRedirects());
     }
 }
