@@ -356,7 +356,9 @@ jobs:
           STAGING_LIQUIBASE_DIGEST: ${{ inputs.staging_liquibase_digest }}
         run: |
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
-          for image in app liquibase; do
+          images=(app liquibase)
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then images=(app); fi
+          for image in "${images[@]}"; do
             name="$ARTIFACT_REGISTRY_REPOSITORY/snowman"
             local_image=snowman-ci-release-app
             if [[ "$image" == liquibase ]]; then
@@ -371,7 +373,7 @@ jobs:
               echo "::error::Docker did not report a unique digest for $image"
               exit 1
             fi
-            if [[ "$TARGET" == production ]]; then
+            if [[ "$TARGET" == production && "$PREPARE_DC_RETURN" != true ]]; then
               expected="$STAGING_APP_DIGEST"
               if [[ "$image" == liquibase ]]; then expected="$STAGING_LIQUIBASE_DIGEST"; fi
               if [[ "$digest" != "$expected" ]]; then

@@ -617,7 +617,13 @@ outside the VPC.
 If the Terraform revision already has the intended digest, use #86's operator
 tag and job procedure. Otherwise dispatch **Cloud Run CI/CD** from `master`
 with `prepare_dc_return` selected; leave `promote_to_production` off for a
-staging rehearsal or select it for a protected production run. CI verifies
+staging rehearsal or select it for a protected production run. Production
+return dispatches do not run a normal staging release or move staging traffic.
+Preparation publishes only the app image; verify the approved digest in the
+separate verifier dispatch. Both dispatches still require Maven and Compose
+smoke: the scoped deploy identity cannot query staging revision history or
+independently attest that an earlier digest passed staging. Keep the prior
+live staging release and return rehearsal evidence with the approval. CI verifies
 the Terraform settings and maintenance pin, deploys the app digest with
 `--no-traffic --tag return-check`, then records the Ready revision, exact
 tag URL, and resolved image digest. No return CI phase runs Liquibase,

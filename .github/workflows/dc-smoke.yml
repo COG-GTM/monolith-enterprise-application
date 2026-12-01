@@ -92,7 +92,8 @@ jobs:
     if: |
       github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true' &&
       (github.event_name != 'workflow_dispatch' || !inputs.first_cutover || inputs.promote_to_production) &&
-      !(github.event_name == 'workflow_dispatch' && inputs.verify_dc_return_digest != '' && inputs.promote_to_production)
+      !(github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
+        (inputs.prepare_dc_return || inputs.verify_dc_return_digest != ''))
     needs: [test, smoke]
     permissions:
       contents: read
@@ -106,8 +107,9 @@ jobs:
   production:
     if: |
       !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
-      ((inputs.verify_dc_return_digest == '' && needs.staging.result == 'success') ||
-       (inputs.verify_dc_return_digest != '' && needs.test.result == 'success' && needs.smoke.result == 'success'))
+      ((!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && needs.staging.result == 'success') ||
+       ((inputs.prepare_dc_return || inputs.verify_dc_return_digest != '') &&
+        needs.test.result == 'success' && needs.smoke.result == 'success'))
     needs: [staging, test, smoke]
     permissions:
       contents: read
