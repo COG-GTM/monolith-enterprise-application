@@ -1,6 +1,5 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.security;
 
-import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -11,13 +10,15 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.eclipse.jetty.ee10.servlet.ServletApiRequest;
 import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import org.eclipse.jetty.io.Content;
+import org.eclipse.jetty.server.FormFields;
+import org.eclipse.jetty.server.Request;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.util.UrlPathHelper;
 import org.springframework.web.util.WebUtils;
 
 import java.io.BufferedReader;
@@ -25,8 +26,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -71,19 +72,15 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String path = request.getServletPath();
-        if ("/health".equals(path) || "/health/".equals(path)) {
+        String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
+        if (request.getContentLengthLong() == 0 || "/health".equals(path) || "/health/".equals(path)) {
             chain.doFilter(request, response);
             return;
         }
-        var mediaType = parseContentType(request.getContentType());
-        boolean json = mediaType != null && "application".equalsIgnoreCase(mediaType.getType())
-            && ("json".equalsIgnoreCase(mediaType.getSubtype())
-                || mediaType.getSubtype().toLowerCase(Locale.ROOT).endsWith("+json"));
-        if (json || MediaType.APPLICATION_FORM_URLENCODED.includes(mediaType)) {
-            request = new LimitedRequest(request, maxBytes, readTimeoutMs, json);
+        var limited = new LimitedRequest(request, maxBytes, readTimeoutMs);
+        if ("/user".equals(path) || path.startsWith("/user/") || enforce(limited, response)) {
+            chain.doFilter(limited, response);
         }
-        chain.doFilter(request, response);
     }
 
     private static MediaType parseContentType(String contentType) {
@@ -99,35 +96,35 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
         public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
                 throws IOException {
             var limited = WebUtils.getNativeRequest(request, LimitedRequest.class);
-            if (limited != null && (limited.json || ("POST".equals(request.getMethod())
-                    && handler instanceof HandlerMethod method
-                    && UserRestEndpoint.class.isAssignableFrom(method.getBeanType())))) {
-                try {
-                    limited.validateBody();
-                } catch (TimeoutException expired) {
-                    if (request.getProtocol().startsWith("HTTP/1.")) {
-                        response.setHeader("Connection", "close");
-                    }
-                    response.setStatus(HttpServletResponse.SC_REQUEST_TIMEOUT);
-                    return false;
-                }
-            }
-            return true;
+            return limited == null || enforce(limited, response);
         }
+    }
+
+    private static boolean enforce(LimitedRequest request, HttpServletResponse response) throws IOException {
+        try {
+            request.validateBody();
+            return true;
+        } catch (TimeoutException expired) {
+            if (request.getProtocol().startsWith("HTTP/1.")) {
+                response.setHeader("Connection", "close");
+            }
+            response.setStatus(HttpServletResponse.SC_REQUEST_TIMEOUT);
+        } catch (ResponseStatusException tooLarge) {
+            response.setStatus(tooLarge.getStatusCode().value());
+        }
+        return false;
     }
 
     private static final class LimitedRequest extends HttpServletRequestWrapper {
         private final int maxBytes;
         private final int readTimeoutMs;
-        private final boolean json;
         private ServletInputStream buffered;
         private BufferedReader reader;
 
-        private LimitedRequest(HttpServletRequest request, int maxBytes, int readTimeoutMs, boolean json) {
+        private LimitedRequest(HttpServletRequest request, int maxBytes, int readTimeoutMs) {
             super(request);
             this.maxBytes = maxBytes;
             this.readTimeoutMs = readTimeoutMs;
-            this.json = json;
         }
 
         private void validateBody() throws IOException, TimeoutException {
@@ -137,11 +134,14 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
             if (getContentLengthLong() > maxBytes) {
                 throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
             }
-            var jetty = WebUtils.getNativeRequest(this, ServletApiRequest.class);
-            byte[] bytes = jetty == null ? super.getInputStream().readNBytes(maxBytes + 1)
-                : readJettyBody(ServletContextRequest.getServletContextRequest(jetty));
+            var servlet = WebUtils.getNativeRequest(this, ServletApiRequest.class);
+            var jetty = servlet == null ? null : ServletContextRequest.getServletContextRequest(servlet);
+            byte[] bytes = jetty == null ? super.getInputStream().readNBytes(maxBytes + 1) : readJettyBody(jetty);
             if (bytes.length > maxBytes) {
                 throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+            }
+            if (jetty != null && bytes.length > 0) {
+                cacheFormFields(jetty, bytes);
             }
             var body = new ByteArrayInputStream(bytes);
             buffered = new ServletInputStream() {
@@ -170,6 +170,25 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
                     throw new IllegalStateException("Async body reads are not supported");
                 }
             };
+        }
+
+        private void cacheFormFields(ServletContextRequest request, byte[] bytes) {
+            if (!MediaType.APPLICATION_FORM_URLENCODED.includes(parseContentType(getContentType()))
+                    || !request.getConnectionMetaData().getHttpConfiguration().isFormEncodedMethod(getMethod())) {
+                return;
+            }
+            var replay = new Request.Wrapper(request) {
+                private Content.Chunk remaining = Content.Chunk.from(ByteBuffer.wrap(bytes), true);
+
+                @Override
+                public Content.Chunk read() {
+                    var chunk = remaining;
+                    remaining = Content.Chunk.EOF;
+                    return chunk;
+                }
+            };
+            var context = request.getServletContextHandler();
+            FormFields.from(replay, context.getMaxFormKeys(), context.getMaxFormContentSize());
         }
 
         private byte[] readJettyBody(Content.Source source) throws IOException, TimeoutException {

@@ -194,7 +194,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; JSON and legacy user update form bodies above this size return HTTP 413 |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; request bodies above this size return HTTP 413, regardless of method or content type, except on `/health` and `/health/` |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total time to read a limited body before HTTP 408, in addition to Jetty's idle timeout. `/health` and `/health/` do not read request bodies. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
