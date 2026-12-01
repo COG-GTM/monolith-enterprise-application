@@ -166,7 +166,8 @@ Before freezing writes, pass the [live staging job and IAM gate](docs/migration/
 the cutover operator runs the staging status job at the approved digest
 and reads its execution logs. Repeat against the promoted production instance.
 The approved operator runs only the status job with job-scoped
-`run.jobs.run`, without overrides. The approved production CI job alone
+`run.jobs.run`, without overrides, and reads execution logs using
+`roles/logging.viewer` on the target project. The approved production CI job alone
 runs `update`.
 Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
@@ -666,6 +667,11 @@ Before freezing production writes for first cutover or return, follow
 Require staging HTTP 200, `UP`, and the serving revision for the exact
 approved app digest. Repeat the rehearsal and do not freeze if the evidence
 is missing or the digest changes.
+Also pass the [API rate-limit preflight](docs/migration/cloud-run-releases.md#api-rate-limit-preflight):
+record staging evidence that representative callers sharing a NAT receive
+no HTTP 429s and verify the rehearsed per-source-IP threshold is live before
+freezing writes. #86 blocks cutover attestation, the cutover and return
+write fences, and switching the API to DC until a threshold is configured.
 
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
 restart, and verify every writable DC JVM has exited. Keep the hardened

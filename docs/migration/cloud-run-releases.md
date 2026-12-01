@@ -218,6 +218,35 @@ Prefer a centrally managed policy. Set `manage_cloud_run_ingress_policy = true`
 only with the policy owner's approval; it changes the project policy for
 all Cloud Run services. Do not grant organization policy access to CI.
 
+Before the first foundation apply, have the project IAM owner inspect
+the live project audit configuration for Cloud SQL and Secret Manager.
+Preserve existing service-specific exemptions in
+[`audit_log_exempted_members`](https://github.com/COG-GTM/monolith-enterprise-application/blob/d7c7040a2ce4bc63ceb9bd38908202183ac3c44b/infra/gcp/README.md#before-a-future-staging-deployment),
+keyed by service and log type. The default is empty; stop if the live
+policy cannot be read or the plan would drop an existing exemption. Do
+not copy inherited or `allServices` exemptions into this input.
+
+### API rate-limit preflight
+
+[#86 at `d7c7040`](https://github.com/COG-GTM/monolith-enterprise-application/blob/d7c7040a2ce4bc63ceb9bd38908202183ac3c44b/infra/gcp/README.md#api-rate-limit-preflight)
+defines `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`,
+off by default. Rehearse representative peaks, bursts and retries in
+staging, counting callers behind a shared NAT or proxy together. Require
+no HTTP 429s at expected traffic and record the combined peak, headroom,
+chosen threshold and staging result.
+
+Before freezing production writes, apply the rehearsed threshold separately
+and verify the live priority-2000 source-IP throttle on the primary, pre-DNS,
+DC failback API and temporary DC writer policies wherever provisioned. Require
+the rehearsed count and interval, a 429 above the threshold, and no preview
+mode. Health and read-only DC verification policies are unchanged. Missing
+staging evidence or a missing or different live rule blocks the freeze.
+Terraform rejects `cutover_reverse_replication_verified`,
+`cutover_api_read_only`, `return_api_read_only`, and
+`dc_failback.route_api` without a threshold; it cannot verify the staging
+evidence or prevent a manual freeze. A 429 is retryable by the release health
+probes, never evidence of health.
+
 ## First rollout and ongoing releases
 
 1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
@@ -287,6 +316,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    a digest from an earlier staging-only run: a separate dispatch builds again.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
+   Pass the [API rate-limit preflight](#api-rate-limit-preflight).
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
    Require the same dispatch's staging summary to record HTTP 200, `UP`,
    and the serving staging revision for the exact approved app digest.
@@ -362,6 +392,8 @@ all Cloud Run services. Do not grant organization policy access to CI.
    `run.jobs.runWithOverrides` access on either job for the operator and
    CI. Stop before freezing if either live job is missing, its
    configuration differs or effective IAM cannot be verified in staging.
+   The named operator also needs `roles/logging.viewer` on the project
+   to read the status execution logs; it does not grant job execution.
    Pin staging's `liquibase_image` to the exact approved staging digest;
    check the live status image and staging database target. As the named
    cutover operator, run `gcloud run jobs execute snowman-liquibase-status --project="$PROJECT_ID" --region="$REGION" --wait`
@@ -938,6 +970,8 @@ all DC backends use it for TLS SNI and certificate validation, independent
 of the HTTP host.
 Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
+Pass the [API rate-limit preflight](#api-rate-limit-preflight) before
+freezing writes or switching the API to DC.
 Before starting the rehearsal, verify #95 and #86 still agree on route scope and the paging probe target; earlier revisions disagreed on both.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
@@ -1119,9 +1153,13 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/README.md#return-traffic-to-cloud-run)
-and rehearse the full return in staging before production. Provision a
-fresh Cloud SQL destination and a new continuous DMS job from DC outside
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/d7c7040a2ce4bc63ceb9bd38908202183ac3c44b/infra/gcp/README.md#return-traffic-to-cloud-run)
+and rehearse the full return in staging before production. Do not start an
+outage-forced return until Cloud Run can create revisions again and the live
+unconditional deny has been verified. While waiting, leave both public
+routes on DC and keep the Cloud Run API and former database fenced.
+Pass the [API rate-limit preflight](#api-rate-limit-preflight) before freezing
+writes. Provision a fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
 CDC before freezing writes. Keep the former Cloud SQL primary fenced and rehearse the
 Terraform state handoff without replacing or deleting either database.
