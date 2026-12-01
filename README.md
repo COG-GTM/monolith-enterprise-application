@@ -116,10 +116,12 @@ and is never uploaded as a release artifact.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
-account email. For the enabled Liquibase job, Terraform grants that account
-Cloud Run Developer on the job and Service Account User on its runtime account.
-#86's Terraform also owns `run.services.get` and `run.services.update` on the
-Snowman service and `iam.serviceAccounts.actAs` on the app's runtime account.
+account email. Terraform grants that account Cloud Run Developer on the
+Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
+Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
+When the Liquibase job is enabled, Terraform grants the corresponding job
+and runtime account roles through `google_cloud_run_v2_job_iam_member.liquibase_ci`
+and `google_service_account_iam_member.liquibase_ci`.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).

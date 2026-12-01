@@ -70,9 +70,18 @@ grants `resourcemanager.projects.get` on the project. Restrict the provider and
 binding to this repository (prefer immutable repository/owner IDs),
 `refs/heads/master` and the corresponding GitHub environment.
 
-With the Liquibase job enabled and `ci_deploy_service_account_email` set,
+With `ci_deploy_service_account_email` set,
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 creates these bindings for the ticket 0 account rather than requiring manual grants:
+
+- `google_cloud_run_v2_service_iam_member.app_ci` grants Cloud Run Developer
+  (`roles/run.developer`) on the Snowman service for `run.services.get` and
+  `run.services.update`.
+- `google_service_account_iam_member.app_ci` grants Service Account User
+  (`roles/iam.serviceAccountUser`) on the app runtime account for
+  `iam.serviceAccounts.actAs`.
+
+When the Liquibase job is also enabled, the same input adds these bindings:
 
 - `google_cloud_run_v2_job_iam_member.liquibase_ci` grants Cloud Run Developer
   (`roles/run.developer`) on the job for read, update, execute, and execution
@@ -81,10 +90,6 @@ creates these bindings for the ticket 0 account rather than requiring manual gra
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
-
-For the Snowman service, #86's Terraform also owns the deployer's
-`run.services.get` and `run.services.update` on the service and
-`iam.serviceAccounts.actAs` on the app's runtime account.
 
 Before pushing images, the read-only preflight checks those service grants,
 checks `run.jobs.update` and `run.jobs.run` on the Liquibase job, and verifies

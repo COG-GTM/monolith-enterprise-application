@@ -74,12 +74,13 @@ Release artifacts contain code and changelogs, not live Snowman records or
 secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
 stored in the target region under standard Google-managed encryption.
 WIF is restricted to the repository, `master` and the matching GitHub
-environment; deployer and workload identities are distinct. When the Liquibase
-job is enabled, Terraform in #86 uses `ci_deploy_service_account_email` to grant
-Cloud Run Developer on the job and Service Account User on its runtime account.
-Terraform in #86 also owns the deployer's `run.services.get` and
-`run.services.update` on the Snowman service and `iam.serviceAccounts.actAs`
-on the app's runtime account.
+environment; deployer and workload identities are distinct. Terraform in #86
+uses `ci_deploy_service_account_email` to grant Cloud Run Developer on the
+Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
+Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
+When enabled, the Liquibase job and its runtime account get the corresponding
+bindings `google_cloud_run_v2_job_iam_member.liquibase_ci` and
+`google_service_account_iam_member.liquibase_ci`.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
