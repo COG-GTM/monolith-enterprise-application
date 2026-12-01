@@ -343,24 +343,36 @@ required ingress through GCP policy.
    Verify the channel is running before switching DNS or allowing Cloud Run
    to take writes. On DC, require the I/O and SQL threads to be running without
    replication errors and the channel to have reached the recorded position.
-   Before enabling Quartz, query the promoted primary:
+   Confirm the DC JVM that ran Quartz has exited and cannot restart with
+   Quartz enabled. Then, before enabling Cloud Run Quartz, query the promoted
+   primary for scheduler rows that checked in within the last 22.5 seconds:
+
+   <a id="quartz-freshness-query"></a>
 
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
-   FROM QRTZ_SCHEDULER_STATE;
+   FROM QRTZ_SCHEDULER_STATE
+   WHERE LAST_CHECKIN_TIME >
+         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
    ```
 
-   Require zero rows, including stale rows. CI has no SQL access to this
-   database; a DBA records the result before the next step, not after Quartz
-   starts creating rows. Keep the maintenance pin and writes frozen while
-   Terraform starts the candidate with `maintenance_mode = false` and
-   `quartz_enabled = true`. Verify the Ready revision's settings and digest,
-   and one fresh `snowman` scheduler check-in per running Quartz-enabled
-   instance, matching startup logs, with no other rows. Then route to the
-   exact verified revision and require exact-revision public health and IAP
-   checks before changing DNS or reopening routine writes. After completing
-   these cutover checks, record `CLOUD_RUN_CUTOVER_COMPLETE=true` in the
-   protected production environment to allow normal production releases.
+   Require zero fresh rows. The 22.5-second window is two 7.5-second
+   check-in intervals plus a 7.5-second margin. Leave older DC rows for
+   Quartz cluster recovery; stale rows do not replace proof the DC JVM
+   exited. CI has no SQL access to this database; a DBA records the result
+   before the next step, not after Quartz starts creating rows.
+   Keep the maintenance pin and writes frozen while Terraform creates the
+   candidate with `maintenance_mode = false`, `quartz_enabled = true`,
+   instance-based billing, and a revision-level minimum of one instance.
+   Verify the Ready revision's settings and digest. Use [#86's private tag
+   procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
+   at 0% behind `return-check`; do not route a public hostname to the tag.
+   Require one fresh `snowman` row per running Quartz-enabled instance,
+   matching startup logs, with no other fresh rows. Clean up the temporary
+   verifier, tag and private URL access on either outcome. On failure, keep
+   maintenance pinned and writes frozen. On success, route to the exact
+   verified revision and require exact-revision public health and IAP checks
+   before changing DNS or reopening routine writes.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
@@ -376,6 +388,9 @@ required ingress through GCP policy.
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
    each row was deleted; a shared canary does not count.
+   After completing the cutover checks, record
+   `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
+   to allow normal production releases.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in
@@ -544,10 +559,15 @@ Verify live IAM, including inherited grants, before opening the default
 `run.app` URL. If the serving DC app runs Quartz, follow #86 to move the
 listener to a verified scheduler-off upstream on the same read-only DC
 database. Drain only the old JVM, confirm it exited with no DC Quartz run in
-flight, and leave the replacement serving. Apply `maintenance_mode = false`, `quartz_enabled = true` and
+flight, and leave the replacement serving. After confirming the former DC
+Quartz JVM cannot restart, require zero fresh rows on the Cloud Run database
+using the [22.5-second freshness query](#quartz-freshness-query). Do not delete
+stale DC rows manually. Apply `maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
-internal plus load balancer. Do not route a load-balancer hostname to the tag;
+internal plus load balancer. Keep the candidate behind the temporary
+`return-check` tag at 0% and confirm its Terraform-managed revision-level
+minimum is one instance. Do not route a load-balancer hostname to the tag;
 in staging, verify direct service and tag invocations cannot succeed from
 outside the VPC.
 
@@ -578,8 +598,9 @@ VPC; the runner never calls the tag. Do not modify the tag or job while
 verification is running.
 
 Verify the tagged revision's digest and runtime settings, revision-scoped
-startup and Quartz initialization logs, and a fresh `QRTZ_SCHEDULER_STATE`
-check-in attributable to the revision. Record the successful execution
+startup and Quartz initialization logs, and fresh `QRTZ_SCHEDULER_STATE`
+check-ins (within 22.5 seconds) attributable only to running Quartz instances
+of that revision. Record the successful execution
 name from the verification summary (or operator-run job). Before cleanup,
 save the live execution result for the promotion helper:
 

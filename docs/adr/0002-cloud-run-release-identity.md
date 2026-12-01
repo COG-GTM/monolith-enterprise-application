@@ -59,8 +59,12 @@ First-cutover CI deploys only with Terraform maintenance on and Quartz off,
 verifies both settings on the new zero-traffic revision, and leaves the
 maintenance pin in place. Operators enforce the same settings on every
 revision that can reach the primary until reverse replication is verified.
-They require zero rows in `QRTZ_SCHEDULER_STATE` before enabling Quartz and
-record protected production cutover sign-off after the live checks. Normal
+After confirming the DC Quartz JVM has stopped and cannot restart, they
+require zero `QRTZ_SCHEDULER_STATE` rows with a check-in in the last
+22.5 seconds before enabling Quartz. Older DC rows are left for Quartz
+cluster recovery. They verify the candidate at 0% behind `return-check`
+with a revision-level minimum of one instance and record protected
+production cutover sign-off after the live checks. Normal
 production release and DC return require this sign-off.
 
 ## Alternatives considered
@@ -237,9 +241,10 @@ HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before production failback.
 Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/c0a96ab3c0442945bf79e6f3e01bd908ac2e2318/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
-the exact maintenance revision until the tagged, zero-traffic revision passes
+the exact maintenance revision until the zero-traffic revision, with a
+revision-level minimum of one instance behind `return-check`, passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
-and a fresh Quartz check-in. The approved `prepare_dc_return` dispatch can
+and a Quartz check-in within the last 22.5 seconds. The approved `prepare_dc_return` dispatch can
 deploy a new app digest with no traffic. Once Terraform provisions the job
 for that live tag and revision, the separate `verify_dc_return_digest` dispatch
 validates the tag mapping and approved image digest, then executes the job

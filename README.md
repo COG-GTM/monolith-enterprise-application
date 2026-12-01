@@ -200,7 +200,9 @@ database-only apply and verify IAM connector access. While
 API backend. Follow the [return procedure](docs/migration/cloud-run-releases.md#dc-failback):
 keep traffic pinned to the exact maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
-and an operator verifies a fresh Quartz check-in. If a new digest is needed,
+and an operator verifies a fresh Quartz check-in. The temporary `return-check`
+tag maps to the candidate at 0% with a revision-level minimum of one instance.
+If a new digest is needed,
 `prepare_dc_return` deploys it without shifting traffic. Configure the verifier
 through Terraform for the live tag, then dispatch with `verify_dc_return_digest`
 set to the approved digest. Keep the read-only DC app serving until Cloud Run
@@ -520,8 +522,10 @@ Cloud Run writes, following the
 [#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 including the system-schema filter before `START REPLICA` and
 `skip_replica_start=ON` on DC MySQL.
-Before turning on Quartz via Terraform, require zero rows in the promoted
-primary's `QRTZ_SCHEDULER_STATE`, including stale rows. Keep production CI
+After confirming the DC Quartz JVM has stopped and cannot restart, require
+zero rows with a check-in in the last 22.5 seconds in the promoted primary's
+`QRTZ_SCHEDULER_STATE` before turning on Quartz via Terraform. Leave stale DC
+rows for Quartz to clean up. Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
@@ -720,9 +724,9 @@ Before deploying the Cloud Run maintenance revision, pass the
    that only the maintenance revision is routable by percentage or tag, wait
    for in-flight writes to finish, and confirm that no older revision has
    running instances (set their minimum instances to zero if needed).
-3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
-   rows. Each row is treated as live until its last check-in is older than its
-   check-in interval plus a 7.5-second margin.
+3. After confirming the Cloud Run Quartz instances have stopped and cannot
+   restart, run the query below on Cloud SQL. Do not start DC Quartz if it
+   returns any rows that checked in within the last 22.5 seconds.
 4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
    writes drain, Cloud Run Quartz stops, and DC replication catches up through
    the last Cloud Run write. The DC app stays out of maintenance mode so it
@@ -752,9 +756,8 @@ Before deploying the Cloud Run maintenance revision, pass the
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
 FROM QRTZ_SCHEDULER_STATE
-WHERE SCHED_NAME = 'snowman'
-  AND CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
-      <= LAST_CHECKIN_TIME + CHECKIN_INTERVAL + 7500;
+WHERE LAST_CHECKIN_TIME >
+      CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
 ```
 
 See [Scalability](#scalability) for more info.
