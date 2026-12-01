@@ -377,14 +377,7 @@ follow redirects.
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
   1,080 seconds (18 minutes) by default for both the update and status jobs.
-  Before starting Liquibase, CI requires elapsed deploy time (including image
-  publish and job update), the task timeout, and the post-Liquibase reserve
-  to total strictly less than 1,500 seconds. The reserve is 320 seconds
-  for a normal release or staging bootstrap (90 for rollout and 230 for
-  the health probe), and 90 seconds for `first_cutover` and
-  `update_dc_return`. Terraform caps the task timeout at 1,180 seconds.
-  CI always refuses that maximum with the 320-second reserve. With the
-  90-second reserve, it fits only if elapsed time is under 230 seconds.
+  Terraform caps `liquibase_task_timeout_seconds` at 1,180 seconds. The named operator runs Liquibase outside CI, so publication and resume do not deduct that timeout from the 1,500-second CI job budget. CI checks only the applicable app rollout reserve when it rolls out the app.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
