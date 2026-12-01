@@ -1,3 +1,4 @@
+from base64 import urlsafe_b64encode
 from contextlib import contextmanager
 import json
 import subprocess
@@ -11,8 +12,10 @@ from uuid import uuid4
 BASE_URL = "http://127.0.0.1:8090"
 
 
-def request(method, path, *, payload=None, form=None):
+def request(method, path, *, payload=None, form=None, assertion=None):
     req = Request(BASE_URL + path, method=method)
+    if assertion is not None:
+        req.add_header("X-Goog-IAP-JWT-Assertion", assertion)
     if payload is not None:
         req.data = json.dumps(payload).encode()
         req.add_header("Content-Type", "application/json")
@@ -82,6 +85,52 @@ def clean_up_row(table, predicate):
         sql(f"DELETE FROM {table} WHERE {predicate}")
 
 
+def sign_iap_assertion(subject):
+    def encode(data):
+        return urlsafe_b64encode(data).rstrip(b"=")
+
+    now = int(time.time())
+    claims = {"iss": "https://cloud.google.com/iap", "aud": "snowman-compose-smoke",
+              "sub": subject, "iat": now, "exp": now + 60}
+    message = encode(b'{"alg":"ES256","typ":"JWT"}') + b"." + encode(json.dumps(claims).encode())
+    der = subprocess.run([
+        "docker", "compose", "run", "--rm", "--no-deps", "-T", "--entrypoint", "openssl",
+        "certs", "dgst", "-sha256", "-sign", "/iap-private/signer.pem",
+    ], input=message, stdout=subprocess.PIPE, check=True).stdout
+    # ES256 encodes the two DER integers as fixed-width, unsigned R and S.
+    check(len(der) >= 8 and der[0] == 0x30 and der[1] == len(der) - 2, "Invalid ECDSA signature")
+    offset = 2
+    signature = b""
+    for _ in range(2):
+        check(offset + 2 <= len(der) and der[offset] == 2, "Invalid ECDSA integer")
+        size = der[offset + 1]
+        end = offset + 2 + size
+        check(1 <= size <= 33 and end <= len(der), "Invalid ECDSA integer size")
+        signature += int.from_bytes(der[offset + 2:end], "big").to_bytes(32, "big")
+        offset = end
+    check(offset == len(der), "Unexpected trailing ECDSA signature bytes")
+    return (message + b"." + encode(signature)).decode()
+
+
+def check_user_ownership():
+    fixture = uuid4()
+    user_id = 1_000_000_000 + fixture.int % 1_000_000_000
+    subject = f"smoke-owner:{fixture.hex}"
+    email = "smoke@example.test"
+    path = f"/user/{user_id}"
+    with clean_up_row("user", f"iap_subject = '{subject}'"):
+        sql("INSERT INTO user (id, username, email, iap_subject) "
+            f"VALUES ({user_id}, 'smoke-user', '{email}', '{subject}')")
+        expect("GET", path, 401)
+        owner = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
+        check(owner["userId"] == user_id and owner["email"] == email,
+              "Expected the seeded owner account")
+        check("password" not in owner and "iapSubject" not in owner,
+              "Owner response exposed private fields")
+        expect("GET", path, 403, assertion=sign_iap_assertion(f"smoke-non-owner:{fixture.hex}"))
+        print("Compose IAP smoke passed (owner 200, non-owner 403, unauthenticated 401)", flush=True)
+
+
 def main():
     wait_for_snowman()
     health = json.loads(expect("GET", "/health", 200))
@@ -136,6 +185,7 @@ def main():
     expect("POST", "/user/create", 401, payload=user)
     expect("POST", "/user/update", 401, payload=user)
     expect("DELETE", "/user/1/delete", 401)
+    check_user_ownership()
     print("Simulated DC smoke test passed (19 endpoints)")
 
 
