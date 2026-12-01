@@ -95,9 +95,13 @@ can change variables and secrets, and avoid scope changes during a release.
 Set backend URLs in Terraform, not in GitHub. [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 requires `client_system_projects_url` at deployment. Use an HTTPS endpoint
 with a literal `{clientId}` in the path or query. HTTP is accepted only on
-loopback and is not supported for the DC rollout. The workflow checks the
-existing Cloud Run service for the placeholder before pushing images or
-running migrations; it does not rewrite the URL. Terraform also requires
+loopback and is not supported for the DC rollout. Before pushing images or
+running migrations, normal releases (including first cutover) and
+`staging_bootstrap` validate the service URL using the build they deploy.
+`prepare_dc_return` uses the approved return app digest's validator.
+`verify_dc_return_digest` and the Liquibase-only `update_dc_return` do
+not change the app service or validate its URL. The workflow never
+rewrites the URL. Terraform also requires
 `jms_broker_url` (a single endpoint or fixed failover list; every remote
 endpoint must use `ssl://`). The runtime must trust the remote certificates.
 Before allowing HA VPN broker access, verify every DC broker runs ActiveMQ
