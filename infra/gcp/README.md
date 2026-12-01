@@ -34,7 +34,7 @@ requires a successful HTTP response with JSON status `UP`. The rest of the app
 remains behind IAP. The health alert opens when two or more checker locations fail
 for two minutes. During drain and DC startup, `/health` stays on the Cloud Run
 maintenance revision. Move it only after DC passes its Quartz recovery, direct
-health, canary write, and both hosts' IAP checks. Leave uptime paging enabled;
+health, canary write, and DC verification IAP checks. Leave uptime paging enabled;
 the probe follows the same URL to DC. If post-switch verification fails,
 restore `/health` to the healthy Cloud Run maintenance revision and confirm
 public uptime before retrying. A green public probe does not prove that the
@@ -959,9 +959,9 @@ traffic switch to provision the verification hostname.
    app-info JSON (integer `id` and string or null `version`) for the
    synthetic read. Confirm **Snowman signed-in IAP read** reports a passing
    result sampled after the main hostname began serving DC. Do not probe the
-   main host while it points at the maintenance revision. If ticket 9 uses a different
-   backend, ensure it grants the probe account IAP access only to exact
-   `/app/info` before switching.
+   main host while it points at the maintenance revision. If ticket 9 uses a
+   different backend, ensure it grants the probe account IAP access only to
+   exact `/app/info` before switching.
    If any post-switch verification fails, freeze DC writes and, if the API
    routes moved, restore them to the Cloud Run maintenance revision using
    ticket 9. Immediately set `dc_failback.route_health = false` and apply
@@ -984,8 +984,8 @@ where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
 before it began, cancel the scheduled snooze. Confirm it is no longer active
 or scheduled; Google retains the record. If the deadline arrives first, the
 snooze expires and alerting resumes; the post-switch checks still must pass.
-Burn alerts can still see maintenance 503s
-in their lookback windows after the snooze ends.
+Burn alerts can still see maintenance 503s in their lookback windows after
+the snooze ends.
 
 ### Return traffic to Cloud Run
 
