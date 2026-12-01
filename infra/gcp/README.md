@@ -2578,17 +2578,17 @@ staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend.
 Start with `dc_failback.route_health = false` and
-`dc_failback.route_api = false`, and record the normal Cloud Run revision,
-image digest, and Quartz setting. Pause routine writers and use the planned
+`dc_failback.route_api = false`, and record those routes, the normal Cloud Run
+revision, traffic policy, image digest, and Quartz setting. Pause routine writers and use the planned
 maintenance pin in step 4 (`maintenance_mode = true`, `quartz_enabled = false`).
 Keep `cloud_sql_failback_fence = false`, `forced_failback_fence = false`,
 `dc_failback.api_read_only = true`, `dc_failback.write_canary_verified = false`,
 and `dc_writer_replacement = null`. Keep DC MySQL read-only and the DC app
 in normal mode with Quartz off so it can serve signed reads. Keep the
-existing Cloud SQL reverse-replication attestation unchanged. Follow the
-read-only exceptions in steps 5 and 6, including
-restoring the normal Cloud Run revision and both routes before the write
-rehearsal.
+existing Cloud SQL reverse-replication attestation unchanged and the DC
+reverse channel running. Branch before the database fence in step 5;
+restore both staging routes and monitoring in step 6 before starting a
+separate write-capable rehearsal.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
@@ -2911,12 +2911,15 @@ backend and stop if anyone other than the canary principal has access.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. **Read-only staging rehearsal:** Skip the promotion and Quartz checks
-   in this step: do not restore DC workload write grants, apply the
+5. **Read-only staging branch — stop before the database fence.** Do not
+   restore DC workload write grants, apply the
    Cloud SQL database fence, stop or reset reverse replication, make DC
    MySQL writable, or start a Quartz-enabled DC instance or switch the
-   listener to it. Keep the read-only DC listener and the Cloud Run
-   maintenance pin. Continue at the IAP verification-reader cleanup below.
+   listener to it. Verify the DC reverse channel is running, both
+   `read_only` and `super_read_only` are ON, and the serving DC process has
+   Quartz disabled. Keep the read-only DC listener and the Cloud Run
+   maintenance pin. Skip directly to the IAP verification-reader cleanup
+   below and then use the read-only branch of step 6.
 
    For the write-capable rehearsal or production failback, with public
    health verified on DC in step 4 and all DC workloads except
@@ -3101,7 +3104,8 @@ backend and stop if anyone other than the canary principal has access.
    For the read-only staging rehearsal, require a signed harmless non-GET/HEAD
    request on the primary and each retained API hostname to receive the Cloud
    Armor HTTP 502. Whether these checks pass or the rehearsal is aborted,
-   do not run step 7. Keep writers and CI paused. With the named maintenance
+   do not continue to step 7 or later failback steps. Keep writers and CI
+   paused. With the named maintenance
    pin still at 100%, apply `maintenance_mode = false` and restore the
    recorded normal `quartz_enabled` value, leaving the routes unchanged.
    Verify the Ready normal-mode revision uses the recorded digest and Quartz
@@ -3111,13 +3115,20 @@ backend and stop if anyone other than the canary principal has access.
    off and the canary unset. Verify the primary's HTTPS health returns
    `UP` for the normal Cloud Run revision, the primary and retained API
    hosts serve signed reads from Cloud Run, and the primary paging probe
-   passes. Verify the normal revision is still the latest ready revision,
-   run `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`,
+   passes. Recheck that the DC reverse channel is running, both DC MySQL
+   read-only settings remain ON, and DC Quartz is still off. If staging
+   originally followed latest, verify that the normal revision is still the
+   latest ready revision, run
+   `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`,
    and confirm 100% follows latest and still resolves to that revision.
-   End both snoozes if still active before resuming staging CI and writers.
-   A failed rehearsal still blocks production failback.
+   End both snoozes if still active and verify the Cloud Run API 5xx and
+   main signed-in synthetic paging policies are enabled and unsnoozed,
+   with a fresh passing public uptime check. Resume staging CI and writers
+   only after restoration is verified. This branch ends here; a failed
+   rehearsal blocks production failback.
 
-7. Once the primary API route is verified on DC, keep routine writers
+7. **Actual failback only, including a write-capable rehearsal:** Once
+   the primary API route is verified on DC, keep routine writers
    paused. Require a signed harmless non-GET/HEAD request on the primary
    and every retained API hostname to receive the Cloud Armor HTTP 502,
    while signed reads still succeed. Recheck that the canary host rejects
