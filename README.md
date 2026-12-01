@@ -51,10 +51,11 @@ backend web service.
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
-   script and its localhost-only account are for local development only.
-   MySQL must match the JDBC connection to `'username'@'localhost'`; a
-   connection forwarded into a MySQL container is not local to that
-   server. Use deployment-specific accounts outside local development.
+   script and its loopback-only accounts are for local development only.
+   The numeric loopback grants support TCP JDBC connections with
+   `skip_name_resolve` enabled. A connection forwarded into a container may
+   not appear as loopback to MySQL. Use deployment-specific accounts outside
+   local development.
 2. Export the local development database settings in the shell used for Maven
    and the app:
 
@@ -380,7 +381,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC matches the route, method, and content type first (405 or 415), then matched handlers authenticate where required (401) before reading. |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
@@ -530,8 +531,8 @@ these two resources are unchanged. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
 run the hardened build behind the verification hostname alongside the
 old listener. Use the exact production foundation `dc_app_iap_audience`
-output and keep `QUARTZ_ENABLED=false` until the old listener is retired,
-its auto-restart is disabled, and every old JVM has exited. Before retiring it,
+output and keep `QUARTZ_ENABLED=false` on hardened DC throughout cutover,
+including through restarts. Before retiring the old listener,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
 migrated readers can read their authorized rows on the DC verification
@@ -541,7 +542,7 @@ an approved replacement before moving those writers or attempting their
 canary writes. The old JVM-local EhCache can otherwise serve stale clients
 and projects after a write to the hardened app.
 Keep unauthenticated writers, including `/user` writers, on the legacy DC
-app and drain them there. Before retiring the old listener or starting
+app until the production freeze, then drain them there. Before retiring the old listener or starting
 cutover, verify an IAP-backed replacement for every writer and method/route
 on the matching staging API, using the writer's intended credentials and
 disposable data. Verify the expected database result. Stop and drain
@@ -598,8 +599,10 @@ hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
 revokes, captured source GTID execution, and applied source binlog file
 and position in staging as described in the
 [release runbook](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
-At the freeze, restart the DC app with `MAINTENANCE_MODE=true`, drain
-writable instances, revoke the recorded write grants while preserving
+At the freeze, pause and drain legacy writers and Quartz, disable automatic
+restart, and verify every writable DC JVM has exited. Keep the hardened
+endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Remove
+any temporary IAP writer route before fencing the database. Revoke the recorded write grants while preserving
 health reads, verify `super_read_only`, and drain non-replication sessions
 before recording the GTID/binlog
 boundary. Before promotion require fresh zero DMS lag and no errors,
@@ -744,7 +747,8 @@ HTTP 200 and confirm the row was deleted. Each writer's verified `sub` must
 be in `IAP_ADMIN_SUBJECTS`; another writer's success does not count. User create
 and update are not implemented in this build. Stop the handoff if a check fails.
 
-Keep DC in maintenance and
+Permanently retire the legacy listener only after the verified production
+IAP writer switch and expiry of the old DNS TTL. Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
 `Retry-After: 60` for requests without a password query parameter.

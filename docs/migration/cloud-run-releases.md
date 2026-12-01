@@ -285,8 +285,8 @@ all Cloud Run services. Do not grant organization policy access to CI.
    window. DMS copies those changes. Follow [#89's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
    deploy the hardened build behind the verification hostname alongside the
    old listener, using the exact production foundation `dc_app_iap_audience`
-   output. Keep `QUARTZ_ENABLED=false` until the old listener is retired,
-   its auto-restart is disabled, and every old JVM has exited. Before retiring it,
+   output. Keep `QUARTZ_ENABLED=false` on hardened DC throughout cutover,
+   including through restarts. Before retiring the old listener,
    require a signed-in owner/admin `GET /user/{id}` canary that returns
    HTTP 200 and the expected record without a `password` field. Confirm migrated
    readers can read their authorized rows through the DC IAP verification hostname,
@@ -297,7 +297,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    their canary writes. The old listener's JVM-local EhCache can serve stale
    data after a write on the hardened JVM.
    Keep all unauthenticated writers, including `/user` writers, on the
-   legacy DC app and drain them there. Before retiring the old listener
+   legacy DC app until the production freeze, then drain them there. Before retiring the old listener
    or starting cutover, verify an IAP-backed replacement for every writer
    and method/route in the inventory. Rehearse with the intended
    credentials, disposable data, and the matching staging IAP backend.
@@ -345,11 +345,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
-   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/840cdb694a9f69a90e3618563a752e63348f3506/infra/gcp/README.md)
+   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/afac877a50475e900368e92dd3c14eccec00d895/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
    primary-host SAN; still prove trusted TLS against the new load balancer
    before moving DNS. Remove any opt-in IAP `dc_writer_replacement` before
-   cutover; Terraform rejects keeping it enabled during cutover.
+   cutting over; Terraform rejects keeping it enabled during cutover.
    Require `predns_hostname` to use the dedicated IAP-enabled
    `snowman-predns` backend and its own serverless NEG to the same Cloud
    Run service. A separate hostname on the main backend is not isolation.
@@ -400,7 +400,12 @@ all Cloud Run services. Do not grant organization policy access to CI.
    verify DMS applies the statements without error or filters them while
    advancing through the recorded boundary. Require the destination
    GTID and applied-position checks below before approving the rehearsal.
-   At the freeze, pause and drain DC writers.
+   At the freeze, pause and drain legacy DC writers and Quartz, disable
+   JVM automatic restart, and verify all writable JVMs exited. A scheduler
+   table check alone does not prove the old RAMJobStore scheduler stopped.
+   If running an optional approved IAP writer canary, do so only after that
+   drain and before the database fence. Then drain it, remove the temporary
+   route, DNS, IAP grants and audience, and keep hardened DC in maintenance.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
    verify `@@GLOBAL.super_read_only = ON` to fence operators. Check the
@@ -726,7 +731,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    until every writer canary and all post-DNS checks pass. In a separate
    interactive apply, set `cutover_api_read_only = false` and verify the
    temporary block is gone while the normal WAF rules and isolated canary
-   IAP policy remain. Only then reopen routine writes and resume CI.
+   IAP policy remain. Only then resume writes through the verified IAP-backed
+   replacements. Confirm each writer succeeds as its own production identity.
+   If a switch fails, pause that writer without reopening the legacy listener.
+   Permanently retire the listener only after all callers pass and the old DNS
+   TTL has expired. Resume CI after the cutover checks pass.
    After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
@@ -960,7 +969,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/afac877a50475e900368e92dd3c14eccec00d895/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
