@@ -44,6 +44,11 @@ or test real service behavior.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
+  Set `client_system_projects_url` to the DC client system's HTTPS projects
+  endpoint (for example,
+  `https://client-system.example.org/client-system/client/{clientId}/projects`).
+  Keep the `{clientId}` placeholder. HTTP is permitted only on loopback and is
+  not supported for the DC rollout.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
@@ -125,6 +130,9 @@ or test real service behavior.
   and reachability with each tunnel disabled in turn. Routing is not a substitute for
   DC firewall rules; allow only the expected source networks and service ports. DMS
   connection profiles and their source connectivity are configured in ticket 6.
+  Verify the client-system hostname resolves to an address reachable through the
+  advertised DC routes over the HA VPN, and that its HTTPS listener presents a
+  certificate trusted by the app and valid for that hostname.
 - The app is capped at one instance per revision by default. Increase
   `app_max_instances` only after the image uses clustered Quartz JDBC JobStore and
   disables the per-instance client cache (ticket 2). The cap alone does not prevent

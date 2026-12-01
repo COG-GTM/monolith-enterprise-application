@@ -2,12 +2,13 @@ mock_provider "google" {}
 mock_provider "google-beta" {}
 
 variables {
-  project_id         = "snowman-test"
-  app_image          = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
-  liquibase_image    = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
-  domain             = "snowman.example.org"
-  iap_access_members = ["group:snowman@example.org"]
-  jms_broker_url     = "failover:(ssl://broker.example.org:61617)?maxReconnectAttempts=3"
+  project_id                 = "snowman-test"
+  app_image                  = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
+  domain                     = "snowman.example.org"
+  iap_access_members         = ["group:snowman@example.org"]
+  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?maxReconnectAttempts=3"
+  client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -82,6 +83,14 @@ run "protected_foundation" {
       ])
     )
     error_message = "The app must receive the credential-free broker URL and the two pinned Secret Manager credentials separately."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "CLIENT_SYSTEM_PROJECTS_URL"
+    ]) == var.client_system_projects_url
+    error_message = "The Cloud Run service must receive the configured client-system projects URL template."
   }
 
   assert {
@@ -194,10 +203,11 @@ run "bootstrap_dms_without_app_inputs" {
   }
 
   variables {
-    app_image              = null
-    liquibase_image        = null
-    broker_secret_versions = null
-    jms_broker_url         = null
+    app_image                  = null
+    liquibase_image            = null
+    broker_secret_versions     = null
+    jms_broker_url             = null
+    client_system_projects_url = null
     private_services_range = {
       address       = "10.91.0.0"
       prefix_length = 20
@@ -250,10 +260,11 @@ run "reconcile_dms_backups_without_app_inputs" {
   }
 
   variables {
-    app_image              = null
-    liquibase_image        = null
-    broker_secret_versions = null
-    jms_broker_url         = null
+    app_image                  = null
+    liquibase_image            = null
+    broker_secret_versions     = null
+    jms_broker_url             = null
+    client_system_projects_url = null
   }
 
   assert {
@@ -604,8 +615,9 @@ run "bootstrap_without_broker_secret_versions" {
   }
 
   variables {
-    broker_secret_versions = null
-    jms_broker_url         = null
+    broker_secret_versions     = null
+    jms_broker_url             = null
+    client_system_projects_url = null
     private_services_range = {
       address       = "10.92.0.0"
       prefix_length = 20
@@ -692,6 +704,90 @@ run "reject_app_without_broker_url" {
 
   variables {
     jms_broker_url = null
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "accept_client_system_localhost_http" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "http://LOCALHOST.:8080/client/{clientId}/projects"
+  }
+}
+
+run "accept_client_system_ipv4_loopback_http" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "http://127.23.42.5/projects"
+  }
+}
+
+run "accept_client_system_ipv6_loopback_http" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "http://[::1]/projects"
+  }
+}
+
+run "reject_client_system_remote_http" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "http://localhost.example.org/client/{clientId}/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_nonloopback_ipv6_http" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "http://[::2]/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_missing_host" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https:///projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_out_of_range_port" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org:65536/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_extra_template_placeholder" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/{clientId}/{other}"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_app_without_client_system_url" {
+  command = plan
+
+  variables {
+    client_system_projects_url = null
   }
 
   expect_failures = [google_cloud_run_v2_service.app]

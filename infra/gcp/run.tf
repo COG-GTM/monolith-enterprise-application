@@ -21,6 +21,11 @@ resource "google_cloud_run_v2_service" "app" {
       condition     = var.jms_broker_url != null
       error_message = "Set jms_broker_url to the broker endpoint before deploying the service."
     }
+
+    precondition {
+      condition     = var.client_system_projects_url != null
+      error_message = "Set client_system_projects_url before deploying the service."
+    }
   }
 
   template {
@@ -69,6 +74,11 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "JMS_BROKER_URL"
         value = var.jms_broker_url
+      }
+
+      env {
+        name  = "CLIENT_SYSTEM_PROJECTS_URL"
+        value = var.client_system_projects_url
       }
 
       dynamic "env" {

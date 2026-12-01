@@ -62,6 +62,45 @@ variable "broker_secret_versions" {
   }
 }
 
+variable "client_system_projects_url" {
+  description = "Client-system projects URL template. Required to deploy the Cloud Run service."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.client_system_projects_url == null ? true : try(
+      length(regexall("\\{[^{}]+\\}", var.client_system_projects_url)) <= 1 &&
+      (local.client_system_url.port == "" || tonumber(local.client_system_url.port) <= 65535) &&
+      (local.client_system_ip != null || local.client_system_dns_host) &&
+      (local.client_system_url.scheme == "https" || local.client_system_loopback),
+      false
+    )
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and at most one template placeholder."
+  }
+}
+
+locals {
+  client_system_url = try(regex(
+    "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
+    replace(lower(var.client_system_projects_url), "/\\{[^{}]+\\}/", "1")
+  ), null)
+  client_system_host = try(local.client_system_url.host, "")
+  client_system_ip = startswith(local.client_system_host, "[") ? try(
+    cidrhost("${trim(local.client_system_host, "[]")}/128", 0), null
+    ) : try(
+    cidrhost("${local.client_system_host}/32", 0), null
+  )
+  client_system_dns_host = (
+    can(regex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\\.?$", local.client_system_host)) &&
+    (!strcontains(trimsuffix(local.client_system_host, "."), ".") || can(regex("\\.[a-z][a-z0-9-]*\\.?$", local.client_system_host)))
+  )
+  client_system_loopback = (
+    contains(["localhost", "localhost."], local.client_system_host) ||
+    local.client_system_ip == "::1" ||
+    can(regex("^127\\.", local.client_system_ip))
+  )
+}
+
 variable "domain" {
   description = "Public DNS hostname for the HTTPS load balancer's Google-managed certificate."
   type        = string
