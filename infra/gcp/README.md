@@ -514,8 +514,11 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-4. Freeze application writes to Cloud SQL and pause CI deployments. Use
-   a Snowman image that supports `QUARTZ_ENABLED=false` (#89). In Terraform
+4. Freeze application writes to Cloud SQL and pause CI deployments. Use a
+   Snowman image built from PR #89 commit `b3b6c95` or a later commit that
+   retains its Quartz switch. The image defaults `QUARTZ_ENABLED` to `true`,
+   never loads the scheduler with `false`, and rejects any other value at
+   startup. In Terraform
    set `quartz_enabled = false` and apply with `route_health` still false.
    This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
    CI-owned image. Verify that setting on the new ready revision, then send
@@ -536,9 +539,11 @@ traffic switch to provision the verification hostname.
      Allow for monitoring lag and use data sampled after the traffic shift.
    - On Cloud SQL, confirm `QRTZ_FIRED_TRIGGERS` has no rows for Cloud Run
      scheduler instances (`INSTANCE_NAME`). Also check the Cloud Run app
-     logs for no new `ReportingSnapshotJob` starts after the drain. Missing
-     or stale telemetry alone is not proof. Quartz cannot coordinate across
-     Cloud SQL and DC MySQL.
+     logs for no new `ReportingSnapshotJob` starts after the drain. The app
+     caps its shutdown wait at 8.5 seconds; that is not proof that an in-flight
+     job completed. Wait for the database and telemetry checks to pass even
+     after the cap has elapsed. Quartz cannot coordinate across Cloud SQL
+     and DC MySQL.
 
 5. Verify DC MySQL has executed Cloud SQL's final GTID before making it
    writable and starting the DC app. Keep `dc_failback.route_health = false`.
