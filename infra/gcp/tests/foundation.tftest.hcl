@@ -79,6 +79,19 @@ variables {
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
 
+run "bootstrap_monitoring_api_before_health_policy_plans" {
+  command = apply
+
+  plan_options {
+    target = [google_project_service.foundation["monitoring.googleapis.com"]]
+  }
+
+  assert {
+    condition     = google_project_service.foundation["monitoring.googleapis.com"].service == "monitoring.googleapis.com"
+    error_message = "Enable Monitoring before the health policy tests read the checker addresses."
+  }
+}
+
 run "leave_cloud_run_ingress_policy_unmanaged_by_default" {
   command = plan
 
