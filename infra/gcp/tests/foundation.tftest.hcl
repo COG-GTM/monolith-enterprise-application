@@ -39,7 +39,12 @@ mock_provider "external" {}
 override_resource {
   target          = google_project_service_identity.iap
   override_during = plan
-  values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
+  values = {
+    project = "snowman-test"
+    id      = "projects/snowman-test/services/iap.googleapis.com"
+    email   = "service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+    member  = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+  }
 }
 
 override_resource {
