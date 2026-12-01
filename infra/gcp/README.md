@@ -857,12 +857,15 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
-[production paging preflight](#production-paging-preflight). In the staging
-cutover rehearsal, run the step 6 post-DNS signed-in probe on the staging
-primary hostname from an IPv6-only network that uses DNS64 and requires
-NAT64 to reach the IPv4-only staging load balancer. Record the verified
-NAT64 peer address and successful authorized read. Do not freeze production
-writes if any check fails or a candidate digest changes.
+[production paging preflight](#production-paging-preflight). Before the
+freeze, identify which client networks use DNS64 and record the NAT64
+prefix for each of their DNS64 resolvers. If none uses DNS64, record that
+instead of running the NAT64 rehearsal. Otherwise, rehearse the step 6 DNS
+checks and post-DNS signed-in probe on the staging primary hostname from
+a representative IPv6-only network that uses DNS64 and requires NAT64 to
+reach the IPv4-only staging load balancer. Record the DNS results, verified
+NAT64 peer address, and successful authorized read. Do not freeze
+production writes if any required check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1691,8 +1694,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    IPv4 to be the only A answer in both checks. The authoritative servers
    must return no AAAA answers. A client resolver may return no AAAA
    answers or only DNS64-synthesized AAAA answers that encode exactly the
-   load balancer's IPv4 according to RFC 6052 using that resolver's NAT64
-   prefix (the well-known `64:ff9b::/96` if used, or its documented prefix).
+   load balancer's IPv4 according to RFC 6052 using the NAT64 prefix
+   recorded for that resolver before the freeze (the well-known
+   `64:ff9b::/96` if used, or its documented prefix).
    Any other AAAA answer fails the check. Wait out cached legacy answers
    and recheck; do not send IAP credentials or end the read outage until
    both checks pass.
