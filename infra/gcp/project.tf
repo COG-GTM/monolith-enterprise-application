@@ -16,6 +16,7 @@ resource "google_project_service" "foundation" {
     "networkservices.googleapis.com",
   ], var.manage_cloud_run_ingress_policy ? ["orgpolicy.googleapis.com"] : []))
 
+  project            = var.project_id
   service            = each.key
   disable_on_destroy = false
 }

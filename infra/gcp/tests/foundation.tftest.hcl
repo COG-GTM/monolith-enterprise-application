@@ -1591,7 +1591,7 @@ run "reject_production_attestation_without_paging_channels" {
     cutover_reverse_replication_instance_name = "snowman-mysql"
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [var.project_id]
 }
 
 run "reject_targeted_production_fence_without_paging_channels" {
@@ -1608,7 +1608,7 @@ run "reject_targeted_production_fence_without_paging_channels" {
     target = [google_project_iam_member.cloud_sql]
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [var.project_id]
 }
 
 run "allow_production_cutover_fence_with_paging_channels" {
@@ -1664,7 +1664,7 @@ run "reject_retired_production_without_paging_channels" {
     notification_channels   = []
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [var.project_id]
 }
 
 run "allow_retired_production_with_paging_channels" {

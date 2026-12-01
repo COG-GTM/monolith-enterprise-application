@@ -1,6 +1,15 @@
 variable "project_id" {
   description = "ID of the existing GCP project for this environment."
   type        = string
+  nullable    = false
+
+  validation {
+    condition = var.project_id != null && (var.deployment_environment != "production" || (
+      length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    ))
+    error_message = "Set notification_channels to at least one non-empty on-call Cloud Monitoring channel for production."
+  }
 }
 
 variable "deployment_environment" {
@@ -12,14 +21,6 @@ variable "deployment_environment" {
   validation {
     condition     = contains(["production", "staging", "local"], var.deployment_environment)
     error_message = "Set deployment_environment to production, staging, or local."
-  }
-
-  validation {
-    condition = var.deployment_environment != "production" || (
-      length(var.notification_channels) > 0 &&
-      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
-    )
-    error_message = "Set notification_channels to at least one non-empty on-call Cloud Monitoring channel for production."
   }
 }
 
