@@ -77,10 +77,17 @@ DNS/TLS, app, database and Slack destination are ready:
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
-3. Generate controlled 5xx and slow authenticated requests. Sustain the API
-   backend 5xx rate above its configured threshold for the configured duration.
-   Verify backend 5xx, p95 and SLO burn incidents and Slack delivery (allow for metric
-   ingestion and lookback windows). Exercise an ActiveMQ transport interruption
+3. Generate controlled 5xx from requests that reach the Cloud Run container.
+   The API backend alert requires the load balancer's 5xx fraction to exceed
+   `app_backend_5xx_ratio_threshold` (default 5%) for
+   `app_backend_5xx_duration_seconds` (default five minutes). The fast
+   availability burn alert separately requires more than 7.2% Cloud Run 5xx
+   over both the last 5 minutes and the last hour. Keep sending failing requests
+   until both windows exceed that threshold; earlier healthy traffic can dilute
+   the hour-long window. An edge-only failure doesn't count toward the SLO.
+   Generate slow authenticated requests separately to exercise the latency
+   alerts. Verify incidents and Slack delivery after metric ingestion.
+   Exercise an ActiveMQ transport interruption
    and recovery with an adapter invocation, and
    induce a retryable client-system failure. Verify all three integration counters.
 
