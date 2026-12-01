@@ -23,7 +23,8 @@ public class DBHealthCheck extends AbstractJDBCDao {
 
     private static final Logger LOG = LoggerFactory.getLogger(DBHealthCheck.class);
 
-    private static final String PROBE_QUERY = "SELECT EXISTS (SELECT 1 FROM app_info)";
+    private static final String PROBE_QUERY =
+        "SELECT EXISTS (SELECT 1 FROM app_info), (SELECT iap_subject FROM `user` WHERE 1=0)";
     private static final int PROBE_NETWORK_TIMEOUT_MS = 2000;
     private static final long PROBE_CACHE_NANOS = TimeUnit.SECONDS.toNanos(1);
 

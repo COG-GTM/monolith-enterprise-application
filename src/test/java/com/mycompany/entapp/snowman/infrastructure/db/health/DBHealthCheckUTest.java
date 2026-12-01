@@ -67,8 +67,20 @@ public class DBHealthCheckUTest {
         try (Connection database = DriverManager.getConnection("jdbc:h2:mem:health_empty_app_info");
              Statement statement = database.createStatement()) {
             statement.execute("CREATE TABLE app_info (id INT)");
+            statement.execute("CREATE TABLE `user` (id INT, iap_subject VARCHAR(255))");
             DataSource dataSource = new SingleConnectionDataSource(database, true);
             assertTrue(new DBHealthCheck(dataSource).getDBStatus());
+        }
+    }
+
+    @Test
+    public void returnsDownWhenIapSubjectColumnIsMissing() throws SQLException {
+        try (Connection database = DriverManager.getConnection("jdbc:h2:mem:health_missing_iap_subject");
+             Statement statement = database.createStatement()) {
+            statement.execute("CREATE TABLE app_info (id INT)");
+            statement.execute("CREATE TABLE `user` (id INT)");
+            DataSource dataSource = new SingleConnectionDataSource(database, true);
+            assertFalse(new DBHealthCheck(dataSource).getDBStatus());
         }
     }
 
