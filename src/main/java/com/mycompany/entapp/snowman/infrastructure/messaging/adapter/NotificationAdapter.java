@@ -16,7 +16,7 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile(MessagingProvider.ACTIVEMQ_PROFILE)
+@Profile({MessagingProvider.ACTIVEMQ_PROFILE, "default"})
 public class NotificationAdapter implements NotificationPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NotificationAdapter.class);

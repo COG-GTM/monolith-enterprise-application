@@ -22,7 +22,7 @@ import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 
 @Component
-@Profile(MessagingProvider.ACTIVEMQ_PROFILE)
+@Profile({MessagingProvider.ACTIVEMQ_PROFILE, "default"})
 public class PayrollSystemAdapter implements PayrollSystemPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PayrollSystemAdapter.class);

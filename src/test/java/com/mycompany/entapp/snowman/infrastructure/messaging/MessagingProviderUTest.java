@@ -54,6 +54,20 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void wiresJmsAdaptersWhenNoInitializerRuns() {
+        try (GenericXmlApplicationContext context = new GenericXmlApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(
+                new org.springframework.core.env.MapPropertySource("test", Map.of("JMS_USERNAME", "", "JMS_PASSWORD", "")));
+            context.load("classpath:messaging-wiring-context.xml");
+            context.refresh();
+            assertTrue(context.getBean(PayrollSystemPort.class) instanceof PayrollSystemAdapter);
+            assertTrue(context.getBean(InvoiceSystemPort.class) instanceof InvoiceSystemAdapter);
+            assertTrue(context.getBean(NotificationPort.class) instanceof NotificationAdapter);
+            assertTrue(context.getBeansOfType(PubSubTopicPublisher.class).isEmpty());
+        }
+    }
+
+    @Test
     public void wiresPubSubAdaptersWithoutJmsBeansWhenProviderIsPubSub() {
         Map<String, Object> properties = Map.of("MESSAGING_PROVIDER", "pubsub",
             "PUBSUB_PROJECT_ID", "snowman-test", "PUBSUB_EMULATOR_HOST", "localhost:1");
