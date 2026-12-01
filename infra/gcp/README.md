@@ -189,7 +189,22 @@ or test real service behavior.
   backend is replaced, keep traffic off it while you look up the new ID, update
   the corresponding audience and apply the app configuration change in the same
   rollout, then verify IAP access before restoring traffic. The load balancer
-  uses Google's managed OAuth client for internal users. Per the migration plan, Cloud Run grants
+  uses Google's managed OAuth client for internal users.
+
+  For service callers using Google-signed OIDC ID tokens, create a custom
+  OAuth client in Google Auth Platform and pass only its ID as
+  `iap_programmatic_client_id`. The IAP OAuth Admin API is shut down; this
+  Terraform root registers the pre-created ID on the main API backend and
+  does not take or store the client secret. Update the migration plan's
+  provisioning checklist to include this out-of-band creation step.
+  Add each authorized caller as `serviceAccount:EMAIL` in `iap_access_members`.
+  Callers use the `iap_programmatic_client_id` output as the audience of their
+  Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
+  backend-service audience used in the separate assertion that IAP sends to
+  Cloud Run. The programmatic client is not registered on the DC verification
+  backend and does not change the public health route.
+
+  Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
   policies for both domain-restricted sharing constraints:

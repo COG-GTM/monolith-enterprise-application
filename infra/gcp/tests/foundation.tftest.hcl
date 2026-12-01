@@ -76,6 +76,48 @@ run "exclude_request_logs_with_password_query" {
   }
 }
 
+run "programmatic_iap_is_opt_in" {
+  command = plan
+
+  assert {
+    condition     = length(google_iap_settings.app_programmatic_access) == 0 && output.iap_programmatic_client_id == null
+    error_message = "Do not change IAP settings when no OAuth client is configured."
+  }
+}
+
+run "allow_programmatic_iap_on_the_api_backend" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    iap_access_members = [
+      "group:snowman@example.org",
+      "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
+    ]
+  }
+
+  assert {
+    condition = (
+      one(google_iap_settings.app_programmatic_access).name == "projects/123456789012/iap_web/compute/services/987654321" &&
+      toset(one(one(one(google_iap_settings.app_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      output.iap_programmatic_client_id == var.iap_programmatic_client_id &&
+      google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].web_backend_service == google_compute_backend_service.app.name &&
+      google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].role == "roles/iap.httpsResourceAccessor"
+    )
+    error_message = "Register the custom client and authorize the configured service caller only on the main API backend."
+  }
+}
+
+run "reject_invalid_iap_programmatic_client_id" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "/projects/123456789012/global/backendServices/987654321"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
+}
+
 run "protected_foundation" {
   command = plan
 
