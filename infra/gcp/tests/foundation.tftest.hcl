@@ -1417,7 +1417,20 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   expect_failures = [var.reverse_replica_retired]
 }
 
-run "reject_reverse_replica_retirement_with_return_fence" {
+run "reject_reverse_replica_retirement_with_cutover_fence" {
+  command = plan
+
+  variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    cutover_api_read_only   = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "post_retirement_pitr_keeps_health_public_and_fences_api_writes" {
   command = plan
 
   variables {
@@ -1427,7 +1440,16 @@ run "reject_reverse_replica_retirement_with_return_fence" {
     return_api_read_only    = true
   }
 
-  expect_failures = [var.reverse_replica_retired]
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.public) == 1 &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_sql_user.reverse_replication) == 0 &&
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    )
+    error_message = "PITR after retirement must keep Cloud Run health public through the load balancer, retain workload grants, and fence writes without DC or tag access."
+  }
 }
 
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {

@@ -260,7 +260,8 @@ pausing writers.
   layout and Maven's normalized changelog path.
   To roll back a Cloud SQL schema change, ship a reviewed forward changeset
   through CI's fixed Liquibase `update` job. If data was lost, follow the
-  [Cloud SQL PITR procedure](#outage-forced-failback-fence) instead.
+  [rollback-window PITR](#outage-forced-failback-fence) or
+  [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
   `liquibase:rollback` is for local and legacy DC databases only.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
@@ -2347,6 +2348,8 @@ restricted tag and pinned verifier. Pin 100% of Cloud Run traffic to that
 verified non-maintenance revision by name, clean up the tag and verifier
 access, and move public health to Cloud Run. Do not switch the API to DC.
 
+#### Verify PITR recovery on the primary hostname
+
 With the write deny still live, require public health to report the
 recovered revision as UP and require fresh Quartz check-ins from only
 that revision. Run the PITR canaries through the **primary IAP API
@@ -2382,7 +2385,8 @@ If the handoff or either check fails, restore the write deny and verified
 recovery pin; keep CI paused and stop.
 
 If any other check fails, restore the write deny and verified maintenance pin;
-keep writers paused and DC fenced. Never retry a POST whose outcome is
+keep writers paused and, if it has not been retired, DC fenced.
+Never retry a POST whose outcome is
 unknown. If the response was lost or API cleanup is unavailable, have
 the DBA look up the exact recorded name on restored Cloud SQL and delete
 only the verified ID and name after confirming a single match with no
@@ -2437,6 +2441,41 @@ deny.
    caller through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
    separate health and DC backend policies do not change.
+
+### Recover with PITR after DC retirement
+
+Use this path only after the rollback window is closed and
+`reverse_replica_retired = true`. Leave that attestation set and the live
+reverse-replication attestation cleared. Do not perform any DC
+GTID, channel, or scheduler checks, route health or API traffic to DC, or
+enable private tag verification. Keep `return_tag_access = "disabled"`
+and verify through the primary hostname.
+
+1. Pause publishers of app releases, Liquibase runs, and routine writers;
+   wait for in-flight deploys and migrations to finish. Set
+   `maintenance_mode = true`, `quartz_enabled = false`, and
+   `return_api_read_only = true`. Save and apply a targeted API policy
+   plan (primary and pre-DNS if configured) that adds only the priority-10
+   write deny. Verify it is live before adopting the restored instance;
+   leave both DC routes and both failback fences off.
+2. Restore Cloud SQL into a fresh instance. Use only the instance import
+   and IAM database user steps of
+   [return-target adoption](#adopt-and-verify-the-return-target). Restore
+   MySQL grants and narrowly retarget workload IAM with
+   [handoff step 1](#hand-off-the-cloud-run-api-fence), using the live
+   method-specific deny instead of the forced deny. Repoint both
+   connectors, verify the exact target and workload logins, and verify and
+   pin a Quartz-off maintenance revision against the restored instance.
+   Verify primary `GET /health` reports `UP` and that exact revision.
+3. With the write deny still live, stage the approved digest with normal
+   mode and Quartz on, without shifting traffic. Inspect its resolved
+   digest, exact connector target and configuration; then pin it by name.
+   The primary API can now serve reads; routine writers and CI stay paused.
+   Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
+   verify the exact serving revision and Quartz before lifting the deny,
+   then require the signed checks and cleanup before resuming. If a check
+   fails, keep or restore the write deny and verified maintenance pin; do
+   not fall back to DC.
 
 ### Cloud SQL database fence for both failback paths
 
@@ -2886,7 +2925,8 @@ if a plan or live check does not match the step.
    and after the IAM apply. Save a plan with
    `-target=google_project_iam_member.cloud_sql`. The only permitted
    resource changes are creating missing grants or, with maintenance on,
-   Quartz off and the forced deny live, replacing any of the four grants
+   Quartz off and the forced deny live (or the method-specific write deny
+   live after DC retirement), replacing any of the four grants
    still scoped to the former instance. Such replacements may change only
    the condition's instance name, not the project, member, role, condition
    title or description. Do not allow standalone deletes, SQL user changes,
