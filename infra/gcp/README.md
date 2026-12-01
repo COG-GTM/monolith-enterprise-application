@@ -318,15 +318,18 @@ DNS/TLS, app, database and Slack destination are ready:
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
    as described in the failback procedure. For the rehearsal, configure
-   `dc_failback.canary_write_path = "/client/new"`. As an approved operator,
-   send `POST /client/new` through IAP with a unique disposable client name
-   and no projects. Require HTTP 200 and verify the expected row in DC MySQL
+   `dc_failback.canary_write_path = "/client/new"`. Record a unique
+   disposable client name before the write. As an approved operator,
+   send `POST /client/new` through IAP once with that name and no projects.
+   Do not retry it. Require HTTP 200 and verify the expected row in DC MySQL
    before the API switch. Verify the canary POST is disabled after the switch.
    Once the DC API route is verified, confirm the recorded client ID still
    matches that name and has no projects, then delete it with
    `DELETE /client/{id}` as an approved signed-in API caller and confirm the
-   row is gone. If the drill aborts or API cleanup is unavailable, have the DC
-   DBA remove only the verified disposable row using the same checks. Restore
+   row is gone. On a lost response, abort, or unavailable API cleanup, have
+   the DC DBA use the recorded name to remove only the exact disposable row
+   if present, after verifying it has no projects, and confirm no row with
+   that name remains. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -1898,20 +1901,25 @@ image digests before resuming CI.
    listed above. Stop if any unexpected access remains.
    Then set `dc_failback.enable_canary_write = true` and apply with
    `dc_failback.route_api = false`. Through the verification hostname,
-   sign in as an approved IAP migration operator and send
-   `POST /client/new` with `Content-Type: application/json`:
+   sign in as an approved IAP migration operator. Record an approved,
+   run-specific client name of at most 30 characters after confirming it is
+   not already present in DC MySQL. Then send `POST /client/new` once with
+   `Content-Type: application/json` and that name. Do not retry the POST,
+   even if the response is lost:
 
    ```json
    {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
    ```
 
-   Use an approved, run-specific name of at most 30 characters that is not
-   already present in DC MySQL. Require HTTP 200, then independently verify
+   Require HTTP 200, then independently verify
    exactly one matching `client` row by `client_name` in DC MySQL and record
    its generated ID for cleanup. Do not use `POST /project/create`: it leaves
    the required `project.client_id` unset. The cutover DELETE canary does not
    satisfy this failback gate. If either check fails, disable the write
    canary, keep the existing health route, and do not move API traffic.
+   Have the DC DBA use the recorded name to find the exact disposable row.
+   If present, verify no projects reference it before deleting only that
+   row, then confirm no row with that name remains.
 
    Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require
@@ -2005,8 +2013,9 @@ image digests before resuming CI.
    signed-in caller, send `DELETE /client/{id}` through the primary API
    hostname, not the verification hostname. Require HTTP 200 and verify the
    row is gone in DC MySQL. If failback is aborted or API cleanup is
-   unavailable, have the DC DBA remove only the verified disposable row
-   using the same name, no-project, and removal checks.
+   unavailable, have the DC DBA use the recorded name to remove only the
+   exact disposable row if present, after verifying no projects reference
+   it, and confirm no row with that name remains.
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
