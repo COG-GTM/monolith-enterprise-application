@@ -1,6 +1,6 @@
 resource "google_sql_database_instance" "snowman" {
   name                = "snowman-mysql"
-  database_version    = "MYSQL_8_0"
+  database_version    = var.cloud_sql_database_version
   region              = var.region
   deletion_protection = true
 
