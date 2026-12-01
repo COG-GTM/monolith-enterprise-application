@@ -256,8 +256,9 @@ restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
 When the read-only DC listener is healthy, move public health to DC in a
-separate saved plan without Cloud Run changes and verify the listener before
-changing maintenance inputs.
+separate saved plan limited to exact `/health` routing and its URL-map tests.
+Pause CI, reject Cloud Run or API route changes, and verify the listener
+before changing maintenance inputs.
 Set maintenance on and Quartz off in Terraform, then clear both
 attestation inputs before adopting the restored Cloud SQL instance.
 Activate the maintenance snooze from `maintenance_snooze_policy_names`
@@ -330,7 +331,9 @@ to maintenance with Quartz off. A maintenance response is not a passing
 first result for the signed-in monitor; require the first pass after the
 serving API leaves maintenance. If the configured paging probe will see
 the maintenance revision, use the time-boxed snooze without silencing
-public uptime or DC API backend 5xx.
+public uptime or DC API backend 5xx. If production already serves
+maintenance before the freeze, activate the cutover snooze on the
+existing policy before applying the notification channels.
 Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate

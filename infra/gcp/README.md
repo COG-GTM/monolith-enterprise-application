@@ -256,6 +256,9 @@ the main API serves normal traffic, verify a fresh passing result, then
 create the snooze from the updated output before entering maintenance.
 For a new staging bootstrap with no notification channels, provision the
 probe without paging and follow the first-pass gate before adding channels.
+For production cutover when the primary hostname already serves maintenance,
+follow the [production paging preflight](#production-paging-preflight)
+to snooze the existing policy before attaching channels.
 
 ```sh
 POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
@@ -503,8 +506,9 @@ DNS/TLS, app, database and Slack destination are ready:
    evidence that DC was ahead, start and end times, and proof Cloud Run
    serves normal traffic again. More than one hour blocks cutover.
    In the rehearsal with a healthy DC listener, before changing maintenance
-   inputs, move public health to verified
-   read-only DC in a separate saved plan with no Cloud Run changes.
+   inputs, pause CI and move public health to verified read-only DC in a
+   separate saved plan limited to exact `/health` routing and its URL-map
+   tests. Reject any Cloud Run or API route changes.
    Confirm HTTP 200, `UP`, and a fresh DC listener log entry. Keep the API
    on Cloud Run. Then set maintenance on and Quartz off before clearing both
    reverse-replication attestation inputs and adopting the PITR instance.
@@ -898,7 +902,20 @@ pausing writers.
 Use `deployment_environment = "production"` (the default) in production.
 Before the production write freeze, configure a non-empty
 `notification_channels` list with the on-call Cloud Monitoring channel
-resource names. In the production project, inspect the live Cloud
+resource names. If the primary hostname already serves the maintenance
+revision and the signed-in probe is configured, activate the
+[cutover snooze](#create-a-maintenance-snooze) **before applying** the
+channel list. Verify that the active snooze covers every policy in
+`maintenance_snooze_policy_names`, including the signed-in probe policy,
+through the approved cutover window. Keep public uptime unsnoozed.
+If the probe policy does not yet exist, provision it first in a separate
+apply with channels still empty, or defer first-time probe setup until the
+primary API serves normal traffic. Do not create an unsnoozed paging probe
+against the maintenance revision. Require the first passing signed-in
+result once the primary API serves normal traffic, not while it returns
+the expected 503.
+
+In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
 and `notificationChannels`. Require enabled policies with every approved on-call channel on
 the HTTPS health uptime policy, Cloud Run API backend 5xx, all four SLO
@@ -969,12 +986,17 @@ respectively; never use those values to bypass the production gate.
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
-  Never apply a saved Terraform plan that can change Cloud Run or routing:
+  Do not apply saved plans that change Cloud Run or general routing:
   Cloud Run updates can send the whole template and overwrite an image CI
-  deployed after planning. The only exceptions for applying a saved plan
-  are the targeted [reverse-replication database workflow](#reverse-replication-to-dc)
-  and [outage-forced API fence](#outage-forced-failback-fence).
-  For Cloud Run or routing, pause CI
+  deployed after planning. The targeted
+  [reverse-replication database workflow](#reverse-replication-to-dc) and
+  [outage-forced API fence](#apply-the-forced-api-deny) keep their saved-plan
+  procedures. The only routing exception is the
+  [healthy-DC PITR health move](#outage-forced-failback-fence): pause CI,
+  drain in-flight deployments, then apply a separate saved plan changing
+  only exact `/health` routing and its URL-map tests. Reject any Cloud Run
+  service or revision change or any API route change.
+  For all other Cloud Run or routing changes, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
@@ -1765,9 +1787,11 @@ Before promotion, keep `cutover_reverse_replication_verified = false`,
 `cutover_reverse_replication_instance_name = null`,
 `reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). If a maintenance rollout is needed, after the write freeze and
-before applying the rollout, [create a maintenance snooze](#create-a-maintenance-snooze)
-covering every policy in `maintenance_snooze_policy_names`: Cloud Run API
+defaults). If the primary already served maintenance before the freeze,
+keep the snooze from the [production paging preflight](#production-paging-preflight)
+active. If a maintenance rollout is needed and the snooze is not active yet,
+[activate it before applying the rollout](#create-a-maintenance-snooze).
+Cover every policy in `maintenance_snooze_policy_names`: Cloud Run API
 backend 5xx, all four SLO burn policies, and the main signed-in IAP paging
 policy if configured. A service following latest can serve the maintenance
 revision as soon as it is ready. Keep public uptime and DC alerts active.
@@ -2640,6 +2664,9 @@ traffic switch to provision the verification hostname. Use the
 [reverse-replication saved-plan gate](#reverse-replication-to-dc) only for
 the targeted database workflow. Apply Cloud Run and routing changes
 interactively without a plan file, including during failback and rollback.
+The [healthy-DC PITR procedure](#outage-forced-failback-fence) separately
+uses a saved plan for the health-only move, with no Cloud Run or API route
+change.
 Keep CI paused through those changes. Before resuming CI, verify the service
 and Liquibase update job still use their recorded image digests and the
 status job uses its intended Terraform digest.
