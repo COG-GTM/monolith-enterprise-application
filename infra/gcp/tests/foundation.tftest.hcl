@@ -2673,6 +2673,35 @@ run "monitoring_only_health_route" {
   }
 }
 
+run "public_health_uptime_pages_the_on_call_channels" {
+  command = plan
+
+  variables {
+    notification_channels = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-fixture"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter == "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"snowman-health-fixture\"" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_LT" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).duration == "60s" &&
+      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE"
+    )
+    error_message = "Failures of the existing public health check must trigger an alert on the on-call channels."
+  }
+}
+
 run "failback_prepares_dc_without_switching_health" {
   command = plan
 
