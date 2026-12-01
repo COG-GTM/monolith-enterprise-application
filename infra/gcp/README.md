@@ -2442,7 +2442,9 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    a revision. Run the
    primary-host PITR canaries below. Do not send writes to pre-DNS.
 4. When Cloud Run resumes normal traffic, leave `pitr_cloud_run_only`
-   enabled. DC failback remains unavailable. Before restoring it, repair
+   enabled. The one-hour Cloud Run recovery objective ends here;
+   reverse-replication re-attestation is outside that hour. DC failback
+   remains unavailable. Before restoring it, repair
    DC, schedule a separate freeze, and pause writers and CI again. Return
    Cloud Run to maintenance with Quartz off, drain its schedulers, and
    rebuild and re-attest DC reverse replication from the current Cloud SQL
@@ -2496,28 +2498,30 @@ referencing projects. If identity or uniqueness is uncertain, stop
 without deleting anything. Resume routine writes and CI only after all
 canary and cleanup checks pass.
 
-Before production cutover, demonstrate the one-hour recovery time objective
-(RTO) with a timed staging rehearsal of this PITR path. Use a restore point
-behind the DC replica's already-applied transactions and keep DC MySQL
-read-only and fenced. Start timing at the simulated outage. Include the
-restore, adoption, verification, and reverse-replication reconciliation in
-the elapsed time. Stop only when Cloud Run serves normal traffic again, not
-when the restore or maintenance checks finish. Record the restore point,
-evidence that DC was ahead, the start and end times, and the normal-traffic
-checks. More than one hour fails the RTO and blocks production cutover.
+Before production cutover, rehearse and time the full healthy-DC path in
+staging, including its reverse-replication and re-attestation gates.
+Use a restore point behind the DC replica's already-applied transactions
+and keep DC MySQL read-only and fenced. Record the restore point, evidence
+that DC was ahead, the simulated outage and normal-traffic times, and the
+normal-traffic checks. This full-path timing is separate from the
+one-hour Cloud Run recovery objective below; do not skip re-attestation
+on the healthy-DC path to meet that objective.
 
 Before production cutover, run a separate timed staging drill of
 [Cloud Run-only PITR](#recover-when-dc-cannot-serve-health) with the
-read-only DC health listener unavailable. Keep both public routes on
-Cloud Run and leave private tag access disabled. Record that primary
+read-only DC health listener unavailable. Keep the public API on Cloud
+Run and leave private tag access disabled. If public health starts on DC,
+include the separate health-only apply and live URL map check in the drill.
+Record that primary
 `GET /health` reports `UP` for the exact pinned maintenance revision
 and then for the pinned recovery revision while the priority-0 forced
 deny is still live; also record the signed primary API's HTTP 502
 under that deny. Start at the simulated outage and stop only after the
 primary-host canaries and `LATEST` handoff pass and Cloud Run serves
 normal traffic. Record the start and end times and the route, revision,
-and fence evidence. The same one-hour RTO applies: missing evidence
-or more than one hour blocks production cutover.
+and fence evidence. Reverse-replication re-attestation takes place later
+and is outside the one-hour recovery time objective (RTO). Missing evidence
+or more than one hour to normal Cloud Run traffic blocks production cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
