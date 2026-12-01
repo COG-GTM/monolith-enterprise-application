@@ -41,7 +41,7 @@ public class CloudRunIapFilter implements Filter {
         }
     }
 
-    static IapIdentity.Caller verifiedCaller(HttpServletRequest request) {
+    public static IapIdentity.Caller verifiedCaller(HttpServletRequest request) {
         return (IapIdentity.Caller) request.getAttribute(VERIFIED_CALLER);
     }
 

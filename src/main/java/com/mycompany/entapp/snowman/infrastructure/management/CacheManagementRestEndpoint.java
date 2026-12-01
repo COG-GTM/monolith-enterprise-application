@@ -6,6 +6,7 @@
 package com.mycompany.entapp.snowman.infrastructure.management;
 
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.CloudRunIapFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -34,7 +35,11 @@ public class CacheManagementRestEndpoint {
 
     @PostMapping("/{cacheName}/clear")
     public ResponseEntity<CacheManagementResource> clearClientCache(@PathVariable String cacheName, HttpServletRequest request) {
-        if (!iapIdentity.authenticate(request.getHeader("X-Goog-IAP-JWT-Assertion")).admin()) {
+        var caller = CloudRunIapFilter.verifiedCaller(request);
+        if (caller == null) {
+            caller = iapIdentity.authenticate(request.getHeader("X-Goog-IAP-JWT-Assertion"));
+        }
+        if (!caller.admin()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
         String description = clientCacheService.clearCache()

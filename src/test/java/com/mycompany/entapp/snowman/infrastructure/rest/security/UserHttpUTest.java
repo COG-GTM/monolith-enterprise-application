@@ -657,6 +657,24 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void cacheClearUsesTheCallerVerifiedByCloudRun() throws Exception {
+        var edgeIdentity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
+            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
+        var endpointIdentity = mock(IapIdentity.class);
+        var cloudRun = MockMvcBuilders.standaloneSetup(new CacheManagementRestEndpoint(cacheService, endpointIdentity))
+            .addFilters(new CloudRunIapFilter(edgeIdentity)).build();
+        String path = "/cache/clientFindCache/clear";
+        cloudRun.perform(post(path)).andExpect(status().isUnauthorized());
+        cloudRun.perform(post(path).header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(cacheService);
+        cloudRun.perform(post(path).header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, null)))
+            .andExpect(status().isOk());
+        verify(cacheService).clearCache();
+        verifyNoInteractions(endpointIdentity);
+    }
+
+    @Test
     public void authenticatesCreateAndUpdateBeforeParsingInvalidJson() throws Exception {
         for (String path : new String[]{"/user/create", "/user/update"}) {
             mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
