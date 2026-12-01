@@ -1727,8 +1727,17 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `DELETE /user/{id}/delete`, do not attempt a production self-delete:
    its IAP subject cannot be bound to a second row while it owns a live row.
    Require a signed authorized GET of its live row (HTTP 200), then a
-   signed DELETE of a different, approved disposable row (application
-   HTTP 403) and confirm the disposable row remains. Together with the
+   signed DELETE of a different, approved disposable row. In the browser's
+   network inspector, verify that the actual DELETE went directly to the
+   final primary hostname with exactly one browser-generated
+   `Sec-Fetch-Site: same-origin` value. Do not edit the header, change the
+   origin, or use a CLI. Reject a missing or different value: the app's
+   origin filter also returns HTTP 403 for `same-site` or `cross-site`,
+   before ownership is checked. Require HTTP 403 from the Cloud Run
+   backend for that same DELETE, confirmed by its matching load balancer
+   log (`statusDetails: response_sent_by_backend`), and verify the
+   disposable row remains. Record only non-secret request metadata, not
+   cookies or tokens. A 403 alone is not a pass. Together with the
    successful staging self-delete, these checks satisfy this route's gate.
    Never delete or change the binding of the writer's live row.
    If any check fails, immediately restore and
@@ -2193,8 +2202,16 @@ backend and stop if anyone other than the canary principal has access.
    routing and its URL-map tests. Use
    `gcloud compute url-maps describe snowman --global --project=PROJECT_ID`
    to verify the configured public health rules point to `snowman-health`
-   and the API still points to Cloud Run. No maintenance pin exists to
-   clean up. Stop the failback and investigate. If verification succeeds,
+   and the API still points to Cloud Run. Before declaring rollback
+   complete, send an unauthenticated HTTPS `GET /health` through the
+   primary hostname without following redirects. Require HTTP 200, JSON
+   `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run`
+   response header. For a build that supports revision-aware health,
+   require the JSON `revision` to match a revision currently serving
+   traffic, as shown by the Cloud Run service's live `status.traffic`.
+   If the live probe fails, treat rollback as incomplete even if the URL
+   map is correct. No maintenance pin exists to clean up. Stop the failback
+   and investigate. If the original DC health verification succeeds,
    keep health on DC for the remainder of failback; fenced Cloud Run cannot
    reliably serve database-backed health.
 
