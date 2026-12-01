@@ -152,6 +152,18 @@ resource "google_iap_web_backend_service_iam_member" "dc_verification" {
   member              = each.value
 }
 
+resource "google_iap_web_backend_service_iam_member" "dc_api" {
+  for_each            = try(var.dc_failback.serve_api, false) && local.dc_verification_domain != null ? var.iap_access_members : toset([])
+  web_backend_service = google_compute_backend_service.dc_verification[0].name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+
+  condition {
+    title      = "snowman-primary-api-host"
+    expression = "request.host == ${jsonencode(lower(var.domain))}"
+  }
+}
+
 resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
   count               = local.dc_verification_domain == null || var.iap_synthetic_probe_service_account_email == null ? 0 : 1
   web_backend_service = google_compute_backend_service.dc_verification[0].name

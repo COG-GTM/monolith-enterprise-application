@@ -10,6 +10,7 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
+mock_provider "random" {}
 
 variables {
   project_id                  = "snowman-test"
@@ -199,7 +200,8 @@ run "protected_foundation" {
   command = plan
 
   variables {
-    enable_liquibase_job = true
+    enable_liquibase_job     = true
+    reverse_replication_host = "10.80.0.15"
   }
 
   override_resource {
@@ -254,6 +256,38 @@ run "protected_foundation" {
       !contains([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.name], "LIQUIBASE_COMMAND_PASSWORD")
     )
     error_message = "The app must set a literal empty JDBC password without a value source, and Liquibase must leave its password unset."
+  }
+
+  assert {
+    condition = (
+      random_password.reverse_replication[0].length == 32 &&
+      google_sql_user.reverse_replication[0].type == "BUILT_IN" &&
+      google_sql_user.reverse_replication[0].host == var.reverse_replication_host &&
+      google_sql_user.reverse_replication[0].instance == google_sql_database_instance.snowman.name &&
+      google_secret_manager_secret.reverse_replication[0].secret_id == "snowman-reverse-replication-password"
+    )
+    error_message = "Post-promotion replication uses a separate built-in user restricted to the DC replica address."
+  }
+
+  override_resource {
+    target          = random_password.reverse_replication[0]
+    override_during = plan
+    values          = { result = "Mock-only-replication-password_9" }
+  }
+
+  override_resource {
+    target          = google_secret_manager_secret.reverse_replication[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/secrets/snowman-reverse-replication-password" }
+  }
+
+  assert {
+    condition = nonsensitive(
+      google_secret_manager_secret_version.reverse_replication[0].secret == google_secret_manager_secret.reverse_replication[0].id &&
+      google_secret_manager_secret_version.reverse_replication[0].secret_data == random_password.reverse_replication[0].result &&
+      google_sql_user.reverse_replication[0].password == random_password.reverse_replication[0].result
+    )
+    error_message = "Secret Manager and the reverse-replication user must receive the same generated credential."
   }
 
   assert {
@@ -577,6 +611,7 @@ run "empty_dms_destination" {
   variables {
     ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
     register_iam_db_users           = false
+    reverse_replication_host        = "10.80.0.15"
   }
 
   assert {
@@ -587,6 +622,16 @@ run "empty_dms_destination" {
   assert {
     condition     = length(google_sql_user.runtime) == 0
     error_message = "A fresh DMS destination must not register either IAM database user."
+  }
+
+  assert {
+    condition = (
+      length(google_sql_user.reverse_replication) == 0 &&
+      length(google_secret_manager_secret.reverse_replication) == 0 &&
+      length(google_secret_manager_secret_version.reverse_replication) == 0 &&
+      length(random_password.reverse_replication) == 0
+    )
+    error_message = "A fresh DMS destination must not provision a reverse-replication user or password."
   }
 
   assert {
@@ -1360,6 +1405,11 @@ run "configure_signed_in_dc_verification" {
   }
 
   assert {
+    condition     = length(google_iap_web_backend_service_iam_member.dc_api) == 0
+    error_message = "During verification, do not grant ordinary API callers access to DC."
+  }
+
+  assert {
     condition = (
       google_network_security_backend_authentication_config.dc_verification[0].well_known_roots == "PUBLIC_ROOTS" &&
       google_network_security_backend_authentication_config.dc_verification[0].location == "global" &&
@@ -1553,6 +1603,60 @@ run "warn_when_dc_verification_audience_is_stale" {
     ])
     error_message = "The default verification policy must not permit any POST before the write freeze."
   }
+}
+
+run "grant_primary_api_callers_access_to_dc" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      serve_api               = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  assert {
+    condition = (
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_api : grant.member]) == var.iap_access_members &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.dc_api :
+        grant.web_backend_service == google_compute_backend_service.dc_verification[0].name &&
+        grant.role == "roles/iap.httpsResourceAccessor" &&
+        one(grant.condition).expression == "request.host == \"snowman.example.org\""
+      ]) &&
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members
+    )
+    error_message = "Grant ordinary callers access on the primary hostname only and preserve the DC operator grants."
+  }
+}
+
+run "reject_dc_api_access_without_verification_backend" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address = "10.80.2.25"
+      port       = 8090
+      zone       = "us-central1-a"
+      serve_api  = true
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "reject_dc_verification_without_migration_operators" {
