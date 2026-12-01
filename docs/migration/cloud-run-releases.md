@@ -41,10 +41,13 @@ workflow token cannot request the Variables permission.
 
 Before authenticating to GCP, production lists all pages of the repository
 variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
-The repository-scoped read permission covers both lists; organization-wide
-read is not needed. A successful list without the reserved names means they
-are absent at that scope. A collision, missing token, unreadable list
-(including HTTP 404), or incomplete response blocks production. The audit
+GitHub documents repository **Variables: read** for both repository
+endpoints. The separate organization-wide endpoint requires organization
+**Variables: read** and is not used. A successful list without the reserved
+names means they are absent at that scope. A collision, missing token, or
+incomplete response blocks production. Neither list documents HTTP 404 as
+an empty scope, and GitHub can return 404 when a token lacks access, so
+an HTTP 404 also blocks production. The audit
 does not see organization variables that are not shared with this repository,
 lock variable settings after the check, or enforce an org-wide policy.
 Operators must keep the reserved names out of broader scopes, restrict who
@@ -626,9 +629,9 @@ Use [an image with #89's maintenance and Quartz switches](https://github.com/COG
 or a later image that retains both. Set
 #86's Terraform inputs `maintenance_mode = true` and `quartz_enabled = false`
 to deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
-`QUARTZ_ENABLED=false`. Verify it is the latest ready revision, route 100% of
-Cloud Run traffic to the latest revision, and remove older revision tags. This
-keeps health available but returns HTTP 503 for ordinary API requests. Wait
+`QUARTZ_ENABLED=false`. Verify it is the latest ready revision, pin 100% of
+Cloud Run traffic to it by name (not `LATEST`), and remove older revision
+tags. This keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
