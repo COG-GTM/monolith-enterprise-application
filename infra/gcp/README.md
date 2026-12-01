@@ -75,10 +75,11 @@ or test real service behavior.
   non-loopback MySQL JDBC URL, such as for DC staging, set
   `sslMode=VERIFY_IDENTITY` and configure Connector/J to trust the database CA.
   This verifies both the CA and the hostname; `VERIFY_CA` is not accepted.
-  The generated app and Liquibase URLs both set `socketTimeout=30000`
-  (30 seconds, matching the app's default read timeout). For an operator-supplied
-  direct MySQL URL, set `socketTimeout` exactly once in the URL query
-  (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
+  The generated app URL sets `socketTimeout=30000` (30 seconds). The Liquibase
+  job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
+  timeout), so long changesets aren't subject to the app's 30-second limit.
+  For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
+  in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
   the app rejects per-host timeouts at startup.
   Terraform sets the app's `JDBC_PASSWORD` to an empty

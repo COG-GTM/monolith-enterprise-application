@@ -372,3 +372,15 @@ variable "enable_liquibase_job" {
   type        = bool
   default     = false
 }
+
+variable "liquibase_socket_timeout_ms" {
+  description = "Connector/J socket read timeout in milliseconds for the Liquibase job. Zero disables the read timeout."
+  type        = number
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.liquibase_socket_timeout_ms >= 0 && var.liquibase_socket_timeout_ms <= 2147483647 && floor(var.liquibase_socket_timeout_ms) == var.liquibase_socket_timeout_ms
+    error_message = "The Liquibase socket timeout must be a whole number between 0 and 2147483647 milliseconds."
+  }
+}

@@ -123,18 +123,18 @@ run "protected_foundation" {
 
   assert {
     condition = alltrue([
-      for url in [
-        one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
-        one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"]),
-        ] : (
+      for timeout, url in {
+        "30000" = one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"])
+        "0"     = one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"])
+        } : (
         startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
         length(regexall("[?&]password=", lower(url))) == 0 &&
-        join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=30000"
+        join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=${timeout}"
       )
     ])
-    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set socketTimeout=30000 once in the query, with no per-host settings."
+    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set a single query-level socketTimeout of 30000 and 0, respectively."
   }
 
   assert {
@@ -177,6 +177,45 @@ run "protected_foundation" {
     )
     error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
   }
+}
+
+run "configure_liquibase_socket_timeout" {
+  command = plan
+
+  variables {
+    enable_liquibase_job        = true
+    liquibase_socket_timeout_ms = 600000
+  }
+
+  override_resource {
+    target          = google_sql_database_instance.snowman
+    override_during = plan
+    values          = { connection_name = "snowman-test:us-central1:snowman-mysql" }
+  }
+
+  assert {
+    condition = (
+      join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", one([
+        for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
+        env.value if env.name == "LIQUIBASE_COMMAND_URL"
+      ]))) == "&socketTimeout=600000" &&
+      join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "JDBC_URL"
+      ]))) == "&socketTimeout=30000"
+    )
+    error_message = "Changing the Liquibase socket timeout must not change the app timeout."
+  }
+}
+
+run "reject_negative_liquibase_socket_timeout" {
+  command = plan
+
+  variables {
+    liquibase_socket_timeout_ms = -1
+  }
+
+  expect_failures = [var.liquibase_socket_timeout_ms]
 }
 
 run "empty_dms_destination" {

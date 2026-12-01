@@ -149,7 +149,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
 
         env {
           name  = "LIQUIBASE_COMMAND_URL"
-          value = local.jdbc_url
+          value = local.liquibase_jdbc_url
         }
 
         env {
