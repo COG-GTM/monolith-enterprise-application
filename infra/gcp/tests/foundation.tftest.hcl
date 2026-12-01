@@ -452,6 +452,7 @@ run "monitor_signed_in_iap_read" {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
   }
 
@@ -667,7 +668,6 @@ run "defer_signed_in_iap_paging_before_dns_cutover" {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
-    iap_synthetic_probe_paging_enabled        = false
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
   }
 
@@ -723,6 +723,7 @@ run "reject_missing_signed_in_probe_channels_after_dns_handoff" {
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
     notification_channels                     = []
   }
 
@@ -802,7 +803,6 @@ run "reject_muted_probe_after_production_rollback_window" {
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_synthetic_probe_dns_handoff_verified  = true
-    iap_synthetic_probe_paging_enabled        = false
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
   }
 
@@ -2391,6 +2391,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
     quartz_enabled                            = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = true
     manage_app_iap_settings                   = true
     notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
   }

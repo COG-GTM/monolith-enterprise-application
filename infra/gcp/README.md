@@ -165,8 +165,10 @@ only to operator and reader clients, not to either managed probe.
 The main probe can report this failure before cutover without sending
 credentials to the old listener.
 
-The signed-in read alert uses the existing notification channels unless
-`iap_synthetic_probe_paging_enabled = false`; the check still runs and
+The signed-in read alert does not attach notification channels by default.
+Set `iap_synthetic_probe_paging_enabled = true` only after production DNS
+handoff and a fresh passing probe, or for the approved staging paging drill.
+Without channels, the check still runs and
 the policy is still included in the snooze output. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
@@ -1060,10 +1062,10 @@ Keep public uptime and DC API backend 5xx unsnoozed.
 
 Before first cutover, create the observability policies before the first
 maintenance pin while the primary still serves normal traffic, and before
-freezing writes. Set `iap_synthetic_probe_paging_enabled = false` before
-applying the policies, even if the primary serves normal legacy traffic:
-the probe rejects legacy DNS and would otherwise page before the handoff.
-Keep this setting in every first-cutover apply until the post-DNS checks
+freezing writes. Leave `iap_synthetic_probe_paging_enabled` at its default
+`false` before applying the policies, even if the primary serves normal
+legacy traffic: the probe rejects legacy DNS. Keep paging off in every
+first-cutover apply until the post-DNS checks
 below pass. Read the updated output and activate the cutover snooze
 before exposing maintenance on the primary.
 
@@ -1108,10 +1110,13 @@ set -o pipefail
 terraform show -json probe-bootstrap.tfplan | jq -e -f iap-probe-bootstrap-plan.jq
 ```
 
-Proceed only if the gate confirms creation of a new main probe policy
-without modifying any existing alert policy. Review the rest of the plan
-for only the probe and its prerequisites, with no traffic changes, then
-apply that exact saved plan. Require a fresh passing main-host
+Proceed only if the gate confirms creation of a new main probe policy.
+Existing alert policies may receive in-place updates to documentation,
+display name, or user labels only (for example, new runbook text on
+`health_uptime`). Their notification channels and enabled state must be
+unchanged. Review the rest of the plan for only the probe and its
+prerequisites, with no traffic changes, then apply that exact saved plan.
+Require a fresh passing main-host
 result. In the next saved plan, clear the bootstrap flag and set both
 attestation and paging to `true` with the approved notification channels.
 Verify live attachment. Do not use bootstrap for a deployed probe or

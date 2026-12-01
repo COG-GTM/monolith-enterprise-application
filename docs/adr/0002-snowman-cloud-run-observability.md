@@ -450,7 +450,8 @@ bootstrap is targeted, apply an untargeted refresh-only plan and verify
 the output against the full set of live snooze-listed policies. Snooze
 that set, then attach on-call channels and verify live delivery before
 freezing writes. For first cutover, leave only the main signed-in probe
-policy unattached using `iap_synthetic_probe_paging_enabled = false`:
+policy unattached by leaving `iap_synthetic_probe_paging_enabled` at its
+default of `false`:
 the check rejects legacy DNS. Once DNS checks and a fresh signed-in
 monitor result pass, attest `iap_synthetic_probe_dns_handoff_verified`
 and attach the probe channels while the snooze is still active. Persist

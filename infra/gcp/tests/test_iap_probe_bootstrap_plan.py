@@ -18,6 +18,12 @@ def change(address, *actions):
 
 
 class IapProbeBootstrapPlanTest(unittest.TestCase):
+    def run_gate(self, plan):
+        return subprocess.run(
+            ["jq", "-e", "-f", str(GATE)],
+            input=json.dumps(plan), text=True, capture_output=True,
+        )
+
     def test_requires_new_probe_and_preserves_existing_policies(self):
         for actions, other_actions, bootstrap, expected in (
             (("create",), ("no-op",), True, True),
@@ -33,9 +39,39 @@ class IapProbeBootstrapPlanTest(unittest.TestCase):
                     "variables": {"iap_synthetic_probe_bootstrap": {"value": bootstrap}},
                     "resource_changes": [change(PROBE, *actions), change(OTHER_POLICY, *other_actions)],
                 }
-                result = subprocess.run(
-                    ["jq", "-e", "-f", str(GATE)],
-                    input=json.dumps(plan), text=True, capture_output=True,
-                )
+                result = self.run_gate(plan)
                 self.assertEqual(result.stdout.strip(), "true" if expected else "", result.stderr)
+                self.assertEqual(result.returncode, 0 if expected else 5, result.stderr)
+
+    def test_existing_policy_updates_must_preserve_paging_and_all_nonmetadata_fields(self):
+        before = {
+            "notification_channels": ["projects/snowman-test/notificationChannels/123"],
+            "enabled": True,
+            "display_name": "Snowman public HTTPS health check",
+            "conditions": [{"display_name": "Uptime check failing"}],
+            "documentation": [],
+            "user_labels": {},
+        }
+        metadata = {
+            "documentation": [{"content": "Updated runbook", "mime_type": "text/markdown"}],
+            "display_name": "Snowman HTTPS health",
+            "user_labels": {"team": "platform"},
+        }
+        for updates, unknowns, expected in (
+            ({"documentation": metadata["documentation"]}, {"conditions": [{}]}, True),
+            (metadata, {}, True),
+            ({**metadata, "notification_channels": []}, {}, False),
+            ({**metadata, "enabled": False}, {}, False),
+            ({**metadata, "conditions": []}, {}, False),
+            (metadata, {"notification_channels": True}, False),
+            (metadata, {"enabled": True}, False),
+            (metadata, {"conditions": [{"name": True}]}, False),
+        ):
+            with self.subTest(updates=updates, unknowns=unknowns):
+                health = change("google_monitoring_alert_policy.health_uptime", "update")
+                health["change"].update(before=before, after={**before, **updates}, after_unknown=unknowns)
+                result = self.run_gate({
+                    "variables": {"iap_synthetic_probe_bootstrap": {"value": True}},
+                    "resource_changes": [change(PROBE, "create"), health],
+                })
                 self.assertEqual(result.returncode, 0 if expected else 5, result.stderr)
