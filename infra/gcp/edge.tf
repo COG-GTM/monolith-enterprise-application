@@ -343,6 +343,9 @@ resource "google_compute_backend_service" "health" {
   protocol              = "HTTP"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["health"].id
+  custom_response_headers = [
+    "X-Snowman-Health-Origin: cloud-run",
+  ]
 
   backend {
     group = google_compute_region_network_endpoint_group.health.id

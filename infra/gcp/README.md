@@ -1079,6 +1079,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `dc_failback.route_health = false` in a separate apply. Verify the live
    URL map points exact `/health` at the Cloud Run health backend, then
    repeat the pinned pre-DNS health request and require HTTP 200 and `UP`.
+   Require exactly one `X-Snowman-Health-Origin: cloud-run` response
+   header. Only the Cloud Run health backend sets it, so a healthy DC
+   response cannot pass the legacy status-only first-cutover check.
    If that check
    fails, restore the DC health route while resolving the failure; keep
    `dc_failback.route_api = false` throughout.

@@ -2166,9 +2166,12 @@ run "failback_switches_only_the_existing_uptime_route" {
       one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman"]) == lower(var.domain) &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_security_policy.app["health"].id &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_backend_service.health.security_policy &&
+      length(google_compute_backend_service.health.custom_response_headers) == 1 &&
+      one(google_compute_backend_service.health.custom_response_headers) == "X-Snowman-Health-Origin: cloud-run" &&
+      length(coalesce(google_compute_backend_service.dc_health[0].custom_response_headers, [])) == 0 &&
       google_monitoring_uptime_check_config.health.http_check[0].path == "/health"
     )
-    error_message = "Failback must move the single IAP-free, rate-limited uptime route to the DC without moving other traffic."
+    error_message = "Failback must move the IAP-free, rate-limited uptime route to DC without moving other traffic or sending the Cloud Run health-origin header."
   }
 
   assert {
