@@ -21,7 +21,7 @@ public class MessagingHarnessITest {
     private static final List<String> PASS_THROUGH = List.of(
         "MESSAGING_PROVIDER", "JMS_USERNAME", "JMS_PASSWORD",
         "JMS_PAYROLL_QUEUE", "JMS_INVOICE_QUEUE",
-        "PUBSUB_PROJECT_ID", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
+        "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
 
     @Test
     public void sendsOneTestMessagePerAdapterForConsumersToConfirm() {
@@ -40,6 +40,10 @@ public class MessagingHarnessITest {
             if (value != null && !value.isBlank()) {
                 properties.put(name, value);
             }
+        }
+        String gcpProject = System.getenv("GOOGLE_CLOUD_PROJECT");
+        if (!properties.containsKey("PUBSUB_PROJECT_ID") && gcpProject != null && !gcpProject.isBlank()) {
+            properties.put("PUBSUB_PROJECT_ID", gcpProject);
         }
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
             List<String> sent = MessagingHarness.sendOnce(context, employeeId, clientId);

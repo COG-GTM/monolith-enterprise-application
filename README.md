@@ -409,7 +409,9 @@ prints their correlation IDs (`EmployeeId-<HARNESS_EMPLOYEE_ID>`,
 A successful run is a send only and does not pass. The check passes only when
 payroll and invoice each confirm they consumed the message with their correlation
 ID from that broker. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
-`MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings are read from the environment.
+`MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings (project ID falling back to
+`GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
+because it sends nothing to the DC broker.
 Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
 broker certificate:
 
