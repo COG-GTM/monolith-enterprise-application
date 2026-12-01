@@ -2070,6 +2070,46 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn(error, result.stderr)
                     self.assertFalse(summary.exists())
 
+    def test_resume_requires_matching_cloud_run_v2_secret_references(self):
+        job = "projects/snowman-test/locations/us-central1/jobs/snowman-liquibase"
+        numeric_job = "projects/1234/locations/us-central1/jobs/snowman-liquibase"
+        name = numeric_job + "/executions/checked"
+        image = "registry/snowman-liquibase@" + APP_DIGEST
+        jdbc_url = database_env(liquibase=True)[0]["value"]
+        reviewed_job = {"template": {"template": {"containers": [{"env": [
+            {"name": "LIQUIBASE_COMMAND_URL", "value": jdbc_url},
+            {"name": "LIQUIBASE_COMMAND_PASSWORD", "valueSource": {
+                "secretKeyRef": {"secret": "migration-password", "version": "7"}}},
+        ]}]}}}
+        started = "2026-01-01T00:00:01Z"
+        completed = "2026-01-01T00:00:02Z"
+        with tempfile.TemporaryDirectory() as temp:
+            receipt, listing = Path(temp) / "execution.json", Path(temp) / "executions.jsonl"
+            listing.write_text(json.dumps({"name": name, "createTime": started, "completionTime": completed}) + "\n")
+            for secret, version in (("migration-password", "7"), ("other-password", "7"), ("migration-password", "8")):
+                with self.subTest(secret=secret, version=version):
+                    receipt.write_text(json.dumps({
+                        "job": numeric_job, "name": name, "createTime": started, "startTime": started,
+                        "completionTime": completed, "taskCount": 1, "succeededCount": 1,
+                        "conditions": [{"type": "Completed", "state": "CONDITION_SUCCEEDED"}],
+                        "template": {"containers": [{
+                            "image": image, "command": ["/liquibase/docker-entrypoint.sh"], "args": ["update"],
+                            "env": [{"name": "LIQUIBASE_COMMAND_PASSWORD", "valueSource": {
+                                "secretKeyRef": {"secret": secret, "version": version}}},
+                                {"name": "LIQUIBASE_COMMAND_URL", "value": jdbc_url}],
+                        }]},
+                    }))
+                    result = subprocess.run(
+                        ["python3", "scripts/cloud-run-liquibase-evidence.py", "verify", name, job, numeric_job,
+                         image, "2026-01-01T00:00:00Z", str(receipt), str(listing)],
+                        input=json.dumps(reviewed_job), capture_output=True, text=True,
+                    )
+                    matches = (secret, version) == ("migration-password", "7")
+                    self.assertEqual(result.returncode, int(not matches), result.stderr)
+                    self.assertEqual(result.stdout, name + "\n" if matches else "")
+                    if not matches:
+                        self.assertIn("environment does not match", result.stderr)
+
     def test_staging_bootstrap_liquibase_job_has_explicit_update_args_before_publication(self):
         script = self.workflow_script("Publish or verify the Liquibase release")
         mock = self.liquibase_slot_mock()
