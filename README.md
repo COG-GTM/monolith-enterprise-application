@@ -156,11 +156,12 @@ page from #86's exact image.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
-account email. Terraform grants that account the custom app deploy role on the
+account email. Terraform grants that account `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When the Liquibase job is enabled, Terraform grants the corresponding job
-and runtime account roles through `google_cloud_run_v2_job_iam_member.liquibase_ci`
+When the Liquibase job is enabled, Terraform grants `snowmanCiLiquibaseDeployer`
+and the corresponding runtime account role
+through `google_cloud_run_v2_job_iam_member.liquibase_ci`
 and `google_service_account_iam_member.liquibase_ci`.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
@@ -536,8 +537,10 @@ After confirming the DC Quartz JVM has stopped and cannot restart, require
 zero rows with a check-in in the last 22.5 seconds in the promoted primary's
 `QRTZ_SCHEDULER_STATE` before turning on Quartz via Terraform. Leave stale DC
 rows for Quartz to clean up. #86 defaults to maintenance on and Quartz off;
-only set Terraform's `cutover_reverse_replication_verified` after reverse
-replication and both Quartz checks pass. Reset it before a new DMS promotion.
+only set Terraform's `cutover_reverse_replication_verified` after the
+approved post-promotion Liquibase update runs and passes repeatable 008,
+reverse replication is verified, and both Quartz checks pass. Reset it
+before a new DMS promotion.
 Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
@@ -556,6 +559,8 @@ check applies to IAP-authenticated `/user` writes even with ownership
 enforcement off. Only direct writes without IAP retain legacy behavior.
 Do not close the hardened DC writer port until each caller has verified an
 authorized Cloud Run IAP API call for every route it uses on that listener.
+For an owner-only delete writer, a signed-in GET of its own row satisfies
+the delete-route gate. Do not delete that row or grant admin for this check.
 Use gated saved plans only for targeted reverse-replication database work
 and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image

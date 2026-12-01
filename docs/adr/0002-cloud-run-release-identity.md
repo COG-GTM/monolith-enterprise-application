@@ -66,7 +66,8 @@ protections until reverse replication is verified.
 After confirming the DC Quartz JVM has stopped and cannot restart, they
 require zero `QRTZ_SCHEDULER_STATE` rows with a check-in in the last
 22.5 seconds before enabling Quartz. Older DC rows are left for Quartz
-cluster recovery. Operators then set #86's Terraform
+cluster recovery. Operators verify the approved post-promotion Liquibase
+update ran and passed repeatable 008 before setting #86's Terraform
 `cutover_reverse_replication_verified` before changing the default
 maintenance-on, Quartz-off settings. They verify the candidate at 0% behind `return-check`
 with a revision-level minimum of one instance and record protected
@@ -122,10 +123,10 @@ secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
 stored in the target region under standard Google-managed encryption.
 WIF is restricted to the repository, `master` and the matching GitHub
 environment; deployer and workload identities are distinct. Terraform in #86
-uses `ci_deploy_service_account_email` to grant a custom deploy role on the
+uses `ci_deploy_service_account_email` to grant `snowmanCiAppDeployer` on the
 Snowman service (`google_cloud_run_v2_service_iam_member.app_ci`) and Service
 Account User on the app runtime account (`google_service_account_iam_member.app_ci`).
-When enabled, the Liquibase job and its runtime account get the corresponding
+When enabled, the Liquibase job gets `snowmanCiLiquibaseDeployer` and its runtime account gets the corresponding
 bindings `google_cloud_run_v2_job_iam_member.liquibase_ci` and
 `google_service_account_iam_member.liquibase_ci`.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants

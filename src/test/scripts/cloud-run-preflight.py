@@ -406,6 +406,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "failure", 1, True),
             ("snowman-return", tag, "moved", 1, True),
             ("snowman-return", tag, "wrong-target", 1, False),
+            ("snowman-return", tag, "wrong-tag", 1, False),
+            ("snowman-return", tag, "wrong-service", 1, False),
             ("snowman-return", tag, "wrong-digest", 1, False),
             ("snowman-return", "https://other.example.test", "success", 1, False),
             ("snowman-maintenance", tag, "success", 1, False),
@@ -414,8 +416,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                       "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
                                   {"revisionName": "snowman-return", "tag": "return-check", "url": tag_url}]}
             with self.subTest(ready=ready, tag_url=tag_url, probe=probe), tempfile.TemporaryDirectory() as temp:
-                env = [{"name": "TAG_URL", "value": tag},
-                       {"name": "SERVICE_URL", "value": "https://snowman-example.run.app"},
+                env = [{"name": "TAG_URL", "value": tag + "/other" if probe == "wrong-tag" else tag},
+                       {"name": "SERVICE_URL", "value": "https://snowman-other.run.app" if probe == "wrong-service"
+                        else "https://snowman-example.run.app"},
                        {"name": "EXPECTED_REVISION", "value": "other" if probe == "wrong-target" else "snowman-return"}]
                 task = {"containers": [{"env": env}]}
                 job = {"name": VERIFIER_JOB, "template": {"template": task}}
@@ -530,6 +533,27 @@ class CloudRunPreflightTest(unittest.TestCase):
                     update, execute = result.stdout.splitlines()
                     self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
+
+    def test_first_cutover_records_liquibase_success_only_after_execution(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = 'gcloud() { [[ "$3" != execute || "$MOCK_EXECUTE_SUCCESS" == true ]]; }\n'
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary"
+            for success in (False, True):
+                with self.subTest(success=success):
+                    result = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", mock + script],
+                        env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "true",
+                             "APPROVED_LIQUIBASE_DIGEST": APP_DIGEST, "LIQUIBASE_IMAGE": "app@" + APP_DIGEST,
+                             "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
+                             "GCP_REGION": "us-central1", "GITHUB_STEP_SUMMARY": str(summary),
+                             "MOCK_EXECUTE_SUCCESS": str(success).lower()},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, int(not success), result.stderr)
+                    self.assertEqual(summary.exists(), success)
+                    if success:
+                        self.assertIn("Keep Quartz off until the operator verifies repeatable 008", summary.read_text())
 
     def test_operator_return_promotes_only_ready_revision_and_rolls_back_on_failed_health(self):
         root = Path(__file__).resolve().parents[3]

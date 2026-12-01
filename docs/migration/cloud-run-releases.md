@@ -114,8 +114,8 @@ With `ci_deploy_service_account_email` set,
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 creates these bindings for the ticket 0 account rather than requiring manual grants:
 
-- `google_cloud_run_v2_service_iam_member.app_ci` grants #86's custom app
-  role on the Snowman service: `run.services.get`, `run.services.update`,
+- `google_cloud_run_v2_service_iam_member.app_ci` grants `snowmanCiAppDeployer`
+  on the Snowman service: `run.services.get`, `run.services.update`,
   `run.revisions.get`, and `run.operations.get`.
 - `google_service_account_iam_member.app_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the app runtime account for
@@ -123,8 +123,8 @@ creates these bindings for the ticket 0 account rather than requiring manual gra
 
 When the Liquibase job is also enabled, the same input adds these bindings:
 
-- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants #86's custom
-  Liquibase deploy role on the job: `run.jobs.get`, `run.jobs.update`,
+- `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
+  `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
   `run.jobs.run`, `run.operations.get`, and `run.executions.get`.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
@@ -184,7 +184,12 @@ required ingress through GCP policy.
    verified revision). Confirm public `/health` reports that serving
    revision before running a normal release. Do not disable the preflight.
    To release to production, dispatch **Cloud Run CI/CD** from `master` with
-   `promote_to_production` selected. Staging publishes both digest references
+   `promote_to_production` selected. Production image releases require a
+   successful live staging release in that dispatch, under the staging CI
+   deploy identity. Save the workflow link showing successful Liquibase and
+   app rollout, polling, revision reads and traffic verification. Mocked CI
+   and IAM policy reads are not substitutes; resolve any live permission
+   denial before production. Staging publishes both digest references
    in its job summary before the protected production job awaits approval.
    Production loads the same run's build artifact and verifies both pushed
    digests match staging before making any Cloud Run changes. Do not approve
@@ -218,6 +223,9 @@ required ingress through GCP policy.
    on an approved hardened endpoint before moving those writers or attempting
    their canary writes. The old listener's JVM-local EhCache can serve stale
    data after a write on the hardened JVM.
+   A pre-cutover `/user` write canary through IAP must use the row's owner
+   or an approved admin as allowed by that route, and an admin for admin-only
+   routes. Only direct writes without IAP preserve legacy authorization.
    Before retiring the old listener, move legacy `/user` writers to the hardened
    DC instance's private Jetty hostname and port, not the verification hostname.
    Verify the handoff by deleting a disposable user on that private endpoint:
@@ -374,8 +382,11 @@ required ingress through GCP policy.
    before the next step, not after Quartz starts creating rows.
    #86 defaults to maintenance on and Quartz off. Set
    `cutover_reverse_replication_verified = true` only after verifying
-   reverse replication, the DC Quartz stop, and the zero-fresh-row gate;
-   reset it before a new DMS promotion. Keep the maintenance pin and writes
+   the approved post-promotion Liquibase `update` actually ran and passed
+   repeatable 008, reverse replication, the DC Quartz stop, and the
+   zero-fresh-row gate. The workflow summary confirms successful execution
+   of the approved image; check the job logs for 008 before enabling Quartz.
+   Reset the attestation before a new DMS promotion. Keep the maintenance pin and writes
    frozen while Terraform creates the
    candidate with `maintenance_mode = false`, `quartz_enabled = true`,
    instance-based billing, and a revision-level minimum of one instance.
@@ -405,8 +416,10 @@ required ingress through GCP policy.
    Before closing the hardened DC writer port, inventory every caller and
    every route it uses on that listener. Require each caller to verify a
    successful authorized Cloud Run IAP API call for each such route. An
-   unverified caller blocks port closure and cutover sign-off.
-   Before resuming routine writes, each migrated delete writer uses its own
+   unverified caller blocks port closure and cutover sign-off. An owner-only
+   delete writer satisfies that route's gate with a signed-in `GET /user/{id}`
+   of its own row; never delete that row or grant admin solely for this check.
+   Before resuming routine writes, each migrated cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
    each row was deleted; a shared canary does not count.
@@ -523,6 +536,9 @@ on DC, follow #95's failback procedure to drop DC MySQL's replication channel
 from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
+Before routing, verify the running DC process's `IAP_ADMIN_SUBJECTS` exactly
+matches the applied production Terraform `iap_admin_subjects` list (empty
+means empty). Repeat the check if the process or list changes.
 Repeat the private-listener checks before either routing apply if the
 listener, certificate, or hostnames have changed since the last check.
 After reopening DC, and before enabling the canary POST, empty
