@@ -2294,7 +2294,17 @@ Keep routine writers and CI paused throughout:
    `clientName`, and `projects: []`, without `Sec-Fetch-Site`. Require
    HTTP 502 from the primary Cloud Armor write rule (correlate the
    request in the load-balancer log) and verify the name remains absent.
-2. Review and apply removal of the recovery write denies. Repeat the
+2. While the write deny is still active and CI and other revision changes
+   are paused, release the recovery revision pin. First require that 100%
+   of traffic is still pinned to the verified recovery revision and that
+   both the latest created and latest ready revision names match it. Then
+   run `gcloud run services update-traffic snowman --to-latest
+   --project="$PROJECT_ID" --region="$REGION"`. Describe the service again
+   and require that 100% latest-ready traffic still resolves to that exact
+   revision. Recheck public health for that revision. If the handoff cannot
+   be verified, keep or restore the verified recovery pin, leave the write
+   deny on, and stop without resuming CI or routine writes.
+3. Review and apply removal of the recovery write denies. Repeat the
    signed read and require HTTP 200 with the expected record. Reconfirm
    the name is absent, then send the same signed write once. Require
    HTTP 200 and exactly one matching row in restored Cloud SQL; record
