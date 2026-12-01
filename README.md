@@ -422,6 +422,15 @@ keep them paused through the traffic shift.
    to catch up through the last Cloud Run write. On DC MySQL, stop and remove
    its inbound replication channel from Cloud SQL before allowing DC writes:
 
+   MySQL 8.0.17–8.0.21:
+
+   ```sql
+   STOP SLAVE;
+   RESET SLAVE ALL;
+   ```
+
+   MySQL 8.0.22 or later:
+
    ```sql
    STOP REPLICA;
    RESET REPLICA ALL;
