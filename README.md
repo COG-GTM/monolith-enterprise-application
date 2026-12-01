@@ -998,6 +998,9 @@ these controls and the binlog audit in staging before production.
    `/app/info`. Rule out inherited access for former readers.
    Set `dc_failback.canary_write_path = "/client/new"` before enabling
    `dc_failback.enable_canary_write`; keep `dc_failback.route_api = false`.
+   Before sending the request, generate an approved, run-specific client
+   name of at most 30 characters, record it in the failback log, and verify
+   that no row in DC MySQL has that name. Use that exact name in the request.
    As an approved signed-in migration operator, send `POST /client/new`
    with `Content-Type: application/json` through the verification hostname:
 
@@ -1005,13 +1008,12 @@ these controls and the binlog audit in staging before production.
    {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
    ```
 
-   Use an approved, run-specific name of at most 30 characters and verify
-   it does not exist in DC MySQL before sending the request. Require HTTP
-   200, then independently verify exactly one matching `client` row in DC
-   MySQL by `client_name` and record its generated `id` for cleanup. If either
-   check fails, disable the canary, keep health on DC, and do not move API
-   traffic. Do not use `POST /project/create`: it leaves the required
-   `project.client_id` unset.
+   Require HTTP 200, then independently verify exactly one matching
+   `client` row in DC MySQL by `client_name` and record its generated `id`
+   for cleanup. If the response is lost or either check fails, do not
+   resend the POST. Disable the canary, keep health on DC, do not move API
+   traffic, and use the DBA cleanup below. Do not use
+   `POST /project/create`: it leaves the required `project.client_id` unset.
 6. Only after the write gate passes, reconfirm public exact `/health` is
    healthy and served by DC using the listener log. Keep that health route
    in place. Enable
@@ -1041,9 +1043,13 @@ these controls and the binlog audit in staging before production.
    route. Check that the recorded ID still identifies the disposable client
    by name and that no projects reference it; client deletion cascades to
    projects. Send `DELETE /client/{id}` for that ID, require HTTP 200,
-   and verify that the row is gone in DC MySQL. If failback is aborted or
-   the API cleanup is unavailable, have the DC DBA remove only that
-   verified disposable row, with the same no-project and removal checks.
+   and verify that the row is gone in DC MySQL. If the response was lost,
+   failback was aborted, or API cleanup is unavailable, have the DC DBA
+   look up the recorded name with `SELECT id FROM client WHERE client_name = ?`,
+   binding the exact name recorded before the POST. If one row is found,
+   verify no projects reference it and delete only that row by its
+   verified ID and name. If multiple rows match, stop and reconcile them
+   rather than deleting by name. Repeat the lookup and require zero rows.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
