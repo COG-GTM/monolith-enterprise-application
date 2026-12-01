@@ -14,15 +14,22 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   display_name                       = "GitHub OIDC"
 
   attribute_mapping = {
-    "google.subject"         = "assertion.sub"
-    "attribute.repository"   = "assertion.repository"
-    "attribute.ref"          = "assertion.ref"
-    "attribute.environment"  = "assertion.environment"
-    "attribute.workflow_ref" = "assertion.job_workflow_ref"
+    "google.subject"                = "assertion.sub"
+    "attribute.repository"          = "assertion.repository"
+    "attribute.repository_id"       = "assertion.repository_id"
+    "attribute.repository_owner_id" = "assertion.repository_owner_id"
+    "attribute.ref"                 = "assertion.ref"
+    "attribute.environment"         = "assertion.environment"
+    "attribute.workflow_ref"        = "assertion.job_workflow_ref"
   }
 
-  # Only jobs of this repository running in the protected GitHub environment can exchange tokens.
-  attribute_condition = "assertion.repository == '${var.github_repository}' && assertion.environment == '${var.github_deploy_environment}'"
+  # Only jobs of this repository (pinned by immutable numeric IDs) in the protected GitHub environment can exchange tokens.
+  attribute_condition = join(" && ", [
+    "assertion.repository == '${var.github_repository}'",
+    "assertion.repository_id == '${var.github_repository_id}'",
+    "assertion.repository_owner_id == '${var.github_repository_owner_id}'",
+    "assertion.environment == '${var.github_deploy_environment}'",
+  ])
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"

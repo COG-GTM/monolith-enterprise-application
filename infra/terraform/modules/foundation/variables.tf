@@ -46,6 +46,18 @@ variable "github_repository" {
   default     = "COG-GTM/monolith-enterprise-application"
 }
 
+variable "github_repository_id" {
+  description = "Immutable numeric GitHub repository ID; prevents trust transfer if the owner/name is reused."
+  type        = string
+  default     = "1167236433"
+}
+
+variable "github_repository_owner_id" {
+  description = "Immutable numeric GitHub owner (organization) ID."
+  type        = string
+  default     = "211054393"
+}
+
 variable "github_deploy_environment" {
   description = "GitHub Actions environment whose jobs may impersonate the CI deployer (protected with required reviewers)."
   type        = string

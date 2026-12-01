@@ -37,7 +37,7 @@ Terraform in `infra/terraform` (one module, two roots `envs/staging` and
   records (IPs supplied by AB-662/AB-663).
 - **Identity:** three keyless service accounts — runtime, migration, CI deployer.
   Key creation and upload disabled by org policy. CI federates from GitHub OIDC,
-  limited to this repository and a protected GitHub environment (`gcp-<env>`).
+  limited to this repository (name plus immutable numeric repository/owner IDs) and a protected GitHub environment (`gcp-<env>`).
 - **Data protection:** CMEK keys (90-day rotation) for Artifact Registry, Secret
   Manager and Cloud SQL; immutable-tag Artifact Registry; Secret Manager secrets
   with per-secret IAM; `sql.restrictPublicIp`.
@@ -113,7 +113,7 @@ private DNS zones (~2 × 0.20 USD), flow and firewall logs (volume-based, estima
 
 - **Support record:** [foundation-support.md](../gcp/foundation-support.md) lists routes, firewall rules, DNS records, identities and owners.
 - **Runbook:** [connectivity check](../gcp/connectivity-check.md); [secret rotation](../gcp/secrets-rotation.md); [infra/terraform/README.md](../../infra/terraform/README.md).
-- **Rollback:** revert the Terraform change through the same pipeline; KMS keys have `prevent_destroy`.
+- **Rollback:** revert the Terraform change through the same pipeline. KMS key resources are never removed from configuration (keys cannot be deleted in GCP, and removing the block drops its `prevent_destroy` guard); a rollback that would destroy or replace a key is rejected in plan review.
 - **Dependencies:** project, billing account and `orgpolicy.policyAdmin` from Cloud Platform; Cloud SQL (AB-662); broker and Client System stub (AB-663); deploy pipeline (AB-665).
 
 ## Policy exceptions requested
