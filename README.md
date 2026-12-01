@@ -174,8 +174,10 @@ listed. [#86 defines the fixed `snowman-liquibase-status` job](https://github.co
 Before freezing writes, pass the [live staging job and IAM gate](docs/migration/cloud-run-releases.md#liquibase-status-pre-freeze):
 the cutover operator runs the staging status job at the approved digest
 and reads its execution logs. Repeat against the promoted production instance.
-Also pass the [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight):
-configure on-call notification channels and verify live paging before the freeze.
+Every production Terraform configuration requires at least one on-call
+notification channel. Also pass the
+[production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight)
+by verifying live paging before the freeze.
 The approved operator runs only the status job with job-scoped
 `run.jobs.run`, without overrides, and reads execution logs through the
 filtered `_Default` log view using a view-conditioned

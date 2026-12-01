@@ -218,8 +218,8 @@ the two rollback-window PITR health-only handoffs,
 and the [return API fence handoff](../migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
 Other applies that can change Cloud Run or routing are interactive.
 Production uses the default `deployment_environment = "production"`.
-Terraform requires on-call notification channels for cutover attestation,
-cutover, failback and return fences, and API routing to DC. Verify the
+Terraform requires at least one nonblank on-call notification channel for
+every production configuration, even when no cutover or failback controls are enabled. Verify the
 [live paging policy](../migration/cloud-run-releases.md#production-paging-preflight)
 before freezing writes.
 Keep the production API throttle configured after DC retirement, even

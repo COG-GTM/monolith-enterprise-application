@@ -1250,16 +1250,16 @@ comparison does not lift a separate cutover or failback pause.
 ### Production paging preflight
 
 Use Terraform's default `deployment_environment = "production"` in
-production. Configure a nonempty `notification_channels` list for the
-on-call team before the write freeze. Verify the live Snowman HTTPS
+production. Every production configuration requires at least one
+on-call channel in `notification_channels`; no entry may be blank.
+Before the write freeze, verify the live Snowman HTTPS
 health uptime policy is enabled, lists those channels, and can page
 on-call; stop before freezing writes if verification fails. The policy
 alerts when more than one uptime check location fails for 60 seconds.
-Terraform blocks production cutover attestation, cutover, failback and
-return fences, and routing the API to DC without channels. Only actual
-staging and local environments may set `deployment_environment` to
+This Terraform requirement applies even with cutover, failback, and return
+controls disabled. Only actual staging and local environments may set `deployment_environment` to
 `"staging"` or `"local"` and leave the list empty.
-See [#86 at `8cf128aa`](../../infra/gcp/README.md#production-paging-preflight).
+See the [foundation paging preflight](../../infra/gcp/README.md#production-paging-preflight).
 
 ## DC failback
 
