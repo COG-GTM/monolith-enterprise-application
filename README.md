@@ -420,6 +420,17 @@ its last, and give the positive control its own disposable IDs so its entries ca
 rehearsal ones. A rehearsal run counts only if it printed `Pub/Sub target: Google Cloud project
 <rehearsal project>` and both fixtures; a run against the emulator, a JMS-only run, or a run that
 printed no fixture (for example a skipped harness) does not count.
+
+**Pre-switch publisher gate.** Snowman is not the only publisher to the payroll and invoice
+queues, and a consumer moved to Pub/Sub never sees a message that another publisher still sends
+only over JMS. Before any payroll or invoice consumer switches to Pub/Sub, inventory every
+external publisher to `payroll-system-queue` and `invoice-system-queue` (from the DC broker's
+producer connections and the queue owners, not only Snowman's configuration). Each must be
+confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
+covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A publisher
+that is missing from the inventory or not yet confirmed blocks every consumer switch on that
+queue; checking publishers after consumers switch does not count.
+
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
