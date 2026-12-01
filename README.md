@@ -150,6 +150,13 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
 
+Before the first staging publication, rehearse the Liquibase drift guard with
+CI disabled. Set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` in the protected
+`staging` GitHub environment only after reviewing passing rehearsal evidence.
+Store the independently reviewed Cloud Run v2 update-job baseline there as
+`LIQUIBASE_REVIEWED_JOB_JSON`. Omit password entries for IAM authentication;
+any password entry must be a Secret Manager reference, never a literal.
+
 CI publishes the reviewed image to Artifact Registry and records the digest
 and environment, then stops without changing or running the job. The separate
 executor checks for unfinished executions before publication, checks fresh v2
