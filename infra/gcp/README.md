@@ -207,7 +207,12 @@ or test real service behavior.
   `prevent_destroy` blocks an accidental settings reset when removing the
   client or replacing the backend; review any intentional removal or
   replacement separately before lifting that guard.
-  Add each authorized caller as `serviceAccount:EMAIL` in `iap_access_members`.
+  Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
+  For the authenticated synthetic read probe, instead set
+  `iap_synthetic_probe_service_account_email` to the dedicated account's bare
+  email. Terraform grants that account `roles/iap.httpsResourceAccessor`
+  separately on the main API backend only. The DC verification caller still
+  needs its own explicit grant through `dc_verification_iap_members`.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to

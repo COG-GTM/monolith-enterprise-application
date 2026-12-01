@@ -83,14 +83,20 @@ run "programmatic_iap_is_opt_in" {
     condition     = length(google_iap_settings.app_programmatic_access) == 0 && output.iap_programmatic_client_id == null
     error_message = "Do not change IAP settings when no OAuth client is configured."
   }
+
+  assert {
+    condition     = length(google_iap_web_backend_service_iam_member.synthetic_probe) == 0
+    error_message = "Do not grant IAP access for an unconfigured synthetic probe."
+  }
 }
 
 run "allow_programmatic_iap_on_the_api_backend" {
   command = plan
 
   variables {
-    manage_app_iap_settings    = true
-    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members = [
       "group:snowman@example.org",
       "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
@@ -108,6 +114,37 @@ run "allow_programmatic_iap_on_the_api_backend" {
     )
     error_message = "Register the custom client and authorize the configured service caller only on the main API backend."
   }
+
+  assert {
+    condition = (
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).web_backend_service == google_compute_backend_service.app.name &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
+      one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
+      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
+    )
+    error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
+  }
+}
+
+run "reject_duplicate_synthetic_probe_grant" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_invalid_synthetic_probe_email" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "probe@example.org"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
 run "reject_programmatic_iap_without_settings_ownership" {

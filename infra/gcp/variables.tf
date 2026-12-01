@@ -252,6 +252,22 @@ variable "iap_access_members" {
   }
 }
 
+variable "iap_synthetic_probe_service_account_email" {
+  description = "Existing service account email used by the authenticated synthetic probe on the main API backend."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.iap_synthetic_probe_service_account_email))
+    error_message = "Set iap_synthetic_probe_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
+    error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
+  }
+}
+
 variable "manage_app_iap_settings" {
   description = "Explicitly take full ownership of the main API backend's IAP settings when a programmatic OAuth client is configured."
   type        = bool
