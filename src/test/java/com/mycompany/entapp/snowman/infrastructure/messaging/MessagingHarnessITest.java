@@ -27,7 +27,8 @@ public class MessagingHarnessITest {
     private static final List<String> PASS_THROUGH = List.of(
         "MESSAGING_PROVIDER", "JMS_USERNAME", "JMS_PASSWORD",
         "JMS_PAYROLL_QUEUE", "JMS_INVOICE_QUEUE",
-        "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
+        "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC",
+        "PUBSUB_NOTIFICATION_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
 
     private static final ObjectMapper FIXTURE_JSON = new ObjectMapper()
         .registerModule(new SimpleModule().addSerializer(java.sql.Date.class, new DateSerializer()))
