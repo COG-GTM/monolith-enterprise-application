@@ -252,6 +252,29 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
+    def test_registry_host_and_path_are_bound_to_google_resource_segments(self):
+        script = self.workflow_script("Check rollout configuration")
+        for region, project, repository, error in (
+            ("us-central1", "snowman-test", "snowman", ""),
+            ("example.test/", "snowman-test", "snowman", "Google resource segments"),
+            ("us-central1", "snowman-test/other", "snowman", "Google resource segments"),
+            ("us-central1", "snowman-test", "other/snowman", "Artifact Registry URL"),
+        ):
+            with self.subTest(region=region, project=project, repository=repository):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", script],
+                    env={**os.environ, "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false",
+                         "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST,
+                         "GITHUB_EVENT_NAME": "workflow_dispatch", "TARGET": "staging",
+                         "GCP_PROJECT_ID": project, "GCP_REGION": region, "CLOUD_RUN_SERVICE": "snowman",
+                         "LIQUIBASE_JOB": "liquibase", "HEALTH_HOST": "release.example.test",
+                         "GCP_WIF_PROVIDER": "provider", "GCP_DEPLOY_SERVICE_ACCOUNT": "deploy@example.test",
+                         "ARTIFACT_REGISTRY_REPOSITORY": f"{region}-docker.pkg.dev/{project}/{repository}"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                self.assertIn(error, result.stdout)
+
     def test_staging_bootstrap_requires_the_placeholder_and_safe_template(self):
         for image, quartz, maintenance, success in (
             (BOOTSTRAP_IMAGE, "false", "true", True),
@@ -581,7 +604,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               printf '%s\\n' '{"permissions":["iam.serviceAccounts.actAs"]}' ;;
             */jobs/snowman-return-verification:testIamPermissions)
               printf '%s\\n' "$MOCK_PERMISSIONS" ;;
-            */v2/snowman-test/snowman/snowman/manifests/sha256:*)
+            https://us-central1-docker.pkg.dev/v2/snowman-test/snowman/snowman/manifests/sha256:*)
               [[ "$*" == *'--head'* && "$MOCK_REGISTRY_ACCESS" == true ]] ;;
             *) return 1 ;;
           esac
