@@ -140,6 +140,13 @@ After deploying or re-enabling the signed-in probe, require a fresh first
 passing result before relying on paging: missing-data evaluation cannot
 detect a check that has never emitted a result.
 
+For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+keep legacy writers, including direct `/user` callers, on the legacy DC
+app until the freeze. Remove any optional DC IAP writer route before
+capturing the DMS boundary. After lifting the primary write deny, verify
+each writer's authorized primary IAP call before retiring the legacy
+listener.
+
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
@@ -176,12 +183,8 @@ with the cutover record.
 Restore workload connector and login grants on return while the applicable
 API fence is still in place. Verify access to the promoted instance only,
 including no effective workload access to the former primary. The fence
-does not change the replication account. Rehearse the
-binlog audit in staging before relying on it in production. Legacy writers
-stay on the legacy DC app until the freeze. Remove any optional DC IAP
-writer route before capturing the DMS boundary. After lifting the primary
-write deny, verify each writer's authorized primary IAP call before
-retiring the legacy listener.
+does not change the replication account. Rehearse the binlog audit in
+staging before relying on it in production.
 For cutover and return, follow the foundation's pre-freeze MySQL version
 and maintenance deny-period gates and verify live versions again after
 promotion. The optional Terraform deny period (at most 90 days) protects
