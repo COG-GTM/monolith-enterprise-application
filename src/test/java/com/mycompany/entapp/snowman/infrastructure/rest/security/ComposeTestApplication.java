@@ -4,6 +4,7 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.handler.GracefulHandler;
@@ -21,6 +22,7 @@ import java.security.spec.X509EncodedKeySpec;
 public class ComposeTestApplication {
 
     public static void main(String[] args) throws Exception {
+        ClientSystemHttpConfiguration.disableAutomaticRetries();
         byte[] encodedKey = Files.readAllBytes(Path.of("/iap-public/signer.der"));
         ECPublicKey publicKey = (ECPublicKey) KeyFactory.getInstance("EC")
             .generatePublic(new X509EncodedKeySpec(encodedKey));
