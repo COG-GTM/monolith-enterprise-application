@@ -1044,6 +1044,59 @@ run "seed_targeted_cloud_sql_fence_grants" {
     condition     = length(google_project_iam_member.cloud_sql) == 4
     error_message = "The unfenced workload IAM target must create the four grants."
   }
+
+  assert {
+    condition = alltrue([
+      for grant in google_project_iam_member.cloud_sql :
+      one(grant.condition).expression == "resource.name == 'projects/snowman-test/instances/snowman-mysql'"
+    ])
+    error_message = "Seed the four IAM grants on the former instance before planning PITR adoption."
+  }
+}
+
+run "replace_workload_grant_instance_conditions_under_forced_deny" {
+  command   = plan
+  state_key = "targeted_cloud_sql_fence"
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  variables {
+    api_rate_limit                         = { count = 1200, interval_sec = 60 }
+    cloud_sql_instance_name                = "snowman-restored"
+    forced_failback_fence                  = true
+    restore_workload_iam_under_forced_deny = true
+    maintenance_mode                       = true
+    quartz_enabled                         = false
+  }
+
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      alltrue([
+        for key, grant in google_project_iam_member.cloud_sql :
+        one(grant.condition).expression == "resource.name == 'projects/snowman-test/instances/snowman-restored'" &&
+        one(grant.condition).title == "snowman-active-cloud-sql-instance" &&
+        grant.project == "snowman-test" &&
+        grant.role == (endswith(key, "_connect") ? "roles/cloudsql.client" : "roles/cloudsql.instanceUser") &&
+        grant.member == "serviceAccount:snowman-${split("_", key)[0]}@snowman-test.iam.gserviceaccount.com"
+      ])
+    )
+    error_message = "PITR must keep all four existing IAM grants' identities and retarget only their instance conditions."
+  }
 }
 
 run "reject_targeted_cloud_sql_fence_without_api_throttle" {
