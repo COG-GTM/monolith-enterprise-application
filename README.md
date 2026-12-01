@@ -50,7 +50,11 @@ backend web service.
  
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
-   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`.
+   `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
+   script and its localhost-only account are for local development only.
+   MySQL must match the JDBC connection to `'username'@'localhost'`; a
+   connection forwarded into a MySQL container is not local to that
+   server. Use deployment-specific accounts outside local development.
 2. Export the local development database settings in the shell used for Maven
    and the app:
 
@@ -226,14 +230,21 @@ passes verification and routes switch. Remove the tag and disable the private
 `run.app` URL before restoring the
 public health and API routes. The promotion helper requires the live Cloud
 Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
-`return_api_read_only` enabled until post-switch checks pass. Within the
+`return_api_read_only` enabled until post-switch checks pass, the DC app
+JVM has exited, and both marker GTIDs and row changes have replicated on
+an in-window return. Within the
 rollback window, [rebuild and verify DC reverse replication](docs/migration/cloud-run-releases.md#dc-failback)
 from the consistent return seed before starting Cloud Run Quartz or
 allowing Cloud Run writes; recheck zero lag and no errors before lifting
 either deny. Require proof that Cloud SQL applied through the frozen
 DC boundary before returning traffic; on an in-window return use the
 runbook's insert/delete marker check before lifting the denies. Keep DC
-write-fenced through the final app drain. Normal releases refuse while
+write-fenced through the final app drain. Return uses a new continuous
+DMS job against a fresh Cloud SQL destination, not the fenced former
+primary. Drain DC Quartz before applying the DC MySQL fence; require
+CDC with zero lag, no errors, full DC GTID containment and destination
+applier progress through the final DC binlog position before promoting.
+Recheck MySQL versions after promotion. Normal releases refuse while
 maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
@@ -564,6 +575,15 @@ off and the exact staging backend audiences. Repeat with the exact
 production audiences after production maintenance lifts and before
 writer canaries or DNS cutover.
 
+Before the initial DMS load, create `snowman_replication_probe.markers`
+on DC outside the app schema and include it in the load and CDC. Keep it
+outside reverse replication filters and do not grant app or Liquibase
+access. Before the freeze, verify the table exists on both sides without
+writing to the Cloud SQL destination, compare the numeric MySQL 8.0
+versions (Cloud SQL must be no newer than DC), and verify the Cloud SQL
+maintenance deny period covers cutover through the rollback window.
+Recheck versions after maintenance.
+
 Before freezing production writes, record the DC app and Liquibase accounts,
 hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
 revokes, captured source GTID execution, and applied source binlog file
@@ -595,7 +615,8 @@ Record the exact pinned maintenance revision in the protected production
 variable `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` only after both checks pass.
 CI checks that this attestation matches the live pin; the custom CI role
 cannot list or delete revisions.
-After promotion and before switching DNS, check the promoted database
+After promotion and before switching DNS, recheck the exact MySQL
+versions and keep writes frozen if Cloud SQL is newer than DC. Check the promoted database
 against the same manifest and record the exact validated image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)

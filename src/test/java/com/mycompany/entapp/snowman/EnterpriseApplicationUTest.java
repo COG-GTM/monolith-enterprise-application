@@ -231,6 +231,7 @@ public class EnterpriseApplicationUTest {
                 }
                 assertMaintenanceResponse(client, port, "POST", "/user/update", 503, "{\"status\":\"DRAINED\"}");
                 assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 503, "{\"status\":\"DRAINED\"}");
+                assertMaintenanceResponse(client, port, "DELETE", "/client/1", 503, "{\"status\":\"DRAINED\"}");
                 assertMaintenanceResponse(client, port, "GET", "/client/1", 503, "{\"status\":\"DRAINED\"}");
             } finally {
                 process.destroy();

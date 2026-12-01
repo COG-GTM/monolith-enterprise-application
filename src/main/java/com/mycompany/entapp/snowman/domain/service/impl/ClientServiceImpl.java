@@ -131,6 +131,9 @@ public class ClientServiceImpl implements ClientService {
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
     void setProjectsUrl(String projectsUrl) {
         String error = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback";
+        if (projectsUrl.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*\\{clientId\\}.*")) {
+            throw new IllegalArgumentException("CLIENT_SYSTEM_PROJECTS_URL must not contain {clientId} in its authority");
+        }
         URI uri;
         UriComponents template;
         try {

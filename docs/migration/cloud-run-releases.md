@@ -1190,7 +1190,13 @@ own `@@GLOBAL.server_uuid` to match the recorded final DC boundary
 exactly. Use `GTID_SUBTRACT` against the pre-start set to verify any
 additions are only Cloud SQL GTIDs applied by the rebuilt channel,
 including the insert and delete marker GTIDs. Retain both Cloud SQL
-application checks against the originally recorded DC boundary. Then
+application checks against the originally recorded DC boundary. If
+the rollback window has closed and the channel has been retired, do not
+rebuild it; skip only the reverse-channel and marker checks, not DC's
+final boundary, fence, app exit, or either Cloud SQL application check.
+If a check fails after stopping the DC app, restart and verify the
+read-only, Quartz-disabled app before restoring any DC route. Keep
+writes fenced on both sides. Only after all applicable checks pass,
 set `return_api_read_only = false` in an
 interactive apply, verify the lift on both configured API backends, and
 resume client writes and normal CI.
