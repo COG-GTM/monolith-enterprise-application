@@ -596,14 +596,21 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         docker() {
           case "$1" in
-            pull|create)
+            pull)
               [[ "$2" == "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$APPROVED_RETURN_APP_DIGEST" &&
-                 "$MOCK_REGISTRY_IMAGE_AVAILABLE" == true ]] || return 1
-              if [[ "$1" == create ]]; then printf '%s\n' return-image; fi ;;
-            cp)
-              [[ "$2" == return-image:/app/Snowman.jar ]] || return 1
-              cp "$PWD/target/Snowman.jar" "$3" ;;
-            rm) [[ "$2" == return-image ]] ;;
+                 "$MOCK_REGISTRY_IMAGE_AVAILABLE" == true ]] ;;
+            run)
+              shift
+              local mount="type=bind,source=$validator_dir/CheckReturnClientProjectsUrl.class,target=/app/CheckReturnClientProjectsUrl.class,readonly"
+              local expected=(--rm --interactive --pull=never --network none --read-only
+                --cap-drop ALL --security-opt no-new-privileges --user 10001:10001
+                --mount "$mount" --entrypoint /usr/bin/env
+                "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$APPROVED_RETURN_APP_DIGEST"
+                -i /opt/java/openjdk/bin/java -XX:-UsePerfData -cp /app:/app/Snowman.jar CheckReturnClientProjectsUrl)
+              [[ "$#" == "${#expected[@]}" && -f "$validator_dir/CheckReturnClientProjectsUrl.class" ]] || return 98
+              local arg
+              for arg in "${expected[@]}"; do [[ "$1" == "$arg" ]] || return 98; shift; done
+              env -i "$(type -P java)" -cp "$validator_dir:$PWD/target/Snowman.jar" CheckReturnClientProjectsUrl ;;
             *) return 1 ;;
           esac
         }
@@ -611,7 +618,7 @@ class CloudRunPreflightTest(unittest.TestCase):
           if [[ "$UPDATE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
             return 99
           fi
-          if [[ "$PREPARE_DC_RETURN" == true && "$3" != scripts/CheckReturnClientProjectsUrl.java ]]; then
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
             return 99
           fi
           command java "$@"
@@ -626,6 +633,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                      "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if prepare and not verify else "",
                      "MOCK_REGISTRY_IMAGE_AVAILABLE": str(registry_image_available).lower(),
+                     "GOOGLE_APPLICATION_CREDENTIALS": str(Path(temp) / "mock-adc.json"),
+                     "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": str(Path(temp) / "mock-adc.json"),
                      "UPDATE_DC_RETURN": str(update).lower(),
                      "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": bootstrap_image,

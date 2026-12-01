@@ -458,11 +458,16 @@ jobs:
               gcloud auth configure-docker "$registry" --quiet
               docker pull "$image"
               validator_dir=$(mktemp -d)
-              validator_container=
-              trap 'if [[ -n "$validator_container" ]]; then docker rm "$validator_container" >/dev/null; fi; rm -f -- "$validator_dir/Snowman.jar"; rmdir -- "$validator_dir"' EXIT
-              validator_container=$(docker create "$image")
-              docker cp "$validator_container:/app/Snowman.jar" "$validator_dir/Snowman.jar"
-              validator=(java -cp "$validator_dir/Snowman.jar" scripts/CheckReturnClientProjectsUrl.java)
+              trap 'rm -f -- "$validator_dir/CheckReturnClientProjectsUrl.class"; rmdir -- "$validator_dir"' EXIT
+              javac -d "$validator_dir" scripts/CheckReturnClientProjectsUrl.java
+              validate_return_url() {
+                docker run --rm --interactive --pull=never --network none --read-only \
+                  --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
+                  --mount "type=bind,source=$validator_dir/CheckReturnClientProjectsUrl.class,target=/app/CheckReturnClientProjectsUrl.class,readonly" \
+                  --entrypoint /usr/bin/env "$image" -i /opt/java/openjdk/bin/java \
+                  -XX:-UsePerfData -cp /app:/app/Snowman.jar CheckReturnClientProjectsUrl >/dev/null 2>&1
+              }
+              validator=(validate_return_url)
             fi
             jq --exit-status --join-output '
               [.spec.template.spec.containers[0].env[]? | select(.name == "CLIENT_SYSTEM_PROJECTS_URL")] |
