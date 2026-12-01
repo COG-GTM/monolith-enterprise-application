@@ -872,12 +872,13 @@ jobs:
           while (( $(date +%s) < migration_deadline )); do
             receipt=$(run_api "https://run.googleapis.com/v2/$operation")
             if jq -e '.done == true' <<< "$receipt" > /dev/null; then
-              jq -e --arg operation "$operation" --arg job "$LIQUIBASE_JOB" '
-                .name == $operation and .error == null and
-                (.response.name | strings | test("/jobs/" + $job + "/executions/[a-z0-9-]+$")) and
-                .response.taskCount == 1 and .response.succeededCount == 1 and
-                any(.response.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
-              ' <<< "$receipt" > /dev/null ||
+              execution=$(jq -er --arg operation "$operation" --arg prefix "${job_url#https://run.googleapis.com/v2/}/executions/" '
+                select(.name == $operation and .error == null and
+                  .response.taskCount == 1 and .response.succeededCount == 1 and
+                  any(.response.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")) |
+                .response.name | strings | select(startswith($prefix)) |
+                select(ltrimstr($prefix) | test("^[a-z0-9-]+$"))
+              ' <<< "$receipt") ||
                 { echo "::error::The exact Liquibase execution did not succeed." >&2; exit 1; }
               break
             fi
@@ -887,7 +888,10 @@ jobs:
             echo "::error::Liquibase did not complete within the deployment budget; verify its execution before retrying." >&2
             exit 1
           fi
-          if [[ "$FIRST_CUTOVER" == true ]]; then
+          if [[ "$TARGET" == staging && "${UPDATE_DC_RETURN:-}" != true ]]; then
+            printf 'Staging Liquibase update execution: `%s`\nImage: `%s`\n' \
+              "$execution" "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$FIRST_CUTOVER" == true ]]; then
             printf 'Approved Liquibase update succeeded for `%s`. Keep Quartz off until the operator verifies repeatable 008 ran, reverse replication, and the scheduler handoff.\n' \
               "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "${UPDATE_DC_RETURN:-}" == true ]]; then

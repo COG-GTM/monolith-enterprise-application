@@ -595,8 +595,12 @@ probes, never evidence of health.
    and have the IAM owner review and remove old broad grants.
    Before freezing, verify the same dispatch's successful staging
    `snowman-liquibase` update used the exact digest awaiting production
-   approval. Record its execution and log evidence that repeatable 008 ran
-   and passed against the staging database. This update executes the Quartz
+   approval. Record the verified execution resource name from the staging
+   job summary. In the staging project's Cloud Run job logs, filter by
+   `labels."run.googleapis.com/execution_name"` using the ID after
+   `/executions/` in that name. Cite that execution ID and its logs showing
+   repeatable 008 ran and passed against the staging database. Do not use
+   logs from a different execution of the same digest. This update executes the Quartz
    schema checks; neither `status --verbose` nor the manifest comparison
    executes them. Stop if the update or its 008 evidence is missing.
    Check the staging database target. As the named

@@ -764,8 +764,9 @@ WHERE TABLE_SCHEMA = DATABASE()
 ```
 
 Before freezing writes, use the Liquibase digest published by staging in the
-production dispatch waiting for approval. Require logs from that dispatch's
-successful staging Liquibase update showing that repeatable Quartz schema
+production dispatch waiting for approval. Use the verified execution ID
+from that dispatch's staging job summary to find the update logs. Require
+those exact execution logs to show that repeatable Quartz schema
 validation (008) ran and passed. A status or changelog comparison alone
 does not execute 008. Verify that exact image against a staging or
 DC-snapshot copy (only repeatable 008 may be pending), and compare

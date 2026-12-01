@@ -1806,7 +1806,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               printf '%s\n' 'run Liquibase with checked etag' >&2
               jq -nc --arg name "$operation" '{name:$name}' ;;
             */operations/liquibase-op)
-              jq -nc --arg name "$operation" --arg execution "$job_name/executions/checked" '
+              jq -nc --arg name "$operation" --arg execution "${MOCK_EXECUTION_RESOURCE:-$job_name/executions/checked}" '
                 {name:$name,done:true,response:{name:$execution,taskCount:1,succeededCount:1,
                   conditions:[{type:"Completed",state:"CONDITION_SUCCEEDED"}]}}' ;;
             *) return 1 ;;
@@ -1840,13 +1840,15 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("production", "sha256:abcd", "Set the production environment variable APPROVED_LIQUIBASE_DIGEST"),
             ("staging", "", None),
         ]:
-            with self.subTest(target=target, approved=approved):
+            with self.subTest(target=target, approved=approved), tempfile.TemporaryDirectory() as temp:
+                summary = Path(temp) / "summary"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, **ROLLOUT_BUDGET, "TARGET": target, "APPROVED_LIQUIBASE_DIGEST": approved,
                          "LIQUIBASE_IMAGE": image, "LIQUIBASE_JOB": "snowman-liquibase",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
-                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "GITHUB_STEP_SUMMARY": str(summary)},
                     capture_output=True, text=True,
                 )
                 if error:
@@ -1861,6 +1863,32 @@ class CloudRunPreflightTest(unittest.TestCase):
                                                       "--image", image, "--project", "snowman-test",
                                                       "--region", "us-central1", "--quiet"])
                     self.assertIn("run Liquibase with checked etag", result.stderr)
+                if target == "staging":
+                    self.assertEqual(summary.read_text().splitlines(), [
+                        "Staging Liquibase update execution: `projects/snowman-test/locations/us-central1/jobs/snowman-liquibase/executions/checked`",
+                        f"Image: `{image}`",
+                    ])
+                else:
+                    self.assertFalse(summary.exists())
+
+    def test_staging_liquibase_does_not_summarize_an_execution_from_another_project(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = self.liquibase_slot_mock() + 'gcloud() { return 0; }\n'
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary"
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", mock + script],
+                env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "staging", "FIRST_CUTOVER": "false",
+                     "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
+                     "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                     "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
+                     "GITHUB_STEP_SUMMARY": str(summary),
+                     "MOCK_EXECUTION_RESOURCE": "projects/other/locations/us-central1/jobs/snowman-liquibase/executions/checked"},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("The exact Liquibase execution did not succeed", result.stderr)
+            self.assertFalse(summary.exists())
 
     def test_staging_bootstrap_liquibase_job_has_explicit_update_args_before_image_swap(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
@@ -1882,6 +1910,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "DEPLOY_TIMEOUT_SECONDS": "1500",
                          "DEPLOY_STARTED_AT": str(int(time.time())),
+                         "GITHUB_STEP_SUMMARY": os.devnull,
                          "MOCK_LIQUIBASE_CONTAINERS": json.dumps([{"image": BOOTSTRAP_IMAGE, **args}])},
                     capture_output=True, text=True,
                 )
@@ -1940,6 +1969,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "LIQUIBASE_IMAGE": "job@" + APP_DIGEST, "LIQUIBASE_JOB": "snowman-liquibase",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": "1000",
+                         "GITHUB_STEP_SUMMARY": os.devnull,
                          "MOCK_NOW": str(1000 + elapsed),
                          "MOCK_LIQUIBASE_TIMEOUT": timeout, "MOCK_LIQUIBASE_RETRIES": retries,
                          "MOCK_LIQUIBASE_PAGE": page},
