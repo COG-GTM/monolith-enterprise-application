@@ -8,6 +8,22 @@ images, or secret values are provisioned by the PR checks.
 ARB review must include the DC verification IAP inheritance preflight below:
 broader IAM grants can bypass the dedicated migration-operator allowlist.
 
+## Residual authorization risk
+
+IAP access is the only caller authorization gate for `/client` and
+`/project` writes. There is no separate write role or per-operation
+allowlist. When a backend permits writes, any principal admitted by its
+IAP policy, including through group membership, can invoke any
+`/client` or `/project` write operation, including client deletion, which
+cascades to associated projects. This also applies to the temporary DC
+writer route and pre-DNS canary backend when they permit writes. The DC
+verification hostname remains read-only.
+
+The failback write canary's limits are procedural, not enforced by IAP:
+send one recorded disposable `POST /client/new` and clean up only the
+exact row after verifying its identity, as specified in the
+[DC failback procedure](#verify-dc-failback-before-shifting-api-traffic).
+
 ## Credential-free verification
 
 From `infra/gcp`, using Terraform 1.11.4 and TFLint 0.58.1:
