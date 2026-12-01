@@ -1148,7 +1148,12 @@ After the rebuilt channel passes those checks and the pre-start Quartz
 checks pass, set `cutover_reverse_replication_verified = true` again for
 the promoted return instance. In the same interactive Terraform apply set
 `maintenance_mode = false`, `quartz_enabled = true` and
-`return_tag_access = "private"` without changing traffic. The tag URL will
+`return_tag_access = "private"` without changing traffic. If the rollback
+window has closed and retirement is verified, do not rebuild the channel
+or set the reverse-replication attestation without evidence. #86's current
+Terraform still requires the attestation to enable Quartz or leave
+maintenance; stop before that apply until the foundation supports the
+retired-channel path. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Keep the candidate behind the temporary
 `return-check` tag at 0% and confirm its Terraform-managed revision-level
@@ -1272,9 +1277,13 @@ script. The live revision must still have the approved app digest,
 the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policies
 on the configured Cloud Run API backends enforce the method deny. Before
-shifting traffic, the helper requires the operator to confirm the
-reverse-replication and pre-start Quartz checks and the renewed Terraform
-attestation; it does not verify those itself.
+shifting traffic, the helper requires the operator to confirm the pre-start
+Quartz checks and either the reverse-channel checks and renewed Terraform
+attestation (`return-gates-verified`), or that the rollback window closed
+and the channel and filters were retired and cannot restart
+(`reverse-replica-retired`). The latter skips only the reverse-channel
+attestation; it does not bypass the foundation validation or any other
+return gate. The helper does not verify those operator attestations itself.
 It then moves 100% to the exact verified
 revision. The helper checks exact-revision HTTPS health and waits for the
 operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD

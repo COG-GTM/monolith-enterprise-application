@@ -1273,6 +1273,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                "url": "https://return-check---snowman-example-uc.a.run.app"}
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"return_gates": "reverse-replica-retired"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "not-verified"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
