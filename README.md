@@ -319,10 +319,12 @@ restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
 rejects application writes. Wait for DMS to catch up through the last DC
 write. With the JDBC settings targeting Cloud SQL, run
-`mvn compile liquibase:status`; it must report **no pending changesets**.
-Resolve any discrepancy before proceeding; do not apply pending changesets to
-Cloud SQL during cutover. Only then complete the migration and promote Cloud
-SQL.
+`mvn compile liquibase:status`; the only expected entry is changeset 008,
+which Liquibase lists because it always reruns. Separately confirm that 008
+is already recorded in `DATABASECHANGELOG`; the status output alone does not
+prove that. Resolve any discrepancy before proceeding; do not apply pending
+changesets to Cloud SQL during cutover. Only then complete the migration
+and promote Cloud SQL.
 
 Before switching DNS or allowing Cloud Run to take writes, establish reverse
 replication: configure DC MySQL as an external replica of the promoted Cloud
