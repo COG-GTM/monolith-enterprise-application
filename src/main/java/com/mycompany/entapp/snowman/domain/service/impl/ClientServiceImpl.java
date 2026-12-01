@@ -24,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -52,7 +54,6 @@ public class ClientServiceImpl implements ClientService {
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
     private String projectsUrl = "http://localhost:8080/client-system/client/{clientId}/projects";
 
     @Value("${client.system.readTimeoutMs}")
@@ -63,6 +64,37 @@ public class ClientServiceImpl implements ClientService {
 
     @Autowired
     private ClientRepository clientRepository;
+
+    @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
+    void setProjectsUrl(String projectsUrl) {
+        String error = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback";
+        URI uri;
+        try {
+            uri = projectUri(projectsUrl, 1);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(error);
+        }
+        if (uri.getHost() == null || uri.getPort() > 65535
+                || !("https".equalsIgnoreCase(uri.getScheme())
+                || ("http".equalsIgnoreCase(uri.getScheme()) && isLoopbackHost(uri.getHost())))) {
+            throw new IllegalArgumentException(error);
+        }
+        this.projectsUrl = projectsUrl;
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        if ("localhost".equalsIgnoreCase(host) || "localhost.".equalsIgnoreCase(host)) {
+            return true;
+        }
+        if (host.startsWith("[") || host.matches("127(?:\\.[0-9]{1,3}){3}")) {
+            try {
+                return InetAddress.getByName(host).isLoopbackAddress();
+            } catch (UnknownHostException e) {
+                return false;
+            }
+        }
+        return false;
+    }
 
     @Override
     public Client getClient(int clientId) {
@@ -82,8 +114,12 @@ public class ClientServiceImpl implements ClientService {
         return client;
     }
 
+    private static URI projectUri(String projectsUrl, int clientId) {
+        return UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
+    }
+
     private String fetchProjects(int clientId, long deadline) {
-        URI uri = UriComponentsBuilder.fromUriString(projectsUrl).buildAndExpand(clientId).encode().toUri();
+        URI uri = projectUri(projectsUrl, clientId);
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (deadline - System.nanoTime() <= 0) {
                 break;
