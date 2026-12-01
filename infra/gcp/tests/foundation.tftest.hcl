@@ -613,6 +613,22 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "IAP_ADMIN_SUBJECTS"
+    ]) == ""
+    error_message = "No subject should be granted application admin privileges by default."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "REQUEST_BODY_MAX_BYTES"
+    ]) == "65536"
+    error_message = "Pin the application request body limit to 64 KiB."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }
@@ -637,6 +653,64 @@ run "protected_foundation" {
     )
     error_message = "The HA VPN must pair both gateway interfaces with distinct DC BGP peers."
   }
+}
+
+run "dc_writer_firewall_denies_all_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(output.dc_writer_source_cidrs) == 0
+    error_message = "An unconfigured DC writer firewall must have an empty allowlist."
+  }
+}
+
+run "export_known_dc_writer_ips" {
+  command = plan
+
+  variables {
+    dc_writer_source_cidrs = ["2001:db8::17/128", "192.0.2.17/32"]
+  }
+
+  assert {
+    condition     = toset(output.dc_writer_source_cidrs) == var.dc_writer_source_cidrs
+    error_message = "Export exactly the approved IPv4 and IPv6 writer hosts."
+  }
+}
+
+run "reject_broad_dc_writer_firewall_rule" {
+  command = plan
+
+  variables {
+    dc_writer_source_cidrs = ["0.0.0.0/0"]
+  }
+
+  expect_failures = [var.dc_writer_source_cidrs]
+}
+
+run "configure_iap_admin_subjects" {
+  command = plan
+
+  variables {
+    iap_admin_subjects = ["accounts.google.com:12345678", "accounts.google.com:87654321"]
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "IAP_ADMIN_SUBJECTS"
+    ]) == "accounts.google.com:12345678,accounts.google.com:87654321"
+    error_message = "The Cloud Run revision must receive exactly the verified IAP admin subjects."
+  }
+}
+
+run "reject_combined_iap_admin_subjects" {
+  command = plan
+
+  variables {
+    iap_admin_subjects = ["subject-one,subject-two"]
+  }
+
+  expect_failures = [var.iap_admin_subjects]
 }
 
 run "configure_liquibase_socket_timeout" {

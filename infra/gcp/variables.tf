@@ -372,6 +372,18 @@ variable "detached_certificate_domains" {
   default     = []
 }
 
+variable "iap_admin_subjects" {
+  description = "Verified IAP sub claims explicitly approved for Snowman application admin privileges."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for subject in var.iap_admin_subjects : can(regex("^[^,[:space:]]+$", subject))])
+    error_message = "Each IAP admin subject must be nonempty and contain neither whitespace nor commas."
+  }
+}
+
 variable "iap_access_members" {
   description = "Google Workspace users or groups and service accounts allowed to access Snowman through IAP."
   type        = set(string)
@@ -524,6 +536,24 @@ variable "dc_vpn" {
       for cidr in var.dc_vpn.route_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0" && try(split("/", cidr)[0] == cidrhost(cidr, 0), false)
     ])
     error_message = "Supply explicit canonical IPv4 prefixes covering DC MySQL, ActiveMQ and client-system; the default route is not allowed."
+  }
+}
+
+variable "dc_writer_source_cidrs" {
+  description = "Exact writer source IPs for the DC-managed legacy writer firewall, as IPv4 /32 or IPv6 /128 host CIDRs. Empty means deny all."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for cidr in var.dc_writer_source_cidrs : try(
+        can(regex("^([0-9.]+/32|[0-9a-f:]+/128)$", cidr)) &&
+        split("/", cidr)[0] == cidrhost(cidr, 0) &&
+        !contains(["0.0.0.0/32", "::/128"], cidr), false
+      )
+    ])
+    error_message = "Use explicit canonical IPv4 /32 or IPv6 /128 writer addresses, not ranges or unspecified addresses."
   }
 }
 

@@ -45,6 +45,11 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.app.address
 }
 
+output "dc_writer_source_cidrs" {
+  description = "Source allowlist to enforce on the DC legacy writer listener; an empty list means deny all. Terraform does not manage this firewall."
+  value       = sort(tolist(var.dc_writer_source_cidrs))
+}
+
 output "dc_verification_endpoint" {
   description = "DNS A record to create and managed certificate to verify for the DC verification hostname, or null when disabled."
   value = local.dc_verification_domain == null ? null : {

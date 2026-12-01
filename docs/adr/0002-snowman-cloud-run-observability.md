@@ -151,10 +151,16 @@ If a Cloud Run outage forces failback, skip the Cloud Run read and fresh
 main-host monitor result and record why; DC preflight still must pass.
 If Cloud Run cannot deploy maintenance, use the foundation's
 [outage-forced failback fence](../../infra/gcp/README.md#outage-forced-failback-fence).
-The Cloud Run API returns HTTP 502 without `Retry-After`; the database-side
-fence and final GTID check determine whether DC can be promoted. On return,
-the workload grants are restored with the API edge block still in place.
-The fence does not change the replication account.
+The Cloud Run API returns HTTP 502 without `Retry-After`; that response
+does not prove the database fence. Keep DC read-only for the channel stop,
+workload grant revocations, session checks and Cloud SQL binlog audit.
+Only audited revoke GTIDs are allowed in the delta. A late commit or
+missing audit evidence blocks promotion. Reset the channel only after
+the audit passes; recheck the source immediately before making DC writable.
+Restore the workload grants on return while the API edge block is still
+in place. The fence does not change the replication account. Rehearse the
+binlog audit and the [DC private writer firewall checks](../../infra/gcp/README.md#signed-in-dc-user-read-canary)
+in staging before relying on them in production.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains

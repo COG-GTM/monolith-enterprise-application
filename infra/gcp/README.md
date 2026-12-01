@@ -213,6 +213,11 @@ DNS/TLS, app, database and Slack destination are ready:
    for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
    with the [parallel hardened DC rollout](#before-cutover-to-the-promoted-cloud-sql-instance)
    and the staging `dc_app_iap_audience` output. Rehearse the
+   [private DC writer firewall check](#signed-in-dc-user-read-canary): DC
+   operators apply and verify the exact-host `dc_writer_source_cidrs`
+   allowlist (empty denies all). The listener is unauthenticated until
+   cutover, when its port must close.
+   Rehearse the
    [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance)
    and verify the hardened DC scheduler does not start until the old listener
    is retired, auto-restart is disabled, and every old JVM has exited.
@@ -227,8 +232,12 @@ DNS/TLS, app, database and Slack destination are ready:
    Still require the DC checks to pass. If Cloud Run cannot deploy
    maintenance, rehearse the [foundation fence](#outage-forced-failback-fence)
    with `forced_failback_fence = true`. Record HTTP 502 without
-   `Retry-After` on each Cloud Run API hostname, zero app and Liquibase
-   connections, and final GTID catch-up before DC becomes writable.
+   `Retry-After` on each Cloud Run API hostname. While DC is read-only,
+   rehearse the channel stop, grant revocations, zero app and Liquibase
+   connection checks, and Cloud SQL binlog audit. Require that the GTID delta
+   contain only audited revokes. A late commit or missing evidence blocks
+   promotion. Reset the channel only after the audit passes and recheck
+   the source immediately before making DC writable.
    Rehearse restoring the workload grants under the edge block without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
@@ -698,10 +707,23 @@ and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
 rows there. They use that hostname until the production DNS move.
-Before retiring the old listener, move legacy `/user` writers to the
-hardened Jetty instance's private hostname and port, not the IAP
-verification hostname. While `USER_OWNERSHIP_ENFORCED=false`, these private
-legacy writes do not require IAP. On that private endpoint, test
+Before opening the hardened Jetty instance's private writer port to callers,
+set `dc_writer_source_cidrs` to the approved source IPs as seen by the DC
+firewall (including any NAT), using one host CIDR per address. Read
+`terraform output -json dc_writer_source_cidrs` from the environment's
+applied foundation state. On the DC side, enforce exactly this source list
+on the private writer listener, denying every other source on both IPv4
+and IPv6. An empty list denies all writers. Terraform exports the list but
+does not manage the DC firewall. Keep the IAP verification proxy on a
+separate ingress path that cannot reach unauthenticated writer routes.
+Verify the effective rules against the output, confirm connectivity from
+the approved sources and rejection from an unlisted source, and stop if
+the rules or checks do not match.
+
+Before retiring the old listener, move legacy `/user` writers to that
+private hostname and port, not the IAP verification hostname. This legacy
+writer listener is unauthenticated until cutover; the firewall is not user
+authentication. On that private endpoint, test
 `DELETE /user/{id}/delete` with an existing disposable user: require HTTP
 200 and confirm the row was actually deleted from DC MySQL. #89 observed
 that result on the hardened build; the live caller handoff was not tested.
@@ -1054,11 +1076,20 @@ the snooze once the applicable checks pass, unless it has already expired.
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
    A legacy writer that deleted arbitrary users needs its verified IAP
-   `sub` in `IAP_ADMIN_SUBJECTS` on the Cloud Run app. Before resuming
-   regular writes, require each migrated writer to make one allowed write
-   on Cloud Run under its real IAP identity and receive HTTP 200. Use an
-   approved canary record and verify the expected result. The live writer
-   canary has not been exercised.
+   `sub` in Terraform's `iap_admin_subjects` list before deploying the
+   cutover revision. Terraform renders that list as `IAP_ADMIN_SUBJECTS`;
+   do not set the env var out of band.
+   Before resuming routine writes, have each non-admin writer sign in as
+   itself on the primary Cloud Run IAP hostname and verify that
+   `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
+   row as a canary; doing so would remove the writer's IAP subject binding.
+   Separately, an administrator whose verified IAP `sub` is in
+   `iap_admin_subjects` must send `DELETE /user/{id}/delete` for an
+   approved disposable user, receive HTTP 200, and verify that the row
+   was deleted. Stop the handoff if either required check fails. The live
+   writer canary has not been exercised.
+   Close the unauthenticated DC writer port at cutover; do not leave it
+   open as a fallback.
 
 ### First staging rollout after ARB approval
 
@@ -1381,8 +1412,9 @@ image digests before resuming CI.
    [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
 
    If Cloud Run cannot deploy a maintenance revision, use the
-   [outage-forced failback fence](#outage-forced-failback-fence) instead of the
-   rollout and drain checks in this step, then continue at step 5. Otherwise, in Terraform set
+   [outage-forced failback fence](#outage-forced-failback-fence) instead of
+   the planned rollout, drain and replication catch-up. Step 5 requires the
+   full audited fence before allowing DC writes. Otherwise, in Terraform set
    `maintenance_mode = true` and `quartz_enabled = false`,
    keeping `dc_failback.route_health = false` and the DC canary disabled.
    Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
@@ -1426,17 +1458,20 @@ image digests before resuming CI.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. Pause all Liquibase runs against Cloud SQL, including CI and manual job
+5. For a planned failback, pause all Liquibase runs against Cloud SQL, including CI and manual job
    runs, and verify any in-flight executions have finished before recording
    Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
-   With Cloud Run drained or fenced, confirm there are no other writers to
+   With Cloud Run drained, confirm there are no other writers to
    Cloud SQL and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
-   set. After reverse replication catches up, run `STOP REPLICA;` then
-   `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
-   channel. Do not allow DC writes until the channel is removed. Leave
+   set. After reverse replication catches up, run `STOP REPLICA FOR CHANNEL '';`
+   then `RESET REPLICA ALL FOR CHANNEL '';` on DC MySQL. Substitute the
+   configured Cloud SQL channel name if not using the default (`''`).
+   Do not allow DC writes until that channel is removed. Leave
    connector enforcement and SSL mode unchanged during the route cutover.
-   Then make DC MySQL writable and start or restart the DC app with
-   `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
+   For a forced failback, complete the entire fence below, including the
+   GTID audit before channel removal and the final Cloud SQL recheck.
+   Only then, in either path, make DC MySQL writable and start or restart
+   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
    `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
@@ -1567,10 +1602,13 @@ image digests before resuming CI.
 Rehearse this path and its return in staging. Use it only if Cloud Run
 cannot roll a maintenance revision. The database fence, not Cloud Run
 readiness or instance counts, is the evidence that Cloud Run cannot write.
-Keep DC MySQL read-only and reverse replication running until this gate
-passes. Pause CI deployments and all Cloud SQL Liquibase executions
-before applying the fence. Stop if the Cloud Armor or Cloud SQL control
-needed to prove the fence is unavailable.
+Keep DC MySQL read-only throughout this procedure. Pause CI deployments
+and all Cloud SQL Liquibase executions
+before applying the fence. Before an outage, rehearse reading and decoding
+Cloud SQL binary logs with an approved audit connection and the MySQL 8.0
+`mysqlbinlog` client. Do not repurpose the reverse-replication user. Stop if
+Cloud Armor, Cloud SQL controls, or binary-log evidence needed to prove the
+fence is unavailable.
 
 1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
    With the routes unchanged, run this interactive apply first:
@@ -1597,18 +1635,8 @@ needed to prove the fence is unavailable.
    neither workload retains equivalent access through other grants,
    including inherited grants or group memberships.
 3. As DBA on Cloud SQL, identify the two exact MySQL accounts and record
-   their `SHOW GRANTS` output securely for restoration. Revoke the app IAM
-   database user's write privileges and the Liquibase IAM database user's
-   write and schema-change privileges, using `REVOKE` at the exact scopes
-   shown in their grants. For example, for schema-level app DML, use
-   `REVOKE INSERT, UPDATE, DELETE ON snowman.* FROM 'APP_MYSQL_USER'@'ACCOUNT_HOST';`
-   with the actual account and privileges. For Liquibase, include the
-   recorded DDL grants and permissions to write changelog tables. Remove
-   any role memberships that give either account write access.
-   Verify neither account retains a direct or inherited way to write.
-   Do not change privileges or sessions for the reverse-replication user.
-
-   Inspect all sessions, including sleeping ones:
+   their `SHOW GRANTS` output securely for restoration. Inspect all
+   sessions, including sleeping ones:
 
    ```sql
    SELECT ID, USER, HOST, DB, COMMAND
@@ -1621,21 +1649,95 @@ needed to prove the fence is unavailable.
    MySQL usernames from Cloud SQL, not the full service account emails.
    Run `KILL CONNECTION <ID>;` for each matching session after verifying
    its identity. Wait for rollback of in-flight transactions and repeat
-   the query; require zero app and
-   Liquibase connections and no reconnections. Record any stranded Cloud Run
+   the query; require zero app and Liquibase connections and no
+   reconnections. Require no unresolved prepared transactions and no
+   transactions still rolling back. Record any stranded Cloud Run
    Quartz trigger owners and keys as in the planned path. A still-running
    Cloud Run instance does not count as drained, and the fence does not
    stop any in-flight non-database work; verify no conflicting external
    work remains before starting the DC scheduler.
-4. Confirm no other writers, record `SELECT @@GLOBAL.gtid_executed;` on
-   Cloud SQL, and confirm the source set stays unchanged. Wait for DC to
-   contain that final set (require `GTID_SUBSET('<FINAL_CLOUD_SQL_GTID_SET>',
-   @@GLOBAL.gtid_executed) = 1` on DC). If the source set changes or DC cannot
-   catch up, do not promote DC. Continue at step 5 only after this gate
-   passes, keeping the fence active while DC is authoritative.
+4. With the API and IAM fences active and the workload sessions gone,
+   confirm there are no other writers and keep them paused through
+   promotion. On Cloud SQL, use `SHOW MASTER STATUS;` to record the
+   current binary-log file and position together with its
+   `Executed_Gtid_Set` as the candidate boundary. Wait for
+   `GTID_SUBSET('<BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed) = 1` on DC.
+   Stop only the Cloud SQL channel on DC:
 
-The main-host signed-in probe can report the expected HTTP 502 while the
-API is blocked. Cloud Run API 5xx and the burn policies are also in the
+   ```sql
+   STOP REPLICA FOR CHANNEL '';
+   ```
+
+   Substitute the configured channel name if it is not the default.
+   Use `SHOW REPLICA STATUS FOR CHANNEL '';` (or the configured name) to
+   confirm both threads are stopped, and verify the DC server still has
+   `skip_replica_start=ON`. Recheck that DC contains the boundary,
+   Cloud SQL's executed set still equals the boundary, and the workload
+   processlist is still empty. If any check fails, do not proceed to
+   revokes. **Do not reset the channel yet.** Retain its configuration for
+   investigation or recovery if the next checks fail.
+5. **With the channel stopped and DC still read-only**, revoke the
+   app IAM database user's write privileges and the Liquibase IAM database
+   user's write and schema-change privileges on Cloud SQL. This
+   procedure treats grant changes as logged; it does not depend on disabling
+   `sql_log_bin`, skipping GTIDs, or replicating account statements.
+   A logged `REVOKE` can fail on DC if the Cloud SQL IAM account is absent
+   there. Do not restart the channel or let it auto-start after a DC
+   restart once revokes have begun.
+
+   Revoke at the exact scopes recorded above. For example, for schema-level
+   app DML use `REVOKE INSERT, UPDATE, DELETE ON snowman.* FROM 'APP_MYSQL_USER'@'ACCOUNT_HOST';`
+   with the actual account and privileges. For Liquibase, include DDL and
+   changelog writes. Remove write-capable role memberships and verify that
+   neither account retains a direct or inherited way to write. Do not
+   change privileges or sessions for the reverse-replication user.
+6. Confirm zero workload connections again and no unresolved transactions.
+   On Cloud SQL, capture `SHOW MASTER STATUS;` again. On the source,
+   compare the two captured sets:
+
+   ```sql
+   SELECT GTID_SUBSET('<BOUNDARY_GTID_SET>', '<POST_REVOKE_GTID_SET>') AS baseline_preserved,
+          GTID_SUBTRACT('<POST_REVOKE_GTID_SET>', '<BOUNDARY_GTID_SET>') AS delta;
+   ```
+
+   Require `baseline_preserved = 1`. Audit the Cloud SQL binary logs
+   between the two captured positions, including every rotated file.
+   Use `mysqlbinlog --read-from-remote-server --base64-output=DECODE-ROWS -vv`
+   with the approved TLS audit connection. For each revoke, record the
+   individual GTID of the transaction that contains exactly the matching
+   account or role `REVOKE` and no other changes. Do not infer that a GTID
+   is a revoke from its position, a count, or the delta alone. From the
+   Terraform directory, pass the entire source delta and one argument per
+   audited revoke GTID:
+
+   ```sh
+   python3 verify-fence-gtids.py --delta "$DELTA" \
+     --revoke "$APP_REVOKE_GTID" --revoke "$LIQUIBASE_REVOKE_GTID"
+   ```
+
+   Add `--revoke` for each additional audited revoke. A late application
+   commit, missing evidence, or any other unexplained GTID blocks
+   promotion. Keep DC read-only and leave the channel stopped but intact
+   on failure. Reconcile the missing writes before attempting promotion;
+   do not blindly resume replication over the revoke transactions.
+7. Verify Cloud SQL's live executed set still equals the audited
+   post-revoke set (use `GTID_SUBSET` in both directions) and the processlist
+   still shows zero workload connections. Only then remove the stopped
+   channel on DC:
+
+   ```sql
+   RESET REPLICA ALL FOR CHANNEL '';
+   ```
+
+   Substitute the configured channel name if needed. Repeat the source
+   executed-set and processlist checks immediately before making DC
+   writable in step 5 of the failback section. If either has changed, do
+   not promote; reconcile before proceeding. Keep the fence active while
+   DC is authoritative.
+
+The main-host signed-in probe can report the expected HTTP 502 without
+`Retry-After` while the API is blocked. This is not evidence the database
+fence or binlog audit passed. Cloud Run API 5xx and the burn policies are also in the
 time-boxed snooze; verify
 whether an edge response appears in the API 5xx policy's load-balancer series.
 An edge rejection does not reach the backend and does not count against the
@@ -1670,8 +1772,9 @@ when no reverse-replication account is configured yet. Terraform blocks
 replication is configured. It does not inspect DC's live MySQL version.
 
 After formally closing the rollback window, confirm Cloud SQL remains
-authoritative and API and health routes point to Cloud Run. Stop and
-remove the DC reverse-replication channel. If connector enforcement was
+authoritative and API and health routes point to Cloud Run. If the DC
+reverse-replication channel still exists, use the channel-scoped stop and
+reset commands above to remove it. If connector enforcement was
 relaxed, restore it in a database-only maintenance apply and verify that
 Cloud SQL recovers; the SSL mode change can restart the active database.
 Then remove the replication account and secret by clearing
