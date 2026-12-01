@@ -984,7 +984,8 @@ probes, never evidence of health.
    Before routing any traffic to the writable API revision, set
    `cutover_api_read_only = true` in a separate interactive apply. Verify
    the live primary Cloud Run API backend `snowman` has the non-preview
-   priority-10 Cloud Armor `deny(502)` for every method except GET and HEAD,
+   priority-10 Cloud Armor `deny(502)` for non-GET/HEAD requests and for
+   the project delete path on every method,
    including requests via retained API hostnames or the URL-map default
    that route to `snowman`. Leave `return_api_read_only = false` during
    cutover; that separate fence would also block the pre-DNS canaries.
