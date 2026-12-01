@@ -395,7 +395,7 @@ when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
 ```
 docker run -d -p 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
   gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
-docker run -d -p 127.0.0.1:61616:61616 apache/activemq-classic:6.1.7
+docker run -d -p 127.0.0.1:61616:61616 apache/activemq-classic:6.1.8
 PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
 ```
 
