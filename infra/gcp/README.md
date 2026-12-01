@@ -288,7 +288,13 @@ or test real service behavior.
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Load-balancer API request logging stays disabled. The project excludes
+  The primary load-balancer API backend enables full request logging on
+  its first apply. Before the first foundation apply, confirm the
+  `_Default` sink exclusion below is included and configure the equivalent
+  exclusion on any other sink that can retain these entries. If needed,
+  apply only `google_logging_project_exclusion.password_query_requests`
+  first, and verify exclusions before applying the rest of the foundation.
+  The project excludes
   request entries for the Snowman URL map and Cloud Run service from the
   `_Default` sink only
   when the response is HTTP 4xx or 5xx and the URL on any path contains a `password`
