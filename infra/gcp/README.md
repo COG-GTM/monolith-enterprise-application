@@ -468,8 +468,8 @@ pausing writers.
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  The primary and DC failback load-balancer API backends enable full
-  request logging as soon as they are provisioned. Before either apply, verify that
+  The primary load-balancer API backend enables full request logging on
+  its first apply. Before that apply, verify that
   `google_logging_project_exclusion.password_query_requests` is live on
   `_Default` and that equivalent exclusions are live on any custom or
   aggregated sink that can retain these entries. Apply that exclusion
@@ -2117,8 +2117,11 @@ traffic switch to provision the verification hostname.
    primary hostname now routed to DC. If not verified during the routed
    staging rehearsal, check that approved read requests over the limit
    get HTTP 429 from the DC API Cloud Armor policy. Use a designated test
-   source IP that does not share a NAT quota with routine callers and
-   confirm the throttle in load-balancer logs before resuming writers.
+   source IP that does not share a NAT quota with routine callers. Before
+   resuming writers, record the source IP, request count, interval, and
+   HTTP results both below and above the threshold: approved requests
+   succeed below it and receive HTTP 429 above it. DC API backend request
+   logging is disabled; load-balancer logs are not required as evidence.
    Once the DC API 5xx alert is active,
    end the Cloud Run API 5xx snooze. End the synthetic paging snooze after
    a fresh passing primary-host probe through DC. Keep the pre-switch synthetic checks
