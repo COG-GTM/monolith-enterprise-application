@@ -50,10 +50,11 @@ backend web service.
 1. Start local MySQL and use an administrative account to create the application
    database and grant access to the default development user:
    `mysql -u root -p < src/main/resources/db/scripts/init-db.sql`. This
-   script and its localhost-only account are for local development only.
-   MySQL must match the JDBC connection to `'username'@'localhost'`;
-   a JDBC connection forwarded into a MySQL container is not local to that
-   server. Use deployment-specific accounts outside local development.
+   script and its loopback-only accounts are for local development only.
+   The numeric loopback grants support local TCP JDBC connections with
+   `skip_name_resolve` enabled. A connection forwarded into a MySQL
+   container may not appear as loopback to the server. Use
+   deployment-specific accounts outside local development.
 2. Export the local development database settings in the shell used for Maven
    and the app:
 
