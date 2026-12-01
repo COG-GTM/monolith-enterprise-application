@@ -317,9 +317,16 @@ DNS/TLS, app, database and Slack destination are ready:
    immediately after the API switch. Before the write canary, rehearse the
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
-   as described in the failback procedure. Use approved disposable data
-   for the canary and verify the expected row in DC MySQL before the API
-   switch. Verify the canary POST is disabled after the full API switch. Restore
+   as described in the failback procedure. For the rehearsal, configure
+   `dc_failback.canary_write_path = "/client/new"`. As an approved operator,
+   send `POST /client/new` through IAP with a unique disposable client name
+   and no projects. Require HTTP 200 and verify the expected row in DC MySQL
+   before the API switch. Verify the canary POST is disabled after the switch.
+   Once the DC API route is verified, confirm the recorded client ID still
+   matches that name and has no projects, then delete it with
+   `DELETE /client/{id}` as an approved signed-in API caller and confirm the
+   row is gone. If the drill aborts or API cleanup is unavailable, have the DC
+   DBA remove only the verified disposable row using the same checks. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,

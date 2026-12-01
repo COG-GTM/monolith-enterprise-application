@@ -1047,7 +1047,7 @@ run "prepare_predns_verification_with_only_health_on_dc" {
       port                    = 8090
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
-      canary_write_path       = "/project/create"
+      canary_write_path       = "/client/new"
       route_health            = true
       route_api               = false
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
