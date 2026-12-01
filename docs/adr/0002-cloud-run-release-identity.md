@@ -1,0 +1,101 @@
+# 0002. Cloud Run release identity and promotion
+
+- **Status:** Proposed
+- **Date:** 2026-12-01
+- **ARB ticket:** TO BE CREATED (shared GCP migration exception)
+- **Related decision:** [ADR 0001, Migrate Snowman to GCP](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
+- **Migration ticket:** 5 — CI/CD to Cloud Run
+
+## Context
+
+Ticket 5 implements ADR 0001's GitHub Actions deployment path. The release
+creates a trust boundary between GitHub and GCP (T6) and targets a cloud outside
+the approved AWS-only infrastructure policy (T5). Terraform in [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+remains responsible for provisioning the GCP resources; ticket 0 supplies WIF.
+
+## Decision
+
+We will build and test without GCP credentials, then use per-environment
+federated identities from `master` to publish the tested images by digest.
+We will run the existing Liquibase job before deploying the application and
+promote to production only on manual dispatch, after staging succeeds and the
+production environment approval gate is passed.
+
+## Alternatives considered
+
+- **Do nothing (manual releases):** rejected because build, migration and
+  staging verification would not gate releases consistently.
+- **Static service-account key in GitHub Secrets:** rejected because it creates
+  a long-lived credential to rotate and increases the impact of a leak.
+- **Automatic production release on merge:** rejected because production
+  deployment must remain gated, including the database cutover.
+
+## Architecture
+
+```mermaid
+C4Container
+    title Snowman release trust boundary (one GCP project per environment)
+    Container(ci, "GitHub Actions", "Ephemeral runners", "Tests, approval and release orchestration")
+    System_Boundary(gcp, "Staging or production project") {
+        Container(wif, "Workload Identity Federation", "Google STS + IAM", "Short-lived deployer credentials")
+        Container(registry, "Artifact Registry", "Docker repository", "Tested app and migration images")
+        Container(job, "Snowman Liquibase job", "Cloud Run", "Schema migration with runtime IAM")
+        Container(app, "Snowman service", "Cloud Run", "Application with runtime IAM")
+        ContainerDb(db, "Existing staging or promoted database", "Cloud SQL MySQL", "Snowman schema")
+        Container(lb, "HTTPS load balancer", "Cloud Armor + IAP", "Public health route, protected APIs")
+    }
+    Rel(ci, wif, "HTTPS / GitHub OIDC token")
+    Rel(ci, registry, "HTTPS / federated deployer")
+    Rel(ci, job, "Cloud Run API / federated deployer")
+    Rel(ci, app, "Cloud Run API / federated deployer")
+    Rel(job, registry, "HTTPS / Cloud Run service agent")
+    Rel(app, registry, "HTTPS / Cloud Run service agent")
+    Rel(job, db, "Cloud SQL Java connector / IAM DB auth")
+    Rel(app, db, "Cloud SQL Java connector / IAM DB auth")
+    Rel(ci, lb, "HTTPS GET /health / no credentials")
+    Rel(lb, app, "Serverless NEG")
+```
+
+## Non-functional requirements
+
+Availability, latency, RPO/RTO, peak traffic and application scaling remain
+those in ADR 0001. Release jobs run on ephemeral GitHub-hosted runners and
+deployments are serialized within each environment. Staging health gates
+production; neither application rollback nor schema rollback is automatic.
+
+## Security & compliance
+
+Release artifacts contain code and changelogs, not live Snowman records or
+secret values. GitHub, registry and Cloud Run API traffic use TLS. Images are
+stored in the target region under standard Google-managed encryption.
+WIF is restricted to the repository, `master` and the matching GitHub
+environment; deployer and workload identities are distinct. Database and
+broker secrets stay with the runtime, not CI. Release evidence is in GitHub
+Actions run histories and GCP administrative activity in Cloud Audit Logs.
+Data residency remains subject to the migration's project and region approval.
+
+## Cost
+
+Incremental items are GitHub-hosted runner minutes and Artifact Registry
+storage for two images per release. Monthly total is TBD — the owner must
+confirm release volume, retention and billing rates before ARB. Cloud Run,
+Cloud SQL and edge costs are covered in ADR 0001.
+
+## Operations
+
+See the [release runbook](../migration/cloud-run-releases.md). Application
+ownership and on-call remain TBD pending migration approval. Use the GitHub
+run and Cloud Monitoring uptime check to diagnose failures. Roll back by
+redeploying a prior compatible image digest with current runtime configuration;
+coordinate schema or DC failback with the approved cutover runbook.
+
+## Policy exceptions requested
+
+| Rule | Resources | Justification | Expiry |
+| --- | --- | --- | --- |
+| AWS-only approved services and regions | WIF, Artifact Registry and Cloud Run | Release existing migration workloads without static credentials | Shared ADR 0001 exception; ARB to confirm |
+
+## Open questions
+
+- ARB ticket ID, target projects and residency region, and deployer provisioning.
+- Release cadence, artifact retention, owner and escalation rotation.

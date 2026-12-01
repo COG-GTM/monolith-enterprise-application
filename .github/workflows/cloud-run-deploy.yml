@@ -1,0 +1,113 @@
+name: Release Snowman to Cloud Run
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: cloud-run-${{ inputs.target }}
+      cancel-in-progress: false
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      ARTIFACT_REGISTRY_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
+      CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+      LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
+      HEALTH_HOST: ${{ vars.HEALTH_HOST }}
+      JMS_BROKER_URL: ${{ vars.JMS_BROKER_URL }}
+      CLIENT_SYSTEM_PROJECTS_URL: ${{ vars.CLIENT_SYSTEM_PROJECTS_URL }}
+      IAP_AUDIENCE: ${{ vars.IAP_AUDIENCE }}
+    steps:
+      - name: Check rollout configuration
+        shell: bash
+        run: |
+          for key in GCP_PROJECT_ID GCP_REGION GCP_WIF_PROVIDER GCP_DEPLOY_SERVICE_ACCOUNT \
+            ARTIFACT_REGISTRY_REPOSITORY CLOUD_RUN_SERVICE LIQUIBASE_JOB HEALTH_HOST \
+            JMS_BROKER_URL CLIENT_SYSTEM_PROJECTS_URL IAP_AUDIENCE; do
+            if [[ -z ${!key} ]]; then
+              echo "::error::Missing deployment variable $key"
+              exit 1
+            fi
+          done
+          [[ "$ARTIFACT_REGISTRY_REPOSITORY" == "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/snowman" ]] ||
+            { echo "::error::Artifact Registry URL does not match the target project and region"; exit 1; }
+          [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
+            { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
+          separator='|ROLLOUT|'
+          for value in "$JMS_BROKER_URL" "$CLIENT_SYSTEM_PROJECTS_URL" "$IAP_AUDIENCE"; do
+            if [[ "$value" == *"$separator"* ]]; then
+              echo "::error::A rollout variable contains the reserved delimiter $separator"
+              exit 1
+            fi
+          done
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: snowman-images
+      - run: docker load --input snowman-images.tar.gz
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Push the tested images to Artifact Registry
+        id: publish
+        shell: bash
+        run: |
+          gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
+          for image in app liquibase; do
+            name="$ARTIFACT_REGISTRY_REPOSITORY/snowman"
+            if [[ "$image" == liquibase ]]; then name+="-liquibase"; fi
+            tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker tag "snowman-ci-$image" "$tag"
+            docker push "$tag"
+            digest_ref=$(gcloud artifacts docker images describe "$tag" \
+              --format='value(image_summary.fully_qualified_digest)')
+            [[ "${digest_ref%@*}" == "$name" && "${digest_ref##*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s=%s\n' "$image" "$digest_ref" >> "$GITHUB_OUTPUT"
+            printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run the Liquibase job before deploying the app
+        env:
+          LIQUIBASE_IMAGE: ${{ steps.publish.outputs.liquibase }}
+        run: |
+          gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+          gcloud run jobs execute "$LIQUIBASE_JOB" --wait \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+      - name: Update the existing Cloud Run service
+        shell: bash
+        env:
+          APP_IMAGE: ${{ steps.publish.outputs.app }}
+        run: |
+          separator='|ROLLOUT|'
+          rollout="^${separator}^JMS_BROKER_URL=${JMS_BROKER_URL}"
+          rollout+="${separator}CLIENT_SYSTEM_PROJECTS_URL=${CLIENT_SYSTEM_PROJECTS_URL}"
+          rollout+="${separator}IAP_AUDIENCE=${IAP_AUDIENCE}"
+          gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" \
+            --update-env-vars "$rollout" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+      - name: Smoke-test the load balancer health route
+        shell: bash
+        run: |
+          url="https://$HEALTH_HOST/health"
+          for attempt in {1..12}; do
+            if status=$(curl --silent --show-error --max-time 10 --output health.json --write-out '%{http_code}' "$url") &&
+              [[ "$status" == 200 ]] && jq --exit-status '.status == "UP"' health.json > /dev/null; then
+              echo "Load balancer health returned HTTP 200 and UP."
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 10; fi
+          done
+          echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP"
+          exit 1

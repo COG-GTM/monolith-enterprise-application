@@ -75,6 +75,16 @@ IAP routes. It verifies that seeded client 6 (which has no local projects)
 receives the stub's project via the bound client-system path. GitHub Actions
 runs the same smoke test on pull requests.
 
+### Cloud Run releases
+
+Pull requests run `Maven verify` (JDK 17) and `Container build and simulated DC
+smoke test` without Google Cloud credentials. Changes to `master` deploy to
+staging after both checks pass, once release automation is enabled. Production
+requires a manual run from `master` with **promote_to_production** selected,
+a successful staging deploy in that run, and approval on the GitHub
+`production` environment. Both stages use the images tested in that run.
+See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
+
 ### <a name="architecture"></a>Software Architecture
 
 Instead of using a Layered Architecture where you commonly have 3 layers with one directional flow, this project showcase
