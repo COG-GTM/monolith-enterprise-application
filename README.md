@@ -325,9 +325,11 @@ Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User write payloads use JSON request bodies, never a password in
-the URL or form parameters. Cloud Run can record the request URL before the app
-rejects it, so clients must not include passwords in URLs even for requests they
-expect to fail. The existing persistence limitation in `UserDaoImpl.saveUser` is unchanged.
+the URL or form parameters. Every app route rejects a `password` query parameter
+with HTTP 400 before routing, including case and percent-encoded variants.
+Clients must still keep passwords out of URLs because the edge can record the
+URL before the app sees it. The existing persistence limitation in
+`UserDaoImpl.saveUser` is unchanged.
 
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
@@ -397,8 +399,11 @@ java -jar -Xms256m -Xmx2048m target/Snowman.jar
 ### <a name="clustering"></a>Clustering
 
 Quartz instances sharing the same MySQL schema coordinate the reporting snapshot
-through a clustered JDBC JobStore. Existing trigger settings are persisted; changing the
-interval or start delay in the environment does not reschedule an already registered trigger.
+through a clustered JDBC JobStore. Workers check in every 7.5 seconds.
+A trigger at least 5 seconds late is treated as a misfire and advances to
+the next scheduled time rather than replaying missed ticks. Existing trigger
+settings are persisted; changing the interval or start delay in the environment
+does not reschedule an already registered trigger.
 
 See [Scalability](#scalability) for more info.
 

@@ -11,7 +11,6 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapp
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -19,7 +18,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,9 +25,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/user")
@@ -76,24 +71,6 @@ public class UserRestEndpoint {
             throw new ResponseStatusException(caller.admin() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN);
         }
         return ResponseEntity.ok().build();
-    }
-
-    @ModelAttribute
-    public void rejectPasswordInQuery(HttpServletRequest request) {
-        String query = request.getQueryString();
-        if (query == null) {
-            return;
-        }
-        try {
-            for (String parameter : query.split("[&;]")) {
-                String key = URLDecoder.decode(parameter.split("=", 2)[0], StandardCharsets.UTF_8);
-                if ("password".equalsIgnoreCase(key)) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-                }
-            }
-        } catch (IllegalArgumentException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        }
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

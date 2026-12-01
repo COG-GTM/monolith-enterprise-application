@@ -7,7 +7,11 @@ ALTER TABLE user
     MODIFY COLUMN email VARCHAR(320) NULL,
     ADD COLUMN iap_subject VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NULL,
     ADD UNIQUE KEY uq_user_iap_subject (iap_subject);
--- rollback SET @rollback_007_sql = IF(EXISTS(SELECT 1 FROM user WHERE iap_subject IS NOT NULL), 'DO 0', 'ALTER TABLE user DROP INDEX uq_user_iap_subject, DROP COLUMN iap_subject');
+-- rollback SET @rollback_007_sql = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject'), 'SELECT NOT EXISTS(SELECT 1 FROM user WHERE iap_subject IS NOT NULL) INTO @rollback_007_drop_column', 'SET @rollback_007_drop_column = 0');
+-- rollback PREPARE rollback_007 FROM @rollback_007_sql;
+-- rollback EXECUTE rollback_007;
+-- rollback DEALLOCATE PREPARE rollback_007;
+-- rollback SET @rollback_007_sql = IF(@rollback_007_drop_column, IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user' AND INDEX_NAME = 'uq_user_iap_subject'), 'ALTER TABLE user DROP INDEX uq_user_iap_subject, DROP COLUMN iap_subject', 'ALTER TABLE user DROP COLUMN iap_subject'), 'DO 0');
 -- rollback PREPARE rollback_007 FROM @rollback_007_sql;
 -- rollback EXECUTE rollback_007;
 -- rollback DEALLOCATE PREPARE rollback_007;

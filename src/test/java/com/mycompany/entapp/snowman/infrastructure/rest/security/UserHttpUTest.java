@@ -80,6 +80,7 @@ public class UserHttpUTest {
         IapIdentity identity = new IapIdentity(audiences, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
+            .addFilters(new PasswordQueryFilter())
             .addInterceptors(new UserIapInterceptor(identity))
             .setControllerAdvice(new UserRequestBodyLimit()).build();
     }
@@ -286,6 +287,22 @@ public class UserHttpUTest {
         mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, owner)).andExpect(status().isForbidden());
         verify(service, never()).deleteUser(1);
         verify(service, never()).findUser("1");
+    }
+
+    @Test
+    public void rejectsPasswordQueryParametersBeforeAuthenticationOrRouting() throws Exception {
+        for (String path : new String[]{"/user/1", "/client/1", "/health", "/unknown"}) {
+            for (String key : new String[]{"password", "Password", "PASSWORD", "%70assword", "pass%77ord", "%2570assword"}) {
+                mvc.perform(get(URI.create(path + "?first=ok&" + key + "=query-value")))
+                    .andExpect(status().isBadRequest());
+            }
+        }
+        mvc.perform(get(URI.create("/user/1?search=password%3Dvalue")))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(get(URI.create("/user/1?search=password%3Dvalue"))
+                .header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isOk());
+        mvc.perform(get("/unknown?search=password")).andExpect(status().isNotFound());
     }
 
     @Test

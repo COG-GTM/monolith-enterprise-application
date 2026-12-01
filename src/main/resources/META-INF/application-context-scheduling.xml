@@ -6,6 +6,7 @@
     <bean name="reportingSnapshotJob" class="org.springframework.scheduling.quartz.JobDetailFactoryBean">
         <property name="jobClass" value="com.mycompany.entapp.snowman.infrastructure.scheduling.ReportingSnapshotJob"/>
         <property name="durability" value="true" />
+        <property name="requestsRecovery" value="false"/>
     </bean>
 
     <bean id="simpleTrigger" class="org.springframework.scheduling.quartz.SimpleTriggerFactoryBean">
@@ -28,6 +29,8 @@
                 <prop key="org.quartz.threadPool.threadCount">${quartz.threadCount}</prop>
                 <prop key="org.quartz.jobStore.driverDelegateClass">org.quartz.impl.jdbcjobstore.StdJDBCDelegate</prop>
                 <prop key="org.quartz.jobStore.isClustered">true</prop>
+                <prop key="org.quartz.jobStore.clusterCheckinInterval">7500</prop>
+                <prop key="org.quartz.jobStore.misfireThreshold">5000</prop>
                 <prop key="org.quartz.jobStore.useProperties">true</prop>
             </props>
         </property>
