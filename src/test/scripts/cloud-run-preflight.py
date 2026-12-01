@@ -218,32 +218,50 @@ class CloudRunPreflightTest(unittest.TestCase):
         curl() {
           case "${!#}" in
             */health) printf '%s\\n' "$MOCK_HEALTH"; [[ "$FAIL_PROBE" != health ]] ;;
-            */app/info) printf '%s\\n' "$MOCK_INFO"; [[ "$FAIL_PROBE" != info ]] ;;
+            */app/info)
+              [[ "$5 $7 $8" == "--output --write-out %{http_code}" ]] || return 1
+              printf '%s\\n' "$MOCK_INFO" > "$6"
+              printf '%s' "$MOCK_INFO_STATUS"
+              [[ "$FAIL_PROBE" != info ]] ;;
             *) return 1 ;;
           esac
         }
-        python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance --expected-revision snowman-ci-maintenance-probe" ]]; }
+        python3() {
+          if [[ "$1" == -c ]]; then command python3 "$@"
+          else [[ "$*" == "scripts/dc/smoke.py --maintenance --expected-revision snowman-ci-maintenance-probe" ]]
+          fi
+        }
         """
         health = {"status": "UP", "revision": "snowman-ci-release-probe"}
+        valid_info = {"id": 1, "version": "1.0.0"}
         cases = (
-            (health, {"version": "1.0.0"}, "", True),
-            (dict(health, revision="stale"), {"version": "1.0.0"}, "", False),
-            ({"status": "UP"}, {"version": "1.0.0"}, "", False),
-            (health, {"status": "DRAINED"}, "", False),
-            (health, {"version": "1.0.0"}, "health", False),
-            (health, {"version": "1.0.0"}, "info", False),
-            ([health], {"version": "1.0.0"}, "", False),
-            (health, [{"version": "1.0.0"}], "", False),
+            (health, valid_info, "200", "", True),
+            (health, dict(valid_info, version=None), "200", "", True),
+            (dict(health, revision="stale"), valid_info, "200", "", False),
+            ({"status": "UP"}, valid_info, "200", "", False),
+            (health, {"status": "DRAINED"}, "200", "", False),
+            (health, valid_info, "200", "health", False),
+            (health, valid_info, "200", "info", False),
+            ([health], valid_info, "200", "", False),
+            (health, [valid_info], "200", "", False),
+            (health, valid_info, "201", "", False),
+            (health, valid_info, "503", "", False),
+            (health, {"version": "1.0.0"}, "200", "", False),
+            (health, {"id": 1}, "200", "", False),
+            (health, dict(valid_info, version=1), "200", "", False),
+            (health, dict(valid_info, id="1"), "200", "", False),
+            (health, dict(valid_info, id=True), "200", "", False),
+            (health, dict(valid_info, id=1.0), "200", "", False),
         )
-        raw_cases = [(json.dumps(body), json.dumps(info), probe, ok) for body, info, probe, ok in cases]
-        raw_cases += [(f'null\n{json.dumps(health)}', '{"version":"1.0.0"}', "", False),
-                      (json.dumps(health), 'false\n{"version":"1.0.0"}', "", False)]
-        for body, info, fail_probe, success in raw_cases:
-            with self.subTest(body=body, info=info, fail_probe=fail_probe):
+        raw_cases = [(json.dumps(body), json.dumps(info), code, probe, ok) for body, info, code, probe, ok in cases]
+        raw_cases += [(f'null\n{json.dumps(health)}', json.dumps(valid_info), "200", "", False),
+                      (json.dumps(health), f'false\n{json.dumps(valid_info)}', "200", "", False)]
+        for body, info, code, fail_probe, success in raw_cases:
+            with self.subTest(body=body, info=info, code=code, fail_probe=fail_probe):
                 result = subprocess.run(
                     ["bash", "-c", mock + script],
                     env={**os.environ, "MOCK_HEALTH": body, "MOCK_INFO": info,
-                         "FAIL_PROBE": fail_probe},
+                         "MOCK_INFO_STATUS": code, "FAIL_PROBE": fail_probe},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(not success), result.stdout + result.stderr)

@@ -150,8 +150,21 @@ jobs:
             http://127.0.0.1:8090/health |
             jq -es --arg revision "$revision" \
               'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' > /dev/null
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8090/app/info |
-            jq -es 'length == 1 and (.[0] | type == "object" and has("version"))' > /dev/null
+          app_info=$(mktemp)
+          trap 'rm -f "$app_info"' EXIT
+          status=$(curl --silent --show-error --max-time 5 --output "$app_info" \
+            --write-out '%{http_code}' http://127.0.0.1:8090/app/info)
+          [[ "$status" == 200 ]] || { echo "::error::Expected /app/info HTTP 200, got $status"; exit 1; }
+          python3 -c '
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as body:
+              info = json.load(body)
+          if (not isinstance(info, dict) or type(info.get("id")) is not int or "version" not in info
+                  or (info["version"] is not None and not isinstance(info["version"], str))):
+              raise SystemExit("/app/info did not return app-info JSON")
+          ' "$app_info"
           echo "Production image normal startup passed (/health UP for $revision and /app/info 200)"
           revision=snowman-ci-maintenance-probe
           start_release true "$revision"
