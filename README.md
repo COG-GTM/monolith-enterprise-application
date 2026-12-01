@@ -1002,7 +1002,11 @@ these controls and the binlog audit in staging before production.
    the Cloud Run API 5xx snooze. End the synthetic paging snooze after a
    fresh passing main-host probe through DC. If post-switch verification
    fails, freeze DC writes and set `dc_failback.route_api = false` while
-   keeping public health on DC and the Cloud SQL fence active. Do not
+   keeping public health on DC and the Cloud SQL fence active. As part of
+   that rollback, end both failback snoozes if still active, before applying
+   the API route change. Confirm in Cloud Monitoring that the Cloud Run API
+   backend 5xx and main signed-in IAP synthetic paging policies are both
+   enabled and no longer snoozed, so the restored API route is covered. Do not
    restore health routing to a fenced Cloud Run workload or reopen Cloud
    Run writes. Leave Cloud Run in maintenance during and after the shift
    so callers still reaching
