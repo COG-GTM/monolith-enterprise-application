@@ -1,5 +1,13 @@
 set -eu
 
+umask 077
+cd "$(mktemp -d)"
+
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signer.pem
+openssl pkey -in signer.pem -pubout -outform DER -out signer.der
+install -m 0400 signer.pem /iap-private/
+install -m 0444 signer.der /iap-public/
+
 valid_tls() {
     [ -s "$1/ca.crt" ] && [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] &&
         openssl x509 -in "$1/ca.crt" -noout -checkend 86400 &&
@@ -20,9 +28,6 @@ if [ -s /app-trust/cacerts ] && valid_tls /client-system-tls && valid_tls /mysql
    valid_truststore /client-system-tls/ca.crt; then
     exit 0
 fi
-
-umask 077
-cd "$(mktemp -d)"
 
 openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
     -subj '/CN=Snowman local DC CA' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
