@@ -381,8 +381,9 @@ in `activemq` mode, then sends the same message to Pub/Sub. Use this mode during
 rollback window, while payroll, invoice and notification consumers stay subscribed
 on JMS. If ActiveMQ fails, the error propagates and nothing is sent to Pub/Sub. If
 Pub/Sub fails or does not confirm in time after ActiveMQ accepted the message, the
-app logs an error and the call still succeeds, so a retry cannot send the JMS message
-twice. A timed-out publish may still reach Pub/Sub later, and a subscription check
+app logs an error and the call still succeeds, so a Pub/Sub failure never makes the
+caller retry and resend the JMS message. A caller that gives up during the Pub/Sub wait
+(up to `PUBSUB_PUBLISH_TIMEOUT_MS`) and retries still sends it to ActiveMQ again. A timed-out publish may still reach Pub/Sub later, and a subscription check
 cannot rule that out, so any replay can deliver it twice. `correlationId` names the
 employee or client, not the message, so it cannot de-duplicate: Pub/Sub consumers
 must tolerate receiving the same update twice.
