@@ -2291,9 +2291,23 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    and the write deny before ending both snoozes. Then drain and stop
    the DC app and confirm its JVM has exited.
 
+With `return_api_read_only = true` and routine writes still frozen, use
+an approved probe table on Cloud SQL whose database and table are not
+excluded by the live reverse channel's replication filters. Verify the
+filters with the version-specific channel status command above; do not use
+any of the excluded system schemas. Confirm a run-specific marker is absent
+on both databases. In one transaction, insert and commit just that marker
+on Cloud SQL. Record the transaction's GTID from the source binlog and require
+DC MySQL to have executed it and contain the exact marker row. Then delete
+only that marker on Cloud SQL in a separate committed transaction. Record
+its GTID, verify DC executed both GTIDs with `GTID_SUBSET` against
+`@@GLOBAL.gtid_executed`, and confirm the marker is absent on both databases.
+Do not treat GTID execution alone as proof that the row change replicated.
+
 Recheck that both reverse-replication threads are running without errors,
 DC still contains the return GTID boundary, and lag is zero. Keep writes
-frozen and the write denies on if any check fails. Only then set
+frozen and the write denies on if any marker or replication check fails.
+Only then set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant. Then resume
