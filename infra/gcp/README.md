@@ -1463,6 +1463,12 @@ live: non-GET/HEAD requests receive HTTP 502. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+When a CI deploy account is configured, this apply also grants it
+`compute.securityPolicies.get` while the return write block is enabled.
+Cloud Armor policies do not expose resource-level IAM or a supported
+resource-name condition for policy gets, so this one read permission is
+bound at project scope. CI can describe the `snowman` policy and check for
+the non-preview priority-10 `deny(502)`; it cannot list or modify policies.
 
 The return job calls a tagged `run.app` URL; do not assume it works with
 the default URL disabled. Set `return_tag_access = "prepared"` in a
@@ -1558,19 +1564,25 @@ revision, routing, traffic allocation, or edge policy:
 ```sh
 terraform apply \
   -target='google_cloud_run_v2_job_iam_member.return_verification' \
+  -target='google_cloud_run_v2_job_iam_member.ci_return_verification' \
   -target='google_cloud_run_v2_service_iam_member.return_verification'
 ```
 
 After IAM propagation and the pre-execution tag check, the designated
-operator runs the stored job, without overrides:
+operator or configured CI deploy account runs the stored job, without
+overrides:
 
 ```sh
 gcloud run jobs execute snowman-return-verification --async \
   --project=PROJECT_ID --region=REGION
 ```
 
-Use an approved read-only observer to verify the execution succeeded and
-check its logs. Require job success: authenticated HTTPS `GET /health` returns HTTP 200
+Only the verifier job grants CI job execution and execution get/list;
+there is no execution override, cancel, or job update grant. CI can use
+`gcloud run jobs executions list --job=snowman-return-verification` and
+`gcloud run jobs executions describe EXECUTION` for that execution. Use
+an approved observer with existing logs access to check the probe logs.
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
 expected app-info JSON shape, with no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs and a fresh check-in in
@@ -1584,7 +1596,7 @@ app or resume its scheduler while the Cloud Run scheduler could be active.
 On success or failure, first clear `return_verification_target` and use
 the same targets above (include
 `-target=google_cloud_run_v2_job.return_verification` explicitly when
-removing the job) to remove the job and both temporary IAM grants.
+removing the job) to remove the job and its temporary IAM grants.
 Verify the live grants are gone. Remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
 restoring any public invoker. Verify the live service has no tags and
@@ -1624,6 +1636,7 @@ apply. Confirm public health and signed-in reads on DC; keep writes frozen
 and investigate. Only after the routes and post-switch checks have passed,
 drain and stop the DC app and verify its JVM has exited. Then set
 `return_api_read_only = false`
-and interactively apply the Cloud Run API policy change. Then resume
+and interactively apply the Cloud Run API policy change and remove the
+temporary Cloud Armor read grant. Then resume
 client writes and CI. Restore any needed revision tags only after verifying
 which revisions they expose.

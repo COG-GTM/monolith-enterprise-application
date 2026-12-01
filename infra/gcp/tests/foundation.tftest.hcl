@@ -805,9 +805,10 @@ run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 
   variables {
-    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
-    return_tag_access         = "private"
-    return_api_read_only      = true
+    return_verification_image       = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access               = "private"
+    return_api_read_only            = true
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
     return_verification_target = {
       tag_url           = "https://return-check---snowman-example-uc.a.run.app"
       service_url       = "https://snowman-example-uc.a.run.app"
@@ -823,6 +824,18 @@ run "verify_return_revision_while_blocking_api_writes" {
       email  = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
       member = "serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
     }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_return_verification[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiReturnVerification" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_return_security_policy_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiReturnSecurityPolicyReader" }
   }
 
   assert {
@@ -845,6 +858,30 @@ run "verify_return_revision_while_blocking_api_writes" {
       one(google_cloud_run_v2_job_iam_member.return_verification).member == var.return_verification_target.invoker_member
     )
     error_message = "Grant only job-scoped Invoker, which excludes run.jobs.runWithOverrides, to the designated verifier operator."
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_return_verification).permissions == toset([
+        "run.jobs.get", "run.jobs.run", "run.executions.get", "run.executions.list"
+      ]) &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).name == one(google_cloud_run_v2_job.return_verification).name &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).role == one(google_project_iam_custom_role.ci_return_verification).name &&
+      one(google_cloud_run_v2_job_iam_member.ci_return_verification).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "CI may execute only the verifier job without overrides and read its executions."
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_return_security_policy_reader).permissions == toset(["compute.securityPolicies.get"]) &&
+      one(google_project_iam_member.ci_return_security_policy_reader).project == var.project_id &&
+      one(google_project_iam_member.ci_return_security_policy_reader).role == one(google_project_iam_custom_role.ci_return_security_policy_reader).name &&
+      one(google_project_iam_member.ci_return_security_policy_reader).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "CI may get the Cloud Armor policy during return, but not list or modify policies."
   }
 
   assert {
@@ -1013,6 +1050,14 @@ run "empty_dms_destination" {
   assert {
     condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
     error_message = "A disabled job must not grant the configured deployer access to the job or its runtime identity."
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job_iam_member.ci_return_verification) == 0 &&
+      length(google_project_iam_member.ci_return_security_policy_reader) == 0
+    )
+    error_message = "CI must not receive the temporary verifier or Cloud Armor grants outside the return."
   }
 
   override_resource {
