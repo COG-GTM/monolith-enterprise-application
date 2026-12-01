@@ -158,12 +158,11 @@ jobs:
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
-          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
           gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
             jq --exit-status --arg revision "$RELEASE_REVISION" '
-              .status.latestReadyRevisionName == $revision and
               ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
             ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
       - name: Smoke-test the load balancer health route

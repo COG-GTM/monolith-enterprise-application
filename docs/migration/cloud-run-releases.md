@@ -66,6 +66,6 @@ does not change ingress; enforce the required ingress through GCP policy.
    variables; the existing network, runtime accounts, database config and
    secret references are preserved. Reconcile the digests from the run
    summary with Terraform before the next apply and review the plan so it
-   doesn't remove the rollout configuration. An unsuccessful health check
+   doesn't remove the rollout configuration or undo the traffic pin. An unsuccessful health check
    fails the workflow and blocks promotion; it does not roll back a revision
    or a completed schema change.
