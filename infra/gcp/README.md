@@ -289,6 +289,8 @@ DNS/TLS, app, database and Slack destination are ready:
    gate: verify DC MySQL has GTID mode and consistency enforcement on.
    Require zero lag, no errors, and evidence DMS has applied through the
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
+   Rehearse the MySQL version and live maintenance deny-period checks
+   before the cutover freeze, and recheck versions after promotion.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
    Verify the required sink exclusions before the first apply that enables
    primary request logging. Apply `cutover_api_read_only = true` before
@@ -370,19 +372,33 @@ DNS/TLS, app, database and Slack destination are ready:
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
-   DC read-only and its listener serving public health with Quartz disabled.
+   the DC listener serving health and reads while draining and stopping
+   DC Quartz, then fence DC writes and capture the GTID and binlog boundary.
+   Rehearse the operator-managed DMS job to a fresh Cloud SQL target. Use
+   the runbook's live version and maintenance deny-period checks before
+   the freeze, and recheck versions after promotion before rebuilding
+   reverse replication. Require fresh zero lag, no errors, containment
+   of the full fenced DC GTID set, and proof the destination applier
+   reached the fenced DC binlog position before promotion.
    Verify `return_api_read_only = true` blocks writes on the primary and,
    when configured, the pre-DNS Cloud Run API backends.
    Keep Cloud Run traffic pinned to maintenance while following that procedure
    to check the tag mapping and resolved image digest, run the in-VPC job
-   with its Terraform-configured inputs and no execution overrides, and
+   as the dedicated verifier (not a probe, IAP caller, admin, or writer),
+   with no overrides and only GET checks of `/health` and `/app/info`, and
    promote the verified revision before clearing the verifier target.
-   Confirm a fresh Quartz check-in after the handoff. Remove the tag and disable
-   the default URL before restoring Cloud Run routes. Keep public uptime
-   active. Confirm the return procedure switches from the temporary
+   Confirm a fresh Quartz check-in after verifier cleanup. Keep public
+   health routed to DC during prepared and private tag access; remove the
+   tag, disable the default URL, and restore the Cloud Run health invoker
+   before restoring Cloud Run routes. Keep public uptime and DC API 5xx
+   active; verify the maintenance snooze covers the route change and
+   post-switch checks. Confirm the return procedure switches from the temporary
    maintenance pin to 100% following latest on the verified revision.
-   If configured, require a fresh main-host probe pass on that revision
-   before lifting the temporary write deny.
+   Require fresh public uptime and signed-in checks, including the main
+   monitor if configured. Before lifting the write deny, confirm the
+   serving DC JVM has exited and DC reverse replication executed both
+   marker GTIDs and applied the marker insert and delete. Rehearse retiring
+   the reverse replica before permanent DC shutdown at rollback-window closure.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -394,6 +410,17 @@ DNS/TLS, app, database and Slack destination are ready:
    `/health` probe, which uses a separate health backend. A signed-in
    `/health` request on a retained hostname uses the API backend and
    contributes to the SLOs when that API backend is Cloud Run.
+   The public uptime check matches the JSON status, not an origin header,
+   so it works on either backend. During each handoff, check exact
+   `/health` on the primary and any configured pre-DNS hostname: require
+   exactly one `X-Snowman-Health-Origin: cloud-run` header for Cloud Run
+   and correlate DC responses with the DC listener log instead. The Cloud
+   Run health backend throttles aggregate GET/HEAD traffic at 60 requests
+   per 60 seconds. Count all checker locations and manual requests when
+   verifying headroom; the one-minute uptime check is low-volume and
+   the signed-in monitors call `/app/info`, not `/health`. A health
+   throttle 429 can fail uptime but does not enter the API backend SLOs
+   or the API 5xx numerator.
    Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
    outside the failback window and confirm the on-call reminder and next
    rotation deadline.

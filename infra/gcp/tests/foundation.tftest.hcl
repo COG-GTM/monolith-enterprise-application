@@ -2575,6 +2575,13 @@ run "failback_prepares_dc_without_switching_health" {
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "before applying the Cloud Armor fence on the forced path") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "while return tag access is prepared or private") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "X-Snowman-Health-Origin: cloud-run") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "aggregate 60-per-60-second Cloud Armor throttle") &&
+      alltrue([for alert in google_monitoring_alert_policy.slo_burn :
+        strcontains(one(alert.documentation).content, "maintenance_snooze_policy_names") &&
+        strcontains(one(alert.documentation).content, "applied both marker transactions")
+      ]) &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "End the failback snooze before applying the route rollback.") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "For either rollback, apply dc_failback.route_api = false and leave /health on DC.") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "API maintenance response for planned rollback or HTTP 502 for forced rollback with the Cloud Armor fence active") &&

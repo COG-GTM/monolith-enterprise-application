@@ -176,6 +176,10 @@ Restore the workload grants on return while the applicable API fence is
 still in place. The fence does not change the replication account. Rehearse the
 binlog audit and the [DC private writer firewall checks](../../infra/gcp/README.md#signed-in-dc-user-read-canary)
 in staging before relying on them in production.
+For cutover and return, follow the foundation's pre-freeze MySQL version
+and maintenance deny-period gates and verify live versions again after
+promotion. The optional Terraform deny period (at most 90 days) protects
+the planned rollback window; it does not replace version checks or paging.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains
@@ -206,16 +210,25 @@ keep Cloud Run traffic pinned to maintenance and keep the DC listener
 serving public traffic on a read-only, Quartz-disabled instance until the
 verified Cloud Run revision is pinned for promotion. The
 return procedure verifies the tag mapping and image digest separately from
-the in-VPC job's HTTP checks. Neither replaces the Quartz check.
+the in-VPC job's HTTP checks. The distinct verifier identity is not in IAP,
+admin or writer grants. Its fixed job sends only GET to `/health` and
+`/app/info` without execution overrides. Neither check replaces the Quartz
+check. Drain DC Quartz before fencing DC and capturing the final boundary.
+The operator-managed DMS job to a fresh Cloud SQL target must show zero
+lag, no errors, full DC GTID containment and destination application
+through the fenced binlog position before promotion.
 Public uptime and the main-host probe continue checking DC
 until the routes move to the verified revision; do not restore the
-API route to the maintenance revision during promotion. The outage fence
+API route to the maintenance revision during promotion. Keep public health
+on DC while tag access is prepared or private. The outage fence
 returns HTTP 502 to the main-host probe when that API route points to
 fenced Cloud Run, but does not intercept public health. Neither monitor
 checks the private tag. After
 the verified revision takes 100% of traffic, require fresh public uptime,
 a direct signed-in read from each production API caller, and a fresh main-host
-probe pass if configured, before lifting the temporary API write deny. End the snooze only
+probe pass if configured. Keep the temporary API write deny until the
+serving DC JVM exits and reverse replication has applied both marker
+transactions. Retire that replica before permanent DC shutdown. End the snooze only
 after the applicable checks pass on the serving API, unless it has expired. Public
 uptime and DC API backend 5xx remain unsnoozed.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
@@ -223,6 +236,11 @@ count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend
 and do not count against its SLOs. IAP grants for
 ordinary callers exist on both backends before routing changes.
+The public uptime matcher deliberately ignores the origin header so either
+backend can pass. For manual verification, only the Cloud Run health backend
+sets `X-Snowman-Health-Origin: cloud-run`; correlate DC health with the
+DC listener logs. Its aggregate Cloud Run health throttle can return 429
+and fail uptime, but that response is not an API backend SLO error.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. The foundation creates a
 separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the
