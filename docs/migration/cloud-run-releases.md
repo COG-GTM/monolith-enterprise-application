@@ -868,13 +868,18 @@ probes, never evidence of health.
    active. Require each production employee reader to use its own
    production IAP credential for `GET /employee/{id}` through the primary
    IAP backend on the new load balancer. With `PRIMARY_HOST` set to
-   Terraform's `domain`, reuse the new `LB_IP` from the probe above:
+   Terraform's `domain`, reuse the new `LB_IP` from the probe above.
+   Use Bash and curl 7.55+ to read the header from stdin, not argv:
 
-   ```sh
-   curl --silent --show-error --noproxy '*' \
-     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
-     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
-     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```bash
+   (
+     set +x
+     curl --silent --show-error --noproxy '*' \
+       --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+       --header @- \
+       --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}" \
+       <<< "Authorization: Bearer ${IAP_ID_TOKEN}"
+   )
    ```
 
    Require trusted TLS, HTTP 200 without redirects, and the expected
