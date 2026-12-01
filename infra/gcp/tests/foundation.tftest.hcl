@@ -307,6 +307,14 @@ run "monitor_signed_in_iap_read" {
 
   assert {
     condition = (
+      toset([for source in data.archive_file.iap_probe["read"].source : source.filename]) ==
+      toset(["index.js", "read.js", "package.json", "package-lock.json"])
+    )
+    error_message = "Package only the probe entry point, read handler, and npm manifests."
+  }
+
+  assert {
+    condition = (
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_AUDIENCE"] == output.iap_programmatic_client_id &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&

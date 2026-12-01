@@ -78,9 +78,15 @@ resource "google_artifact_registry_repository_iam_member" "iap_probe_build" {
 data "archive_file" "iap_probe" {
   for_each    = local.iap_probe
   type        = "zip"
-  source_dir  = "${path.module}/synthetics/iap-read"
   output_path = "${path.root}/.terraform/snowman-iap-probe.zip"
-  excludes    = ["node_modules"]
+
+  dynamic "source" {
+    for_each = toset(["index.js", "read.js", "package.json", "package-lock.json"])
+    content {
+      filename = source.value
+      content  = file("${path.module}/synthetics/iap-read/${source.value}")
+    }
+  }
 }
 
 resource "google_storage_bucket" "iap_probe" {
