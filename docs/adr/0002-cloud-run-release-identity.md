@@ -31,11 +31,12 @@ executing the job. For the first cutover, require a read-only
 `liquibase status --verbose` against the DMS destination before stopping
 forward replication or promoting. Repeatable Quartz validation (008) is
 expected to be listed even if already applied; no other changeset may be
-pending. After promotion, repeat the check; the approver records the digest
-of the exact image that passed against the promoted database. Neither status
-check runs 008. If either check fails or lists anything other than repeatable
-008, stop the cutover without running `update`. This gate requires the #90
-head carrying #89 `45938be`. Run `update` with the approved digest.
+pending. Verify separately that 008 is recorded in `DATABASECHANGELOG` as
+`EXECUTED` or `RERAN`. After promotion, repeat both checks; the approver
+records the digest of the exact image that passed against the promoted
+database. Neither status check runs 008. If any check fails, stop the
+cutover without running `update`. This gate requires the #90 head carrying
+#89 `45938be`. Run `update` with the approved digest.
 It must succeed against the promoted database before app rollout or
 unfreezing writes.
 

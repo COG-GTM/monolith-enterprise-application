@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
@@ -177,6 +178,80 @@ public class EnterpriseApplicationUTest {
                 .andExpect(handler().methodName("checkStatus"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("{\"status\":\"UP\"}"));
+        }
+    }
+
+    @Test
+    public void cloudRunMaintenanceRejectsWritesAndServesDatabaseHealth() throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var connector = Pattern.compile("Started ServerConnector[^\n]*\\{[^{}]*:(\\d+)\\}");
+        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        for (String quartz : new String[]{"false", "true"}) {
+            Path output = files.newFile().toPath();
+            var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName())
+                .redirectErrorStream(true).redirectOutput(output.toFile());
+            var env = command.environment();
+            env.remove("JDK_JAVA_OPTIONS");
+            env.remove("JAVA_TOOL_OPTIONS");
+            env.remove("_JAVA_OPTIONS");
+            env.remove("IAP_AUDIENCE");
+            env.put("K_SERVICE", "snowman");
+            env.remove("K_REVISION");
+            env.put("MAINTENANCE_MODE", "true");
+            env.put("USER_OWNERSHIP_ENFORCED", "true");
+            env.put("QUARTZ_ENABLED", quartz);
+            env.put("PORT", "0");
+            env.put("LOG_LEVEL", "INFO");
+            env.put("JDBC_DRIVER_CLASS_NAME", "org.h2.Driver");
+            env.put("JDBC_URL", "jdbc:h2:mem:cloud_run_maintenance");
+            env.put("JDBC_USERNAME", "sa");
+            env.put("JDBC_PASSWORD", "fixture");
+            var process = command.start();
+            try {
+                int port = 0;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (process.isAlive() && System.nanoTime() < deadline) {
+                    var match = connector.matcher(Files.readString(output));
+                    if (match.find()) {
+                        port = Integer.parseInt(match.group(1));
+                        break;
+                    }
+                    Thread.sleep(25);
+                }
+                assertTrue(Files.readString(output), port > 0);
+                assertMaintenanceResponse(client, port, "GET", "/health", 200, "{\"status\":\"UP\"}");
+                assertMaintenanceResponse(client, port, "POST", "/user/update", 503, "{\"status\":\"DRAINED\"}");
+                assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 503, "{\"status\":\"DRAINED\"}");
+                assertMaintenanceResponse(client, port, "GET", "/client/1", 503, "{\"status\":\"DRAINED\"}");
+            } finally {
+                process.destroy();
+                if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    process.waitFor(5, TimeUnit.SECONDS);
+                }
+            }
+        }
+    }
+
+    private static void assertMaintenanceResponse(HttpClient client, int port, String method, String path,
+            int status, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(Duration.ofSeconds(5)).method(method, HttpRequest.BodyPublishers.noBody()).build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(method + " " + path, status, response.statusCode());
+        assertEquals(method + " " + path, body, response.body());
+    }
+
+    public static class MaintenanceProbe {
+        public static void main(String[] args) throws Exception {
+            try (var connection = DriverManager.getConnection(System.getenv("JDBC_URL"),
+                    System.getenv("JDBC_USERNAME"), System.getenv("JDBC_PASSWORD"));
+                    var statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE app_info (version VARCHAR(20))");
+                statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
+                EnterpriseApplication.main(args);
+            }
         }
     }
 

@@ -95,10 +95,10 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline, including direct user access with ownership
-enforcement off, as on the pre-cutover DC. Only Compose uses the test app
-target: the certs service generates an ES256 signing key in local volumes,
-and the app receives only its public key.
+current HTTP endpoint baseline, including signed user reads and legacy direct
+writes with ownership enforcement off, as on the pre-cutover DC. Only Compose
+uses the test app target: the certs service generates an ES256 signing key in
+local volumes, and the app receives only its public key.
 The key is reused across restarts. To rotate or recover it, bring down the
 stack without `--volumes` so Compose removes the containers but preserves MySQL
 data. Then remove only the two IAP volumes for the current Compose project and
@@ -134,8 +134,9 @@ For every production release, the approver must set
 For the first cutover, use the digest of the image that passed
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. Stop the cutover if status fails or lists any other changeset.
-Status does not validate the Quartz schema. This gate requires the #90
+listed. Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
+`DATABASECHANGELOG`. If either check fails, stop the cutover without running
+`update`. Status does not validate the Quartz schema. This gate requires the #90
 container changes carrying #89 `45938be`, which makes 008 run on every
 `liquibase update`. After promotion, require the job's `update` to pass
 before rolling out the app or unfreezing writes.
@@ -414,12 +415,16 @@ DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 incompatible Quartz tables and backfill `user.iap_subject` for verified owner
 mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
-even when ownership enforcement is off. Migrate legacy GET callers of
+even when ownership enforcement is off. Move callers that read `/user`
+directly on DC Jetty to an IAP-protected endpoint and verify each caller is
+the owner or an allowed admin. Migrate legacy GET callers of
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively. Explicitly set
 `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
-callers can still reach `/user` directly on DC Jetty.
+callers can still send `/user` writes directly to DC Jetty. Reads still
+require a verified IAP assertion and the owner-or-admin check; unsigned
+reads return HTTP 401.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -436,9 +441,9 @@ restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, DC rejects application writes, and DMS has caught
 up through the last DC write. While forward replication is still active,
 run `liquibase status --verbose` against the DMS destination with a read-only
-account. Do not promote unless repeatable 008 is the only pending changeset.
-After promotion
-and before switching DNS, repeat the status check and record the exact image
+account. Do not promote unless repeatable 008 is the only pending changeset
+and its execution is already recorded in `DATABASECHANGELOG`. After promotion
+and before switching DNS, repeat both checks and record the exact image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 for both pending-changeset checks and the required post-promotion
@@ -461,9 +466,10 @@ application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
 Do not run the separate Liquibase job as part of starting the drained app.
 Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values are invalid.
 
-With `USER_OWNERSHIP_ENFORCED=true` (the default), all `/user` operations
-require a verified Google-signed IAP assertion before JSON
-is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
+All `/user` reads require a verified Google-signed IAP assertion. With
+`USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
+before request bodies are parsed. When enforcement applies, reads, updates,
+and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
 For Cloud Run, Terraform sets the runtime `IAP_AUDIENCE` from its `iap_audience`
@@ -522,7 +528,16 @@ administrator applies and verifies both users' MySQL grants before any
 Liquibase run.
 
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
-Java connector. Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and
+Java connector. Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
+to `src/main/resources/db/liquibase-changelog-schema.xml` and set
+`LIQUIBASE_SEARCH_PATH=/liquibase/changelog`. The image must preserve the
+`src/main/resources/db/` directory and its `changelog/` subdirectory under
+that search root. This preserves the same changeset filenames Maven records
+in `DATABASECHANGELOG`: Maven's `liquibase.properties` uses the same root
+changelog with a leading slash, which Liquibase normalizes away. Loading
+the files relative to a different root (for example, `db/` on the classpath)
+can make replicated changesets appear pending even if their IDs and authors match.
+Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and
 `LIQUIBASE_COMMAND_USERNAME` for the job's IAM database user. Leave
 `LIQUIBASE_COMMAND_PASSWORD` unset: the connector's
 [MySQL IAM integration test](https://github.com/GoogleCloudPlatform/cloud-sql-jdbc-socket-factory/blob/v1.31.1/jdbc/mysql-j-8/src/test/java/com/google/cloud/sql/mysql/JdbcMysqlJ8IamAuthIntegrationTests.java)

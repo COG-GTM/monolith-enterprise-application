@@ -24,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
@@ -32,9 +33,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 public class ClientSystemHttpConfigurationUTest {
 
@@ -56,19 +54,28 @@ public class ClientSystemHttpConfigurationUTest {
     private static void runInFork(String check) throws Exception {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var command = new ProcessBuilder(java, "-cp", classpath, RetryProbe.class.getName(), check).inheritIO();
+        var command = new ProcessBuilder(java, "-cp", classpath, RetryProbe.class.getName(), check);
         command.environment().remove("JDK_JAVA_OPTIONS");
         command.environment().remove("JAVA_TOOL_OPTIONS");
         command.environment().remove("_JAVA_OPTIONS");
-        var process = command.start();
+        Path output = Files.createTempFile("snowman-http-retry-", ".log");
         try {
-            assertTrue("HTTP check timed out: " + check, process.waitFor(20, TimeUnit.SECONDS));
-            assertEquals("HTTP check failed: " + check, 0, process.exitValue());
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
+            var process = command.redirectErrorStream(true).redirectOutput(output.toFile()).start();
+            try {
+                if (!process.waitFor(20, TimeUnit.SECONDS)) {
+                    throw new AssertionError("HTTP check timed out: " + check + "\n" + Files.readString(output));
+                }
+                if (process.exitValue() != 0) {
+                    assertEquals("HTTP check failed: " + check + "\n" + Files.readString(output), 0, process.exitValue());
+                }
+            } finally {
+                if (process.isAlive()) {
+                    process.destroyForcibly();
+                    process.waitFor(5, TimeUnit.SECONDS);
+                }
             }
+        } finally {
+            Files.deleteIfExists(output);
         }
     }
 
@@ -111,26 +118,14 @@ public class ClientSystemHttpConfigurationUTest {
     }
 
     private static void checkRetryLogging() throws Exception {
+        var clientService = new ClientServiceImpl();
+        ReflectionTestUtils.setField(clientService, "clientRepository", new RetryClientRepository());
+        ReflectionTestUtils.setField(clientService, "clientSystemHttpClient",
+            new ClientSystemHttpConfiguration().clientSystemHttpClient(2000));
+
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         try (var socket = new ServerSocket(0, 1, loopback)) {
             socket.setSoTimeout(5000);
-            var attempts = new AtomicInteger();
-            var upstream = CompletableFuture.runAsync(() -> {
-                try {
-                    serveProjectResponse(socket, attempts);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
-
-            var clientService = new ClientServiceImpl();
-            var repository = mock(ClientRepository.class);
-            var client = new Client();
-            client.setId(42);
-            when(repository.getClient(42)).thenReturn(client);
-            ReflectionTestUtils.setField(clientService, "clientRepository", repository);
-            ReflectionTestUtils.setField(clientService, "clientSystemHttpClient",
-                new ClientSystemHttpConfiguration().clientSystemHttpClient(2000));
             ReflectionTestUtils.invokeMethod(clientService, "setProjectsUrl",
                 "http://127.0.0.1:" + socket.getLocalPort() + "/client/{clientId}/projects");
 
@@ -141,6 +136,14 @@ public class ClientSystemHttpConfigurationUTest {
             logger.addAppender(logs);
             logger.setLevel(Level.WARN);
             try {
+                var attempts = new AtomicInteger();
+                var upstream = CompletableFuture.runAsync(() -> {
+                    try {
+                        serveProjectResponse(socket, attempts);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
                 var projects = clientService.getClient(42).getProjects();
                 upstream.get(5, TimeUnit.SECONDS);
                 assertEquals(2, attempts.get());
@@ -154,6 +157,36 @@ public class ClientSystemHttpConfigurationUTest {
                 logger.detachAppender(logs);
                 logs.stop();
             }
+        }
+    }
+
+    private static class RetryClientRepository implements ClientRepository {
+        @Override
+        public Client getClient(int clientId) {
+            assertEquals(42, clientId);
+            var client = new Client();
+            client.setId(clientId);
+            return client;
+        }
+
+        @Override
+        public boolean clientExists(int clientId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void createClient(Client client) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateClient(Client client) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void deleteClient(int clientId) {
+            throw new UnsupportedOperationException();
         }
     }
 

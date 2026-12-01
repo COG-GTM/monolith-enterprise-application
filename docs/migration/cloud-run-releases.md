@@ -169,14 +169,15 @@ required ingress through GCP policy.
    Quartz validation in changeset 008. Liquibase lists repeatable 008 as
    pending even when DMS has copied its execution history. Keep forward
    replication active: do not promote unless status succeeds and lists only
-   repeatable 008. After promotion,
+   repeatable 008. Separately verify 008 is already recorded in
+   `DATABASECHANGELOG` as `EXECUTED` or `RERAN`; status alone cannot prove that.
+   After promotion,
    follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
-   repeat `liquibase status --verbose` against the promoted database and
-   require the same result.
-   If either check fails, does not list repeatable 008, or lists any other
-   changeset, stop the cutover;
-   do not run `update`. Before approving the deployment, the approver records
-   the digest of the exact image that passed the post-promotion status check in
+   repeat the status and execution-history checks against the promoted database
+   and require the same results.
+   If any check fails, stop the cutover; do not run `update`. Before approving
+   the deployment, the approver records the digest of the exact image that
+   passed the post-promotion checks in
    `APPROVED_LIQUIBASE_DIGEST`. The workflow token cannot verify which scope
    supplied the value. Before approving production, have a GitHub admin
    confirm the variable exists in the protected `production` environment

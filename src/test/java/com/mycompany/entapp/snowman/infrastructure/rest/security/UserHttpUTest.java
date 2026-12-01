@@ -48,6 +48,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -101,9 +102,15 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void legacyDcAllowsDirectUserAccessButKeepsPasswordAndCacheProtections() throws Exception {
-        var dc = userMvc("", UserOwnership.resolve("false", null));
-        String body = dc.perform(get("/user/1")).andExpect(status().isOk())
+    public void legacyDcAllowsDirectWritesButRequiresVerifiedOwnershipForReads() throws Exception {
+        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
+        dc.perform(get("/user/1")).andExpect(status().isUnauthorized());
+        dc.perform(head("/user/1")).andExpect(status().isUnauthorized());
+        dc.perform(get("/user/1").header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
+        verify(service, never()).findUser("1");
+        dc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, OWNER)))
+            .andExpect(status().isForbidden());
+        String body = dc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER))).andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
         assertFalse(body.contains("password"));
         assertFalse(body.contains("never-serialize-this"));
@@ -137,7 +144,7 @@ public class UserHttpUTest {
                 delete("/user/1/delete"));
             for (int i = 0; i < requests.size(); i++) {
                 var request = requests.get(i);
-                if (enforced) {
+                if (enforced || i == 0) {
                     request.header(ASSERTION_HEADER, owner);
                 }
                 String body = routes.perform(request).andExpect(status().isOk())
