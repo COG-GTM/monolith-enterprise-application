@@ -75,10 +75,10 @@ variable "jms_broker_url" {
 
   validation {
     condition = var.jms_broker_url == null ? true : alltrue([
-      for option in regexall("(?i)[?&;](?:nested\\.)?(?:socket\\.)?verifyHostName=([^&#;),]*)", var.jms_broker_url) :
-      lower(option[0]) == "true"
+      for option in regexall("(?i)[?&](?:nested\\.)?(?:(?:socket|transport)\\.)?verifyHostName=([^&#),]*)", var.jms_broker_url) :
+      option[0] == "true"
     ])
-    error_message = "Broker TLS hostname verification must stay enabled. Omit verifyHostName and socket.verifyHostName options or set them to true, including nested failover options."
+    error_message = "Broker TLS hostname verification must stay enabled. Omit verifyHostName, socket.verifyHostName, and transport.verifyHostName options or set them to exactly true, including nested failover options."
   }
 }
 
