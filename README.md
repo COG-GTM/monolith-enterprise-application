@@ -359,9 +359,19 @@ stop Quartz on older revisions. During failback:
 
 1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
    serving HTTP without creating a scheduler or accessing the Quartz tables.
-2. Route 100% of Cloud Run traffic to that revision. Confirm older revisions
-   have no instances running (set their minimum instances to zero if needed).
-   Zero traffic alone does not stop a scheduler on a live instance.
+2. Route 100% of Cloud Run traffic to that revision. Remove every traffic tag
+   pointing to a Quartz-enabled revision; a tagged URL can start an instance
+   even when its revision receives 0% of ordinary traffic:
+
+   ```sh
+   gcloud run services update-traffic SERVICE --region REGION --remove-tags OLD_TAG_1,OLD_TAG_2
+   gcloud run services describe SERVICE --region REGION --format='yaml(status.traffic)'
+   ```
+
+   Use `--clear-tags` instead to remove all tags if none are needed. Confirm
+   that only the `QUARTZ_ENABLED=false` revision is routable by percentage or
+   tag, and that no older revision has running instances (set their minimum
+   instances to zero if needed).
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
