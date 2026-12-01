@@ -332,6 +332,7 @@ variable "dc_failback" {
     route_health            = optional(bool, false)
     verification_domain     = optional(string)
     canary_write_path       = optional(string)
+    enable_canary_write     = optional(bool, false)
     configured_iap_audience = optional(string)
   })
   default = null
@@ -359,7 +360,8 @@ variable "dc_failback" {
 
   validation {
     condition = try(var.dc_failback.verification_domain, null) == null ? (
-      try(var.dc_failback.canary_write_path, null) == null && try(var.dc_failback.configured_iap_audience, null) == null
+      try(var.dc_failback.canary_write_path, null) == null && try(var.dc_failback.configured_iap_audience, null) == null &&
+      !try(var.dc_failback.enable_canary_write, false)
       ) : (
       can(regex("^(/[a-zA-Z0-9_-]+)+$", var.dc_failback.canary_write_path)) &&
       var.dc_failback.canary_write_path != "/health" &&
@@ -375,6 +377,21 @@ variable "dc_failback" {
       can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", audience))
     ])
     error_message = "Each configured DC IAP audience must be a numeric global backend audience path."
+  }
+}
+
+variable "dc_verification_iap_members" {
+  description = "Migration operators authorized for the DC verification backend."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = (
+      (try(var.dc_failback.verification_domain, null) == null || length(var.dc_verification_iap_members) > 0) &&
+      alltrue([for member in var.dc_verification_iap_members : can(regex("^(user|group):[^@ ]+@[^@ ]+$", member))])
+    )
+    error_message = "Set at least one migration operator with a user: or group: email when enabling the DC verification hostname."
   }
 }
 

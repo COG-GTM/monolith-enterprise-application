@@ -65,7 +65,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '${local.dc_canary_write_path}')"
+          expression = "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))${try(var.dc_failback.enable_canary_write, false) ? " || (request.method == 'POST' && request.path == '${local.dc_canary_write_path}')" : ""}"
         }
       }
     }

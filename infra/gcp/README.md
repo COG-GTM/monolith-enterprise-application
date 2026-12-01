@@ -374,7 +374,11 @@ traffic switch to provision the verification hostname.
    the literal path of the agreed canary POST on the DC app. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
    when enabled it can reach only `GET /user/{numeric userId}` and that exact
-   POST on the separate IAP-protected DC backend. Do not publish verification
+   POST on the separate IAP-protected DC backend when explicitly enabled.
+   Set `dc_verification_iap_members` to the migration operators' user or group
+   principals; the application IAP allowlist does not grant access here.
+   Leave `dc_failback.enable_canary_write = false` during preparation.
+   Do not publish verification
    DNS yet. Apply to provision the backend and read `terraform output -raw
    dc_app_iap_audience`. The output contains the Cloud Run audience followed
    by the DC audience. Use the #89 build with comma-separated audience
@@ -400,8 +404,9 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-4. Follow the migration runbook to stop cloud writes before testing the DC
-   app. From the ops host, verify that exact `/health` succeeds and a
+4. Follow the migration runbook to stop cloud writes. Only after confirming
+   the freeze, set `dc_failback.enable_canary_write = true` and apply. From
+   the ops host, verify that exact `/health` succeeds and a
    non-health API request is denied. Through the verification hostname,
    sign in with IAP, confirm the canary write succeeds and is recorded,
    and confirm `GET /user/USER_ID` succeeds for a permitted account. Stop

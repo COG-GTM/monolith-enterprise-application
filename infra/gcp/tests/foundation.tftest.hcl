@@ -12,14 +12,15 @@ mock_provider "google" {
 mock_provider "google-beta" {}
 
 variables {
-  project_id                 = "snowman-test"
-  app_image                  = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
-  liquibase_image            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
-  domain                     = "snowman.example.org"
-  iap_access_members         = ["group:snowman@example.org"]
-  iap_audience               = "/projects/123456789012/global/backendServices/987654321"
-  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
-  client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
+  project_id                  = "snowman-test"
+  app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
+  liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
+  domain                      = "snowman.example.org"
+  iap_access_members          = ["group:snowman@example.org"]
+  dc_verification_iap_members = ["group:snowman-migration@example.org"]
+  iap_audience                = "/projects/123456789012/global/backendServices/987654321"
+  jms_broker_url              = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
+  client_system_projects_url  = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
     JMS_PASSWORD = "5"
@@ -866,6 +867,7 @@ run "configure_signed_in_dc_verification" {
       zone                    = "us-central1-a"
       verification_domain     = "verify.snowman.example.org"
       canary_write_path       = "/project/create"
+      enable_canary_write     = true
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
     }
   }
@@ -919,7 +921,7 @@ run "configure_signed_in_dc_verification" {
       one(google_compute_health_check.dc[0].https_health_check).request_path == "/health" &&
       one(google_compute_backend_service.dc_verification[0].backend).group == one(google_compute_backend_service.dc_health[0].backend).group &&
       google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
-      toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.iap_access_members &&
+      toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&
       alltrue([
         for grant in google_iap_web_backend_service_iam_member.dc_verification :
         grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.dc_verification[0].name
@@ -996,6 +998,31 @@ run "warn_when_dc_verification_audience_is_stale" {
   }
 
   expect_failures = [check.dc_iap_audience]
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
+      if rule.action == "allow"
+    ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))"
+    error_message = "The default verification policy must not permit any POST before the write freeze."
+  }
+}
+
+run "reject_dc_verification_without_migration_operators" {
+  command = plan
+
+  variables {
+    dc_verification_iap_members = []
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/create"
+    }
+  }
+
+  expect_failures = [var.dc_verification_iap_members]
 }
 
 run "reject_dc_verification_on_application_domain" {

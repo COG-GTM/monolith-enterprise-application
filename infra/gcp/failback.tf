@@ -109,7 +109,7 @@ resource "google_compute_backend_service" "dc_verification" {
 }
 
 resource "google_iap_web_backend_service_iam_member" "dc_verification" {
-  for_each            = local.dc_verification_domain == null ? toset([]) : var.iap_access_members
+  for_each            = local.dc_verification_domain == null ? toset([]) : var.dc_verification_iap_members
   web_backend_service = google_compute_backend_service.dc_verification[0].name
   role                = "roles/iap.httpsResourceAccessor"
   member              = each.value
