@@ -148,9 +148,9 @@ jobs:
           start_release false "$revision"
           curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 2 --max-time 5 \
             http://127.0.0.1:8090/health |
-            jq -e --arg revision "$revision" '.status == "UP" and .revision == $revision' > /dev/null
+            jq -es --arg revision "$revision" +              'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' > /dev/null
           curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8090/app/info |
-            jq -e 'type == "object" and has("version")' > /dev/null
+            jq -es 'length == 1 and (.[0] | type == "object" and has("version"))' > /dev/null
           echo "Production image normal startup passed (/health UP for $revision and /app/info 200)"
           revision=snowman-ci-maintenance-probe
           start_release true "$revision"

@@ -225,18 +225,24 @@ class CloudRunPreflightTest(unittest.TestCase):
         python3() { [[ "$*" == "scripts/dc/smoke.py --maintenance --expected-revision snowman-ci-maintenance-probe" ]]; }
         """
         health = {"status": "UP", "revision": "snowman-ci-release-probe"}
-        for body, info, fail_probe, success in (
+        cases = (
             (health, {"version": "1.0.0"}, "", True),
             (dict(health, revision="stale"), {"version": "1.0.0"}, "", False),
             ({"status": "UP"}, {"version": "1.0.0"}, "", False),
             (health, {"status": "DRAINED"}, "", False),
             (health, {"version": "1.0.0"}, "health", False),
             (health, {"version": "1.0.0"}, "info", False),
-        ):
+            ([health], {"version": "1.0.0"}, "", False),
+            (health, [{"version": "1.0.0"}], "", False),
+        )
+        raw_cases = [(json.dumps(body), json.dumps(info), probe, ok) for body, info, probe, ok in cases]
+        raw_cases += [(f'null\n{json.dumps(health)}', '{"version":"1.0.0"}', "", False),
+                      (json.dumps(health), 'false\n{"version":"1.0.0"}', "", False)]
+        for body, info, fail_probe, success in raw_cases:
             with self.subTest(body=body, info=info, fail_probe=fail_probe):
                 result = subprocess.run(
                     ["bash", "-c", mock + script],
-                    env={**os.environ, "MOCK_HEALTH": json.dumps(body), "MOCK_INFO": json.dumps(info),
+                    env={**os.environ, "MOCK_HEALTH": body, "MOCK_INFO": info,
                          "FAIL_PROBE": fail_probe},
                     capture_output=True, text=True,
                 )
@@ -968,7 +974,7 @@ class CloudRunPreflightTest(unittest.TestCase):
           if [[ -f "$STATE" ]]; then read -r calls < "$STATE"; fi
           printf '%s\\n' "$((calls + 1))" > "$STATE"
           while [[ "$1" != --output ]]; do shift; done
-          printf '%s\\n' '{"status":"UP","revision":"snowman-active"}' > "$2"
+          printf '%s\\n' "$MOCK_HEALTH_BODY" > "$2"
           if [[ "$calls" == 0 || "$ALWAYS_THROTTLED" == true ]]; then printf 429; else printf 200; fi
         }
         sleep() { printf '%s\\n' "$1" >> "$WAITS"; }
@@ -977,19 +983,21 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("Check the release health route reaches Cloud Run", 6),
             ("Smoke-test the load balancer health route", 12),
         ):
-            for throttled in (False, True):
-                with self.subTest(step=step, throttled=throttled), tempfile.TemporaryDirectory() as temp:
+            valid = '{"status":"UP","revision":"snowman-active"}'
+            for throttled, body in ((False, valid), (True, valid), (False, 'null\n' + valid), (False, '[' + valid + ']')):
+                with self.subTest(step=step, throttled=throttled, body=body), tempfile.TemporaryDirectory() as temp:
                     state, waits = Path(temp) / "calls", Path(temp) / "waits"
                     result = subprocess.run(
                         ["bash", "-eo", "pipefail", "-c", mock + self.workflow_script(step)],
                         cwd=temp, env={**os.environ, "STATE": str(state), "WAITS": str(waits),
                                        "ALWAYS_THROTTLED": str(throttled).lower(), "RELEASE_REVISION": "snowman-active",
+                                       "MOCK_HEALTH_BODY": body,
                                        "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                                        "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test"},
                         capture_output=True, text=True,
                     )
-                    attempts = limit if throttled else 2
-                    self.assertEqual(result.returncode, int(throttled), result.stderr)
+                    attempts = limit if throttled or (body != valid and limit == 12) else 2
+                    self.assertEqual(result.returncode, int(throttled or body != valid), result.stderr)
                     self.assertEqual(int(state.read_text()), attempts)
                     self.assertEqual(waits.read_text().splitlines(), ["10"] * (attempts - 1))
 
@@ -1034,17 +1042,17 @@ class CloudRunPreflightTest(unittest.TestCase):
         require = self.workflow_script("Require same-run staging health evidence for first cutover")
         mock = """gcloud() { printf '%s\\n' "$MOCK_REVISION"; }
         """
-        for digest in (APP_DIGEST, VERIFIER_DIGEST, ""):
-            with self.subTest(digest=digest), tempfile.TemporaryDirectory() as temp:
+        for digest, prefix in ((APP_DIGEST, ""), (VERIFIER_DIGEST, ""), ("", ""), (APP_DIGEST, "null\n")):
+            with self.subTest(digest=digest, prefix=prefix), tempfile.TemporaryDirectory() as temp:
                 output, summary = Path(temp) / "output", Path(temp) / "summary"
                 env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
                        "RELEASE_DIGEST": APP_DIGEST, "RELEASE_REVISION": "snowman-stage",
                        "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
-                       "MOCK_REVISION": json.dumps({"metadata": {"name": "snowman-stage"},
+                       "MOCK_REVISION": prefix + json.dumps({"metadata": {"name": "snowman-stage"},
                                                    "status": {"imageDigest": f"registry/snowman@{digest}"}})}
                 result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock + record],
                                         env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, int(digest != APP_DIGEST), result.stderr)
+                self.assertEqual(result.returncode, int(digest != APP_DIGEST or bool(prefix)), result.stderr)
                 if result.returncode == 0:
                     self.assertEqual(output.read_text(), f"digest={APP_DIGEST}\n")
                     self.assertIn(f"HTTP 200 / UP on serving revision `snowman-stage` at digest `{APP_DIGEST}`.",

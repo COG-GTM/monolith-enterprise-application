@@ -10,7 +10,7 @@ release_health() {
       --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") &&
       [[ "$code" == 200 ]] &&
       jq -es --arg revision "$revision" \
-        'length == 1 and (.[0] | .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
+        'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
       rm -f "$health"
       health=
       return 0

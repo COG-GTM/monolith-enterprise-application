@@ -564,10 +564,10 @@ jobs:
               ;;
           esac
           if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
-              length == 1 and (.[0] | .revision as $revision |
+              length == 1 and (.[0] | type == "object" and (.revision as $revision |
                 (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
                 ($revision | type == "string" and length > 0) and
-                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision))
+                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)))
             ' "$health" > /dev/null; then
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
             if serving_revision=$(jq --exit-status --raw-output '
@@ -951,8 +951,8 @@ jobs:
             status=
             if status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
               --output health.json --write-out '%{http_code}' "$url") &&
-              [[ "$status" == 200 ]] && jq --exit-status --arg revision "$RELEASE_REVISION" \
-                '.status == "UP" and .revision == $revision' health.json > /dev/null; then
+              [[ "$status" == 200 ]] && jq -es --arg revision "$RELEASE_REVISION" \
+                'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' health.json > /dev/null; then
               echo "Load balancer health returned HTTP 200 and UP for $RELEASE_REVISION."
               exit 0
             fi
@@ -1007,9 +1007,10 @@ jobs:
           RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
         run: |
           gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
-            jq -e --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
-              ($digest | test("^sha256:[0-9a-f]{64}\\z")) and .metadata.name == $revision and
-              (.status.imageDigest | split("@") | last) == $digest
+            jq -es --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
+              ($digest | test("^sha256:[0-9a-f]{64}\\z")) and length == 1 and
+              (.[0] | type == "object" and .metadata.name == $revision and
+                (.status.imageDigest | split("@") | last) == $digest)
             ' > /dev/null ||
             { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
           printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
