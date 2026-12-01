@@ -679,10 +679,17 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The Cloud Run dual-publish counter tracks each #96 ERROR when Pub/Sub does
-not confirm a copy after ActiveMQ accepts it. The metric labels counts by
+not confirm a copy after ActiveMQ accepts it. The logger stays at ERROR
+regardless of `LOG_LEVEL`. The metric labels counts by
 port, not correlation ID. The on-call alert fires on any positive count
 and stays outside maintenance snoozes. #85 gates the production Pub/Sub
-consumer switch on zero unconfirmed copies for the entire rehearsal:
+consumer switch on zero unconfirmed copies for the entire rehearsal.
+First, run a positive control in the rehearsal environment: use one
+`both` revision with `PUBSUB_INVOICE_TOPIC` set to a nonexistent topic
+and send one invoice harness message. Require the deployed counter to
+rise by exactly one and record the alert incident. If either check fails,
+zero cannot pass. Restore the valid topic and start the measured window
+after the control:
 verify telemetry and exercised traffic, then total the counter across
 ports and revisions over the recorded window after ingestion catches up.
 An unconfirmed copy might still arrive and must not be blindly replayed.

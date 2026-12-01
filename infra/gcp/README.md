@@ -253,15 +253,23 @@ during healthy rollouts, so their count alone does not indicate recovery.
 The Cloud Run counter `snowman_dual_publish_unconfirmed` tracks the
 [#96](https://github.com/COG-GTM/monolith-enterprise-application/pull/96)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
-ActiveMQ accepts the message. It labels counts by messaging port only;
+ActiveMQ accepts the message. The dedicated logger stays at ERROR
+regardless of `LOG_LEVEL`. The metric labels counts by messaging port only;
 the correlation ID stays in the log, not in metric labels. The alert
 uses the configured notification channels and fires on any positive
 one-minute count. Keep it outside maintenance snoozes: a missed
 confirmation is not expected maintenance noise.
 
 Before starting the dual-publish rehearsal, deploy the counter and alert
-and verify that the running build emits the expected structured event
-in a separate controlled staging check. Before switching production
+and run a positive control in the rehearsal environment. Use one revision
+in `both` mode with `PUBSUB_INVOICE_TOPIC` set to a nonexistent topic.
+Send exactly one invoice harness message and verify the deployed
+counter rises by exactly one for that revision and port. Wait for the
+alert to fire and record the matching incident as control evidence. If
+the increment or incident is missing or wrong, stop; a zero count cannot
+pass. Restore the valid invoice topic and record the rehearsal start
+after the control, so the control event is outside the measured window.
+Before switching production
 consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
 requires **zero unconfirmed copies over the entire rehearsal**. Record
 the rehearsal start and end, evidence of exercised dual-publish traffic,
