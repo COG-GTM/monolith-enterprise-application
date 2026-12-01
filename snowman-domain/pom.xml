@@ -52,6 +52,10 @@
                         <goals>
                             <goal>test-jar</goal>
                         </goals>
+                        <configuration>
+                            <!-- still attach (an empty) test-jar under -Dmaven.test.skip so infrastructure resolves it -->
+                            <skip>false</skip>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
