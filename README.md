@@ -146,9 +146,10 @@ and `google_service_account_iam_member.liquibase_ci`.
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
-deploy account, its WIF binding, and `resourcemanager.projects.get`.
-Ticket 0 also supplies `compute.backendServices.get` for the live IAP backend
-ID check.
+deploy account and its WIF binding. Set `GCP_PROJECT_NUMBER` to the numeric
+project number corresponding to `GCP_PROJECT_ID` in each release environment.
+#86's `google_compute_backend_service_iam_member.app_ci` grants
+`compute.backendServices.get` on the main backend for the live IAP backend ID check.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
@@ -156,9 +157,8 @@ Pause CI releases and manual Liquibase job executions against Cloud SQL during f
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
-`GET /app/info` on the main API host before the write freeze. After reopening
-DC, require HTTP 200 and app-info JSON on the DC verification host and HTTP
-503 with `{"status":"DRAINED"}` on the main host before moving public `/health`.
+`GET /app/info` on the main API host only before the write freeze and on the
+DC verification host only after reopening DC, before moving public `/health`.
 
 ### <a name="architecture"></a>Software Architecture
 

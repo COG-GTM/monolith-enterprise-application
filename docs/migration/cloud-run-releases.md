@@ -20,6 +20,7 @@ projects and deployer identities so staging cannot release to production.
 | Variable | Value |
 | --- | --- |
 | `GCP_PROJECT_ID`, `GCP_REGION` | Terraform `project_id` and `region` (defaults to `us-central1`). |
+| `GCP_PROJECT_NUMBER` | Nonzero numeric Google Cloud project number for `GCP_PROJECT_ID`, from that project's settings. |
 | `GCP_WIF_PROVIDER` | Ticket 0 provider resource name: `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
@@ -47,12 +48,12 @@ input. Set it to the single Cloud Run API backend path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
 nonzero numeric IDs. The workflow checks this setting without changing it
 before pushing images or running migrations. It compares the full audience
-path with the live project number and global `snowman` backend ID, and verifies
+path with `GCP_PROJECT_NUMBER` and the live global `snowman` backend ID, and verifies
 IAP is enabled on that backend. Update the Terraform input if the backend
 ID changes. The read-only backend lookup requires
-`compute.backendServices.get` in the deployment project. Ticket 0 must grant
-it to the CI deploy account through IAM; #86's existing bindings do not
-include it.
+`compute.backendServices.get` on the main backend. #86 grants it through
+`google_compute_backend_service_iam_member.app_ci` using the custom role
+`google_project_iam_custom_role.ci_backend_reader`.
 
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
@@ -66,15 +67,15 @@ Cloud SQL IAM database users. Terraform registers them during staging bootstrap;
 on the [DMS path](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion),
 keep registration disabled until after promotion. A DB administrator must
 apply and verify the app's runtime DML and the job's Liquibase grants on the
-target database before any Liquibase run.
+target database before any Liquibase run. Verify #86's
+`cloudsql_iam_authentication` flag is enabled on the instance.
 The connector URL is exempt from the direct MySQL TLS startup rule because
 the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
 and configure Connector/J to trust the database CA.
 
-Ticket 0 creates each CI deploy service account, binds
-`roles/iam.workloadIdentityUser` to its corresponding GitHub identity, and
-grants `resourcemanager.projects.get` on the project. Restrict the provider and
+Ticket 0 creates each CI deploy service account and binds
+`roles/iam.workloadIdentityUser` to its corresponding GitHub identity. Restrict the provider and
 binding to this repository (prefer immutable repository/owner IDs),
 `refs/heads/master` and the corresponding GitHub environment.
 
@@ -214,16 +215,21 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
-Before allowing writes on DC, follow [#85's cutover and failback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
+Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/67ad8be/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
+for the temporary `require_cloud_sql_connector = false` opt-out while the
+native MySQL replication channel is active. Verify any in-flight Liquibase
+executions have finished before recording the final Cloud SQL GTID set and
+confirm DC has applied it. Before allowing writes on DC, follow #86's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
 probe must also receive HTTP 200 and app-info JSON without redirects from
-`GET /app/info` on the DC verification host. After the freeze, the same
-request on the main API host must return HTTP 503 with `{"status":"DRAINED"}`.
-Keep Cloud Run in maintenance during the switch.
+`GET /app/info` on the DC verification host only. Keep Cloud Run in
+maintenance during the switch.
 
-Move public `/health` and shift API routes only after the DC checks pass. If
+After the DC checks pass, follow #86 to move public `/health` and restore
+`require_cloud_sql_connector = true`. Confirm public health reaches DC
+before moving API routes separately. If
 any post-switch check fails, immediately set `dc_failback.route_health = false`
 and apply to restore public `/health` to Cloud Run. If API routes moved,
 freeze DC writes and restore those routes to the Cloud Run maintenance

@@ -12,7 +12,7 @@ Ticket 5 implements ADR 0001's GitHub Actions deployment path. The release
 creates a trust boundary between GitHub and GCP (T6) and targets a cloud outside
 the approved AWS-only infrastructure policy (T5). Terraform in [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 remains responsible for provisioning the GCP resources. Ticket 0 provisions the
-CI deploy service account, its WIF binding, and `resourcemanager.projects.get`.
+CI deploy service account and its WIF binding.
 CI sets `GCP_DEPLOY_SERVICE_ACCOUNT` to that account's email, the same value
 passed to #86's `ci_deploy_service_account_email` input, and sets
 `LIQUIBASE_JOB` from #86's `liquibase_job` output.
@@ -93,8 +93,9 @@ deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
-Ticket 0 also grants `compute.backendServices.get` so CI can compare the
-service's IAP audience with the live global Snowman backend ID.
+#86's `google_compute_backend_service_iam_member.app_ci` grants
+`compute.backendServices.get` so CI can compare the service's IAP audience
+with `GCP_PROJECT_NUMBER` and the live global Snowman backend ID.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
@@ -144,8 +145,8 @@ route Cloud Run to the resulting revision to freeze writes. After older instance
 drain and DC replication catches up, drop the Cloud SQL replication channel
 from DC before reopening the DC app for direct health, the
 signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host. After the freeze, the main API probe must return HTTP 503 with
-`{"status":"DRAINED"}`. Move public `/health` only after these checks pass.
+host only. Move public `/health` only after these checks pass, then verify
+it reaches DC before moving the API routes.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a post-switch check fails, set `dc_failback.route_health = false` and apply
