@@ -418,9 +418,10 @@ legacy behavior only for direct `/user` writes without an IAP assertion.
 Reads still require IAP and owner-or-admin authorization. A `/user` write
 through IAP, including a pre-cutover canary, must present a valid IAP
 assertion and pass the route's authorization. For operations on an existing
-row, use its owner or an approved admin. Only a cross-user delete requires
-admin access among the supported writer operations; user creation and update
-do not persist because `UserDaoImpl.saveUser` is unimplemented.
+row, use its owner or an approved admin. Among supported `/user` writes,
+only a cross-user delete requires admin access; user creation and update
+do not persist because `UserDaoImpl.saveUser` is unimplemented. The
+cache-clear endpoint separately requires a verified IAP admin.
 Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
 including through restarts, until the old direct-Jetty listener is retired
 and the old JVM has exited.
@@ -802,10 +803,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
    stopped. Keep CI and other revision changes paused through cutover.
    Record the verified `MAINTENANCE_REVISION` and pin 100% of traffic to
-   that named revision before deploying the API revision. Add only migrated
-   writers who delete other users' rows to `iap_admin_subjects` by their
-   verified IAP `sub`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
-   admin to owner-only writers or set the env var out of band.
+   that named revision before deploying the API revision. Add the verified
+   IAP `sub` of each approved caller that needs to delete other users'
+   rows or perform the admin-only `POST /cache/{cacheName}/clear` to
+   `iap_admin_subjects`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
+   admin just to perform owner-only writes or set the env var out of band.
    Only after all these gates pass, attest
    `cutover_reverse_replication_verified = true` and deploy the approved
    cutover revision with `maintenance_mode = false` and
@@ -903,6 +905,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    only in isolated Cloud Run staging, using the writer's own IAP identity
    and an approved disposable row bound to it. Require HTTP 200 and confirm
    deletion without granting admin access.
+   Each approved cache operator uses its own production IAP identity to
+   verify the cache-clear route if it is part of the handoff. Require
+   HTTP 200 and the expected result for the deployed cache configuration.
 
    If any writer check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
