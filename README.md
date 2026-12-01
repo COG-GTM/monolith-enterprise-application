@@ -154,7 +154,7 @@ MySQL Quartz tables. The app uses environment variables with these local develop
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
-| `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616`, unset username/password |
+| `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
@@ -166,6 +166,11 @@ Client-system lookups have a six-second total HTTP budget, including backoff.
 The connect timeout applies when establishing a new connection. The read timeout
 limits receiving a response body after the headers arrive; the total budget also
 bounds waiting for headers.
+
+For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
+(for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
+broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`;
+do not send production credentials over a `tcp://` connection.
 
 MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
