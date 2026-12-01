@@ -119,10 +119,17 @@ public class MessagingProvidersITest {
         }
     }
 
+    private static void refuseInheritedBrokerPassword() {
+        String password = System.getenv("JMS_PASSWORD");
+        assertTrue("Unset JMS_PASSWORD before running the broker tests; the ActiveMQ adapters read it from the"
+            + " environment and would send it to the test broker", password == null || password.isEmpty());
+    }
+
     @Test
     public void activeMqAdaptersStillDeliverByDefault() throws Exception {
         String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
         assumeTrue("IT_ACTIVEMQ_BROKER_URL not set", brokerUrl != null && !brokerUrl.isBlank());
+        refuseInheritedBrokerPassword();
 
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         Map<String, Object> properties = Map.of(
@@ -173,6 +180,7 @@ public class MessagingProvidersITest {
         String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
         assumeTrue("PUBSUB_EMULATOR_HOST and IT_ACTIVEMQ_BROKER_URL must both be set",
             emulatorHost != null && !emulatorHost.isBlank() && brokerUrl != null && !brokerUrl.isBlank());
+        refuseInheritedBrokerPassword();
 
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         Map<String, Object> properties = new java.util.HashMap<>(Map.of(
@@ -262,6 +270,7 @@ public class MessagingProvidersITest {
         String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
         assumeTrue("PUBSUB_EMULATOR_HOST and IT_ACTIVEMQ_BROKER_URL must both be set",
             emulatorHost != null && !emulatorHost.isBlank() && brokerUrl != null && !brokerUrl.isBlank());
+        refuseInheritedBrokerPassword();
 
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         Map<String, Object> properties = new java.util.HashMap<>(Map.of(
