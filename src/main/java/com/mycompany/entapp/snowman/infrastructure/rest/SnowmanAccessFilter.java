@@ -2,6 +2,7 @@ package com.mycompany.entapp.snowman.infrastructure.rest;
 
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
+import com.google.api.client.googleapis.auth.oauth2.GooglePublicKeysManager;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.JsonParser;
 import com.google.api.client.json.JsonToken;
@@ -80,8 +81,13 @@ public final class SnowmanAccessFilter implements Filter {
     }
 
     static TokenVerifier googleVerifier(String audience) {
+        return googleVerifier(audience, new GooglePublicKeysManager(new NetHttpTransport(),
+            GsonFactory.getDefaultInstance()));
+    }
+
+    static TokenVerifier googleVerifier(String audience, GooglePublicKeysManager publicKeys) {
         GsonFactory json = GsonFactory.getDefaultInstance();
-        GoogleIdTokenVerifier google = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), json)
+        GoogleIdTokenVerifier google = new GoogleIdTokenVerifier.Builder(publicKeys)
             .setIssuers(Arrays.asList("https://accounts.google.com", "accounts.google.com"))
             .setAudience(Collections.singletonList(audience))
             .setAcceptableTimeSkewSeconds(30)

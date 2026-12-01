@@ -1,26 +1,40 @@
 package com.mycompany.entapp.snowman.infrastructure.rest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.api.client.googleapis.auth.oauth2.GooglePublicKeysManager;
+import com.google.api.client.json.gson.GsonFactory;
+import com.google.api.client.testing.http.MockHttpTransport;
+import com.google.api.client.testing.http.MockLowLevelHttpResponse;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.servlet.FilterHolder;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import javax.servlet.DispatcherType;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.Signature;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Scanner;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -30,6 +44,51 @@ import static org.junit.Assert.*;
 public class SnowmanAccessFilterUTest {
 
     private static final String CANARY = "synthetic-private-canary";
+
+    @Rule
+    public TemporaryFolder certificateFiles = new TemporaryFolder();
+
+    @Test
+    public void verifierAcceptsOnlyTokensSignedByTrustedKeysForTheConfiguredAudienceAndIssuer() throws Exception {
+        String alias = "snowman-test";
+        String password = "local-test-only";
+        File store = new File(certificateFiles.getRoot(), "signing.p12");
+        File keytool = new File(System.getProperty("java.home"), "bin/keytool");
+        Process generate = new ProcessBuilder(keytool.getPath(), "-genkeypair", "-alias", alias,
+            "-dname", "CN=Snowman Test", "-keyalg", "RSA", "-keysize", "2048", "-storetype", "PKCS12",
+            "-keystore", store.getPath(), "-storepass", password, "-noprompt")
+            .redirectErrorStream(true).redirectOutput(certificateFiles.newFile("keytool.log")).start();
+        if (!generate.waitFor(20, TimeUnit.SECONDS)) {
+            generate.destroyForcibly();
+            fail("Timed out generating the test signing certificate");
+        }
+        assertEquals("keytool failed to generate the test signing certificate", 0, generate.exitValue());
+        KeyStore keys = KeyStore.getInstance("PKCS12");
+        try (InputStream input = Files.newInputStream(store.toPath())) {
+            keys.load(input, password.toCharArray());
+        }
+        PrivateKey trusted = (PrivateKey) keys.getKey(alias, password.toCharArray());
+        String pem = "-----BEGIN CERTIFICATE-----\n"
+            + Base64.getMimeEncoder().encodeToString(keys.getCertificate(alias).getEncoded())
+            + "\n-----END CERTIFICATE-----";
+        GsonFactory json = GsonFactory.getDefaultInstance();
+        MockLowLevelHttpResponse certificates = new MockLowLevelHttpResponse()
+            .setContentType("application/json").addHeader("Cache-Control", "max-age=3600")
+            .setContent(json.toString(Collections.singletonMap(alias, pem)));
+        GooglePublicKeysManager publicKeys = new GooglePublicKeysManager(
+            new MockHttpTransport.Builder().setLowLevelHttpResponse(certificates).build(), json);
+
+        KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+        rsa.initialize(2048);
+        String audience = "https://app.invalid";
+        String issuer = "https://accounts.google.com";
+        SnowmanAccessFilter.TokenVerifier verifier = SnowmanAccessFilter.googleVerifier(audience, publicKeys);
+
+        assertEquals("1001", verifier.verify(signToken(trusted, audience, issuer)));
+        assertNull(verifier.verify(signToken(trusted, "https://wrong.invalid", issuer)));
+        assertNull(verifier.verify(signToken(trusted, audience, "https://wrong.invalid")));
+        assertNull(verifier.verify(signToken(rsa.generateKeyPair().getPrivate(), audience, issuer)));
+    }
 
     @Test
     public void verifierRejectsUnsignedAndWrongAudienceTokensBeforeFetchingKeys() throws Exception {
@@ -163,6 +222,17 @@ public class SnowmanAccessFilterUTest {
         } finally {
             request.disconnect();
         }
+    }
+
+    private static String signToken(PrivateKey key, String audience, String issuer) throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        String payload = "{\"iss\":\"" + issuer + "\",\"aud\":\"" + audience + "\",\"sub\":\"1001\",\"iat\":"
+            + now + ",\"exp\":" + (now + 300) + "}";
+        String input = encode("{\"alg\":\"RS256\"}") + "." + encode(payload);
+        Signature signature = Signature.getInstance("SHA256withRSA");
+        signature.initSign(key);
+        signature.update(input.getBytes(StandardCharsets.US_ASCII));
+        return input + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(signature.sign());
     }
 
     private static String encode(String json) {
