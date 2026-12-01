@@ -88,4 +88,6 @@ module "ha_vpn" {
   )
   shared_secrets  = var.dc_vpn_shared_secrets
   secret_versions = var.dc_vpn_secret_versions
+
+  depends_on = [google_project_service.foundation["compute.googleapis.com"]]
 }

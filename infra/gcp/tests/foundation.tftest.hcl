@@ -542,6 +542,19 @@ run "private_dms_routes" {
   }
 }
 
+run "bootstrap_vpn_peer_gateway_after_compute_api" {
+  command = plan
+
+  plan_options {
+    target = [module.ha_vpn.google_compute_external_vpn_gateway.dc]
+  }
+
+  assert {
+    condition     = google_project_service.foundation["compute.googleapis.com"].service == "compute.googleapis.com"
+    error_message = "The standalone external VPN gateway target must include Compute API enablement."
+  }
+}
+
 run "bootstrap_dms_without_app_inputs" {
   command = plan
 
