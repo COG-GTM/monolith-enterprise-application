@@ -105,7 +105,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         script = self.workflow_script("Validate manual deployment inputs", "dc-smoke.yml")
         defaults = {"GITHUB_REF": "refs/heads/master", "ENABLE_GCP_DEPLOY": "true",
                     "PROMOTE_TO_PRODUCTION": "false", "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false",
-                    "PREPARE_DC_RETURN": "false", "VERIFY_DC_RETURN_DIGEST": ""}
+                    "PREPARE_DC_RETURN": "false", "PREPARE_DC_RETURN_DIGEST": "", "VERIFY_DC_RETURN_DIGEST": ""}
         for changes, error in (
             ({"FIRST_CUTOVER": "true"}, "first_cutover requires promote_to_production"),
             ({"FIRST_CUTOVER": "true", "PROMOTE_TO_PRODUCTION": "true"}, ""),
@@ -117,6 +117,10 @@ class CloudRunPreflightTest(unittest.TestCase):
              "first_cutover cannot be combined with DC return"),
             ({"PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},
              "Prepare and verify DC return in separate dispatches"),
+            ({"PREPARE_DC_RETURN": "true", "PREPARE_DC_RETURN_DIGEST": APP_DIGEST}, ""),
+            ({"PREPARE_DC_RETURN": "true"}, "Set prepare_dc_return_digest"),
+            ({"PREPARE_DC_RETURN": "true", "PREPARE_DC_RETURN_DIGEST": "latest"}, "Set prepare_dc_return_digest"),
+            ({"PREPARE_DC_RETURN_DIGEST": APP_DIGEST}, "prepare_dc_return_digest requires prepare_dc_return"),
             ({"PREPARE_DC_RETURN": "true", "GITHUB_REF": "refs/heads/other"},
              "Dispatch deployment from master"),
             ({"VERIFY_DC_RETURN_DIGEST": APP_DIGEST, "ENABLE_GCP_DEPLOY": ""},
@@ -332,15 +336,17 @@ class CloudRunPreflightTest(unittest.TestCase):
             "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
         )
         verifier = "APPROVED_RETURN_VERIFIER_DIGEST"
+        app = "APPROVED_RETURN_APP_DIGEST"
         for first, returning, values, error in (
             (True, False, {digest: APP_DIGEST, drain: "maintenance-pin"}, ""),
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
-            (False, True, {complete: "true", iam: "project/region/service"}, ""),
+            (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST}, ""),
+            (False, True, {complete: "true", iam: "project/region/service"}, app),
             (False, True, {complete: "true", iam: "project/region/service", verifier: VERIFIER_DIGEST}, ""),
             (False, True, {complete: "true", iam: "project/region/service"}, verifier),
             (True, False, {digest: APP_DIGEST}, drain),
             (False, False, {digest: APP_DIGEST}, complete),
-            (False, True, {complete: "true"}, iam),
+            (False, True, {complete: "true", app: APP_DIGEST}, iam),
             (False, False, {complete: "true"}, digest),
             (False, False, {digest: APP_DIGEST, complete: "bad\nFORGED=1"}, complete),
             (False, False, {digest: "", complete: "true"}, digest),
@@ -363,7 +369,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     environment = dict(line.split("=", 1) for line in output.read_text().splitlines())
                     self.assertTrue(environment.pop("DEPLOY_STARTED_AT").isdigit())
                     self.assertEqual(environment,
-                                     {name: values.get(name, "") for name in (digest, complete, drain, iam, verifier)})
+                                     {name: values.get(name, "") for name in (digest, complete, drain, iam, verifier, app)})
                     self.assertEqual(set(calls.read_text().splitlines()), set(values))
 
     def run_preflight(self, url, audience=None, backend_id="2",
@@ -578,6 +584,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "FIRST_CUTOVER": str(first).lower(),
                          "CLOUD_RUN_CUTOVER_COMPLETE": str(signed_off).lower(),
                          "PREPARE_DC_RETURN": str(prepare).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                         "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if prepare else "", "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                          "GITHUB_EVENT_NAME": event, "TARGET": target, "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "CLOUD_RUN_SERVICE": "snowman", "LIQUIBASE_JOB": "liquibase",
                          "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
@@ -586,6 +593,33 @@ class CloudRunPreflightTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_prepare_return_requires_the_protected_staging_digest(self):
+        script = self.workflow_script("Check rollout configuration")
+        for requested, rehearsed, expected in (
+            (APP_DIGEST, APP_DIGEST, 0),
+            (APP_DIGEST, VERIFIER_DIGEST, 1),
+            (APP_DIGEST, "", 1),
+            ("", APP_DIGEST, 1),
+            ("latest", "latest", 1),
+        ):
+            with self.subTest(requested=requested, rehearsed=rehearsed):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", script],
+                    env={**os.environ, "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false",
+                         "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": "",
+                         "PREPARE_DC_RETURN_DIGEST": requested, "APPROVED_RETURN_APP_DIGEST": rehearsed,
+                         "GITHUB_EVENT_NAME": "workflow_dispatch", "TARGET": "staging",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "CLOUD_RUN_SERVICE": "snowman", "LIQUIBASE_JOB": "liquibase",
+                         "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
+                         "HEALTH_HOST": "release.example.test", "GCP_WIF_PROVIDER": "provider",
+                         "GCP_DEPLOY_SERVICE_ACCOUNT": "deploy@example.test"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn("match APPROVED_RETURN_APP_DIGEST", result.stdout)
 
     def test_registry_host_and_path_are_bound_to_google_resource_segments(self):
         script = self.workflow_script("Check rollout configuration")
@@ -975,6 +1009,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services update")
+              [[ "$5" == --image && "$6" == "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$PREPARE_DC_RETURN_DIGEST" ]] || return 1
               [[ "$*" == *'--no-traffic --tag return-check --revision-suffix return-12-1 '* ]] || return 1
               printf '%s\\n' snowman-return ;;
             "run services describe")
@@ -1076,7 +1111,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "GCP_PROJECT_ID": "snowman-test", "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
                          "RETURN_VERIFICATION_JOB": "snowman-return-verification", "MOCK_PROBE": probe,
                          "RELEASE_REVISION": "snowman-return" if probe == "prepare" else "",
-                         "RELEASE_DIGEST": APP_DIGEST if probe == "prepare" else "",
+                         "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
+                         "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if probe in ("prepare", "ingress-drift") else "",
                          "VERIFY_DC_RETURN_DIGEST": "" if probe == "prepare" else APP_DIGEST,
                          "MAINTENANCE_REVISION": "snowman-maintenance",
                          "MOCK_IMAGE_DIGEST": "sha256:" + "b" * 64 if probe == "wrong-digest" else APP_DIGEST,
@@ -1150,6 +1186,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("", False, True, False, [], "direct and inherited invocation access"),
             ("other/us-central1/snowman", False, True, False, [], "direct and inherited invocation access"),
             (target, False, True, True, granted, "approved app digest"),
+            (target, False, True, False, [], "approved app digest"),
         ):
             error = expected or ""
             app_query = "" if error.startswith("app connector and") else SQL_IAM_QUERY
@@ -1168,6 +1205,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_CAN_LIST_EXECUTIONS": str(expected != "Missing run.executions.list").lower(),
                          "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "LIQUIBASE_JOB": "snowman-liquibase",
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
+                         "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if return_mode and not verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
                          "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_ALL" if expected == "before deployment"
                                                      else "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",

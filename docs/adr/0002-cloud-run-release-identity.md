@@ -292,7 +292,8 @@ the exact maintenance revision until the zero-traffic revision, with a
 revision-level minimum of one instance behind `return-check`, passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
 and a Quartz check-in within the last 22.5 seconds. The approved `prepare_dc_return` dispatch can
-deploy a new app digest with no traffic. Once Terraform provisions the job
+deploy only the existing registry image matching the approved staging
+digest, with no rebuild or traffic shift. Once Terraform provisions the job
 for that live tag and revision, the separate `verify_dc_return_digest` dispatch
 validates the tag mapping and approved image digest, then executes the job
 without overrides. #86's fixed verifier uses only authenticated GET requests

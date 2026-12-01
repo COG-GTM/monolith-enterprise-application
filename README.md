@@ -240,8 +240,10 @@ keep traffic pinned to the exact maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
 and an operator verifies a fresh Quartz check-in. The temporary `return-check`
 tag maps to the candidate at 0% with a revision-level minimum of one instance.
-If a new digest is needed,
-`prepare_dc_return` deploys it without shifting traffic. Configure the verifier
+If a new digest is needed, set `prepare_dc_return_digest` to the
+already-rehearsed digest recorded in the protected target environment as
+`APPROVED_RETURN_APP_DIGEST`. `prepare_dc_return` deploys that existing
+registry image without rebuilding or shifting traffic. Configure the verifier
 through Terraform for the live tag, then dispatch with `verify_dc_return_digest`
 set to the approved digest. Keep the read-only DC app serving until Cloud Run
 passes verification and routes switch. Remove the tag and disable the private

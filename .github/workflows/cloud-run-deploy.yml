@@ -21,6 +21,9 @@ on:
       prepare_dc_return:
         type: boolean
         default: false
+      prepare_dc_return_digest:
+        type: string
+        default: ''
       verify_dc_return_digest:
         type: string
         default: ''
@@ -59,6 +62,7 @@ jobs:
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
       TARGET: ${{ inputs.target }}
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
+      PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}
       VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
       STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
@@ -76,6 +80,7 @@ jobs:
           fi
           protected=(
             APPROVED_LIQUIBASE_DIGEST
+            APPROVED_RETURN_APP_DIGEST
             APPROVED_RETURN_VERIFIER_DIGEST
             CLOUD_RUN_CUTOVER_COMPLETE
             CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
@@ -118,6 +123,8 @@ jobs:
             case "$name" in
               APPROVED_LIQUIBASE_DIGEST)
                 if [[ "$TARGET" == production && "$PREPARE_DC_RETURN" != true ]]; then required=true; fi ;;
+              APPROVED_RETURN_APP_DIGEST)
+                if [[ "$PREPARE_DC_RETURN" == true && -z "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
               APPROVED_RETURN_VERIFIER_DIGEST)
                 if [[ -n "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
               CLOUD_RUN_CUTOVER_COMPLETE)
@@ -171,6 +178,14 @@ jobs:
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERIFY_DC_RETURN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               { echo "::error::Return verification requires a manual dispatch and an approved sha256 digest."; exit 1; }
           fi
+          if [[ "$PREPARE_DC_RETURN" == true && -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${PREPARE_DC_RETURN_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$PREPARE_DC_RETURN_DIGEST" == "${APPROVED_RETURN_APP_DIGEST:-}" ]] ||
+              { echo "::error::Require prepare_dc_return_digest to match APPROVED_RETURN_APP_DIGEST from the passing staging rehearsal."; exit 1; }
+          elif [[ -n "${PREPARE_DC_RETURN_DIGEST:-}" ]]; then
+            echo "::error::Supply prepare_dc_return_digest only when preparing a return, not when verifying it."
+            exit 1
+          fi
           for key in GCP_PROJECT_ID GCP_REGION GCP_WIF_PROVIDER GCP_DEPLOY_SERVICE_ACCOUNT \
             ARTIFACT_REGISTRY_REPOSITORY CLOUD_RUN_SERVICE LIQUIBASE_JOB HEALTH_HOST; do
             if [[ -z ${!key} ]]; then
@@ -185,7 +200,7 @@ jobs:
           [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
             { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.verify_dc_return_digest == ''
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         id: images
         continue-on-error: true
         with:
@@ -196,7 +211,7 @@ jobs:
           echo "::error::Could not download the release images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
           exit 1
       - run: docker load --input snowman-images.tar.gz
-        if: inputs.verify_dc_return_digest == ''
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT_ID }}
@@ -212,7 +227,7 @@ jobs:
               --header @- "$@" <<< "Authorization: Bearer $access_token"
           }
           repository_url="https://artifactregistry.googleapis.com/v1/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/repositories/${ARTIFACT_REGISTRY_REPOSITORY##*/}"
-          if [[ -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
+          if [[ "$PREPARE_DC_RETURN" != true ]]; then
             google_api --json '{"permissions":["artifactregistry.repositories.uploadArtifacts"]}' "$repository_url:testIamPermissions" |
             jq --exit-status '.permissions | index("artifactregistry.repositories.uploadArtifacts") != null' > /dev/null ||
             { echo "::error::Could not verify artifactregistry.repositories.uploadArtifacts on the release repository. Grant roles/artifactregistry.writer through Terraform."; exit 1; }
@@ -246,12 +261,15 @@ jobs:
               { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
             gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format='value(name)' > /dev/null ||
               { echo "::error::Enable the Terraform return write block and its CI policy-read grant."; exit 1; }
-            if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            return_digest=${VERIFY_DC_RETURN_DIGEST:-${PREPARE_DC_RETURN_DIGEST:-}}
+            if [[ -n "$return_digest" ]]; then
               curl -q --fail --silent --show-error --max-time 30 --head --header @- \
                 --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-                "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman/manifests/$VERIFY_DC_RETURN_DIGEST" \
+                "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman/manifests/$return_digest" \
                 <<< "Authorization: Bearer $access_token" > /dev/null ||
                 { echo "::error::Cannot read the approved app digest in the target Artifact Registry repository."; exit 1; }
+            fi
+            if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
               job_url="$run_url/jobs/$RETURN_VERIFICATION_JOB"
               google_api --json '{"permissions":["run.jobs.get","run.jobs.run","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions" |
                 jq --exit-status '(.permissions // []) as $granted |
@@ -571,7 +589,7 @@ jobs:
           fi
       - name: Push the release images to Artifact Registry
         id: publish
-        if: inputs.verify_dc_return_digest == ''
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
@@ -580,7 +598,6 @@ jobs:
         run: |
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
           images=(app liquibase)
-          if [[ "$PREPARE_DC_RETURN" == true ]]; then images=(app); fi
           for image in "${images[@]}"; do
             name="$ARTIFACT_REGISTRY_REPOSITORY/snowman"
             local_image=snowman-ci-release-app
@@ -596,7 +613,7 @@ jobs:
               echo "::error::Docker did not report a unique digest for $image"
               exit 1
             fi
-            if [[ "$TARGET" == production && "$PREPARE_DC_RETURN" != true ]]; then
+            if [[ "$TARGET" == production ]]; then
               expected="$STAGING_APP_DIGEST"
               if [[ "$image" == liquibase ]]; then expected="$STAGING_LIQUIBASE_DIGEST"; fi
               if [[ "$digest" != "$expected" ]]; then
@@ -687,6 +704,7 @@ jobs:
           tag=()
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
             tag=(--tag return-check --revision-suffix "return-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+            APP_IMAGE="$ARTIFACT_REGISTRY_REPOSITORY/snowman@$PREPARE_DC_RETURN_DIGEST"
           fi
           if [[ "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
             gcloud run services describe "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
@@ -745,7 +763,6 @@ jobs:
         env:
           GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
-          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
@@ -770,7 +787,7 @@ jobs:
           revision=$(jq -r '.revisionName' <<< "$mapping")
           tag_url=$(jq -r '.url' <<< "$mapping")
           service_url="https://${tag_url#https://return-check---}"
-          digest=${VERIFY_DC_RETURN_DIGEST:-$RELEASE_DIGEST}
+          digest=${VERIFY_DC_RETURN_DIGEST:-$PREPARE_DC_RETURN_DIGEST}
           image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "${image##*@}" == "$digest" ]] ||
             { echo "::error::The live tagged revision does not match the approved image digest."; exit 1; }

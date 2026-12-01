@@ -27,12 +27,13 @@ projects and deployer identities so staging cannot release to production.
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and Liquibase connector targets and workload IAM database usernames. |
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_RETURN_APP_DIGEST` | Required in the protected target environment for `prepare_dc_return`. The approver records the app digest from the passing staging health evidence, not from a new build or the dispatch input. |
 | `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
 | `HEALTH_HOST` | For production, use Terraform's `predns_hostname` before DNS cutover. Switch to Terraform's `domain` only after verifying primary DNS points to the production load balancer. Both need working DNS and valid TLS. Exact `/health` is public on these hosts; `additional_certificate_domains` aliases route it to IAP. Before Liquibase, the probe must reach Cloud Run. |
 
-Reserve `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_VERIFIER_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
+Reserve `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_APP_DIGEST`, `APPROVED_RETURN_VERIFIER_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
 environment scope. In each protected GitHub environment (`staging` and
 `production`), set `VARIABLE_SCOPE_AUDIT_TOKEN` to an expiring fine-grained
@@ -1087,12 +1088,17 @@ return digest in the separate staging rehearsal. With staging health
 routed to Cloud Run rather than DC, check the serving revision's
 `status.imageDigest` and record the result of HTTPS `GET /health` without
 following redirects: HTTP 200, JSON `status: UP`, and `revision` equal to
-that serving revision. Compare the digest with the selected production
-candidate immediately before freezing. Missing or mismatched evidence
-blocks the freeze; repeat staging for the selected digest. This is an
-operator gate: production return dispatches do not run staging and cannot
-read the separate staging Cloud Run project with their scoped identity.
-The staging record does not replace the in-VPC production tag check.
+that serving revision. Before freezing, if registries are isolated, have
+an approved operator copy the exact manifest from the staging `snowman`
+image into the target `snowman` repository and verify the destination
+digest is unchanged. Confirm the image is readable there by digest.
+Compare the digest with the selected candidate immediately before freezing,
+and have the approver set `APPROVED_RETURN_APP_DIGEST` in the protected
+target environment from the staging record. Missing evidence, a digest
+mismatch, or an unavailable target image blocks the freeze. Production
+CI compares the requested digest with that recorded digest but cannot
+query the separate staging project with its scoped identity. The staging
+record does not replace the in-VPC production tag check.
 
 Pause routine writers and Liquibase and block direct DC writers. Switch the
 existing DC listener to a verified read-only, Quartz-disabled app, then drain
@@ -1227,14 +1233,14 @@ outside the VPC.
 
 If the Terraform revision already has the intended digest, use #86's operator
 tag and job procedure. Otherwise dispatch **Cloud Run CI/CD** from `master`
-with `prepare_dc_return` selected; leave `promote_to_production` off for a
+with `prepare_dc_return` selected and `prepare_dc_return_digest` set to
+the rehearsed `sha256:…`; leave `promote_to_production` off for a
 staging rehearsal or select it for a protected production run. Production
 return dispatches do not run a normal staging release or move staging traffic.
-Preparation publishes only the app image; verify the approved digest in the
-separate verifier dispatch. Verification requires that the app digest still
-exists in the target Artifact Registry repository. Both dispatches still require Maven and Compose
-smoke: the scoped deploy identity cannot query staging revision history or
-independently attest that an earlier digest passed staging. Keep the prior
+Preparation deploys the already-rehearsed image from the target registry
+by digest; it does not build or publish a replacement release image. Both
+dispatches require the approved app digest to be readable in the target
+registry and still run Maven and Compose smoke. Keep the prior
 live staging release and return rehearsal evidence with the approval. CI verifies
 the Terraform settings and maintenance pin, deploys the app digest with
 `--no-traffic --tag return-check`, then records the Ready revision, exact
