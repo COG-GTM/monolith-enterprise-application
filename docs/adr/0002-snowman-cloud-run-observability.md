@@ -384,7 +384,7 @@ Quartz, and the 100% named pin, live template, approved digest, restored
 connector and environment before lifting the forced deny. A signed API
 GET still gets 502 until the deny is removed, and the removal plan must
 show no Cloud Run changes. Run the primary-host canaries with the
-method-specific write deny still live. DC failback remains unavailable
+priority-10 write deny still live. DC failback remains unavailable
 until DC is repaired and reverse replication is rebuilt and re-attested
 against the current instance, outside this branch's RTO.
 Before starting DC Quartz, restore the DC app
@@ -395,7 +395,8 @@ For return and PITR, use the foundation's
 Do not use it in production without passing Cloud Run-only staging
 evidence with the forced deny on and reverse-replication attestation
 cleared. Record the live non-preview priority-10 `deny(502)` with
-`request.method != 'GET' && request.method != 'HEAD'` on both the primary
+the runbook's exact expression (deny non-GET/HEAD and legacy project
+deletes on any method) on both the primary
 and pre-DNS API policies before removing priority 0 and verify it is
 unchanged after removal.
 Terraform permits restoring workload IAM under the forced deny only in
@@ -540,7 +541,7 @@ snooze coverage remain in place. Keep the production API throttle
 configured even with all fences off. The DC verification synthetic and DC
 API paging policy are no longer needed.
 For [PITR after DC retirement](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement),
-leave retirement set and put the method-specific write deny in place
+leave retirement set and put the priority-10 write deny in place
 before adopting the instance. Keep DC routes, failback fences and private
 tag access disabled; verify through the primary hostname. After the
 former-primary drain, establish its final commit boundary and reconcile
@@ -567,7 +568,8 @@ non-checker 429 does not imply uptime failed, and health 429s are not
 API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. Verify the public DC API
-non-GET/HEAD deny before switching API routes. The read-only staging
+denies non-GET/HEAD and legacy project deletes on any method before
+switching API routes. The read-only staging
 rehearsal has no canary backend and skips DC write grants, the Cloud SQL
 fence, reverse-replication changes, DC promotion and DC Quartz. On success
 or abort, restore both routes to the verified normal Cloud Run revision,
@@ -656,7 +658,8 @@ Cloud Monitoring metric for the active certificate's expiry.
 
 Primary load-balancer request logging starts on its first apply; verify
 the required sink exclusions first. The exclusion applies to Snowman
-request logs with a non-empty password query value, including encoded
+request logs with a non-empty `password`, `password1`, `password2`, or
+`password3` query value, including encoded
 password keys with encoded hex digits, in
 `httpRequest.requestUrl` for any method or in `httpRequest.referer` for GET
 and HEAD only, regardless of response status or whether a status is recorded.

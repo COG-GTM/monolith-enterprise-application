@@ -109,7 +109,7 @@ variables {
     bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
     peer_asn       = 64515
     route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
-    broker_version = "5.18.7"
+    broker_version = "5.19.11"
   }
   dc_vpn_shared_secrets                     = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
   api_rate_limit                            = { count = 1200, interval_sec = 60 }

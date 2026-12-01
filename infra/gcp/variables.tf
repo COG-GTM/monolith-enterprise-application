@@ -183,14 +183,14 @@ variable "restore_workload_iam_under_forced_deny" {
 }
 
 variable "return_api_read_only" {
-  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
+  description = "Deny non-GET/HEAD requests and legacy project deletes on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
   type        = bool
   default     = false
   nullable    = false
 }
 
 variable "cutover_api_read_only" {
-  description = "Deny non-GET/HEAD requests on the primary Cloud Run API backend only during initial cutover canaries."
+  description = "Deny non-GET/HEAD requests and legacy project deletes on the primary Cloud Run API backend only during initial cutover canaries."
   type        = bool
   default     = false
   nullable    = false
@@ -438,6 +438,11 @@ variable "broker_secret_versions" {
   }
 }
 
+locals {
+  client_system_uri_path_unit      = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
+  client_system_uri_query_fragment = "(?:${local.client_system_uri_path_unit}|[?\\[\\]])*"
+}
+
 variable "client_system_projects_url" {
   description = "Credential-free client-system projects URL template. Required to deploy the Cloud Run service."
   type        = string
@@ -471,23 +476,23 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>https?)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#](?:[^%[:space:]\\p{Z}\\x0b\\x85]|%[0-9a-f]{2})*)?$",
-          lower(replace(var.client_system_projects_url, "{clientId}", "1"))
+          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
+          replace(var.client_system_projects_url, "{clientId}", "1")
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&
-          (url.scheme == "https" ? (
+          (lower(url.scheme) == "https" ? (
             can(cidrhost("${trim(url.host, "[]")}/128", 0)) ||
             can(cidrhost("${url.host}/32", 0)) ||
-            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", url.host))
+            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", lower(url.host)))
             ) : (
-            contains(["localhost", "localhost."], url.host) ||
+            contains(["localhost", "localhost."], lower(url.host)) ||
             try(cidrhost("${trim(url.host, "[]")}/128", 0) == "::1", false) ||
             can(regex("^127\\.", cidrhost("${url.host}/32", 0)))
           ))
         )
       ]), false)
     )
-    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Whitespace must be percent-encoded and percent escapes must have two hexadecimal digits."
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Percent-encode characters not allowed in their URI component, using two hexadecimal digits per escape."
   }
 }
 
@@ -852,13 +857,13 @@ variable "dc_vpn" {
     condition = try(one([
       for parts in [regex("^([56])\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", var.dc_vpn.broker_version)] : (
         parts[0] == "5" ? (
-          tonumber(parts[1]) >= 19 || (parts[1] == "18" && tonumber(parts[2]) >= 7)
+          tonumber(parts[1]) > 19 || (parts[1] == "19" && tonumber(parts[2]) >= 11)
           ) : (
-          tonumber(parts[1]) >= 2 || (parts[1] == "1" && tonumber(parts[2]) >= 6)
+          tonumber(parts[1]) > 3 || (parts[1] == "3" && tonumber(parts[2]) >= 2)
         )
       )
     ]), false)
-    error_message = "Set dc_vpn.broker_version to a final ActiveMQ Classic release patched for CVE-2023-46604 and CVE-2025-27533: 5.18.7 or later in 5.x, or 6.1.6 or later in 6.x."
+    error_message = "Set dc_vpn.broker_version to a final ActiveMQ Classic release at least 5.19.11 in 5.x or 6.3.2 in 6.x, including the fix for CVE-2026-74761."
   }
 
   validation {
