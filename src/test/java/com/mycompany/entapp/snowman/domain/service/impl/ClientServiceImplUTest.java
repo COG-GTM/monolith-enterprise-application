@@ -78,7 +78,7 @@ public class ClientServiceImplUTest {
                     Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort() + "/configured-client-system")));
             context.registerBean(PropertySourcesPlaceholderConfigurer.class);
             context.registerBean(ClientRepository.class, () -> clientRepository);
-            context.registerBean(RestTemplate.class, RestTemplate::new);
+            context.registerBean(RestTemplate.class, () -> new RestTemplate());
             context.register(ClientServiceImpl.class);
             context.refresh();
 
