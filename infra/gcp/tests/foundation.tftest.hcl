@@ -674,6 +674,29 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 }
 
+run "accept_maximum_backend_5xx_duration" {
+  command = plan
+
+  variables {
+    app_backend_5xx_duration_seconds = 89940
+  }
+
+  assert {
+    condition     = one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "89940s"
+    error_message = "The retest window may use all but one minute of the 25-hour evaluation period."
+  }
+}
+
+run "reject_backend_5xx_duration_above_limit" {
+  command = plan
+
+  variables {
+    app_backend_5xx_duration_seconds = 90000
+  }
+
+  expect_failures = [var.app_backend_5xx_duration_seconds]
+}
+
 run "reject_public_iap_grant" {
   command = plan
 

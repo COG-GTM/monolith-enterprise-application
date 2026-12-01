@@ -176,8 +176,12 @@ variable "app_backend_5xx_duration_seconds" {
   nullable    = false
 
   validation {
-    condition     = var.app_backend_5xx_duration_seconds >= 60 && var.app_backend_5xx_duration_seconds % 60 == 0
-    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds."
+    condition = (
+      var.app_backend_5xx_duration_seconds >= 60 &&
+      var.app_backend_5xx_duration_seconds % 60 == 0 &&
+      var.app_backend_5xx_duration_seconds + local.app_backend_5xx_alignment_seconds <= 25 * 60 * 60
+    )
+    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds, and the duration plus the alignment period cannot exceed 25 hours."
   }
 }
 

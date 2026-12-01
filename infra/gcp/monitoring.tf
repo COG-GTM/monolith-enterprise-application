@@ -1,5 +1,6 @@
 locals {
-  health_path = "/health"
+  health_path                       = "/health"
+  app_backend_5xx_alignment_seconds = 60
   app_backend_requests_filter = join(" AND ", [
     "resource.type = \"https_lb_rule\"",
     "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
@@ -63,13 +64,13 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
       evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
 
       aggregations {
-        alignment_period     = "60s"
+        alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
 
       denominator_aggregations {
-        alignment_period     = "60s"
+        alignment_period     = "${local.app_backend_5xx_alignment_seconds}s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
