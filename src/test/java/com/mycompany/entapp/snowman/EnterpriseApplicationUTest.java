@@ -1,7 +1,13 @@
 package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
+import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.server.Handler;
+import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.Callback;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -45,6 +51,58 @@ public class EnterpriseApplicationUTest {
     @Test
     public void envPortTakesPriority() {
         assertEquals(8888, EnterpriseApplication.resolvePort("08888", "010000"));
+    }
+
+    @Test
+    public void drainOnlyAcceptsExplicitBooleanValues() {
+        assertTrue(EnterpriseApplication.applicationHandler(null) instanceof WebAppContext);
+        assertTrue(EnterpriseApplication.applicationHandler("false") instanceof WebAppContext);
+        for (String invalid : new String[]{"", "TRUE", "yes"}) {
+            assertEquals("MAINTENANCE_MODE must be true or false", assertThrows(IllegalArgumentException.class,
+                () -> EnterpriseApplication.applicationHandler(invalid)).getMessage());
+        }
+    }
+
+    @Test
+    public void maintenanceOnlyDelegatesHealthRequests() throws Exception {
+        var healthCalls = new AtomicInteger();
+        var healthStatus = new AtomicInteger(200);
+        var health = new Handler.Abstract() {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback) {
+                healthCalls.incrementAndGet();
+                response.setStatus(healthStatus.get());
+                callback.succeeded();
+                return true;
+            }
+        };
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        server.setHandler(EnterpriseApplication.maintenanceHandler(health));
+        server.start();
+        try {
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            var client = HttpClient.newHttpClient();
+            for (String path : new String[]{"/user/1", "/user/update", "/client", "/unknown"}) {
+                for (String method : new String[]{"GET", "POST", "DELETE"}) {
+                    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                        .timeout(Duration.ofSeconds(3)).method(method, HttpRequest.BodyPublishers.noBody()).build();
+                    var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                    assertEquals(503, response.statusCode());
+                    assertEquals("60", response.headers().firstValue("Retry-After").orElseThrow());
+                    assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+                    assertEquals("{\"status\":\"DRAINED\"}", response.body());
+                }
+            }
+            assertEquals(0, healthCalls.get());
+            var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
+                .timeout(Duration.ofSeconds(3)).build();
+            assertEquals(200, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            healthStatus.set(503);
+            assertEquals(503, client.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(2, healthCalls.get());
+        } finally {
+            server.stop();
+        }
     }
 
     @Test

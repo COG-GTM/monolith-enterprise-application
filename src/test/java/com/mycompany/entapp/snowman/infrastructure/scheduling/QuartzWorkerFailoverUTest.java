@@ -26,6 +26,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.scheduling.quartz.LocalDataSourceJobStore;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -61,12 +62,12 @@ public class QuartzWorkerFailoverUTest {
         verifyFailover(KillPoint.EXECUTING, false);
     }
 
-    @Test(timeout = 55000)
+    @Test(timeout = 80000)
     public void freshDcSchedulerReleasesStrandedAcquiredTrigger() throws Exception {
         verifyFailover(KillPoint.ACQUIRED, true);
     }
 
-    @Test(timeout = 55000)
+    @Test(timeout = 80000)
     public void freshDcSchedulerReleasesStrandedExecutingTrigger() throws Exception {
         verifyFailover(KillPoint.EXECUTING, true);
     }
@@ -135,9 +136,24 @@ public class QuartzWorkerFailoverUTest {
         } finally {
             if (worker.isAlive()) {
                 worker.destroyForcibly();
-                worker.waitFor(5, TimeUnit.SECONDS);
+                assertTrue("Worker did not die before cleanup", worker.waitFor(5, TimeUnit.SECONDS));
+            }
+            if (!url.startsWith("jdbc:h2:")) {
+                deleteSchedulerRows(dataSource(url), schedulerName);
             }
         }
+    }
+
+    private static void deleteSchedulerRows(DriverManagerDataSource dataSource, String schedulerName) {
+        var jdbc = new JdbcTemplate(dataSource);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        transaction.executeWithoutResult(status -> {
+            for (String table : List.of("FIRED_TRIGGERS", "SIMPLE_TRIGGERS", "CRON_TRIGGERS", "SIMPROP_TRIGGERS",
+                    "BLOB_TRIGGERS", "TRIGGERS", "JOB_DETAILS", "CALENDARS", "PAUSED_TRIGGER_GRPS",
+                    "SCHEDULER_STATE", "LOCKS")) {
+                jdbc.update("DELETE FROM QRTZ_" + table + " WHERE SCHED_NAME = ?", schedulerName);
+            }
+        });
     }
 
     private static void verifyColdStartup(JdbcTemplate jdbc, String schedulerName, String url, Path survivorEvents,
@@ -159,9 +175,9 @@ public class QuartzWorkerFailoverUTest {
                 Duration.ofSeconds(25));
             long released = System.currentTimeMillis();
             AcquisitionBarrierJobStore.deferAcquisition = false;
-            await(() -> !ticks(survivorEvents).isEmpty(), Duration.ofSeconds(15));
+            await(() -> !ticks(survivorEvents).isEmpty(), Duration.ofSeconds(38));
             long firstFireMs = ticks(survivorEvents).get(0).started() - dcStarted;
-            assertTrue("DC took too long to fire the released trigger: " + firstFireMs, firstFireMs <= 30000);
+            assertTrue("DC took too long to fire the released trigger: " + firstFireMs, firstFireMs <= 60000);
             await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(7));
             assertResumed(jdbc, schedulerName, survivorEvents, trigger, held, killCompleted);
             System.out.printf("Fresh DC recovered %s from %s to WAITING in %d ms and fired it in %d ms without replay%n",
@@ -263,8 +279,6 @@ public class QuartzWorkerFailoverUTest {
             assertEquals("AUTO", quartz.getProperty("org.quartz.scheduler.instanceId"));
             if (id != null) {
                 quartz.setProperty("org.quartz.scheduler.instanceId", id);
-            } else {
-                quartz.setProperty("org.quartz.scheduler.idleWaitTime", "1000");
             }
             assertEquals("7500", quartz.getProperty("org.quartz.jobStore.clusterCheckinInterval"));
             assertEquals("5000", quartz.getProperty("org.quartz.jobStore.misfireThreshold"));

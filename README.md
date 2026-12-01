@@ -339,6 +339,15 @@ Quartz does not wait for running jobs. If cleanup stalls, for example on an
 unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
 within Cloud Run's 10-second shutdown window.
 
+After the cutover DNS change, restart the DC app with `MAINTENANCE_MODE=true`
+and keep it listening until the old DNS TTL has expired. All routes except
+`/health` return HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`.
+`GET /health` still uses the normal read-only database probe and returns 200
+when it succeeds or 503 when it fails. Only the health context starts; the
+application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
+Do not run the separate Liquibase job as part of starting the drained app.
+Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values are invalid.
+
 All `/user` operations require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
@@ -451,10 +460,20 @@ stop Quartz on older revisions. During failback:
 
 1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
    serving HTTP without creating a scheduler or accessing the Quartz tables.
-2. Confirm that revision is the latest ready revision and send 100% of Cloud Run
-   traffic to the latest revision. Confirm older revisions have no instances
-   running (set their minimum instances to zero if needed).
-   Zero traffic alone does not stop a scheduler on a live instance.
+2. Confirm the Quartz-off revision is the latest ready revision and send 100%
+   of Cloud Run traffic to the latest revision. Remove every traffic tag
+   pointing to a Quartz-enabled revision; a tagged URL can start an instance
+   even when its revision receives 0% of ordinary traffic:
+
+   ```sh
+   gcloud run services update-traffic SERVICE --region REGION --remove-tags OLD_TAG_1,OLD_TAG_2
+   gcloud run services describe SERVICE --region REGION --format='yaml(status.traffic)'
+   ```
+
+   Use `--clear-tags` instead to remove all tags if none are needed. Confirm
+   that only the `QUARTZ_ENABLED=false` revision is routable by percentage or
+   tag, and that no older revision has running instances (set their minimum
+   instances to zero if needed).
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.

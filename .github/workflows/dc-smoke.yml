@@ -45,6 +45,10 @@ jobs:
         run: docker compose up --no-build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
         run: python3 scripts/dc/smoke.py
+      - name: Smoke-test maintenance mode
+        run: |
+          MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
+          python3 scripts/dc/smoke.py --maintenance
       - name: Show stack logs on failure
         if: failure()
         shell: bash
