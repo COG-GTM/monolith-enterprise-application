@@ -746,11 +746,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    A legacy writer that deleted arbitrary users needs its verified IAP
    `sub` in Terraform's `iap_admin_subjects` list before deploying the
    cutover revision. Terraform renders that list as `IAP_ADMIN_SUBJECTS`;
-   do not set the env var out of band. Before resuming
-   regular writes, require each migrated writer to make one allowed write
-   on Cloud Run under its real IAP identity and receive HTTP 200. Use an
-   approved canary record and verify the expected result. The live writer
-   canary has not been exercised.
+   do not set the env var out of band.
+   Before resuming routine writes, have each non-admin writer sign in as
+   itself on the primary Cloud Run IAP hostname and verify that
+   `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
+   row as a canary; doing so would remove the writer's IAP subject binding.
+   Separately, an administrator whose verified IAP `sub` is in
+   `iap_admin_subjects` must send `DELETE /user/{id}/delete` for an
+   approved disposable user, receive HTTP 200, and verify that the row
+   was deleted. Stop the handoff if either required check fails. The live
+   writer canary has not been exercised.
 
 ### First staging rollout after ARB approval
 

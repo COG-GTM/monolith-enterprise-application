@@ -420,6 +420,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "REQUEST_BODY_MAX_BYTES"
+    ]) == "65536"
+    error_message = "Pin the application request body limit to 64 KiB."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }

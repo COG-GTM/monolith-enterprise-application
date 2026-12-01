@@ -108,6 +108,11 @@ resource "google_cloud_run_v2_service" "app" {
         value = join(",", var.iap_admin_subjects)
       }
 
+      env {
+        name  = "REQUEST_BODY_MAX_BYTES"
+        value = "65536"
+      }
+
       dynamic "env" {
         for_each = google_secret_manager_secret.app
         content {
