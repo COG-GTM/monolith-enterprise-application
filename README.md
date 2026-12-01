@@ -279,9 +279,8 @@ Set `IAP_AUDIENCE` to one or more comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
 at startup. Each assertion must match a configured audience exactly. During
-failback, configure the DC app with the Cloud Run and DC API backend audiences
-and verify a signed-in `GET /user/{userId}` through the IAP-protected DC API
-backend before shifting traffic. The same verified subject owns the same user
+failback, use the DC restart and signed-in canary steps below before shifting
+traffic. The same verified subject owns the same user
 row through either backend. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
@@ -389,10 +388,16 @@ stop Quartz on older revisions. During failback:
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. Once Cloud Run Quartz is inactive and replication has caught up, start the
-   DC scheduler against writable DC MySQL. Its clustered JobStore releases
-   stranded triggers; a lost tick is not replayed. Cloud SQL and DC MySQL do
-   not share locks, so running Quartz on both can run reporting twice.
+4. Once Cloud Run Quartz is inactive and replication has caught up, restart the
+   DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   `IAP_AUDIENCE` set to both the Cloud Run and DC API backend audiences
+   (comma-separated), and `QUARTZ_ENABLED=true` to start the DC scheduler.
+   Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
+   Its clustered JobStore releases stranded triggers; a lost tick is not
+   replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
+   both can run reporting twice.
+5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
+   IAP-protected DC API backend before shifting application traffic to DC.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
