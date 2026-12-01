@@ -706,32 +706,36 @@ class CloudRunPreflightTest(unittest.TestCase):
             'run services describe --format=json')
               latest=false
               if [[ -f "$SHIFTED" && "$VERIFY_LATEST" == true ]]; then latest=true; fi
+              if [[ -f "$SHIFTED" ]]; then CREATED="$CREATED_AFTER"; fi
               printf '{"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
                 "$CREATED" "$READY" "$latest" ;;
             *) return 1 ;;
           esac
         }
         """
-        for dns, ready, created, allowed, verified in (
-            ("api", "api", "api", True, True),
-            ("api", "api", "api", True, False),
-            ("maintenance", "api", "api", False, True),
-            ("api", "replacement", "replacement", False, True),
-            ("api", "api", "replacement", False, True),
+        for dns, ready, created, created_after, allowed, verified in (
+            ("api", "api", "api", "api", True, True),
+            ("api", "api", "api", "api", True, False),
+            ("api", "api", "api", "replacement", True, True),
+            ("maintenance", "api", "api", "api", False, True),
+            ("api", "replacement", "replacement", "replacement", False, True),
+            ("api", "api", "replacement", "replacement", False, True),
         ):
-            with self.subTest(dns=dns, ready=ready, created=created, verified=verified), tempfile.TemporaryDirectory() as temp:
+            with self.subTest(dns=dns, ready=ready, created=created, created_after=created_after,
+                              verified=verified), tempfile.TemporaryDirectory() as temp:
                 shifted = Path(temp) / "shifted"
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--restore-latest-after-dns", "api"],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted),
-                         "VERIFY_LATEST": str(verified).lower()},
+                         "VERIFY_LATEST": str(verified).lower(), "CREATED_AFTER": created_after},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, int(not (allowed and verified)), result.stderr)
+                success = allowed and verified and created_after == "api"
+                self.assertEqual(result.returncode, int(not success), result.stderr)
                 self.assertEqual(shifted.exists(), allowed)
-                self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not verified)
+                self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not success)
 
 
 if __name__ == "__main__":

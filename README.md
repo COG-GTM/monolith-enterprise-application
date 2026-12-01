@@ -562,9 +562,7 @@ On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
 check applies to IAP-authenticated `/user` writes even with ownership
 enforcement off. Only direct writes without IAP retain legacy behavior.
 Before DNS or routine writes, require each writer to use its own production
-IAP credential to verify access on its routes. Owner-only delete writers
-verify ownership with GET in production and rehearse deletion of a bound
-disposable row in staging. On failure, re-pin maintenance and keep DNS and
+IAP credential to verify access on its routes. On failure, re-pin maintenance and keep DNS and
 writes frozen. Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
@@ -574,8 +572,12 @@ Exempt a route only with source evidence from both builds, or equivalent
 staging evidence, showing that neither build supports it. Record the
 limitation and who was notified and when. A failed or missing required
 check still blocks port closure.
-For an owner-only delete writer, a signed-in GET of its own row satisfies
-the delete-route gate. Do not delete that row or grant admin for this check.
+For each owner-only delete writer, its own production IAP identity must
+receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
+`POST /user/update` targeting another user's ID. Rehearse self-delete only
+in isolated staging with an approved disposable row bound to that writer.
+Do not grant admin for this check. Self-update is not a pass criterion:
+`saveUser` is unimplemented.
 Use gated saved plans only for targeted reverse-replication database work
 and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image
@@ -583,12 +585,8 @@ digests have been [checked after apply](docs/migration/cloud-run-releases.md#ver
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.
-Before handing off routine writes, have each non-admin writer sign in on
-the Cloud Run hostname as itself and verify that `GET /user/{id}` returns
-HTTP 200 and its own row. Never delete that row as a canary: this would
-remove the writer's unique `iap_subject` binding. If a non-admin delete
-must be proven, sign in as a dedicated test subject and delete only the
-approved disposable row bound to that subject, never the writer's own row.
+Never delete a production writer's own row as a canary: this would remove
+the writer's unique `iap_subject` binding.
 
 Each migrated cross-user delete writer must use its own production IAP identity on the
 primary Cloud Run API hostname to send `DELETE /user/{id}/delete` for a

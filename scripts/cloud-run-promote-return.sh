@@ -20,8 +20,9 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
   if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest ||
     ! gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e --arg revision "$revision" '
-      [.status.traffic[] | select((.percent // 0) > 0)] |
-      length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true
+      .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
+      ([.status.traffic[] | select((.percent // 0) > 0)] |
+        length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true)
     ' > /dev/null; then
     echo "Could not verify LATEST serves $revision; restoring its exact pin. Keep writes frozen." >&2
     gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100" ||
@@ -142,8 +143,8 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
       [[ "$answer" == checks-passed ]] || exit 1
       check_route ""
       handoff_passed=true
-      printf 'After all operator gates pass, drain and delete the untagged maintenance revision as an authorized operator: gcloud run revisions delete %q --project %q --region %q\n' \
-        "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
+      printf 'Keep maintenance available until --restore-latest-after-dns succeeds for %q. Only then drain and delete it: gcloud run revisions delete %q --project %q --region %q\n' \
+        "$revision" "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
       exit 0
     fi
     if [[ "$attempt" != 12 ]]; then sleep 10; fi

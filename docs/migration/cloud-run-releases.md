@@ -424,17 +424,20 @@ required ingress through GCP policy.
    route only with source evidence for both builds or equivalent staging
    evidence showing that neither supports the route. Record the limitation
    and who was notified and when. A failed or missing required check still
-   blocks closure. An owner-only
-   delete writer satisfies that route's gate with a signed-in `GET /user/{id}`
-   of its own row; never delete that row or grant admin solely for this check.
+   blocks closure. For an owner-only delete writer, apply the canary
+   criteria below instead of deleting its production row or granting admin.
    Before changing DNS or resuming routine writes, inventory every production
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; allow only approved canary
    calls through the pre-cutover HTTPS endpoint on the production Cloud Run
    API IAP backend. Each writer uses its own production credentials to
-   verify an authorized call on every route it uses. For an owner-only delete
-   writer, verify ownership with GET in production and rehearse the delete
-   with its own identity and bound disposable row in isolated staging.
+   verify an authorized call on every route it uses. For each owner-only
+   delete writer, require a signed-in `GET /user/{id}` of its own row to
+   return HTTP 200 and `POST /user/update` targeting another user's ID to
+   return HTTP 403, using that writer's production IAP identity. Rehearse
+   self-delete only in isolated staging with its own identity and an approved
+   disposable row bound to it. Self-update is not a pass criterion because
+   `saveUser` is unimplemented.
    Each migrated cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
@@ -447,9 +450,8 @@ required ingress through GCP policy.
      --region "$GCP_REGION" --to-revisions="$MAINTENANCE_REVISION=100"
    ```
 
-   Only after these checks pass, drain and delete the untagged maintenance
-   revision as an authorized operator and verify its absence and zero
-   instances before moving DNS. After the DNS move, verify DNS resolves to the
+   Keep the maintenance revision available for rollback. After these checks
+   pass, move DNS and verify it resolves to the
    production Cloud Run load balancer and recheck public health and signed-in
    IAP on the production host. Keep CI and Terraform changes paused. Restore
    latest-revision routing with the verified API revision and production
@@ -463,6 +465,9 @@ required ingress through GCP policy.
    latest-ready and pinned at 100%. If it refuses, leave the pin in place
    and verify the new revision before trying again. If the switch to LATEST
    cannot be verified, the helper restores the exact revision pin.
+   Only after the helper verifies 100% latest routing, drain and delete the
+   untagged maintenance revision as an authorized operator, verify it is
+   absent with zero running instances, then reopen routine writes.
    After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
@@ -758,11 +763,10 @@ and restore latest-revision routing with
 `bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$RETURN_REVISION"`.
 Keep CI and Terraform changes paused. If the helper refuses, keep the traffic
 pin and the write block until the operator verifies the new revision.
-After successful restoration, drain and stop the DC app and set
-`return_api_read_only = false` in an
-interactive apply. Delete the drained maintenance revision only after all
-post-switch checks pass, using the command the helper prints. Then resume
-client writes and normal CI.
+After successful restoration, drain and stop the DC app. Delete the drained
+maintenance revision using the command the helper prints and verify it is
+absent with zero running instances. Then set `return_api_read_only = false`
+in an interactive apply and resume client writes and normal CI.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,

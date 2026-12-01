@@ -272,7 +272,8 @@ successful job execution, live image digest, and Cloud Armor non-GET/HEAD deny b
 the shift. Keep the deny and client write pause through the post-switch
 health, IAP, deny, and fresh serving Quartz check-in checks. Re-pin
 maintenance if a check fails. Only operators can delete the maintenance
-revision, after the post-tag handoff checks have passed.
+revision, after the post-tag handoff checks and verified restoration to
+100% latest routing.
 Normal CI refuses while a maintenance revision serves traffic.
 
 After rollback, traffic stays pinned to the selected revision. Later
