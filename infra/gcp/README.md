@@ -533,10 +533,32 @@ other than the DBA's read-only fence-check session. Verify there are no
 unresolved transactions and no new non-replication sessions. Do not
 interrupt the DMS replication connection. Only then record the source
 `Executed_Gtid_Set` and binlog coordinates with `SHOW MASTER STATUS;`.
-Keep the fence active, verify DMS applied through that boundary using the
-source GTID set and DMS replication status, and re-read the source GTID set
-before promotion; require exact equality using `GTID_SUBSET` in both
-directions. Stop if the fence, drain, catch-up, or boundary check fails.
+Keep the fence active. Rehearse the following checks on the same DMS
+migration configuration in staging before freezing production writes.
+Immediately before promotion, require all of the following:
+
+- The correct DMS job is in CDC, reporting fresh replication lag of zero
+  with no replication errors.
+- On the **unpromoted Cloud SQL destination** for that job, use an
+  authorized read-only operator connection and run this query with the
+  complete set recorded on DC:
+
+  ```sql
+  SELECT GTID_SUBSET('<DC_BOUNDARY_GTID_SET>', @@GLOBAL.gtid_executed)
+         AS source_boundary_applied;
+  ```
+
+  Require `source_boundary_applied = 1`. Cloud SQL may have its own GTIDs;
+  do not require equality here. Zero DMS lag alone does not prove the
+  destination executed the boundary.
+- Separately, re-read `@@GLOBAL.gtid_executed` on **DC MySQL** and require
+  exact equality with the captured boundary using `GTID_SUBSET` in both
+  directions. This proves the source stayed frozen, not that Cloud SQL
+  caught up.
+
+Record the job, sample time and both SQL results. If either SQL check
+fails, the lag is unavailable or nonzero, or the destination cannot
+expose the executed source GTIDs, keep the fence and stop before promotion.
 
 Once writes are fenced and DMS has drained, recheck
 the final DC changelog against the same manifest **before promotion**. Re-run
