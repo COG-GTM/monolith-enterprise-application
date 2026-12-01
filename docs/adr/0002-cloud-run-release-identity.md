@@ -248,13 +248,15 @@ backend. Each caller must complete one read through production main IAP
 before DNS cutover.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
-If a post-switch check fails, freeze DC writes and immediately apply
-`dc_failback.route_health = false` and `dc_failback.route_api = false`.
-Use the same flags on return to restore both routes to Cloud Run in
-maintenance mode. Verify public health and require
-HTTP 503 with `{"status":"DRAINED"}` from a
-signed-in request through a restored API route if one moved, before stopping
-the DC app. A staging rehearsal must pass before production failback.
+If a planned failback post-switch check fails, freeze DC writes and end
+any active failback snoozes before restoring only the API route with
+`dc_failback.route_api = false`. Keep public health on DC and the Cloud SQL
+fence in place. Verify HTTP 503 with `{"status":"DRAINED"}` on the restored
+signed-in API route and keep writes frozen. On a separate, deliberate
+return, restore Cloud SQL access and verify Cloud Run health before setting
+`dc_failback.route_health = false`; never move public probes back to a
+fenced workload during planned failback rollback. A staging rehearsal must
+pass before production failback.
 Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
 the exact maintenance revision until the zero-traffic revision, with a
 revision-level minimum of one instance behind `return-check`, passes

@@ -761,6 +761,9 @@ with `SHOW GRANTS`. Clear both `cloud_sql_failback_fence` and
 plan restores only the four workload IAM grants and leaves the routes and
 any edge deny in place. After IAM propagates, confirm the maintenance
 revision can reach the intended Cloud SQL database before proceeding.
+Keep `dc_failback.route_health = true` until the deliberate return has
+lifted the fence and verified the intended Cloud Run revision is healthy.
+Do not lift the fence or move health as part of aborting planned failback.
 Set `return_api_read_only = true` in an interactive Terraform apply and verify
 the Cloud Run API's live priority-10 `deny(502)` for non-GET/HEAD requests.
 Keep it active through all post-switch checks.
