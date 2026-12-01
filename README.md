@@ -373,9 +373,10 @@ freeze. Run the `QRTZ_SCHEDULER_STATE` query in the failback steps below
 against DC and require exactly one fresh `snowman` instance. Confirm its
 logs show `Running reporting snapshot` after startup. A subsequent
 `reporting_snapshot_skipped` means the job fired but did not collect data.
-Cloud Run must leave ownership enforcement
-unset or set it to `true`, and its `IAP_AUDIENCE` must remain the single
-Cloud Run API backend audience (Terraform input `iap_audience`).
+Cloud Run must leave ownership enforcement unset or set it to `true`.
+Set its `IAP_AUDIENCE` to the exact primary Cloud Run API backend audience
+and, while the dedicated pre-DNS backend is in use, its exact audience
+as a second comma-separated value. Do not add either DC backend audience.
 DMS copies the schema, Liquibase changelog, and backfilled
 rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
 DC schema is ready with this read-only check. It must return one row:
@@ -429,16 +430,28 @@ freezing writes. This check does not replace the Cloud SQL check after DMS
 catches up.
 
 **Before the write freeze**, provision a separate pre-cutover HTTPS
-hostname for the production Cloud Run IAP API. Point its DNS A record at
-the production `load_balancer_ip` and add it to
-`additional_certificate_domains`. Leave `domain` and live production DNS
-unchanged. With `dc_failback.route_api = false`, verify that the
-retained-host URL map routes API requests on that hostname to the
-production Cloud Run backend (`snowman`), not DC. Wait for the managed
-certificate to become `ACTIVE`, verify HTTPS hostname validation, and
-verify browser sign-in and approved service-token access using the
-production backend's OAuth client ID. Record the hostname and TLS,
-routing, and IAP evidence. Do not freeze writes until these checks pass.
+hostname for the production Cloud Run service. Use #86's `predns_hostname`
+input, not `additional_certificate_domains`; point its DNS A record at the
+production `load_balancer_ip` and leave `domain` and live production DNS
+unchanged. The hostname's API paths must route to a dedicated IAP-enabled
+backend serving the same Cloud Run service, not to the primary `snowman`
+backend or DC. Do not proceed until #86 provides that separate backend
+and IAP policy; a distinct hostname or URL-map matcher alone is not
+isolation.
+
+Grant IAP access on the dedicated backend to only the approved canary
+principals, including the production writer identities approved for their
+canaries. Do not copy the primary backend's `iap_access_members` or allow
+equivalent access through project-level or inherited grants or groups.
+Wait for the certificate to become `ACTIVE` and verify HTTPS hostname
+validation, the live URL map, the effective IAP policy, and both exact app
+audiences. Verify approved browser sign-in and service-token access, using
+the OAuth client ID registered on the canary backend for caller tokens.
+Using a signed-in ordinary production user who is allowed on the primary
+backend but not approved for canaries, require an **IAP HTTP 403** on the
+canary hostname's `GET /app/info`; do not follow redirects or count an
+application-level denial. Record the hostname, TLS, routing, policy and
+allow/deny evidence. Do not freeze writes until these checks pass.
 
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
@@ -588,8 +601,8 @@ database's current time in epoch milliseconds:
 SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) AS handoff_ms;
 ```
 
-Verify health and signed-in API access through the production Cloud Run
-IAP backend. Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
+Verify health and signed-in API access through the pre-DNS hostname.
+Rerun the freshness query against `QRTZ_SCHEDULER_STATE`.
 Require exactly one fresh `snowman` row per serving Quartz-enabled
 instance, with `LAST_CHECKIN_TIME > handoff_ms` using the recorded value,
 not the current time. Match the instance IDs in the `API_REVISION`
@@ -641,6 +654,9 @@ sides; only approved canary calls may reach the writable API during the
 check. Use the separate pre-cutover HTTPS hostname verified before the
 write freeze for both writer canaries and pre-DNS IAP reads; neither the
 DC verification hostname nor the private `return-check` tag counts.
+Recheck the canary-only IAP policy and the ordinary production user's IAP
+403 before sending any writer canary. Keep the isolated policy in place
+until routine writes resume.
 Each writer must use its own intended production
 credential (browser sign-in or approved programmatic IAP credentials) and
 verify an authorized call for each route it uses. Use approved disposable
