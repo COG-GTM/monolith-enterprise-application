@@ -855,11 +855,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
    stopped. Keep CI and other revision changes paused through cutover.
    Record the verified `MAINTENANCE_REVISION` and pin 100% of traffic to
-   that named revision before deploying the API revision. Add the verified
-   IAP `sub` of each approved caller that needs to delete other users'
-   rows or perform the admin-only `POST /cache/{cacheName}/clear` to
+   that named revision before deploying the API revision. Add only the
+   verified IAP `sub` of approved cross-user delete writers to
    `iap_admin_subjects`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
    admin just to perform owner-only writes or set the env var out of band.
+   Cache-clear is limited to subjects that already need user admin; a
+   separate cache-admin list is out of scope.
    Only after all these gates pass, attest
    `cutover_reverse_replication_verified = true` and deploy the approved
    cutover revision with `maintenance_mode = false` and
@@ -994,9 +995,6 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    only in isolated Cloud Run staging, using the writer's own IAP identity
    and an approved disposable row bound to it. Require HTTP 200 and confirm
    deletion without granting admin access.
-   Each approved cache operator uses its own production IAP identity to
-   verify the cache-clear route if it is part of the handoff. Require
-   HTTP 200 and the expected result for the deployed cache configuration.
 
    If any writer check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
