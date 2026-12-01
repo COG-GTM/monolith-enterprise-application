@@ -380,6 +380,14 @@ DNS/TLS, app, database and Slack destination are ready:
    threshold; earlier healthy traffic can dilute
    the hour-long window. An edge-only failure doesn't count toward the SLO.
    Verify both incidents and Slack delivery after metric ingestion.
+   Separately, record the UTC time of the staged cutover write deny and
+   correlate its Cloud Armor log with the load balancer's frontend
+   `https/request_count` 5xx series. Check whether the deny is attributed
+   to the `snowman` backend target and appears in `app_backend_5xx`.
+   Compare the same interval with `https/backend_request_count`: the
+   denied write never reaches the backend, so it does not enter either
+   part of the availability ratio, the burn alerts, or the API backend
+   dashboard series. Do not exclude the cutover window from the SLOs.
    With `dc_failback.route_api = true` after the staged API switch,
    also generate controlled, authenticated 5xx responses on protected API
    paths served by DC through the primary hostname. Sustain the configured
