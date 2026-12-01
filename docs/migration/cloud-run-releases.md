@@ -175,23 +175,38 @@ stranded Quartz trigger as described there.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Before freezing writes, verify the probe has access and the shared client is
-registered on both IAP backends, as described by #86.
+registered on both IAP backends, as described by #86. Require the authenticated
+synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
+app-info JSON without redirects before freezing writes.
 Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
 changes before starting failback. The ordinary release workflow does not
 detect active failback: it can run migrations, update the service and change
 revision routing before its health probe.
 
-Use a Snowman image built from #89 commit `b3b6c95` or a later commit that
-retains the Quartz switch. Use Terraform's `quartz_enabled = false` to deploy
-the Cloud Run failback revision with `QUARTZ_ENABLED=false`. Verify it is the
-latest ready revision, send 100% of traffic to the latest revision, and wait
-until no older instance or in-flight Quartz run remains before starting the DC app.
-Keep public `/health` on Cloud Run until the DC app passes its direct health
-check, canary write, and IAP checks, and the authenticated synthetic probe's
-`GET /app/info` returns HTTP 200 and app-info JSON without redirects on both
-the main API and DC verification hosts. Only then move public `/health` to the
-DC backend. If any post-switch check fails, immediately restore public
-`/health` to Cloud Run and stop the cutover.
+Follow [#89's maintenance-mode sequence](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering).
+Use an image from that commit or later that retains both switches. #86 does
+not yet manage `MAINTENANCE_MODE`; align its Terraform and return runbook
+before rehearsing. A Cloud Run revision still in maintenance cannot pass
+the signed-in API read required on return.
+First deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
+`QUARTZ_ENABLED=false`. Verify it is the latest ready revision, route 100% of
+Cloud Run traffic to the latest revision, and remove older revision tags. This
+keeps health available but returns HTTP 503 for ordinary API requests. Wait
+for in-flight writes and Quartz work to drain, older instances to stop, and DC
+replication to catch up through the last Cloud Run write.
+
+Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
+check, signed-in canary write, and IAP checks. The authenticated synthetic
+probe must also receive HTTP 200 and app-info JSON without redirects from
+`GET /app/info` on the DC verification host. Keep Cloud Run in maintenance:
+`GET /app/info` on the main API host cannot return 200 while that host is
+routed to the maintenance revision. The main-host check must therefore pass
+before the freeze; #86's post-freeze instruction to check both hosts must be
+updated before rehearsing this sequence. Do not reopen Cloud Run writes to
+pass that check.
+
+Move public `/health` only after the DC checks pass. If any post-switch check
+fails, immediately restore public `/health` to Cloud Run and stop the cutover.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
@@ -200,7 +215,8 @@ configured for the intended database before routing traffic. Restore public
 the DC app. After the DC app and scheduler stop, verify the
 Quartz-enabled Cloud Run revision is the latest ready revision and restore
 100% latest-revision routing. Normal CI releases neither set nor clear
-`QUARTZ_ENABLED`; resume them only after #86's return checks pass.
+`MAINTENANCE_MODE` or `QUARTZ_ENABLED`; resume them only after #86's return
+checks pass.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the Cloud Run API backend

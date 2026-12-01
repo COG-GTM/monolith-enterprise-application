@@ -148,9 +148,9 @@ Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
-Before moving public `/health` to DC, require the synthetic probe's
-authenticated `GET /app/info` to return HTTP 200 and app-info JSON on both
-the main API and DC verification hosts.
+Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
+`GET /app/info` on the main API host before the write freeze, and on the DC
+verification host after reopening DC and before moving public `/health`.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -472,11 +472,12 @@ does not reschedule an already registered trigger.
 The flag is read when each instance starts; deploying a new revision does not
 stop Quartz on older revisions. During failback:
 
-1. Deploy a Cloud Run revision with `QUARTZ_ENABLED=false`. It continues
-   serving HTTP without creating a scheduler or accessing the Quartz tables.
-2. Confirm the Quartz-off revision is the latest ready revision and send 100%
+1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
+   `QUARTZ_ENABLED=false`. Health stays available, but ordinary API requests
+   return 503, briefly blocking API writes.
+2. Confirm the maintenance revision is the latest ready revision and send 100%
    of Cloud Run traffic to the latest revision. Remove every traffic tag
-   pointing to a Quartz-enabled revision; a tagged URL can start an instance
+   pointing to an older revision; a tagged URL can bypass the write freeze
    even when its revision receives 0% of ordinary traffic:
 
    ```sh
@@ -485,14 +486,15 @@ stop Quartz on older revisions. During failback:
    ```
 
    Use `--clear-tags` instead to remove all tags if none are needed. Confirm
-   that only the `QUARTZ_ENABLED=false` revision is routable by percentage or
-   tag, and that no older revision has running instances (set their minimum
-   instances to zero if needed).
+   that only the maintenance revision is routable by percentage or tag, wait
+   for in-flight writes to finish, and confirm that no older revision has
+   running instances (set their minimum instances to zero if needed).
 3. On Cloud SQL, run the query below. Do not start DC Quartz if it returns any
    rows. Each row is treated as live until its last check-in is older than its
    check-in interval plus a 7.5-second margin.
-4. Once Cloud Run Quartz is inactive and replication has caught up, restart the
-   DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
+   and DC replication has caught up through the last Cloud Run write. Then restart
+   the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
    and `QUARTZ_ENABLED=true` to start the DC scheduler.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
@@ -500,7 +502,8 @@ stop Quartz on older revisions. During failback:
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
-   IAP-protected DC API backend before shifting application traffic to DC.
+   IAP-protected DC API backend and the signed-in canary before shifting
+   traffic to DC. Leave Cloud Run in maintenance during and after the shift.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL

@@ -130,13 +130,13 @@ for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
-pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`
-using an image from #89 commit `b3b6c95` or later that retains the Quartz switch,
-and wait for older instances and in-flight Quartz runs to drain before starting
-the DC app. Keep public `/health` on Cloud Run until the DC app passes its direct
-health check, canary write, and IAP checks, and the authenticated synthetic
-probe's `GET /app/info` returns HTTP 200 and app-info JSON on both the main API
-and DC verification hosts.
+pause normal releases and confirm the authenticated synthetic probe's
+`GET /app/info` returns HTTP 200 and app-info JSON on the main API host.
+Route Cloud Run to a maintenance revision with `MAINTENANCE_MODE=true` and
+`QUARTZ_ENABLED=false` to freeze writes. After older instances and in-flight work
+drain and DC replication catches up, reopen the DC app for direct health, the
+signed-in canary, IAP checks, and the same synthetic probe on the DC verification
+host. Move public `/health` only after these checks pass.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a post-switch check fails, restore public `/health` to Cloud Run immediately.
