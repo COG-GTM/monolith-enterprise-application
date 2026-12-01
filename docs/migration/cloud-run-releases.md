@@ -1072,9 +1072,8 @@ service is in maintenance, but does not coordinate with concurrent Terraform
 applies or detect every stage of failback.
 
 Before putting Cloud Run in maintenance, preflight DC while its MySQL is
-read-only and still replicating. Keep `dc_failback.route_health`,
-`dc_failback.route_api`, and `dc_failback.enable_canary_write` false in
-production. For these reads run the DC app with `MAINTENANCE_MODE=false`,
+read-only and still replicating. Keep `dc_failback.route_health` and
+`dc_failback.route_api` false in production. For these reads run the DC app with `MAINTENANCE_MODE=false`,
 `QUARTZ_ENABLED=false`, and `USER_OWNERSHIP_ENFORCED=true`. From the designated
 ops host, whose direct access is limited to exact `/health`, test
 `GET /health` on the private listener with
@@ -1365,38 +1364,15 @@ matches the applied production Terraform `iap_admin_subjects` list (empty
 means empty). Repeat the check if the process or list changes.
 Repeat the private-listener checks before either routing apply if the
 listener, certificate, or hostnames have changed since the last check.
-After reopening DC, and before enabling the canary POST, empty
+After reopening DC, and before moving API traffic, empty
 `dc_verification_reader_iap_members` and remove any former readers from
-`dc_verification_iap_members` in a separate apply with the canary off.
-Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
-to verify former readers cannot inherit access. Terraform refuses to enable
-the write canary while `dc_verification_reader_iap_members` is nonempty.
-Before enabling the POST, require a read without redirects through the
+`dc_verification_iap_members` in a separate apply. Follow
+[#86's live-policy check](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to verify former readers cannot inherit access. Before switching API
+traffic, require a read without redirects through the
 verification hostname to return IAP-generated HTTP 403 with
 `X-Goog-IAP-Generated-Response: true` for each removed reader. Require an
 approved migration operator still gets HTTP 200.
-
-<a id="dc-failback-write-canary"></a>
-
-Set `dc_failback.canary_write_path = "/client/new"` before enabling
-`dc_failback.enable_canary_write`; keep `dc_failback.route_api = false`.
-As an approved migration operator, send `POST /client/new` through the
-IAP-protected verification hostname with `Content-Type: application/json`.
-Authenticate to IAP on that backend so it forwards a signed assertion for
-the DC verification backend audience. Do not call the private Jetty listener:
-
-```json
-{"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
-```
-
-Before sending the POST, record the approved, run-specific name (at most
-30 characters) in the failback log and verify it does not exist in DC MySQL.
-Use that exact name and send the POST only once. Require HTTP 200 and verify exactly one matching
-`client` row by `client_name` in DC MySQL. Record its generated `id`.
-If the response is lost or either check fails, do not retry the POST.
-Disable the canary, keep health on DC, do not move API traffic, and use the
-DBA cleanup below. The earlier read check is not a substitute. Do not use
-`POST /project/create`: it leaves the required `project.client_id` unset.
 
 After the DC checks pass, keep `dc_failback.route_health = true` with
 `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
@@ -1405,15 +1381,13 @@ verification backend uses `dc_verification_iap_members` for operator grants
 and `dc_verification_reader_iap_members` for temporary reader grants.
 These grants do not move API routes. Cloud Armor allows `GET` and `HEAD`
 on the verification backend's exact read paths; run the signed-in checks
-as `GET`. The verification canary POST is separately controlled.
+as `GET`. The verification hostname remains read-only throughout.
 Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then follow
-[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+[#86 for the routes moved by `dc_failback.route_api`](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
-Set `dc_failback.enable_canary_write = false` for the API switch; Terraform
-keeps the verification canary POST off whenever `route_api` is on.
 While `route_api` is on, a separate 5xx alert policy watches DC API traffic
 without changing the Cloud Run API policy.
 If post-switch verification fails, freeze DC writes, end both failback
@@ -1424,10 +1398,26 @@ For planned failback, keep public health on DC: the fenced Cloud Run app
 cannot query Cloud SQL. Verify public health and the maintenance response
 on restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
 
-Once the primary API route is verified on DC, have an approved signed-in
-caller clean up through that host's IAP backend, not the POST-only
-verification route. Use that backend's IAP credentials so it forwards
-the signed DC API audience assertion.
+<a id="dc-failback-write-canary"></a>
+
+Once the primary API route is verified on DC, keep routine writers paused.
+Use an approved programmatic IAP client authorized to create and delete
+the disposable row through the primary API hostname. Do not use the DC
+verification hostname or the private Jetty listener. Record an approved,
+run-specific name (at most 30 characters) and verify it does not exist in
+DC MySQL. Send one `POST /client/new` with `Content-Type: application/json`
+and the exact recorded name:
+
+```json
+{"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+```
+
+Require HTTP 200 and exactly one matching `client` row by `client_name`
+in DC MySQL. Record its generated ID. If the response is lost or either
+check fails, do not retry the POST. Keep routine writes paused, roll back
+the API route as above, keep public health on DC, and use the DBA cleanup
+below. Do not use `POST /project/create`: it leaves `project.client_id` unset.
+
 Check that the recorded ID still identifies the disposable client by name
 and that no projects reference it, since client deletion cascades to
 projects. Send `DELETE /client/{id}`, require HTTP 200, and confirm the row
@@ -1435,10 +1425,12 @@ is gone in DC MySQL. If the response was lost, failback was aborted, or API
 cleanup is unavailable, have the DC DBA look up the exact pre-recorded name
 using `SELECT id FROM client WHERE client_name = ?` with the name bound.
 If one row matches, verify no projects reference it and delete only the row
-with that ID and name. If multiple rows match, stop and reconcile them.
-Repeat the lookup and require zero rows.
+with that ID and name. If multiple rows match or the name differs, stop
+and reconcile without deleting any rows. Repeat the lookup and require
+zero rows. Do not resume routine writes until the canary and cleanup pass.
 
-Only after health and API traffic are on DC and the post-switch checks pass,
+Only after health and API traffic are on DC and all post-switch checks
+(including the writer canary and cleanup) pass,
 restore `require_cloud_sql_connector = true` in a separate database-only
 apply that leaves both routes, the replication user, and its secret untouched.
 Wait for Cloud SQL to recover and verify IAM-authenticated connector access.

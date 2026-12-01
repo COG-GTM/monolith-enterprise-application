@@ -1135,24 +1135,17 @@ leave public uptime and DC alerts active.
    upstream-port evidence is unavailable, remove the old JVM from the
    listener or stop it, then rerun the probe. Do not move API traffic if
    verification fails. Also verify a signed-in `GET /user/{userId}` through the
-   IAP-protected DC verification backend. A read is not the write gate.
-   With `dc_failback.enable_canary_write = false`, remove and verify former
-   readers' access, including inherited access, in a separate apply.
-   Verify each removed reader gets an IAP-generated HTTP 403 before enabling the POST. Then
-   set `dc_failback.canary_write_path = "/client/new"` and enable the
-   canary with `dc_failback.route_api = false`. As an approved migration
-   operator, send `POST /client/new` through the verification hostname
-   using IAP credentials for that backend so IAP forwards its signed assertion,
-   with a disposable client and no projects. Record its run-specific name
-   before the POST and never retry it. Require HTTP 200 and verify
-   the expected row in DC MySQL. Follow the [canary and cleanup
-   procedure](docs/migration/cloud-run-releases.md#dc-failback-write-canary).
-   If either check fails, disable the canary, keep health on DC, and do
-   not move API traffic.
+   IAP-protected DC verification backend. Keep that hostname read-only.
+   Remove former reader grants in a separate apply and verify no
+   inherited access remains. Before switching API traffic, verify each
+   removed reader gets an IAP-generated HTTP 403 and an approved
+   migration operator still gets HTTP 200.
 6. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for DC access-log proof and the API switch acceptance checks. Set
-   `dc_failback.enable_canary_write = false` in the same apply that enables
-   `dc_failback.route_api`. If post-switch verification fails, freeze DC
+   for DC access-log proof and the API switch acceptance checks. Once the
+   primary API route is verified on DC, keep routine writers paused and
+   run the [write canary and cleanup](docs/migration/cloud-run-releases.md#dc-failback-write-canary)
+   on the primary API hostname using approved programmatic IAP access,
+   not on the verification hostname. If post-switch verification fails, freeze DC
    writes and end any active failback snoozes before restoring the API
    route to Cloud Run. Confirm its API 5xx and main signed-in IAP paging
    policies are enabled and unsnoozed. Keep public health on DC and the
