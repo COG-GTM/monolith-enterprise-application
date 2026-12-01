@@ -608,7 +608,17 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   Once the Quartz recovery, DC health, canary and IAP checks pass, set
+
+   Separately, mint a Google-signed OIDC ID token as the dedicated
+   `iap_synthetic_probe_service_account_email` account, with its email included
+   and the `iap_programmatic_client_id` Terraform output as the audience.
+   Use it as an Authorization bearer token to send `GET /app/info` through
+   both the main API hostname and the DC verification hostname. Require
+   HTTP 200 and an application-info JSON response from each host without
+   following redirects. If either read fails, stop and leave public
+   `/health` on Cloud Run.
+
+   Once the Quartz recovery, DC health, canary and both hosts' IAP checks pass, set
    `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.
    Only exact `/health` moves to the IAP-disabled DC hybrid NEG backend, with
    the same Cloud Armor rate limit.
