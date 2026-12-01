@@ -88,9 +88,9 @@ jobs:
           }
           run_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION"
           service_url="$run_url/services/$CLOUD_RUN_SERVICE"
-          google_api --json '{"permissions":["run.services.get","run.services.update"]}' "$service_url:testIamPermissions" |
-            jq --exit-status '.permissions | index("run.services.get") != null and index("run.services.update") != null' > /dev/null ||
-            { echo "::error::Could not verify run.services.get and run.services.update on the Snowman service for the deploy identity."; exit 1; }
+          google_api --json '{"permissions":["run.services.get","run.services.update","run.operations.get"]}' "$service_url:testIamPermissions" |
+            jq --exit-status '.permissions | index("run.services.get") != null and index("run.services.update") != null and index("run.operations.get") != null' > /dev/null ||
+            { echo "::error::Could not verify run.services.get, run.services.update, and run.operations.get on the Snowman service for the deploy identity."; exit 1; }
           app_runtime_sa=$(google_api "$service_url" | jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)') ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \

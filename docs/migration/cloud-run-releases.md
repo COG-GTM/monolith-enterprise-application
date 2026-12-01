@@ -75,8 +75,8 @@ With `ci_deploy_service_account_email` set,
 creates these bindings for the ticket 0 account rather than requiring manual grants:
 
 - `google_cloud_run_v2_service_iam_member.app_ci` grants Cloud Run Developer
-  (`roles/run.developer`) on the Snowman service for `run.services.get` and
-  `run.services.update`.
+  (`roles/run.developer`) on the Snowman service for `run.services.get`,
+  `run.services.update`, and `run.operations.get` to read update status.
 - `google_service_account_iam_member.app_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the app runtime account for
   `iam.serviceAccounts.actAs`.
