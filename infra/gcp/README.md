@@ -90,6 +90,13 @@ and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
 If there are no results, check Monitoring invocation and function logs. Do not
 include tokens or response bodies in incident notes.
 
+The monitor schedules one signed-in read per minute (about 60 per hour).
+Reads that reach the Cloud Run API backend count in its request-based SLOs
+and 5xx telemetry. At low traffic, successful probe reads can lower the
+observed 5xx fraction, probe 5xx responses can raise it, and probe timings
+can materially affect the latency distribution. IAP denials before backend
+dispatch are detected by the probe alert, not counted by the backend SLOs.
+
 The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;

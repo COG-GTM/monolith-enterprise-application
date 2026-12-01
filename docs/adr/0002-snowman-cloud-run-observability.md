@@ -71,6 +71,9 @@ C4Container
   backend service in the load balancer metrics, not the `/health` backend.
   Rejections before backend dispatch are outside the SLOs. Cloud Run
   container p95 and per-revision charts remain separate diagnostic signals.
+  The signed-in monitor schedules one read per minute. Reads that reach the
+  API backend count toward its SLOs and 5xx telemetry; at low traffic they can
+  materially shift the observed 5xx fraction and latency distribution.
 - **Burn rate:** A PromQL condition per objective and tier evaluates both
   lookback windows together. Availability compares the 5xx fraction to the
   allowed error fraction multiplied by the burn threshold. Latency uses the
