@@ -97,7 +97,10 @@ run "programmatic_iap_is_opt_in" {
   assert {
     condition = (
       google_project_iam_custom_role.iap_probe_build.role_id == "snowmanIapProbeBuilder" &&
-      length(google_project_iam_member.iap_probe_build) == 0
+      length(google_project_iam_member.iap_probe_build) == 0 &&
+      length(google_artifact_registry_repository.iap_probe) == 0 &&
+      length(google_artifact_registry_repository_iam_member.iap_probe_build) == 0 &&
+      length(google_storage_bucket_iam_member.iap_probe_build) == 0
     )
     error_message = "Preserve the custom build role without granting it when the probe is disabled."
   }
@@ -210,6 +213,14 @@ run "monitor_signed_in_iap_read" {
   }
 
   override_resource {
+    target          = google_artifact_registry_repository.iap_probe["read"]
+    override_during = plan
+    values = {
+      id = "projects/snowman-test/locations/us-central1/repositories/snowman-iap-probe"
+    }
+  }
+
+  override_resource {
     target          = google_cloudfunctions2_function.iap_probe["read"]
     override_during = plan
     values = {
@@ -232,18 +243,36 @@ run "monitor_signed_in_iap_read" {
 
   assert {
     condition = (
-      toset(google_project_iam_custom_role.iap_probe_build.permissions) == toset([
-        "artifactregistry.repositories.downloadArtifacts",
-        "artifactregistry.repositories.uploadArtifacts",
-        "logging.logEntries.create",
-        "source.repos.get",
-        "storage.objects.get",
-      ]) &&
+      toset(google_project_iam_custom_role.iap_probe_build.permissions) == toset(["logging.logEntries.create"]) &&
       google_project_iam_member.iap_probe_build["read"].role == google_project_iam_custom_role.iap_probe_build.name &&
       google_project_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
       one(google_cloudfunctions2_function.iap_probe["read"].build_config).service_account == google_service_account.iap_probe_build["read"].name
     )
-    error_message = "Use a dedicated build account and grant the build permissions without Artifact Registry deletion."
+    error_message = "Grant only logging permissions at project scope to the dedicated function build account."
+  }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository.iap_probe["read"].format == "DOCKER" &&
+      google_artifact_registry_repository.iap_probe["read"].repository_id != google_artifact_registry_repository.snowman.repository_id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].build_config).docker_repository == google_artifact_registry_repository.iap_probe["read"].id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].repository == google_artifact_registry_repository.iap_probe["read"].repository_id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].project == var.project_id &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].location == var.region &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].role == "roles/artifactregistry.writer" &&
+      google_artifact_registry_repository_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member
+    )
+    error_message = "Write probe images to the dedicated Docker repository; do not grant the builder access to the Snowman application repository."
+  }
+
+  assert {
+    condition = (
+      one(one(one(google_cloudfunctions2_function.iap_probe["read"].build_config).source).storage_source).bucket == google_storage_bucket.iap_probe["read"].name &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].bucket == google_storage_bucket.iap_probe["read"].name &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].role == "roles/storage.objectViewer" &&
+      google_storage_bucket_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member
+    )
+    error_message = "Grant the builder object reads only on the bucket that holds the probe source."
   }
 
   assert {

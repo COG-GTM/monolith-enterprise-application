@@ -97,7 +97,10 @@ backends; no new public path, log export or retention policy
 is introduced. The Terraform applying identity needs project Role Administrator
 (`roles/iam.roleAdmin`) or equivalent permissions, including
 `iam.roles.create` and `iam.roles.get`, to manage the probe's custom build
-role. Access to staging Slack and bot
+role. The build account has only log entry creation at project scope; its
+Artifact Registry Writer and Storage Object Viewer grants are scoped to the
+dedicated probe image repository and probe source bucket, respectively.
+Access to staging Slack and bot
 configuration needs confirmation before enabling delivery.
 
 ## Cost

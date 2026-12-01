@@ -85,7 +85,11 @@ runtime and build service accounts. It also needs Role Administrator
 `iam.roles.create` and `iam.roles.get`, to manage the custom build role.
 Project IAM Admin alone does not grant these permissions. Terraform keeps
 the custom role even when the probe is disabled, but grants it only when
-both inputs are set. Without both inputs, only the existing `/health` probe
+both inputs are set. The role grants only log entry creation at project scope.
+The build account can write to the dedicated `snowman-iap-probe` Docker
+repository and read the probe source bucket; it is not granted write access
+to the Snowman app image repository or read access to unrelated buckets.
+Without both inputs, only the existing `/health` probe
 runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it

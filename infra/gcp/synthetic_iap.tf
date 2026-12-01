@@ -29,16 +29,10 @@ moved {
 }
 
 resource "google_project_iam_custom_role" "iap_probe_build" {
-  project = var.project_id
-  role_id = "snowmanIapProbeBuilder"
-  title   = "Snowman IAP probe builder"
-  permissions = [
-    "artifactregistry.repositories.downloadArtifacts",
-    "artifactregistry.repositories.uploadArtifacts",
-    "logging.logEntries.create",
-    "source.repos.get",
-    "storage.objects.get",
-  ]
+  project     = var.project_id
+  role_id     = "snowmanIapProbeBuilder"
+  title       = "Snowman IAP probe builder"
+  permissions = ["logging.logEntries.create"]
 
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]
 }
@@ -48,6 +42,26 @@ resource "google_project_iam_member" "iap_probe_build" {
   project  = var.project_id
   role     = google_project_iam_custom_role.iap_probe_build.name
   member   = google_service_account.iap_probe_build[each.key].member
+}
+
+resource "google_artifact_registry_repository" "iap_probe" {
+  for_each      = local.iap_probe
+  repository_id = local.iap_probe_name
+  description   = "Snowman signed-in synthetic function images"
+  location      = var.region
+  format        = "DOCKER"
+  project       = var.project_id
+
+  depends_on = [google_project_service.foundation["artifactregistry.googleapis.com"]]
+}
+
+resource "google_artifact_registry_repository_iam_member" "iap_probe_build" {
+  for_each   = local.iap_probe
+  project    = google_artifact_registry_repository.iap_probe[each.key].project
+  location   = google_artifact_registry_repository.iap_probe[each.key].location
+  repository = google_artifact_registry_repository.iap_probe[each.key].repository_id
+  role       = "roles/artifactregistry.writer"
+  member     = google_service_account.iap_probe_build[each.key].member
 }
 
 data "archive_file" "iap_probe" {
@@ -68,6 +82,13 @@ resource "google_storage_bucket" "iap_probe" {
   depends_on = [google_project_service.iap_probe]
 }
 
+resource "google_storage_bucket_iam_member" "iap_probe_build" {
+  for_each = local.iap_probe
+  bucket   = google_storage_bucket.iap_probe[each.key].name
+  role     = "roles/storage.objectViewer"
+  member   = google_service_account.iap_probe_build[each.key].member
+}
+
 resource "google_storage_bucket_object" "iap_probe" {
   for_each = local.iap_probe
   name     = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
@@ -81,9 +102,10 @@ resource "google_cloudfunctions2_function" "iap_probe" {
   location = var.region
 
   build_config {
-    runtime         = "nodejs22"
-    entry_point     = "snowmanIapRead"
-    service_account = google_service_account.iap_probe_build[each.key].name
+    runtime           = "nodejs22"
+    entry_point       = "snowmanIapRead"
+    service_account   = google_service_account.iap_probe_build[each.key].name
+    docker_repository = google_artifact_registry_repository.iap_probe[each.key].id
 
     source {
       storage_source {
@@ -109,6 +131,8 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     google_project_service.foundation["artifactregistry.googleapis.com"],
     google_project_service.foundation["run.googleapis.com"],
     google_project_iam_member.iap_probe_build,
+    google_artifact_registry_repository_iam_member.iap_probe_build,
+    google_storage_bucket_iam_member.iap_probe_build,
   ]
 }
 
