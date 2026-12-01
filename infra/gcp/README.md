@@ -1915,12 +1915,6 @@ including inherited grants, and that only approved identities have
 invocation access. Keep public health routed to DC during this interval.
 Do not set `return_tag_access = "private"` until that IAM check passes.
 
-Before returning the API routes to Cloud Run, verify that a time-boxed
-snooze is active. If the outbound snooze ended, create a new one using the
-same policy list and active-snooze check under
-[DC failback](#verify-dc-failback-before-shifting-api-traffic).
-Leave public uptime and DC API backend 5xx paging unsnoozed.
-
 Do not stop the DC listener serving public traffic. If the serving DC
 instance has Quartz enabled, start a separate hardened DC instance on a
 private upstream port with `MAINTENANCE_MODE=false` and
@@ -2046,7 +2040,17 @@ Verify the live grants are gone. Remove the `return-check` tag, set
 restoring any public invoker. Verify the live service has no tags and
 the default URL is disabled, then set
 `return_tag_access = "disabled"` and apply to restore the health invoker.
-After success only, set `dc_failback.route_health = false` and
+
+After successful revision verification and cleanup, **immediately before
+applying the route restore**, use the policy list and active-snooze check
+under [DC failback](#verify-dc-failback-before-shifting-api-traffic).
+If the previous snooze ended, create a new one. If it is active but does not
+leave enough time for the route apply, propagation, and post-switch checks,
+extend its end time to the approved return deadline. Verify the active
+interval and policy list again before applying. Leave public uptime and DC
+API backend 5xx paging unsnoozed.
+
+Then set `dc_failback.route_health = false` and
 `dc_failback.route_api = false` and apply to restore the load-balancer
 routes to Cloud Run. The maintenance revision must still have 100% of
 Cloud Run traffic. Confirm the public health route and the signed-in
