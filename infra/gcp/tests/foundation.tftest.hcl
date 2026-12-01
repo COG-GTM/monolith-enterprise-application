@@ -2119,13 +2119,18 @@ run "monitoring_only_health_route" {
         rule.action == "deny(403)" &&
         try(one(rule.match).versioned_expr == "SRC_IPS_V1" && toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"]), false)
       ]) == 1 &&
-      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "allow"]) == 2 &&
+      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "allow"]) == 0 &&
       toset(flatten([
         for rule in google_compute_security_policy.app["health"].rule : one(one(rule.match).config).src_ip_ranges
-        if rule.action == "allow" && rule.priority > 1011 && rule.priority < 2000 &&
-        try(one(rule.match).versioned_expr == "SRC_IPS_V1" && length(one(one(rule.match).config).src_ip_ranges) <= 10, false)
+        if rule.action == "throttle" && rule.priority > 1011 && rule.priority < 2000 &&
+        try(one(rule.match).versioned_expr == "SRC_IPS_V1" && length(one(one(rule.match).config).src_ip_ranges) <= 10, false) &&
+        try(one(rule.rate_limit_options).conform_action == "allow", false) &&
+        try(one(rule.rate_limit_options).enforce_on_key == "IP", false) &&
+        try(one(rule.rate_limit_options).exceed_action == "deny(429)", false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).count == 10, false) &&
+        try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ])) == toset(concat([for host in range(10) : "192.0.2.${host + 1}/32"], ["2001:db8::17/128"])) &&
-      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "throttle"]) == 1 &&
+      length([for rule in google_compute_security_policy.app["health"].rule : rule if rule.action == "throttle"]) == 3 &&
       length([
         for rule in google_compute_security_policy.app["health"].rule : rule
         if rule.action == "throttle" && rule.priority == 2000 &&
@@ -2137,7 +2142,7 @@ run "monitoring_only_health_route" {
         try(one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60, false)
       ]) == 1
     )
-    error_message = "The health policy must only permit GET and HEAD on exact /health and apply the aggregate throttle after allowing the published uptime checker IPs."
+    error_message = "The health policy must allow only exact /health GET/HEAD, throttle published checker ranges per IP, and throttle other clients in aggregate."
   }
 
   assert {

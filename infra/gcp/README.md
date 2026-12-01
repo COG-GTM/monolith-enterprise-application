@@ -292,12 +292,14 @@ or test real service behavior.
   pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
   backends, Cloud Armor allows only GET and HEAD on exact `/health`. After
   the WAF and method/path checks, the published Cloud Monitoring public uptime
-  checker IPs bypass the aggregate throttle. Other sources share a quota of
-  60 requests per minute per backend; excess requests receive HTTP 429.
-  Other paths or methods receive HTTP 403. The checker IPs are shared, not
-  per-project identities; review changes to the published list and reapply
-  the policy when it changes. Enable `monitoring.googleapis.com` in the
-  project before the first full plan if it is not already enabled, using
+  checker IPs have a separate throttle of 10 requests per minute per IP.
+  Other sources share an aggregate throttle of 60 requests per minute per
+  backend. Excess requests receive HTTP 429; other paths or methods receive
+  HTTP 403. The checker IPs are shared, not per-project identities; other
+  customers' checks from the same IP share its quota. Review changes to the
+  published list and reapply the policy when it changes. Enable
+  `monitoring.googleapis.com` in the project before the first full plan if
+  it is not already enabled, using
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
