@@ -79,6 +79,14 @@ def tables(connection):
         return {name for (name,) in cursor}
 
 
+def database_identity(connection):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT @@server_uuid, IF(@@lower_case_table_names = 0, DATABASE(), LOWER(DATABASE()))"
+        )
+        return cursor.fetchone()
+
+
 def identifier(name):
     return "`" + name.replace("`", "``") + "`"
 
@@ -117,6 +125,8 @@ def table_summary(connection, table):
 
 
 def compare(source, target, excluded, max_lag):
+    if database_identity(source) == database_identity(target):
+        raise ValueError("Source and target resolve to the same MySQL server and schema")
     lag = replica_lag(target)
     lag["maximum_seconds"] = max_lag
     lag_ok = max_lag is None or (lag["seconds"] is not None and lag["seconds"] <= max_lag)
