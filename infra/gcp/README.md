@@ -1072,12 +1072,14 @@ unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
-defaults). If a maintenance rollout is needed, start time-bounded snoozes
-for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
-alerts after the write freeze and before applying the rollout. A service
-following latest can serve the maintenance revision as soon as it is ready.
-Keep public uptime and DC alerts active. End both snoozes after the
-post-DNS signed-in checks pass, or immediately if cutover is abandoned.
+defaults). If a maintenance rollout is needed, after the write freeze and
+before applying the rollout, [create a maintenance snooze](#create-a-maintenance-snooze)
+covering every policy in `maintenance_snooze_policy_names`: Cloud Run API
+backend 5xx, all four SLO burn policies, and the main signed-in IAP paging
+policy if configured. A service following latest can serve the maintenance
+revision as soon as it is ready. Keep public uptime and DC alerts active.
+[End the snooze](#end-the-freeze-snooze) after the post-DNS signed-in checks
+pass, or immediately if cutover is abandoned.
 Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
