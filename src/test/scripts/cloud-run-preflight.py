@@ -1277,7 +1277,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 success = allowed and verified and created_after == "api"
                 self.assertEqual(result.returncode, int(not success), result.stderr)
-                self.assertEqual("Confirm the DC app JVM has exited and DC has applied both marker GTIDs"
+                self.assertEqual("Keep the return write deny on until the DC app JVM has exited"
+                                 in result.stdout, success)
+                self.assertEqual("Skip the marker checks only after the rollback window has closed and replication is retired."
                                  in result.stdout, success)
                 self.assertEqual(shifted.exists(), allowed)
                 self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not success)

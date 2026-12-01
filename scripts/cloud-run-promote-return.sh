@@ -49,7 +49,8 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
     restore_pin "$revision" || exit 1
     exit 1
   fi
-  echo "Keep the return write deny on. Confirm the DC app JVM has exited and DC has applied both marker GTIDs and row changes before lifting it."
+  echo "Keep the return write deny on until the DC app JVM has exited and all applicable return checks pass."
+  echo "While DC reverse replication is active, verify both marker GTIDs and row changes. Skip the marker checks only after the rollback window has closed and replication is retired."
   exit 0
 fi
 
