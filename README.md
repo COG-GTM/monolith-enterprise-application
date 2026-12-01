@@ -513,16 +513,10 @@ Cloud Run instances have fresh `snowman` rows, one per instance. Match
 `INSTANCE_NAME` to the Quartz instance IDs in the Cloud Run startup logs
 and use the freshness query above. Run the same query without its
 `WHERE` clause to confirm the recorded DC scheduler row is gone.
-Remove the tag after the check, whether it passes or fails:
-
-```sh
-gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
-  --remove-tags=return-check
-```
-
-Confirm the tag is gone and undo temporary verifier access using #86's
-cleanup procedure. On failure leave traffic pinned to maintenance and do
-not switch DNS.
+On failure, clean up the tag and verifier access using #86's procedure,
+leave traffic pinned to maintenance, and do not switch DNS. On success,
+keep the private tag and revision-level minimum in place until production
+traffic is on that exact API revision.
 
 After Quartz verification succeeds and before changing DNS, verify the
 named `API_REVISION` is still the exact ready revision from the preflight
@@ -536,11 +530,31 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
   --format='yaml(status.traffic)'
 ```
 
-Confirm the live traffic allocation shows that exact API revision at
-100%, and verify its health and signed-in API access. Before moving DNS,
-complete the writer canary gate below. Only after those checks pass, remove
-any remaining tags from the maintenance revision, wait for in-flight
-requests to drain, then delete that revision and confirm it is absent from
+Confirm the live traffic allocation shows that exact API revision at 100%
+and `return-check` still points to it. Record the database's current time
+in epoch milliseconds as the handoff checkpoint. Remove the temporary
+verification job and IAM grants using #86's cleanup procedure, then remove
+the tag:
+
+```sh
+gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
+  --remove-tags=return-check
+gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.traffic)'
+```
+
+Confirm the tag is gone, the same revision still has 100%, and finish
+#86's cleanup of direct tag access. Verify health and signed-in API access
+through the Cloud Run IAP backend. Rerun the freshness query after the
+handoff: require a fresh `snowman` row with a check-in after the switch
+checkpoint for the serving instance, matching its Quartz ID in the logs for
+`API_REVISION`. If scaled out, verify one fresh row per serving instance
+and no unexpected fresh rows. If the checks fail, pin traffic back to the
+named maintenance revision, leave DNS unchanged and keep routine writes
+frozen. Before moving DNS, complete the writer canary gate below. Only
+after those checks pass, remove any remaining tags from the maintenance
+revision, wait for in-flight requests to drain, then delete the revision
+and confirm it is absent from
 the live revision list and has no running instances. Only then move DNS
 and reopen routine writes.
 
