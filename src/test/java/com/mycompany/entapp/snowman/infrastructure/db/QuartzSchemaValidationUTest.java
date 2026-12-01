@@ -42,6 +42,16 @@ public class QuartzSchemaValidationUTest {
     }
 
     @Test
+    public void rejectsGeneratedCanonicalCheckinTime() throws Exception {
+        for (String storage : List.of("VIRTUAL", "STORED")) {
+            assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE DROP COLUMN LAST_CHECKIN_TIME, "
+                    + "ADD COLUMN LAST_CHECKIN_TIME BIGINT GENERATED ALWAYS AS (CHECKIN_INTERVAL) " + storage + " NOT NULL",
+                "QRTZ_SCHEDULER_STATE DROP COLUMN LAST_CHECKIN_TIME, ADD COLUMN LAST_CHECKIN_TIME BIGINT NOT NULL",
+                "expected_nullability IS NOT NULL AND GENERATION_EXPRESSION");
+        }
+    }
+
+    @Test
     public void onlyTheNumericTypeCheckRejectsABitMisfireInstruction() throws Exception {
         assertOnlyOneCheckFails("QRTZ_TRIGGERS MODIFY MISFIRE_INSTR BIT(1)",
             "QRTZ_TRIGGERS MODIFY MISFIRE_INSTR SMALLINT", "DATA_TYPE IN ('smallint'");

@@ -8,6 +8,7 @@ package com.mycompany.entapp.snowman;
 import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.CloudRunIapFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.PasswordQueryFilter;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserOwnership;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
@@ -101,7 +102,13 @@ public class EnterpriseApplication {
         webAppContext.setParentLoaderPriority(true);
         webAppContext.setThrowUnavailableOnStartupException(true);
         webAppContext.setErrorHandler(iapAwareErrorHandler());
+        configureFormLimits(webAppContext, RequestBodyLimitFilter.configuredMaxBytes());
         return webAppContext;
+    }
+
+    static void configureFormLimits(ServletContextHandler context, int maxBytes) {
+        context.setMaxFormContentSize(maxBytes);
+        context.setMaxFormKeys(maxBytes);
     }
 
     static ErrorHandler iapAwareErrorHandler() {
