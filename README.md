@@ -438,7 +438,8 @@ property it set (such as payroll's `pristine`) as an attribute of the same name.
 that is missing from the inventory or not yet confirmed blocks every consumer switch on that
 queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
 consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
-subscription (created before the harness run; a subscription created afterward never receives it), decode the JSON body and match every field of the printed fixture (nested projects
+subscription (created before the harness run and before any bridge first publishes to the topic; a
+subscription created afterward never receives those messages, and seeking cannot recover them), decode the JSON body and match every field of the printed fixture (nested projects
 and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
 confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
 queue switches only once both of these hold: (1) every JMS send to that queue (Snowman's own `both`
