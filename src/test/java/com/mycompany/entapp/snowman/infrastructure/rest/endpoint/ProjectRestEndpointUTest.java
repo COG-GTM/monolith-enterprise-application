@@ -20,6 +20,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.URI;
@@ -41,7 +42,7 @@ public class ProjectRestEndpointUTest {
 
     @Test
     public void projectMutationsRejectGetAndKeepTheirWriteMethods() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(classUnderTest).build();
+        var mvc = projectMvc();
         mvc.perform(get("/project/1/delete")).andExpect(status().isMethodNotAllowed());
         mvc.perform(get("/project/create").param("title", "Title")).andExpect(status().isMethodNotAllowed());
         mvc.perform(get("/project/update").param("projectId", "1")).andExpect(status().isMethodNotAllowed());
@@ -57,14 +58,25 @@ public class ProjectRestEndpointUTest {
 
     @Test
     public void projectReadAndDeleteUseSpringIntegerConversion() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(classUnderTest).build();
+        var mvc = projectMvc();
         Mockito.when(projectService.getProject(1)).thenReturn(new Project());
         for (String id : new String[]{"1", "0x1", "0X1", "%231", "%201%20", "+1"}) {
             mvc.perform(get(URI.create("/project/" + id))).andExpect(status().isOk());
             mvc.perform(delete(URI.create("/project/" + id + "/delete"))).andExpect(status().isOk());
         }
-        Mockito.verify(projectService, Mockito.times(6)).getProject(1);
+        mvc.perform(get("/project/0x1/")).andExpect(status().isOk());
+        mvc.perform(get("/project/0x1.json")).andExpect(status().isBadRequest());
+        Mockito.verify(projectService, Mockito.times(7)).getProject(1);
         Mockito.verify(projectService, Mockito.times(6)).deleteProject(1);
+    }
+
+    @SuppressWarnings("deprecation")
+    private MockMvc projectMvc() {
+        return MockMvcBuilders.standaloneSetup(classUnderTest)
+            .setPatternParser(null)
+            .setUseSuffixPatternMatch(false)
+            .setUseTrailingSlashPatternMatch(true)
+            .build();
     }
 
     @Test
