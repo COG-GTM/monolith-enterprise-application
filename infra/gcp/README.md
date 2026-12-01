@@ -610,9 +610,16 @@ traffic switch to provision the verification hostname.
 ### Return traffic to Cloud Run
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+Verify Cloud Run is configured for the intended database and is healthy with
+`QUARTZ_ENABLED=false`. Set `dc_failback.route_health = false` and apply to
+restore public `/health` to Cloud Run. If the main API routes moved to DC,
+restore them to Cloud Run as well. Confirm the public uptime probe reaches
+Cloud Run and passes; if the API routes moved, confirm IAP and a signed-in
+read through the restored routes before stopping the DC app.
+
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Verify Cloud Run is configured for the intended database, set
+enabled. Set
 `quartz_enabled = true` in Terraform, and apply to deploy a revision with
 `QUARTZ_ENABLED=true`. When it is ready, move all Cloud Run traffic to it:
 
@@ -621,8 +628,6 @@ gcloud run services update-traffic snowman \
   --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
 ```
 
-Once the Cloud Run app itself passes its health check, restore the public
-`/health` route to Cloud Run (`dc_failback.route_health = false`) and verify
-the public uptime probe. Verify Cloud Run IAP and restore the main API route.
-Resume writes and CI only after the checks pass. Restore any needed revision
+Verify Cloud Run health and IAP again on the new revision. Resume writes and
+CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.
