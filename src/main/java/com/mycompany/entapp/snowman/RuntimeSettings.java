@@ -1,0 +1,95 @@
+package com.mycompany.entapp.snowman;
+
+import java.net.URI;
+import java.util.HashMap;
+import java.util.Map;
+
+record RuntimeSettings(int port, Map<String, Object> properties) {
+
+    private static final int DEFAULT_PORT = 8090;
+
+    static RuntimeSettings load(Map<String, String> env, String localPort) {
+        int port = port(env.getOrDefault("PORT", localPort));
+        Map<String, Object> properties = new HashMap<>();
+        Database database = database(env);
+        properties.put("jdbc.url", database.url());
+        properties.put("jdbc.username", database.username());
+        properties.put("jdbc.password", database.password());
+        properties.put("jms.brokerUrl", brokerUrl(env));
+        properties.put("jms.username", env.getOrDefault("JMS_USERNAME", ""));
+        properties.put("jms.password", env.getOrDefault("JMS_PASSWORD", ""));
+        properties.put("client.system.url", clientUrl(env));
+        String scheduler = env.getOrDefault("SNOWMAN_SCHEDULER_ENABLED", "true");
+        if (!"true".equalsIgnoreCase(scheduler) && !"false".equalsIgnoreCase(scheduler)) {
+            throw new InvalidSetting("SNOWMAN_SCHEDULER_ENABLED must be true or false");
+        }
+        properties.put("scheduler.enabled", Boolean.parseBoolean(scheduler));
+        return new RuntimeSettings(port, Map.copyOf(properties));
+    }
+
+    static Database database(Map<String, String> env) {
+        String url = required(env, "JDBC_URL");
+        if (!url.startsWith("jdbc:mysql:") || url.length() == "jdbc:mysql:".length()) {
+            throw new InvalidSetting("JDBC_URL must be a MySQL JDBC URL");
+        }
+        return new Database(url, required(env, "JDBC_USERNAME"), required(env, "JDBC_PASSWORD"));
+    }
+
+    private static String brokerUrl(Map<String, String> env) {
+        String value = required(env, "JMS_BROKER_URL");
+        URI uri = uri("JMS_BROKER_URL", value);
+        if (uri.getScheme() == null || uri.getRawSchemeSpecificPart().isBlank()) {
+            throw new InvalidSetting("JMS_BROKER_URL must be an absolute ActiveMQ broker URL");
+        }
+        return value;
+    }
+
+    private static String clientUrl(Map<String, String> env) {
+        String value = required(env, "CLIENT_SYSTEM_URL");
+        URI uri = uri("CLIENT_SYSTEM_URL", value);
+        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null
+                || uri.getFragment() != null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+            throw new InvalidSetting("CLIENT_SYSTEM_URL must be an HTTP(S) base URL without credentials, query, or fragment");
+        }
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    private static URI uri(String name, String value) {
+        try {
+            return URI.create(value);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidSetting(name + " must be a valid URL");
+        }
+    }
+
+    private static String required(Map<String, String> env, String name) {
+        String value = env.get(name);
+        if (value == null || value.isBlank()) {
+            throw new InvalidSetting("Missing required environment variable " + name);
+        }
+        return value;
+    }
+
+    private static int port(String value) {
+        if (value == null) {
+            return DEFAULT_PORT;
+        }
+        try {
+            int port = Integer.parseInt(value);
+            if (port >= 1 && port <= 65535) {
+                return port;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        throw new InvalidSetting("PORT (or -Dport) must be an integer from 1 to 65535");
+    }
+
+    record Database(String url, String username, String password) {
+    }
+
+    static final class InvalidSetting extends IllegalArgumentException {
+        InvalidSetting(String message) {
+            super(message);
+        }
+    }
+}

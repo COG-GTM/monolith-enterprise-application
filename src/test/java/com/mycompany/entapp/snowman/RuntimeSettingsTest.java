@@ -1,0 +1,55 @@
+package com.mycompany.entapp.snowman;
+
+import org.junit.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+public class RuntimeSettingsTest {
+    private static final Map<String, String> SETTINGS = Map.of(
+            "JDBC_URL", "jdbc:mysql://mysql/snowman",
+            "JDBC_USERNAME", "fixture-user",
+            "JDBC_PASSWORD", "fixture-password",
+            "JMS_BROKER_URL", "tcp://broker:61616",
+            "CLIENT_SYSTEM_URL", "http://client-system:8080/client-system/");
+
+    @Test
+    public void platformPortOverridesLocalPort() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("PORT", "8080");
+        assertEquals(8080, RuntimeSettings.load(env, "8123").port());
+        assertEquals(8123, RuntimeSettings.load(SETTINGS, "8123").port());
+        assertEquals(8090, RuntimeSettings.load(SETTINGS, null).port());
+    }
+
+    @Test
+    public void requiredSettingsFailBeforeStartingJetty() {
+        for (String key : SETTINGS.keySet()) {
+            var env = new HashMap<>(SETTINGS);
+            env.remove(key);
+            var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
+            assertEquals("Missing required environment variable " + key, error.getMessage());
+        }
+    }
+
+    @Test
+    public void malformedSettingsDoNotEchoValues() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("CLIENT_SYSTEM_URL", "http://user:secret@client-system");
+        var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
+        assertEquals("CLIENT_SYSTEM_URL must be an HTTP(S) base URL without credentials, query, or fragment",
+                error.getMessage());
+    }
+
+    @Test
+    public void clientUrlAndSchedulerArePassedToSpring() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("SNOWMAN_SCHEDULER_ENABLED", "false");
+        var properties = RuntimeSettings.load(env, null).properties();
+        assertEquals("http://client-system:8080/client-system", properties.get("client.system.url"));
+        assertEquals(false, properties.get("scheduler.enabled"));
+    }
+}

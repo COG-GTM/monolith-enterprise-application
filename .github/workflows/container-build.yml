@@ -1,0 +1,30 @@
+name: Snowman container build
+
+on:
+  pull_request:
+  push:
+    branches:
+      - devin/ab-657-snowman-gcp-migration
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build executable JAR and run tests without services
+        run: mvn -B -ntp clean verify
+      - name: Build non-root OCI image
+        run: |
+          docker buildx build --provenance=false --output=type=docker,rewrite-timestamp=true \
+            --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:ci .
+      - name: Exercise migration, startup, REST, health and shutdown
+        run: bash scripts/container-smoke.sh snowman:ci

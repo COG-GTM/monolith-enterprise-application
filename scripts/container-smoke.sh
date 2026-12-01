@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+image=${1:-snowman:local}
+mysql_image=${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
+broker_image=${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
+prefix="snowman-smoke-$$-$RANDOM"
+network="$prefix"
+db="$prefix-db"
+mq="$prefix-mq"
+app="$prefix-app"
+unmigrated="$prefix-unmigrated"
+password="smoke-$(openssl rand -hex 12)"
+env_args=(
+    -e 'JDBC_URL=jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=2000&socketTimeout=3000'
+    -e JDBC_USERNAME=smoke -e "JDBC_PASSWORD=$password"
+    -e JMS_BROKER_URL=tcp://broker:61616
+    -e CLIENT_SYSTEM_URL=http://client-system:8080/client-system
+    -e SNOWMAN_SCHEDULER_ENABLED=false
+)
+
+cleanup() {
+    local status=$?
+    if (( status != 0 )); then
+        docker logs --tail 70 "$app" >&2 || true
+        docker logs --tail 30 "$unmigrated" >&2 || true
+    fi
+    for container in "$app" "$unmigrated" "$mq" "$db"; do
+        docker rm -fv "$container" >/dev/null 2>&1 || true
+    done
+    docker network rm "$network" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+retry() {
+    local limit=$1
+    shift
+    for ((i = 0; i < limit; i++)); do
+        if "$@" >/dev/null 2>&1; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+
+db_query() {
+    docker exec -e "MYSQL_PWD=$password" "$db" mysql -h 127.0.0.1 -usmoke -N -B snowman -e "$1"
+}
+
+broker_ready() {
+    docker logs "$mq" 2>&1 | grep -F 'Listening for connections' >/dev/null
+}
+
+require_exit() {
+    local expected=$1
+    shift
+    local status=0
+    output=$("$@" 2>&1) || status=$?
+    if [[ "$status" != "$expected" ]]; then
+        printf 'Expected exit %s; got %s\n%s\n' "$expected" "$status" "$output" >&2
+        return 1
+    fi
+}
+
+run_app() {
+    local port=$1
+    shift
+    docker run -d --name "$app" --network "$network" -p "127.0.0.1::$port" \
+        "${env_args[@]}" "$@" "$image" >/dev/null
+    base="http://$(docker port "$app" "$port/tcp")"
+}
+
+probe_up() {
+    [[ "$(curl -fsS --max-time 4 "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
+}
+
+stop_app() {
+    local elapsed start code
+    start=$(date +%s%N)
+    docker stop -t 9 "$app" >/dev/null
+    elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+    code=$(docker inspect -f '{{.State.ExitCode}}' "$app")
+    if [[ ( "$code" != 143 && "$code" != 0 ) || "$elapsed" -ge 9000 ]]; then
+        printf 'SIGTERM failed: exit %s in %s ms\n' "$code" "$elapsed" >&2
+        return 1
+    fi
+    docker logs "$app" 2>&1 | grep -F 'Shutdown complete: Jetty stopped and Spring context closed'
+    printf 'SIGTERM: exit %s in %s ms\n' "$code" "$elapsed"
+    docker rm "$app" >/dev/null
+}
+
+require_exit 2 docker run --rm "$image"
+[[ "$output" == 'Configuration error: Missing required environment variable JDBC_URL' ]]
+printf 'Missing config: %s\n' "$output"
+require_exit 2 docker run --rm -e PORT=0 "$image"
+[[ "$output" == 'Configuration error: PORT (or -Dport) must be an integer from 1 to 65535' ]]
+printf 'Invalid port: %s\n' "$output"
+[[ "$(docker run --rm --entrypoint id "$image" -u)" == 10001 ]]
+docker image inspect -f 'Image: {{.Size}} bytes; user {{.Config.User}}' "$image"
+docker run --rm --entrypoint java "$image" -version
+
+docker network create "$network" >/dev/null
+docker run -d --name "$db" --network "$network" --network-alias db \
+    -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=snowman \
+    -e MYSQL_USER=smoke -e "MYSQL_PASSWORD=$password" "$mysql_image" >/dev/null
+docker run -d --name "$mq" --network "$network" --network-alias broker "$broker_image" >/dev/null
+retry 90 db_query 'SELECT 1'
+retry 90 broker_ready
+
+require_exit 1 timeout 45s docker run --name "$unmigrated" --network "$network" "${env_args[@]}" "$image"
+[[ "$output" == *'Schema-validation: missing table'* ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')" == 0 ]]
+echo 'Unmigrated SQL: application exited without creating tables or serving readiness'
+
+for attempt in 1 2; do
+    timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate
+    [[ "$(db_query 'SELECT COUNT(*) FROM DATABASECHANGELOG')" == 10 ]]
+done
+[[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE FILENAME LIKE 'src/main/resources/db/changelog/%'")" == 10 ]]
+echo 'Liquibase release: 10 changesets; second invocation applied none'
+
+run_app 8085 -e PORT=8085
+retry 45 probe_up
+echo 'Startup probe: GET /health on PORT=8085 returns 200 {"status":"UP"}'
+[[ "$(curl -fsS "$base/app/info" | jq -r .version)" == 1.0.0 ]]
+curl -fsS "$base/cache/clientFindCache/clear" >/dev/null
+curl -fsS -X DELETE "$base/user/4/delete" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM user WHERE id=4')" == 0 ]]
+echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
+
+timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
+    -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
+    -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
+stop_app
+
+run_app 8090
+retry 45 probe_up
+echo 'Default startup port: 8090'
+docker stop "$db" >/dev/null
+[[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
+echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
+stop_app

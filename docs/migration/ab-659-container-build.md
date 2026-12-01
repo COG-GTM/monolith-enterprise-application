@@ -1,0 +1,114 @@
+# AB-659: Snowman container build and release
+
+Snowman is a reference application. The [AB-658 inventory](ab-658-baseline-inventory.md)
+identified no live workload, real traffic or deployment endpoints. Build and test for the
+private synthetic pilot only; this image by itself does not make Snowman suitable for real data.
+The historical AB-658 harness targets its recorded baseline revision, not the JDK 21 source tree.
+
+## Build and verify locally
+
+```bash
+mvn -B -ntp clean verify
+docker buildx build --provenance=false --output=type=docker,rewrite-timestamp=true \
+  --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:local .
+bash scripts/container-smoke.sh snowman:local
+```
+
+Maven creates the runnable `target/Snowman-jar-with-dependencies.jar` without a database
+or broker. Do not build the image from the thin `target/Snowman.jar`. The Docker build
+copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
+a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit
+exporter rewrites image timestamps using the same instant as Maven's
+`project.build.outputTimestamp`. The local build disables embedded provenance
+so its manifest can be compared across clean builds; registry promotion and its
+attestation/scanning requirements are separate epic work. Use BuildKit 0.13+
+and add `--platform linux/amd64` when building a Cloud Run artifact on ARM.
+
+The smoke test creates a temporary local Docker network, MySQL 8.0 database and
+ActiveMQ Classic broker. It injects a generated synthetic database password, validates
+the missing-config and invalid-port exits, confirms the API does not initialize a blank
+schema, applies the releases twice, and exercises supported REST endpoints, a
+transactional Hibernate read and the ActiveMQ notification transport. It tests
+`PORT=8085`, default port 8090, a SQL outage, and SIGTERM under Docker. It does not
+reimplement the previously broken user writes, user read, Hibernate HTTP routes or
+Client System payload handling; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
+Two existing ClientService tests for missing-client handling remain skipped and
+carry their baseline reasons; the service dereferences the missing client.
+The SQL and broker fixtures are local only. If Docker Hub rate-limits the fixture pull,
+set `MYSQL_IMAGE=mirror.gcr.io/library/mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b`
+after confirming the mirror has that digest.
+
+### Local verification (JDK 21.0.13.1)
+
+- `mvn -B -ntp clean verify`: **60 tests, 0 failures, 0 errors, 2 skipped**.
+  A second clean package produced the same executable JAR SHA-256.
+- Two no-cache builds produced the same linux/amd64 image manifest digest:
+  `sha256:2e3a96725bd856c5a3b3ebdabf254d9de7f0c9f32962996e78d5e81614124642`.
+  Docker reported 795,373,474 bytes and UID/GID 10001:10001.
+- The container smoke passed against MySQL 8.0 and ActiveMQ Classic. It verified
+  blank-schema startup refusal, 10 changesets applied only by `migrate` and
+  none on retry, REST/JDBC and transactional Hibernate reads, and an OpenWire
+  notification. `/health` returned 200/UP at port 8085 and at default port
+  8090, then 503/DOWN when MySQL stopped. Both shutdowns closed Jetty and
+  Spring, with exit 143 in 158 ms and 174 ms respectively.
+
+## Runtime settings
+
+| Environment variable | Required | Purpose / local default |
+| --- | --- | --- |
+| `JDBC_URL` | API and migrate | MySQL JDBC URL. For a local fixture: `jdbc:mysql://localhost:3306/snowman?connectTimeout=2000&socketTimeout=3000`; configure TLS for non-local endpoints. Set bounded connection and socket timeouts so health checks fail promptly if SQL is unreachable. |
+| `JDBC_USERNAME`, `JDBC_PASSWORD` | API and migrate | Inject application credentials at runtime; use a separate release identity for `migrate`. No defaults. Do not place credentials inside the URL. |
+| `JMS_BROKER_URL` | API | ActiveMQ OpenWire URL, e.g. `tcp://localhost:61616` for an isolated local broker or private TLS in staging. |
+| `JMS_USERNAME`, `JMS_PASSWORD` | If broker requires credentials | Inject through runtime configuration; never bake into a Dockerfile or pass as build arguments. |
+| `CLIENT_SYSTEM_URL` | API | HTTP(S) base URL including the service's base path, e.g. `http://localhost:8080/client-system`. Snowman appends `/client/{clientId}/projects`. The smoke test does not exercise a live Client System. |
+| `PORT` | Supplied in Cloud Run | Integer 1–65535. Precedence: environment `PORT`, local JVM `-Dport=<port>`, then 8090. Jetty binds to `0.0.0.0`. |
+| `SNOWMAN_SCHEDULER_ENABLED` | Set to `false` on the API service | Defaults to `true` to keep standalone local behavior. The separate single-active worker and its durable lock are epic follow-up work; this is not a worker deployment. |
+
+The Hibernate mappings use the lowercase table names in the changesets. The
+smoke test uses MySQL's default case-sensitive names and exercises the ADR 0001
+alternative to setting `lower_case_table_names=1`.
+Missing or malformed required settings produce exit 2 before binding, with the
+setting name rather than its value. Runtime only validates the Hibernate schema.
+Configure HTTP startup on `GET /health`; it checks SQL and returns
+`200 {"status":"UP"}` or `503 {"status":"DOWN"}`, without connection or error
+details. This is **not** a general downstream check or a recommendation to
+restart the API on SQL outages. Jetty drains for up to 8 seconds on SIGTERM
+and closes its Spring context. Allow 10 seconds for termination.
+
+## Explicit release step
+
+On a disposable database, after exporting the JDBC variables above:
+
+```bash
+docker run --rm --network <sql-network> \
+  -e JDBC_URL -e JDBC_USERNAME -e JDBC_PASSWORD snowman:local migrate
+```
+
+Use the **same** immutable image digest as the API release. Run `migrate` with
+DDL permissions, then start the API with its narrower runtime identity; migration
+success is required before deployment. The current changelog includes synthetic
+fixtures and is not an approved production data migration. Preserve the changelog
+paths and use a database snapshot or restore rehearsal for incompatible rollbacks.
+See ADR 0001 for go/no-go, retention and restore ownership.
+
+## Cloud Run validation (not executed: requires GCP project)
+
+1. After region/resource approval and private SQL, broker, stub and identities are
+   available, use the approved registry digest for the release job. Configure its
+   command arguments as `migrate` and inject the three JDBC settings using its
+   release identity and Secret Manager. Execute once and record the exit status
+   and changeset totals; rerun to verify no pending changes. Do not continue
+   on a failed job. The operational rollout/restore procedure lives in
+   [AB-658](ab-658-baseline-inventory.md#staging-procedure-not-executed-requires-gcp-project).
+2. On the private staging service, select the same digest, set the platform port
+   to 8080, configure the API settings above with the application identity and
+   `SNOWMAN_SCHEDULER_ENABLED=false`. Configure the HTTP startup probe at
+   `/health` on that port (e.g. one-second timeout, five-second period and
+   twelve failures maximum). Keep the revision off routed traffic until startup
+   passes. Verify active-revision health with a short-lived ID token from an
+   authorized in-network runner, recording status and body only.
+3. In a disposable staging revision, repeat with invalid SQL configuration and
+   verify the platform never marks it ready. Keep liveness independent of SQL
+   availability. Roll back to the last approved digest and observe the outgoing
+   revision's stop behavior in platform logs. Capture timings and failed requests;
+   no production cutover is in scope.
