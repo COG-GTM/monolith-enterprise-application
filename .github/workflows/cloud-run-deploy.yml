@@ -145,6 +145,13 @@ jobs:
             gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format='value(name)' > /dev/null ||
               { echo "::error::Enable the Terraform return write block and its CI policy-read grant."; exit 1; }
             if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+              registry="${ARTIFACT_REGISTRY_REPOSITORY%%/*}"
+              repository="${ARTIFACT_REGISTRY_REPOSITORY#*/}"
+              curl --fail --silent --show-error --max-time 30 --head --header @- \
+                --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+                "https://$registry/v2/$repository/snowman/manifests/$VERIFY_DC_RETURN_DIGEST" \
+                <<< "Authorization: Bearer $access_token" > /dev/null ||
+                { echo "::error::Cannot read the approved app digest in the target Artifact Registry repository."; exit 1; }
               job_url="$run_url/jobs/$RETURN_VERIFICATION_JOB"
               google_api --json '{"permissions":["run.jobs.get","run.jobs.run","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions" |
                 jq --exit-status '(.permissions // []) as $granted |

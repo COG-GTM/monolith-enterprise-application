@@ -627,7 +627,8 @@ with `prepare_dc_return` selected; leave `promote_to_production` off for a
 staging rehearsal or select it for a protected production run. Production
 return dispatches do not run a normal staging release or move staging traffic.
 Preparation publishes only the app image; verify the approved digest in the
-separate verifier dispatch. Both dispatches still require Maven and Compose
+separate verifier dispatch. Verification requires that the app digest still
+exists in the target Artifact Registry repository. Both dispatches still require Maven and Compose
 smoke: the scoped deploy identity cannot query staging revision history or
 independently attest that an earlier digest passed staging. Keep the prior
 live staging release and return rehearsal evidence with the approval. CI verifies

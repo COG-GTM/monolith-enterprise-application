@@ -477,6 +477,8 @@ class CloudRunPreflightTest(unittest.TestCase):
               printf '%s\\n' '{"permissions":["iam.serviceAccounts.actAs"]}' ;;
             */jobs/snowman-return-verification:testIamPermissions)
               printf '%s\\n' "$MOCK_PERMISSIONS" ;;
+            */v2/snowman-test/snowman/snowman/manifests/sha256:*)
+              [[ "$*" == *'--head'* && "$MOCK_REGISTRY_ACCESS" == true ]] ;;
             *) return 1 ;;
           esac
         }
@@ -491,6 +493,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, True, True, True, granted, "Prepare private tag access"),
             ("", False, True, False, [], "no public invoker"),
             ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
+            (target, False, True, True, granted, "approved app digest"),
         ):
             with self.subTest(verified=verified, disabled=disabled, permissions=permissions):
                 result = subprocess.run(
@@ -499,6 +502,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
                          "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
+                         "MOCK_REGISTRY_ACCESS": str(expected != "approved app digest").lower(),
                          "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
                          "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
