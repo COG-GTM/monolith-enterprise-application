@@ -468,9 +468,18 @@ jobs:
           trap 'rm -rf "$health_probe"' EXIT
           health="$health_probe/body"
           headers="$health_probe/headers"
-          http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-            --dump-header "$headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
-            { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
+          for attempt in {1..6}; do
+            http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+              --dump-header "$headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+              { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
+            [[ "$http_status" == 429 ]] || break
+            if [[ "$attempt" == 6 ]]; then
+              echo "::error::HEALTH_HOST /health remained rate limited (HTTP 429) before Liquibase runs." >&2
+              exit 1
+            fi
+            echo "HEALTH_HOST /health rate limited (HTTP 429); backing off 10 seconds before retrying." >&2
+            sleep 10
+          done
           case "$http_status" in
             401|403|3[0-9][0-9])
               echo "::error::HEALTH_HOST /health must be public before Liquibase runs. Use Terraform domain or the configured predns_hostname, not an IAP-protected additional_certificate_domains alias (HTTP $http_status)." >&2
@@ -810,6 +819,7 @@ jobs:
         run: |
           url="https://$HEALTH_HOST/health"
           for attempt in {1..12}; do
+            status=
             if status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
               --output health.json --write-out '%{http_code}' "$url") &&
               [[ "$status" == 200 ]] && jq --exit-status --arg revision "$RELEASE_REVISION" \
@@ -817,7 +827,12 @@ jobs:
               echo "Load balancer health returned HTTP 200 and UP for $RELEASE_REVISION."
               exit 0
             fi
-            if [[ "$attempt" != 12 ]]; then sleep 10; fi
+            if [[ "$attempt" != 12 ]]; then
+              if [[ "$status" == 429 ]]; then
+                echo "HEALTH_HOST /health rate limited (HTTP 429); backing off 10 seconds before retrying." >&2
+              fi
+              sleep 10
+            fi
           done
           echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
           exit 1

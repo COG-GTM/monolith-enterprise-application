@@ -699,6 +699,41 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   "not an IAP-protected additional_certificate_domains alias",
                                   result.stderr)
 
+    def test_release_health_quota_backs_off_and_never_accepts_429(self):
+        mock = """
+        gcloud() {
+          echo '{"status":{"traffic":[{"revisionName":"snowman-active","percent":100}]}}'
+        }
+        curl() {
+          local calls=0 file
+          if [[ -f "$STATE" ]]; then read -r calls < "$STATE"; fi
+          printf '%s\\n' "$((calls + 1))" > "$STATE"
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s\\n' '{"status":"UP","revision":"snowman-active"}' > "$2"
+          if [[ "$calls" == 0 || "$ALWAYS_THROTTLED" == true ]]; then printf 429; else printf 200; fi
+        }
+        sleep() { printf '%s\\n' "$1" >> "$WAITS"; }
+        """
+        for step, limit in (
+            ("Check the release health route reaches Cloud Run", 6),
+            ("Smoke-test the load balancer health route", 12),
+        ):
+            for throttled in (False, True):
+                with self.subTest(step=step, throttled=throttled), tempfile.TemporaryDirectory() as temp:
+                    state, waits = Path(temp) / "calls", Path(temp) / "waits"
+                    result = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", mock + self.workflow_script(step)],
+                        cwd=temp, env={**os.environ, "STATE": str(state), "WAITS": str(waits),
+                                       "ALWAYS_THROTTLED": str(throttled).lower(), "RELEASE_REVISION": "snowman-active",
+                                       "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                                       "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test"},
+                        capture_output=True, text=True,
+                    )
+                    attempts = limit if throttled else 2
+                    self.assertEqual(result.returncode, int(throttled), result.stderr)
+                    self.assertEqual(int(state.read_text()), attempts)
+                    self.assertEqual(waits.read_text().splitlines(), ["10"] * (attempts - 1))
+
     def test_first_cutover_accepts_only_an_attested_safe_legacy_maintenance_pin(self):
         script = self.workflow_script("Check the release health route reaches Cloud Run")
         mock = """gcloud() {

@@ -1183,9 +1183,11 @@ and restore latest-revision routing with
 Keep CI and Terraform changes paused. If the helper refuses, keep the traffic
 pin and the write block until the operator verifies the new revision.
 The Cloud Run health backend throttles aggregate `/health` traffic at
-60 requests per minute. The CI and helper retry loops each space retries
-10 seconds apart; account for monitoring and other callers in that shared
-budget rather than running probes in parallel or retrying faster on HTTP 429.
+60 requests per minute. CI backs off 10 seconds on HTTP 429, with at most
+six pre-Liquibase attempts and twelve post-rollout attempts. A throttled
+response never proves health. The promotion helper also spaces its retry
+loop 10 seconds apart. These probes share the quota with monitoring and
+other callers; avoid running them in parallel or retrying faster.
 After successful restoration, drain and stop the DC app and verify its JVM
 has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is
