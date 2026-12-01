@@ -196,12 +196,16 @@ DNS/TLS, app, database and Slack destination are ready:
    Cloud Monitoring, timestamped after deployment, to verify that the
    deployed function can mint the token and read `GET /app/info` through IAP.
    If no result arrives, investigate before running the drill; missing-data
-   paging cannot detect a check that has never reported. To test paging,
+   paging cannot detect a check that has never reported. In staging, run the
+   paging drill with the alert unsnoozed. With `dc_failback.route_api = false`,
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
-   grant on the **main API backend**. Confirm check failure and notification
-   delivery, then restore that grant and confirm recovery. The separate DC
-   verification check is non-paging; verify its result once the DC backend is
-   ready, but do not use the DC grant for the paging drill.
+   grant on the **main Cloud Run API backend**. After a successful staged API
+   switch with `dc_failback.route_api = true`, end the freeze snooze and repeat
+   the drill against the probe account's grant on the **DC verification
+   backend**, not the Cloud Run grant. In each case, confirm failure and
+   notification delivery from **Snowman signed-in IAP read**, then restore
+   the same grant and confirm recovery. The separate DC verification check
+   remains non-paging even when both monitors use the verification hostname.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
    `/health` probe and uptime policy remain active. Offline tests cannot verify
@@ -664,6 +668,19 @@ on the job for update, run, and execution reads, and Service Account User
 on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
+
+When following #92's release guide for **DC failback**, use this branch's
+[failback procedure](#verify-dc-failback-before-shifting-api-traffic) for the
+monitoring gates. Require a fresh passing **Snowman signed-in IAP read**
+result on the main hostname before the freeze. Immediately before entering
+maintenance, activate a time-boxed snooze for that paging policy and the four
+SLO burn policies only; keep public `/health` and backend 5xx paging unsnoozed.
+After API cutover, require a fresh passing result from the same paging
+monitor on the DC verification hostname, plus a successful signed-in read
+by an ordinary caller on the primary hostname. After rollback, require a
+fresh passing result on the main hostname once the Cloud Run API is serving
+again, plus a successful direct signed-in main-host read. End the snooze once
+the applicable checks pass, unless it has already expired.
 
 1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
