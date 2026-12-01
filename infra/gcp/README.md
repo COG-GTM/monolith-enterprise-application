@@ -731,8 +731,9 @@ and stop if any column is missing, signed with the wrong type, or has a
 different type. Do not rely on a successful Liquibase status alone.
 Stop if validation fails.
 Before backfilling any `user.iap_subject`, inventory the legacy listener's
-direct readers and writers and notify them that legacy `/user` deletes
-are being disabled. Have the DC TLS listener owner block DELETE requests
+direct readers and writers. Notify delete caller owners before disabling
+legacy `/user` deletes. Pause those callers when the block takes effect
+and queue their deletes. Have the DC TLS listener owner block DELETE requests
 under `/user` before they reach legacy Jetty on every legacy hostname and
 port. Match the normalized request path. Verify from legacy caller
 networks that direct connections to all legacy Jetty ports fail.
@@ -740,11 +741,15 @@ Before the caller backfill, send an unsigned `DELETE /user/{id}/delete`
 for an approved disposable bound fixture through public DC HTTPS and
 repeat against every other legacy listener entry point. Require a matching
 TLS listener deny log, no forwarding to legacy Jetty, and an unchanged
-row and `iap_subject`. An empty 200 from hardened Jetty is not listener
-evidence. Stop if any check fails. Keep this block active through the
-freeze and any rollback while bindings exist. Do not move writers
-early; legacy deletes remain unavailable until their verified replacement
-is opened at cutover.
+row and `iap_subject`. Neither Jetty's HTTP 401 with
+`USER_OWNERSHIP_ENFORCED=true` nor its empty HTTP 200 in enforcement-off
+compatibility mode proves the listener blocked the request. Neither
+application response looks up or changes rows. Stop if any check fails.
+Keep the listener block active through the freeze and any rollback while
+bindings exist. Do not move writers early. Resume delete callers only
+during the normal production cutover, after their verified IAP
+replacements are opened, and drain queued deletes through those
+replacements, never through the legacy listener.
 
 Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
 using their verified IAP subjects. Never run these changes during the full dump.
