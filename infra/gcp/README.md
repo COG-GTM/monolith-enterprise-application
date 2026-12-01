@@ -1078,19 +1078,20 @@ the snooze once the applicable checks pass, unless it has already expired.
    sign in or use approved programmatic IAP credentials before sending
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
-   A legacy writer that deleted arbitrary users needs its verified IAP
-   `sub` in Terraform's `iap_admin_subjects` list before deploying the
-   cutover revision. Terraform renders that list as `IAP_ADMIN_SUBJECTS`;
-   do not set the env var out of band.
-   Before resuming routine writes, have each non-admin writer sign in as
-   itself on the primary Cloud Run IAP hostname and verify that
+   Before deploying the cutover revision, add each migrated delete writer's
+   verified IAP `sub` to Terraform's `iap_admin_subjects` list, which
+   renders `IAP_ADMIN_SUBJECTS`. Do not set the env var out of band.
+   Before resuming routine writes, each migrated delete writer must use its
+   own production IAP identity on the primary Cloud Run API hostname to
+   send `DELETE /user/{id}/delete` for a separate approved disposable user
+   not bound to that writer. Require HTTP 200 and confirm the row was
+   deleted. This verifies each writer's admin authorization as well as IAP
+   access; another writer's success does not count.
+   Each non-delete writer signs in as itself and verifies that
    `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
    row as a canary; doing so would remove the writer's IAP subject binding.
-   Separately, an administrator whose verified IAP `sub` is in
-   `iap_admin_subjects` must send `DELETE /user/{id}/delete` for an
-   approved disposable user, receive HTTP 200, and verify that the row
-   was deleted. Stop the handoff if either required check fails. The live
-   writer canary has not been exercised.
+   Stop the handoff if any required check fails. The live writer canary
+   has not been exercised.
    Close the unauthenticated DC writer port at cutover; do not leave it
    open as a fallback.
 
