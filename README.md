@@ -184,7 +184,9 @@ The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
 fit within the same six-second lookup budget.
-Redirects must stay on the configured client-system scheme, host, and port.
+`CLIENT_SYSTEM_PROJECTS_URL` is validated at startup. Use an absolute `https://`
+URL for remote client systems; `http://` is allowed only on loopback (including
+the local default). Redirects must stay on the configured scheme, host, and port.
 Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 

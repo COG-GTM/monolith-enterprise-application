@@ -21,6 +21,9 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanCreationException;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
@@ -32,6 +35,7 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -54,6 +58,47 @@ public class ClientServiceImplUTest {
 
     @InjectMocks
     private ClientServiceImpl classUnderTest = new ClientServiceImpl();
+
+    @Test
+    public void rejectsInvalidOrRemotePlaintextProjectUrlsDuringSpringStartup() {
+        for (String url : List.of("/client/{clientId}/projects", "https:///projects",
+                "http://client-system.example.test/client/{clientId}/projects", "http://[::2]/projects",
+                "http://localhost.example.test/projects", "ftp://localhost/projects",
+                "https://example.test:65536/projects", "https://example.test/{clientId}/{other}")) {
+            try (var context = clientServiceContext(url)) {
+                var failure = assertThrows(BeanCreationException.class, context::refresh);
+                assertTrue(failure.getMostSpecificCause().getMessage().startsWith("CLIENT_SYSTEM_PROJECTS_URL"));
+            }
+        }
+    }
+
+    @Test
+    public void startsWithDefaultLoopbackOrRemoteHttpsProjectUrls() {
+        try (var context = clientServiceContext(null)) {
+            context.refresh();
+        }
+        for (String url : List.of("http://localhost:8080/client/{clientId}/projects",
+                "http://127.0.0.2/projects", "http://[::1]/projects",
+                "https://client-system.example.test/client/{clientId}/projects")) {
+            try (var context = clientServiceContext(url)) {
+                context.refresh();
+            }
+        }
+    }
+
+    private AnnotationConfigApplicationContext clientServiceContext(String url) {
+        var context = new AnnotationConfigApplicationContext();
+        var settings = new HashMap<String, Object>();
+        settings.put("client.system.readTimeoutMs", "3000");
+        if (url != null) {
+            settings.put("client.system.projectsUrl", url);
+        }
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("client-system-test", settings));
+        context.registerBean(HttpClient.class, () -> clientSystemHttpClient);
+        context.registerBean(ClientRepository.class, () -> clientRepository);
+        context.registerBean(ClientServiceImpl.class);
+        return context;
+    }
 
     @Test
     public void testGetClient() throws Exception {
