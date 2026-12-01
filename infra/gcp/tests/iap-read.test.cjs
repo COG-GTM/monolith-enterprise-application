@@ -27,6 +27,10 @@ test('reads app info using a token minted for the IAP OAuth client', async () =>
   await signedInRead(endpoint, audience, mockRequests(Response.json({ id: 1, version: '1' })));
 });
 
+test('reads app info when the version is null', async () => {
+  await signedInRead(endpoint, audience, mockRequests(Response.json({ id: 1, version: null })));
+});
+
 test('fails on IAP redirects and denials and on backend failure', async () => {
   for (const status of [302, 401, 403, 503]) {
     await rejects(

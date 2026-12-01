@@ -22,7 +22,7 @@ async function signedInRead(readUrl, audience, request = fetch) {
     throw new Error(`Protected API returned HTTP ${response.status}`);
   }
   const result = await response.json().catch(() => null);
-  if (!Number.isInteger(result?.id) || typeof result?.version !== 'string') {
+  if (!Number.isInteger(result?.id) || (result.version !== null && typeof result.version !== 'string')) {
     throw new Error('Protected API did not return application info');
   }
 }
