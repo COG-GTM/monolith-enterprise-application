@@ -37,12 +37,27 @@ resource "google_artifact_registry_repository_iam_member" "ci_writer" {
   member     = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_project_iam_custom_role" "ci_app_deployer" {
+  count   = local.grant_ci_deploy_access ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanCiAppDeployer"
+  title   = "Snowman CI app deployer"
+  permissions = [
+    "run.operations.get",
+    "run.revisions.get",
+    "run.services.get",
+    "run.services.update",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "app_ci" {
   count    = local.grant_ci_deploy_access ? 1 : 0
   project  = var.project_id
   location = google_cloud_run_v2_service.app.location
   name     = google_cloud_run_v2_service.app.name
-  role     = "roles/run.developer"
+  role     = one(google_project_iam_custom_role.ci_app_deployer).name
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
@@ -72,12 +87,28 @@ resource "google_service_account_iam_member" "app_ci" {
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_project_iam_custom_role" "ci_liquibase_deployer" {
+  count   = local.grant_ci_liquibase_access ? 1 : 0
+  project = var.project_id
+  role_id = "snowmanCiLiquibaseDeployer"
+  title   = "Snowman CI Liquibase deployer"
+  permissions = [
+    "run.executions.get",
+    "run.jobs.get",
+    "run.jobs.run",
+    "run.jobs.update",
+    "run.operations.get",
+  ]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
 resource "google_cloud_run_v2_job_iam_member" "liquibase_ci" {
   count    = local.grant_ci_liquibase_access ? 1 : 0
   project  = var.project_id
   location = google_cloud_run_v2_job.liquibase[0].location
   name     = google_cloud_run_v2_job.liquibase[0].name
-  role     = "roles/run.developer"
+  role     = one(google_project_iam_custom_role.ci_liquibase_deployer).name
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
@@ -162,15 +193,15 @@ resource "google_cloud_run_v2_job_iam_member" "return_verification" {
   count    = var.return_verification_target == null ? 0 : 1
   location = google_cloud_run_v2_job.return_verification[0].location
   name     = google_cloud_run_v2_job.return_verification[0].name
-  role     = "roles/run.invoker"
+  role     = one(google_project_iam_custom_role.ci_return_verification).name
   member   = var.return_verification_target.invoker_member
 }
 
 resource "google_project_iam_custom_role" "ci_return_verification" {
-  count   = local.grant_ci_deploy_access ? 1 : 0
+  count   = var.return_verification_image != null || local.grant_ci_deploy_access ? 1 : 0
   project = var.project_id
   role_id = "snowmanCiReturnVerification"
-  title   = "Snowman CI return verification"
+  title   = "Snowman return verification"
   permissions = [
     "run.jobs.get",
     "run.jobs.run",

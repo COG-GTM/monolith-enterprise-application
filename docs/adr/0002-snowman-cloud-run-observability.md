@@ -170,7 +170,13 @@ disabled until DC is writable and the runbook verifies that temporary
 reader access has been removed from the DC verification backend. Do not
 expect `GET /app/info` to succeed on either app in maintenance; the
 non-paging DC monitor is not a separate
-cutover gate. Keep all alert policies enabled. Immediately before entering
+cutover gate. Before the foundation cutover attestation, Cloud Run defaults
+to maintenance with Quartz off. A maintenance response is not a passing
+first result for the signed-in monitor; require the first pass after the
+serving API leaves maintenance. If the configured paging probe will see
+the maintenance revision, use the time-boxed snooze without silencing
+public uptime or DC API backend 5xx.
+Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
 policies, and the main signed-in probe policy if configured, using the

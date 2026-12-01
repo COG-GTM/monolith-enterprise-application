@@ -113,8 +113,15 @@ The signed-in read alert uses the existing notification channels. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
 and the probe account's IAP grant; for 5xx, check the API backend and Cloud SQL.
 After deploying or re-enabling the probe, open **Snowman signed-in IAP read**
-in Cloud Monitoring and require a passing result timestamped after deployment
-before relying on paging. Missing-data evaluation can alert only after the
+in Cloud Monitoring. Before relying on paging, require a passing result
+timestamped after deployment and after the serving API has left maintenance.
+Before the [cutover attestation](#reverse-replication-to-dc) the Cloud Run
+revision serves public health but deliberately returns HTTP 503 on
+`/app/info`; that is not a passing first result. If paging is already
+configured and the primary hostname will serve that maintenance revision,
+use the [time-boxed snooze](#verify-dc-failback-before-shifting-api-traffic)
+before exposing it. Keep public uptime and DC API backend 5xx unsnoozed.
+Missing-data evaluation can alert only after the
 check has reported at least once. If no first result arrives after allowing
 for the one-minute schedule and ingestion delay, stop verification and check
 Monitoring invocation and function logs; do not wait for a page. Do not
@@ -192,9 +199,11 @@ DNS/TLS, app, database and Slack destination are ready:
    external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
    If both `iap_programmatic_client_id` and
    `iap_synthetic_probe_service_account_email` are set, confirm the build can
-   fetch its staged source and publish to the dedicated repository, then
-   require the first passing **Snowman signed-in IAP read** result in
-   Cloud Monitoring, timestamped after deployment, to verify that the
+   fetch its staged source and publish to the dedicated repository. Follow the
+   [staging cutover gates](#reverse-replication-to-dc) before leaving maintenance
+   and starting Quartz. Then require the first passing **Snowman signed-in
+   IAP read** result in Cloud Monitoring, timestamped after the normal-mode
+   revision takes traffic, to verify that the
    deployed function can mint the token and read `GET /app/info` through IAP.
    If no result arrives, investigate before running the drill; missing-data
    paging cannot detect a check that has never reported. In staging, run the
@@ -685,6 +694,21 @@ DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
 
+If rolling back changeset 007, freeze changes to IAP bindings and record
+`SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
+Stop the upgraded build or replace it with a schema-compatible build
+before any rollback that can drop `user.iap_subject`. Confirm no upgraded
+instance can still reach the database, including instances serving probes
+or direct requests, and prevent their restart. Pausing writes is not
+enough: health checks and `findUser` read the column.
+
+With bindings present, 007 retains the column, its unique index, and its
+bindings. Verify the retained schema and rerun the binding count; it must
+be unchanged before reopening traffic. If the initial count was zero and
+007 dropped the column, verify its absence and verify a zero binding count
+after reapplying 007, before restarting the upgraded build. Never roll back
+through changeset 004 on a live database: its rollback truncates the user table.
+
 **Harden the DC listener before the write freeze.** After the schema changes
 and backfill, identify and notify direct Jetty readers and writers. Start the
 hardened #89 instance on a separate private port or host against the same DC MySQL
@@ -724,6 +748,13 @@ Verify the effective rules against the output, confirm connectivity from
 the approved sources and rejection from an unlisted source, and stop if
 the rules or checks do not match.
 
+Before moving writers, inventory client and project readers on the old
+listener and verify that each has moved to an approved replacement
+serving its routes. The verification hostname does not serve these routes.
+The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
+hardened app does not evict the old instance's cached clients and projects.
+Block the writer move until those readers have left the old listener.
+
 Before retiring the old listener, move legacy `/user` writers to that
 private hostname and port, not the IAP verification hostname. This legacy
 writer listener is unauthenticated until cutover; the firewall is not user
@@ -733,8 +764,15 @@ authentication. On that private endpoint, test
 that result on the hardened build; the live caller handoff was not tested.
 Confirm writers have moved to the private endpoint.
 
-Keep the old listener up until the read canary, reader access checks, and
-writer handoff all pass. Then retire the old listener, stop the old app on
+Before retirement, inventory every direct caller and route on the old
+listener, including `/client`, `/project`, `/employee`, `/user`,
+`/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
+caller and route, verify a replacement that actually serves it, using
+the private writer source controls where applicable. The IAP verification
+hostname does not serve all API paths. Require representative reads and
+writes through the replacements and confirm no caller still depends on
+the old listener. Keep it up if any replacement, read canary, reader
+access check, or writer handoff is unverified. Then retire it, stop the old app on
 every host, disable its service or supervisor from restarting it, and verify each old JVM has
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
@@ -780,8 +818,21 @@ status with the same image against a fresh DC-snapshot copy; require **no
 pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
-#### Reverse replication to DC
+Before promotion, keep `cutover_reverse_replication_verified = false`,
+`maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
+defaults). Inventory all Cloud Run revisions that can reach the promoted
+primary, including prestarted, tagged, and minimum-instance revisions.
+Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
+not just the traffic target. Revision settings are immutable: changing
+the Terraform template minimum only creates a new revision. Deploy a
+safe replacement first, then remove all traffic and tags from every
+unsafe revision and delete it. Re-read the service's traffic and tags
+and the Cloud Run revision inventory and check the retired revisions'
+instance counts (`run.googleapis.com/container/instance_count`). Block
+promotion until all unsafe revisions are gone and none are still running.
+Keep the safe settings until the DC reverse-replication check below passes.
 
+#### Reverse replication to DC
 Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
@@ -960,7 +1011,27 @@ an operator from bypassing the saved-plan workflow.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
-   Quartz tables exist there.
+   Quartz tables exist there. Before enabling Quartz, confirm the DC JVM
+   that ran Quartz has exited and cannot restart with Quartz enabled.
+   Record its Quartz `INSTANCE_NAME` from its startup logs or the scheduler
+   table. On the promoted primary, require zero fresh scheduler rows:
+
+   ```sql
+   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
+   FROM QRTZ_SCHEDULER_STATE
+   WHERE LAST_CHECKIN_TIME >
+         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
+   ```
+
+   A check-in newer than 22.5 seconds blocks startup. Older DC rows do
+   not block it; leave them for Cloud Run Quartz's cluster recovery.
+   Stale rows do not prove a JVM stopped. Only after both gates pass, attest
+   `cutover_reverse_replication_verified = true` and deploy the approved
+   cutover revision with `maintenance_mode = false` and
+   `quartz_enabled = true`; keep routine writes frozen through the cutover
+   checks. Retain the attestation for the lifetime of this completed cutover,
+   including failback and return. Reset it and restore safe defaults before
+   another DMS promotion.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC with the post-switch checks, set
    `require_cloud_sql_connector = true` in a
@@ -1069,6 +1140,11 @@ the snooze once the applicable checks pass, unless it has already expired.
    Include the migrated DC readers in this check; their usual reads on the
    DC verification hostname do not count. Stop if the endpoint is not ready
    or any caller has not passed.
+   Through that production Cloud Run endpoint, read a known client that
+   has no local projects and require the expected upstream project ID in
+   the response. HTTP 200 alone is not a pass: the app can return the client
+   without enrichment if the client-system call over the VPN fails. Stop
+   before DNS if the expected project is absent.
 6. At the production DNS move, switch migrated readers from the DC IAP
    verification hostname to the **primary IAP-protected API hostname backed
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
@@ -1079,22 +1155,28 @@ the snooze once the applicable checks pass, unless it has already expired.
    sign in or use approved programmatic IAP credentials before sending
    writes. Cloud Run enforces the endpoint's owner-or-admin or admin
    authorization; unauthenticated legacy writes cannot continue there.
-   Before deploying the cutover revision, add each migrated delete writer's
-   verified IAP `sub` to Terraform's `iap_admin_subjects` list, which
-   renders `IAP_ADMIN_SUBJECTS`. Do not set the env var out of band.
-   Before resuming routine writes, each migrated delete writer must use its
+   Before deploying the cutover revision, add the verified IAP `sub` of
+   each migrated delete writer that deleted other users' rows to Terraform's
+   `iap_admin_subjects` list, which renders `IAP_ADMIN_SUBJECTS`.
+   Do not grant admin to owner-only writers or set the env var out of band.
+   Before resuming routine writes, each of those admin delete writers must use its
    own production IAP identity on the primary Cloud Run API hostname to
    send `DELETE /user/{id}/delete` for a separate approved disposable user
    not bound to that writer. Require HTTP 200 and confirm the row was
    deleted. This verifies each writer's admin authorization as well as IAP
    access; another writer's success does not count.
-   Each non-delete writer signs in as itself and verifies that
+   Each owner-only or non-delete writer signs in as itself and verifies that
    `GET /user/{id}` returns HTTP 200 and its own row. Do not delete that
    row as a canary; doing so would remove the writer's IAP subject binding.
    Stop the handoff if any required check fails. The live writer canary
    has not been exercised.
-   Close the unauthenticated DC writer port at cutover; do not leave it
-   open as a fallback.
+   Before closing the unauthenticated DC writer port, require every caller
+   using the hardened private listener to make a successful authorized call
+   on the Cloud Run IAP API for each route it uses, not just `/user`.
+   An unverified caller blocks port closure and cutover sign-off. Keep DC
+   in maintenance with writes blocked while resolving failures; do not
+   use the private listener as a write fallback. Close the port only after
+   all callers pass.
 
 ### First staging rollout after ARB approval
 
@@ -1148,15 +1230,22 @@ the snooze once the applicable checks pass, unless it has already expired.
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
-   `roles/run.developer` on the service and job,
+   `snowmanCiAppDeployer` on the app service and
+   `snowmanCiLiquibaseDeployer` on the Liquibase job,
    `roles/iam.serviceAccountUser` on each runtime account, and the
    `snowmanCiBackendReader` custom role on the main backend. Verify that the
-   custom role contains only `compute.backendServices.get`:
+   backend role contains only `compute.backendServices.get`. Verify the app
+   role can read the service, its revisions and deployment operations and
+   update the service (including traffic). Verify the Liquibase role can
+   read, update and run the job and read its executions and operations.
+   Neither role grants delete, policy changes, or execution overrides:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
@@ -1172,10 +1261,16 @@ the snooze once the applicable checks pass, unless it has already expired.
    must be ready before CI releases the app.
 4. Run the CI release to publish both images, update and execute the Liquibase
    job, then deploy the app. Confirm the job succeeds before admitting traffic;
-   verify VPN, DNS, HTTPS and IAP. After the real app returns HTTP 200 with
-   `{"status":"UP"}` at public HTTPS `/health` and the uptime monitor has a
-   fresh passing result, populate `notification_channels` and apply to enable
-   paging. Do not run these staging bootstrap steps
+   verify VPN, DNS, HTTPS and IAP. The default revision serves only health.
+   For app and Quartz tests, first verify reverse replication and zero
+   fresh scheduler rows in the staging cutover rehearsal, then set the cutover
+   attestation and explicitly enable normal mode and Quartz in staging.
+   After the real app returns HTTP 200 with `{"status":"UP"}` at public HTTPS
+   `/health` and the uptime monitor has a fresh passing result, populate
+   `notification_channels` and apply to enable paging. If the signed-in probe
+   is configured, also wait until the serving API leaves maintenance and the
+   probe records its first passing result.
+   Do not run these staging bootstrap steps
    against the reserved DMS destination.
 
 ### Verify DC failback before shifting API traffic
@@ -1871,7 +1966,8 @@ with CA certificates. The temporary `snowman-return-verification` job
 uses the app's Direct VPC egress subnet and Private Google Access. Its
 dedicated service account gets Invoker only on the Snowman service and
 only during verification; Cloud Run does not scope service IAM to tags.
-The designated job operator gets Invoker on the verifier job only.
+The designated job operator gets the same job-scoped execution and
+execution-read permissions as the configured CI deploy account.
 Do not grant that operator job updates, execution overrides, or act-as
 access to the verifier service account; check for equivalent inherited
 grants before using the job.
@@ -1922,8 +2018,12 @@ private upstream port with `MAINTENANCE_MODE=false` and
 TLS listener and NEG unchanged. Verify health and signed-in reads on the
 replacement, switch the TLS listener's upstream to it, and verify public
 health and signed-in reads again. Drain and stop only the former
-scheduler-enabled JVM. Confirm it exited and no DC Quartz run is in
-flight before starting Cloud Run with Quartz enabled. If DC cannot
+scheduler-enabled JVM. Confirm it exited, cannot restart with Quartz
+enabled, and no DC Quartz run is in flight. Before starting Cloud Run
+with Quartz enabled, record the stopped DC scheduler's `INSTANCE_NAME`
+and use the cutover freshness query on Cloud SQL above. Require zero
+check-ins newer than 22.5 seconds; leave stale DC rows for Quartz recovery.
+If DC cannot
 continue serving without its scheduler, stop the return before opening
 tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
 not configured by Terraform. Before the Terraform apply, pin 100% of
@@ -2007,24 +2107,60 @@ terraform apply \
 ```
 
 After IAM propagation and the pre-execution tag check, the designated
-operator or configured CI deploy account runs the stored job, without
-overrides:
+operator or configured CI deploy account runs the stored job without
+overrides via the Cloud Run v2 API. Use the execution named in the response,
+not a project-scoped CLI list or a wait on the regional long-running
+operation. Start one execution only:
 
 ```sh
-gcloud run jobs execute snowman-return-verification --async \
-  --project=PROJECT_ID --region=REGION
+run_api() {
+  local token
+  token=$(gcloud auth print-access-token) || return
+  curl --fail --silent --show-error --max-time 30 --header @- "$@" \
+    <<< "Authorization: Bearer $token"
+}
+RUN_API=https://run.googleapis.com/v2
+JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
+  jq -e --arg revision "$RETURN_REVISION" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+  JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
 ```
 
-Only the verifier job grants CI job execution and execution get/list;
-there is no execution override, cancel, or job update grant. CI can use
-`gcloud run jobs executions list --job=snowman-return-verification` and
-`gcloud run jobs executions describe EXECUTION` for that execution. Use
-an approved observer with existing logs access to check the probe logs.
+Run this from the Terraform directory. Require the job configuration gate
+to pass: its stored literal `EXPECTED_REVISION` must equal the intended
+`RETURN_REVISION` confirmed by the live tag mapping above. If the job
+read or comparison fails, do not execute it; fix the target and repeat
+both checks. After the gate passes:
+
+```sh
+EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
+  jq -er --arg prefix "$JOB_RESOURCE/executions/" '
+    select(.error == null) | (.response.name // .metadata.name) |
+    select(type == "string" and startswith($prefix) and
+      (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) ')
+```
+
+Stop and investigate if the run command fails or the execution name is
+missing; do not substitute a previous execution. Poll the exact execution
+with `run_api "$RUN_API/$EXECUTION"`, allowing for initial propagation.
+Require the named execution's `completionTime`, `taskCount = 1`,
+`succeededCount = 1`, and a `Completed` condition with
+`state = CONDITION_SUCCEEDED`. A failed execution or no successful
+terminal status by the verification deadline blocks the return.
+The v2 execution GET checks `run.executions.get` on the execution, which
+inherits the job grant. The v2 job's `/executions` LIST checks
+`run.executions.list` on its parent job; that is not the project-scoped
+list used by the CLI. No override, cancel, job update, or operations
+polling permission is granted. An observer with existing logs access can
+inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200
 and `UP`; `GET /app/info` returns HTTP 200 and the
-expected app-info JSON shape, with no redirects. Also verify startup and
-Quartz initialization in revision-scoped logs and a fresh check-in in
-Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
+expected app-info JSON (integer `id` and string or null `version`), with
+no redirects. Also verify startup and
+Quartz initialization in revision-scoped logs. Use the freshness query
+to confirm one fresh `snowman` row per running Quartz-enabled instance of
+that revision, matching `INSTANCE_NAME` to the startup logs, and no other
+fresh rows. Confirm the recorded DC scheduler row is gone after recovery
+by inspecting `QRTZ_SCHEDULER_STATE` without the freshness filter. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
@@ -2035,7 +2171,8 @@ On success or failure, first clear `return_verification_target` and use
 the same targets above (include
 `-target=google_cloud_run_v2_job.return_verification` explicitly when
 removing the job) to remove the job and its temporary IAM grants.
-Verify the live grants are gone. Remove the `return-check` tag, set
+Verify the verifier job and its live grants are gone before changing tag
+access. Remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
 restoring any public invoker. Verify the live service has no tags and
 the default URL is disabled, then set

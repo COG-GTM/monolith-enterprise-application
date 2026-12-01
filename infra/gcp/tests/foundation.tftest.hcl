@@ -592,16 +592,16 @@ run "protected_foundation" {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "QUARTZ_ENABLED"
-    ]) == "true"
-    error_message = "Start Quartz on Cloud Run by default."
+    ]) == "false"
+    error_message = "Keep Quartz off before reverse replication is verified."
   }
 
   assert {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "MAINTENANCE_MODE"
-    ]) == "false"
-    error_message = "Do not put the default Cloud Run revision into maintenance mode."
+    ]) == "true"
+    error_message = "Keep the default Cloud Run revision in maintenance mode before reverse replication is verified."
   }
 
   assert {
@@ -1013,6 +1013,61 @@ run "prepare_private_return_tag_access" {
   }
 }
 
+run "reject_quartz_before_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    quartz_enabled = true
+  }
+
+  expect_failures = [var.maintenance_mode]
+}
+
+run "reject_open_api_before_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    maintenance_mode = false
+  }
+
+  expect_failures = [var.maintenance_mode]
+}
+
+run "enable_cloud_run_after_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    cutover_reverse_replication_verified = true
+    maintenance_mode                     = false
+    quartz_enabled                       = true
+  }
+
+  assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
+    }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" })
+    error_message = "A verified cutover can exit maintenance and enable Quartz."
+  }
+}
+
+run "reject_verifier_target_when_tag_access_returns_to_prepared" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "prepared"
+    return_verification_target = {
+      tag_url           = "https://return-check---snowman-example-uc.a.run.app"
+      service_url       = "https://snowman-example-uc.a.run.app"
+      expected_revision = "snowman-00001-example"
+      invoker_member    = "user:migration-operator@example.org"
+    }
+  }
+
+  expect_failures = [var.return_verification_target]
+}
+
 run "verify_return_revision_while_blocking_api_writes" {
   command = plan
 
@@ -1065,11 +1120,11 @@ run "verify_return_revision_while_blocking_api_writes" {
 
   assert {
     condition = (
-      one(google_cloud_run_v2_job_iam_member.return_verification).role == "roles/run.invoker" &&
+      one(google_cloud_run_v2_job_iam_member.return_verification).role == one(google_project_iam_custom_role.ci_return_verification).name &&
       one(google_cloud_run_v2_job_iam_member.return_verification).name == one(google_cloud_run_v2_job.return_verification).name &&
       one(google_cloud_run_v2_job_iam_member.return_verification).member == var.return_verification_target.invoker_member
     )
-    error_message = "Grant only job-scoped Invoker, which excludes run.jobs.runWithOverrides, to the designated verifier operator."
+    error_message = "Grant the designated operator the same job-scoped execution and execution-read permissions as CI, without overrides."
   }
 
   assert {
@@ -1281,12 +1336,21 @@ run "empty_dms_destination" {
     }
   }
 
+  override_resource {
+    target          = google_project_iam_custom_role.ci_app_deployer[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiAppDeployer" }
+  }
+
   assert {
     condition = (
+      one(google_project_iam_custom_role.ci_app_deployer).permissions == toset([
+        "run.operations.get", "run.revisions.get", "run.services.get", "run.services.update"
+      ]) &&
       one(google_cloud_run_v2_service_iam_member.app_ci).project == var.project_id &&
       one(google_cloud_run_v2_service_iam_member.app_ci).location == var.region &&
       one(google_cloud_run_v2_service_iam_member.app_ci).name == google_cloud_run_v2_service.app.name &&
-      one(google_cloud_run_v2_service_iam_member.app_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_app_deployer).name &&
       one(google_cloud_run_v2_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
       one(google_service_account_iam_member.app_ci).service_account_id == google_service_account.run["app"].name &&
       one(google_service_account_iam_member.app_ci).role == "roles/iam.serviceAccountUser" &&
@@ -1351,12 +1415,21 @@ run "grant_ci_access_to_liquibase" {
     }
   }
 
+  override_resource {
+    target          = google_project_iam_custom_role.ci_liquibase_deployer[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseDeployer" }
+  }
+
   assert {
     condition = (
+      one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
+        "run.executions.get", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
+      ]) &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == one(google_project_iam_custom_role.ci_liquibase_deployer).name &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
       one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
       one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
