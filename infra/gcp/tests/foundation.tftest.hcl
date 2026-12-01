@@ -428,6 +428,17 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS", "REQUEST_BODY_READ_TIMEOUT_MS"], env.name)
+      }) == tomap({
+      CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS = "4"
+      REQUEST_BODY_READ_TIMEOUT_MS             = "10000"
+    })
+    error_message = "Pin the upstream enrichment limit and request body read timeout on the Cloud Run revision."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
     error_message = "The Liquibase task must default to a one-hour timeout."
   }

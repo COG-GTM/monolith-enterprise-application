@@ -84,6 +84,11 @@ resource "google_cloud_run_v2_service" "app" {
       }
 
       env {
+        name  = "CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS"
+        value = "4"
+      }
+
+      env {
         name  = "IAP_AUDIENCE"
         value = var.iap_audience
       }
@@ -111,6 +116,11 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "REQUEST_BODY_MAX_BYTES"
         value = "65536"
+      }
+
+      env {
+        name  = "REQUEST_BODY_READ_TIMEOUT_MS"
+        value = "10000"
       }
 
       dynamic "env" {
