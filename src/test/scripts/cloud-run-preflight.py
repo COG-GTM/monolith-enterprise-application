@@ -523,14 +523,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
-                      serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE):
+                      serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
+                      client_url="https://example.test/{clientId}"):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
             if first_cutover:
                 audience += ",/projects/1/global/backendServices/3"
         settings = [
-            {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": "https://example.test/{clientId}"},
+            {"name": "CLIENT_SYSTEM_PROJECTS_URL", "value": client_url},
             {"name": "IAP_AUDIENCE", "value": audience},
             {"name": "JMS_BROKER_URL", "value": url},
         ]
@@ -612,6 +613,23 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
                 capture_output=True, text=True,
             )
+
+    def test_client_url_requires_exactly_one_literal_placeholder(self):
+        for url, accepted in (
+            ("https://example.test/projects/{clientId}", True),
+            ("https://example.test/projects?client={clientId}", True),
+            ("https://example.test/projects/{clientId:digits}", False),
+            ("https://example.test/projects/{clientId}?other={clientId:digits}", False),
+            ("https://example.test/projects/{clientId}?other={clientId}", False),
+            ("https://example.test/projects/{clientId}#}", False),
+            ("https://example.test/projects/{/{clientId}", False),
+            ("https://example.test/projects#{clientId}", False),
+        ):
+            with self.subTest(url=url):
+                result = self.run_preflight("ssl://host:61617", client_url=url)
+                self.assertEqual(result.returncode, 0 if accepted else 1, result.stderr)
+                if not accepted:
+                    self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
 
     def test_broker_url(self):
         for url, error in [
