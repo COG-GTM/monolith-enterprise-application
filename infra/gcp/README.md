@@ -38,7 +38,8 @@ confirm with the service owner). Each SLO has two burn alerts: fast when both th
 rates exceed 6x.
 Separate alerts cover p95 over the latency target and 5xx over 5% of requests, each
 sustained for five minutes. The **Snowman Cloud Run observability** dashboard shows
-uptime, request count, p95, the 5xx fraction, and both retry counters.
+uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
+both retry counters.
 
 Set `monitoring_notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.

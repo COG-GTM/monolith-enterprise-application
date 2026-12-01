@@ -30,6 +30,17 @@ locals {
         }
       }
     }
+    "Cloud Run p95 latency by revision (ms)" = {
+      timeSeriesFilter = {
+        filter = local.request_latencies
+        aggregation = {
+          alignmentPeriod    = local.latency_aggregation.alignment_period
+          perSeriesAligner   = local.latency_aggregation.per_series_aligner
+          crossSeriesReducer = local.latency_aggregation.cross_series_reducer
+          groupByFields      = ["resource.label.revision_name"]
+        }
+      }
+    }
     "Cloud Run 5xx fraction" = {
       timeSeriesFilterRatio = {
         numerator = {

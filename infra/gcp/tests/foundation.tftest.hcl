@@ -527,9 +527,22 @@ run "cloud_run_observability" {
       ]) &&
       strcontains(google_logging_metric.retries["jms"].filter, "continuing to retry.") &&
       strcontains(google_logging_metric.retries["rest"].filter, "client_system_rest_retry") &&
-      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 6
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 7
     )
     error_message = "The dashboard must present uptime, request health and both scoped log-based retry counters."
+  }
+
+  assert {
+    condition = one([
+      for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+      (
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter == one(one(google_monitoring_alert_policy.latency.conditions).condition_threshold).filter &&
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.aggregation.crossSeriesReducer == "REDUCE_PERCENTILE_95" &&
+        toset(widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.aggregation.groupByFields) == toset(["resource.label.revision_name"])
+      )
+      if widget.title == "Cloud Run p95 latency by revision (ms)"
+    ])
+    error_message = "The dashboard must show p95 grouped by revision using the same metric filter as the latency alert."
   }
 }
 
