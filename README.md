@@ -226,6 +226,8 @@ listener access-log entry; leave health there while Cloud Run is fenced.
 #86 pre-provisions normal IAP callers' access
 on the DC API backend; this grant neither moves API routes nor
 opens the DC verification hostname.
+Before enabling the pre-DNS, DC verification, or temporary writer host
+mapping, complete [#86's organization-scoped IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#iap-inheritance-preflight).
 After that proof, follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
 for the API switch and acceptance checks. Only after both routes are on DC
 and those checks pass, restore connector enforcement in a separate
@@ -609,8 +611,10 @@ so app IAP verification runs before the drain. Require a signed-in
 `GET /user/{userId}` from an approved canary principal to return HTTP 503
 with `Retry-After: 60`, matching the revision's request log. This proves
 assertion acceptance, not row access. In isolated Cloud Run staging, an
-unsigned request reaching the app on that protected path must get 401;
-public pre-DNS IAP can reject or redirect before it reaches the app.
+unsigned request on that protected path through the pre-DNS load balancer
+must get an IAP-generated 401 or HTTP 302 to Google sign-in. Do not follow
+redirects or enable the Cloud Run default URL to test it. The app-level
+401 is covered by #89's maintenance tests.
 The placeholder can prove IAP routing only. If either
 serves production, prove both JWT audiences before the freeze using
 the approved production candidate digest in staging with maintenance

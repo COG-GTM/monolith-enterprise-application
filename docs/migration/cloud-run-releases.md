@@ -348,7 +348,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    <a id="pre-dns-iap-isolation"></a>
 
-   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/a3d4f7101091a337bc4b388e78b01ed363d846a1/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
    [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
@@ -367,7 +367,12 @@ all Cloud Run services. Do not grant organization policy access to CI.
    URL map, DNS, managed TLS certificate, and effective IAP grants.
    Limit `predns_iap_access_members` to approved write-canary principals.
    Cloud Armor runs before IAP; do not copy normal production or read-only
-   grants. Rule out inherited access and group membership.
+   grants. Before enabling the pre-DNS, DC verification, or temporary writer
+   host mapping, complete [#86's organization-scoped IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#iap-inheritance-preflight)
+   for the applicable backend. Analyze project and ancestor IAM, including
+   expanded groups and conditional grants, and inspect shared and individual
+   backend grants in the IAP console. Stop if access could exceed the intended
+   principal and path scopes or if the evidence is incomplete.
    Verify approved signed-in browser and service-token access with the
    pre-DNS backend's IAP configuration. Using an ordinary production user
    allowed on the primary backend but not approved for canaries, require
@@ -384,10 +389,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    signed-in `GET /user/{userId}` as an approved canary principal. Require
    HTTP 503 with `Retry-After: 60` and correlate the 503 with that
    revision's request log. This proves assertion acceptance, not row
-   access; the separate HTTP 200 proof still applies. In isolated Cloud Run
-   staging, verify the same protected path returns HTTP 401 when an unsigned
-   request reaches the app. Public pre-DNS IAP may reject or redirect
-   before the request reaches Cloud Run; do not bypass production ingress.
+   access; the separate HTTP 200 proof still applies. In staging, send an
+   unsigned request for the same protected path through the pre-DNS load
+   balancer without following redirects. Require an IAP-generated HTTP 401
+   or HTTP 302 to Google sign-in. Use #89's maintenance tests for the
+   app-level 401; do not enable the default URL or bypass ingress.
 
    Before freezing production writes, prove dual-audience JWT verification
    on a serving Snowman revision with the exact main and pre-DNS audiences
@@ -895,7 +901,9 @@ ops host, whose direct access is limited to exact `/health`, test
 validation. Require HTTP 200 and `{"status":"UP"}` with the verification,
 primary, and each retained API hostname as the Host header. Separately
 verify DNS and the managed certificate for the IAP-protected DC verification
-endpoint. Require a signed-in
+endpoint. Before opening the host mapping, complete the [IAP inheritance
+preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#iap-inheritance-preflight)
+for the DC verification backend. Require a signed-in
 browser `GET /user/{id}` as a permitted user and a separate authorized
 service-caller read to return HTTP 200 from DC without redirects. The service
 caller uses a Google-signed OIDC ID token for `iap_programmatic_client_id`.
@@ -930,6 +938,11 @@ replication to catch up through the last Cloud Run write.
 Use the reverse-replication channel established at cutover. For planned
 failback the named maintenance pin is the API fence; leave
 `forced_failback_fence = false` (no HTTP 502 rule).
+For [outage-forced failback](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#outage-forced-failback-fence),
+save and review the API fence plan targeting only
+`google_compute_security_policy.app["app"]` and, if pre-DNS exists,
+`google_compute_security_policy.app["predns"]`. Reject any other resource
+changes before applying that exact saved plan.
 Set `cloud_sql_failback_fence = true` and, with DC still read-only, follow
 [#86's Cloud SQL fence and binlog/GTID audit](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths):
 finish Liquibase runs, revoke workload connection and write privileges as
@@ -1040,7 +1053,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1156,8 +1169,8 @@ and `/app/info`. Before enabling Cloud Run Quartz, reconfirm the
 former DC Quartz JVM is stopped and cannot restart, and require zero fresh
 rows on the Cloud Run database
 using the [22.5-second freshness query](#quartz-freshness-query). Do not delete
-stale DC rows manually. If returning within the rollback window, keep DC
-fenced against local writes and rebuild reverse replication before enabling
+stale DC rows manually. For a tagged return within the rollback window,
+keep DC fenced against local writes and rebuild reverse replication before enabling
 Cloud Run Quartz or allowing Cloud Run writes. Recreate the dedicated
 Cloud SQL replication account and secret, reconcile the databases, and
 capture the Cloud SQL GTID set of the consistent application-data seed.
@@ -1174,12 +1187,10 @@ After the rebuilt channel passes those checks and the pre-start Quartz
 checks pass, set `cutover_reverse_replication_verified = true` again for
 the promoted return instance. In the same interactive Terraform apply set
 `maintenance_mode = false`, `quartz_enabled = true` and
-`return_tag_access = "private"` without changing traffic. If the rollback
-window has closed and retirement is verified, do not rebuild the channel
-or set the reverse-replication attestation without evidence. #86's current
-Terraform still requires the attestation to enable Quartz or leave
-maintenance; stop before that apply until the foundation supports the
-retired-channel path. The tag URL will
+`return_tag_access = "private"` without changing traffic. This tagged
+return requires `reverse_replica_retired = false`. Retirement permits
+normal Cloud Run operation only; it cannot substitute for the live
+channel checks in this procedure. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Keep the candidate behind the temporary
 `return-check` tag at 0% and confirm its Terraform-managed revision-level
@@ -1218,7 +1229,7 @@ target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
 mapping and digest. CI sends an empty body object to the v2 job run endpoint
 and polls the exact execution through v2, not the regional operation. The
-fixed job in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/run.tf#L238-L278)
+fixed job in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/run.tf#L238-L278)
 issues only authenticated `GET /health` and `GET /app/info` to the exact
 tag origin without redirects, and job-scoped IAM does not grant execution
 overrides. The job reaches the writable revision outside Cloud Armor.
@@ -1229,18 +1240,10 @@ access for the fixed job. CI requires the stored job and execution to use the
 dedicated account, independently approved image digest, and exact fixed
 Python command and script from #86. CI and the promotion helper permit only
 the three literal verifier target variables and no volumes or mounts.
-CI and the promotion helper fail closed for the linked #86 job until
-#86 ships the exact-revision verifier. Its fixed script must require both `status == "UP"` and
-`health["revision"] == EXPECTED_REVISION`; a missing or mismatched revision
-must fail the execution. The status-only verifier in `dfeb3355` cannot
-prove this, even if it logs the expected value. The approved script hash
-in `scripts/cloud-run-check-verifier.sh` is for that baseline with its
-health condition changed to
-`if health.get("status") != "UP" or health.get("revision") != revision:`
-and its error to
-`raise ValueError("/health did not report UP for the expected revision")`.
-If #86 ships a different implementation, review and pin its exact bytes
-before enabling return verification. Status-only health remains allowed
+The [fixed verifier script](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/verify-return-revision.py)
+requires both `status == "UP"` and `health["revision"] == EXPECTED_REVISION`.
+CI and the helper pin the exact bytes and fail closed for the old
+status-only verifier or any unapproved change. Status-only health remains allowed
 only for the attested first-cutover legacy maintenance pin.
 These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
@@ -1304,12 +1307,10 @@ the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policies
 on the configured Cloud Run API backends enforce the method deny. Before
 shifting traffic, the helper requires the operator to confirm the pre-start
-Quartz checks and either the reverse-channel checks and renewed Terraform
-attestation (`return-gates-verified`), or that the rollback window closed
-and the channel and filters were retired and cannot restart
-(`reverse-replica-retired`). The latter skips only the reverse-channel
-attestation; it does not bypass the foundation validation or any other
-return gate. The helper does not verify those operator attestations itself.
+Quartz and reverse-channel checks, and that Terraform applied
+`cutover_reverse_replication_verified = true` with
+`reverse_replica_retired = false` (`return-gates-verified`). It rejects
+the retired-replica attestation in this tagged procedure.
 It then moves 100% to the exact verified
 revision. The helper checks exact-revision HTTPS health and waits for the
 operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD
@@ -1356,10 +1357,8 @@ own `@@GLOBAL.server_uuid` to match the recorded final DC boundary
 exactly. Use `GTID_SUBTRACT` against the pre-start set to verify any
 additions are only Cloud SQL GTIDs applied by the rebuilt channel,
 including the insert and delete marker GTIDs. Retain both Cloud SQL
-application checks against the originally recorded DC boundary. If
-the rollback window has closed and the channel has been retired, do not
-rebuild it; skip only the reverse-channel and marker checks, not DC's
-final boundary, fence, app exit, or either Cloud SQL application check.
+application checks against the originally recorded DC boundary. Retire the
+channel only after this tagged handoff is complete and the window closes.
 If a check fails after stopping the DC app, restart and verify the
 read-only, Quartz-disabled app before restoring any DC route. Keep
 writes fenced on both sides. Only after all applicable checks pass,
@@ -1372,7 +1371,20 @@ active DC reverse replica, including any rebuilt on return, before
 permanent DC shutdown. Stop and reset only the channel that uses
 `snowman_reverse_replica`, using the version-specific commands.
 Verify the channel and its filters are gone and will not be recreated
-on restart.
+on restart. Remove reverse-replication access and clear its host and grant
+inputs. After restoring Cloud Run API and health routing and clearing
+cutover, failback and return controls (including direct tag access), use a
+separate reviewed apply with `rollback_window_open = false`,
+`cutover_reverse_replication_verified = false`, and
+`reverse_replica_retired = true`. That permits normal API and Quartz;
+it does not permit tagged return or failback. Reset the input before a new
+migration. If an already verified normal API revision is pinned after
+retirement, use
+`bash scripts/cloud-run-promote-return.sh --restore-latest-after-dns "$REVISION" --reverse-replica-retired`.
+Confirm the pre-start Quartz checks and the applied retirement inputs at
+the prompt; the helper does not read Terraform inputs. It checks exact
+DNS health before shifting traffic and requires no tags and a disabled
+default URL both before and after restoring latest routing.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,

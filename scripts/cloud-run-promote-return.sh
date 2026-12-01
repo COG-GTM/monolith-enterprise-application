@@ -47,25 +47,35 @@ restore_pin() {
   return 1
 }
 
-if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
+if [[ ${1:-} == --restore-latest-after-dns && ( $# == 2 || ( $# == 3 && "$3" == --reverse-replica-retired ) ) ]]; then
   revision=$2
+  retired=false
+  if [[ ${3:-} == --reverse-replica-retired ]]; then
+    read -r -p "Confirm the pre-start Quartz checks passed and the applied Terraform has reverse_replica_retired=true, with the window closed and no cutover, failback or tagged-return controls. Enter reverse-replica-retired: " answer
+    [[ "$answer" == reverse-replica-retired ]] || exit 1
+    retired=true
+  fi
   : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
   [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
   target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
   release_health "$revision" 6 true ||
     { echo "Keep the exact revision pinned: the verified DNS endpoint must serve healthy $revision." >&2; exit 1; }
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
-    jq -e --arg revision "$revision" '
+    jq -e --arg revision "$revision" --arg retired "$retired" '
       .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
+      ($retired != "true" or .metadata.annotations["run.googleapis.com/default-url-disabled"] == "true") and
       all(.status.traffic[]; (.tag // "") == "") and
       ([.status.traffic[] | select((.percent // 0) > 0)] |
         length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true)
     ' > /dev/null ||
-    { echo "Do not switch to LATEST: require $revision to be latest-created, latest-ready, untagged and pinned at 100%. Verify the new revision before retrying." >&2; exit 1; }
+    { echo "Do not switch to LATEST: require $revision to be latest-created, latest-ready, untagged and pinned at 100%, with the default URL disabled on the retired-replica path. Verify the new revision before retrying." >&2; exit 1; }
   if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest ||
     ! gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
-    jq -e --arg revision "$revision" '
+    jq -e --arg revision "$revision" --arg retired "$retired" '
       .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
+      ($retired != "true" or
+        (.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true" and
+          all(.status.traffic[]; (.tag // "") == ""))) and
       ([.status.traffic[] | select((.percent // 0) > 0)] |
         length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision == true)
     ' > /dev/null; then
@@ -73,14 +83,18 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
     restore_pin "$revision" || exit 1
     exit 1
   fi
-  echo "Keep the return write deny on until the DC app JVM has exited and all applicable return checks pass."
-  echo "While DC reverse replication is active, verify both marker GTIDs and row changes. Skip the marker checks only after the rollback window has closed and replication is retired."
+  if [[ "$retired" == true ]]; then
+    echo "Restored normal LATEST routing with reverse replication retired; do not enable cutover, failback or tagged-return controls."
+  else
+    echo "Keep the return write deny on until the DC app JVM has exited and all applicable return checks pass."
+    echo "While DC reverse replication is active, verify both marker GTIDs and row changes. Skip the marker checks only after the rollback window has closed and replication is retired."
+  fi
   exit 0
 fi
 
 if [[ $# != 5 || "$1" != --operator-verified ]]; then
   echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION APP_DIGEST VERIFICATION_EXECUTION_JSON" >&2
-  echo "   or: bash $0 --restore-latest-after-dns VERIFIED_REVISION" >&2
+  echo "   or: bash $0 --restore-latest-after-dns VERIFIED_REVISION [--reverse-replica-retired]" >&2
   exit 1
 fi
 maintenance=$2
@@ -185,11 +199,9 @@ for backend in "${backends[@]}"; do
     ' > /dev/null || { echo "Enable the live priority-10 return API write block on $backend through Terraform before shifting traffic." >&2; exit 1; }
 done
 
-read -r -p "Confirm the pre-start Quartz checks passed. If the rebuilt DC reverse channel passed GTID and zero-lag checks and Terraform applied cutover_reverse_replication_verified=true for the promoted instance, enter return-gates-verified. If the rollback window closed and the reverse channel and filters were verified retired, with no restart recreation, enter reverse-replica-retired: " answer
-case "$answer" in
-  return-gates-verified|reverse-replica-retired) ;;
-  *) exit 1 ;;
-esac
+read -r -p "Confirm the pre-start Quartz checks passed and the rebuilt DC reverse channel passed GTID and zero-lag checks. Require Terraform to have applied cutover_reverse_replication_verified=true and reverse_replica_retired=false. Enter return-gates-verified: " answer
+[[ "$answer" == return-gates-verified ]] ||
+  { echo "Tagged return requires live reverse replication; Terraform prohibits tagged return with reverse_replica_retired=true." >&2; exit 1; }
 
 check_route() {
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |

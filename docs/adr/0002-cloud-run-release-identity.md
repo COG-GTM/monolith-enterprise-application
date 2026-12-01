@@ -285,7 +285,7 @@ return, restore Cloud SQL access and verify Cloud Run health before setting
 `dc_failback.route_health = false`; never move public probes back to a
 fenced workload during planned failback rollback. A staging rehearsal must
 pass before production failback.
-Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Drain DC Quartz before fencing and recording the final DC boundary. Use a runbook-managed DMS job to apply through that boundary on a fresh Cloud SQL target before promoting it. Reset `cutover_reverse_replication_verified` to true for the promoted return instance only after the rebuilt reverse channel and pre-start Quartz checks pass. Keep the read-only DC app serving and Cloud Run traffic pinned to
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Drain DC Quartz before fencing and recording the final DC boundary. Use a runbook-managed DMS job to apply through that boundary on a fresh Cloud SQL target before promoting it. Reset `cutover_reverse_replication_verified` to true for the promoted return instance only after the rebuilt reverse channel and pre-start Quartz checks pass. The `reverse_replica_retired` input permits normal operation after the window closes, not failback or tagged return. Keep the read-only DC app serving and Cloud Run traffic pinned to
 the exact maintenance revision until the zero-traffic revision, with a
 revision-level minimum of one instance behind `return-check`, passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,

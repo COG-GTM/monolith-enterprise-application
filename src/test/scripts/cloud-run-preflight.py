@@ -68,12 +68,9 @@ class CloudRunPreflightTest(unittest.TestCase):
 
     def test_verifier_script_hash_requires_exact_health_revision(self):
         root = Path(__file__).resolve().parents[3]
-        status_only = (Path(__file__).parent / "fixtures/verify-return-revision-a3d4f710.py").read_bytes().decode("utf-8")
-        old_check = 'if health.get("status") != "UP":\n        raise ValueError("/health did not report UP")'
-        new_check = ('if health.get("status") != "UP" or health.get("revision") != revision:\n'
-                     '        raise ValueError("/health did not report UP for the expected revision")')
-        self.assertEqual(status_only.count(old_check), 1)
-        exact_revision = status_only.replace(old_check, new_check)
+        fixtures = Path(__file__).parent / "fixtures"
+        status_only = (fixtures / "verify-return-revision-a3d4f710.py").read_bytes().decode("utf-8")
+        exact_revision = (fixtures / "verify-return-revision-7d5618b5.py").read_bytes().decode("utf-8")
         identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
         for script, expected in ((status_only, 1), (exact_revision, 0)):
             with self.subTest(expected=expected):
@@ -1338,7 +1335,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                "url": "https://return-check---snowman-example-uc.a.run.app"}
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
-            ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"return_gates": "reverse-replica-retired"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "reverse-replica-retired"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "not-verified"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
@@ -1525,13 +1522,13 @@ class CloudRunPreflightTest(unittest.TestCase):
               if [[ -f "$SHIFTED" && "$VERIFY_LATEST" == true &&
                 ( ! -f "$SHIFTED.restored" || "$FAIL_REPIN" == true ) ]]; then latest=true; fi
               if [[ -f "$SHIFTED" ]]; then CREATED="$CREATED_AFTER"; fi
-              printf '{"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
-                "$CREATED" "$READY" "$latest" ;;
+              printf '{"metadata":{"annotations":{"run.googleapis.com/default-url-disabled":"%s"}},"status":{"latestCreatedRevisionName":"%s","latestReadyRevisionName":"%s","traffic":[{"revisionName":"api","percent":100,"latestRevision":%s}]}}\\n' \
+                "$DEFAULT_URL_DISABLED" "$CREATED" "$READY" "$latest" ;;
             *) return 1 ;;
           esac
         }
         """
-        for dns, ready, created, created_after, allowed, verified, failed_repin, quota in (
+        for dns, ready, created, created_after, allowed, verified, failed_repin, quota, *retirement in (
             ("api", "api", "api", "api", True, True, False, ""),
             ("api", "api", "api", "api", True, False, False, ""),
             ("api", "api", "api", "replacement", True, True, False, ""),
@@ -1541,25 +1538,33 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("api", "api", "replacement", "replacement", False, True, False, ""),
             ("api", "api", "api", "api", True, True, False, "transient"),
             ("api", "api", "api", "api", False, True, False, "exhausted"),
+            ("api", "api", "api", "api", True, True, False, "", "reverse-replica-retired", "true"),
+            ("api", "api", "api", "api", False, True, False, "", "not-verified", "true"),
+            ("api", "api", "api", "api", False, True, False, "", "reverse-replica-retired", "false"),
         ):
             with self.subTest(dns=dns, ready=ready, created=created, created_after=created_after,
-                              verified=verified), tempfile.TemporaryDirectory() as temp:
+                              verified=verified, retirement=retirement), tempfile.TemporaryDirectory() as temp:
                 shifted = Path(temp) / "shifted"
                 result = subprocess.run(
-                    ["bash", "-c", mock + script, "promote-return", "--restore-latest-after-dns", "api"],
+                    ["bash", "-c", mock + script, "promote-return", "--restore-latest-after-dns", "api",
+                     *(["--reverse-replica-retired"] if retirement else [])],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted),
                          "VERIFY_LATEST": str(verified).lower(), "CREATED_AFTER": created_after,
-                         "FAIL_REPIN": str(failed_repin).lower(), "QUOTA": quota},
+                         "FAIL_REPIN": str(failed_repin).lower(), "QUOTA": quota,
+                         "DEFAULT_URL_DISABLED": retirement[1] if retirement else "true"},
+                    input=retirement[0] + "\n" if retirement else None,
                     capture_output=True, text=True,
                 )
                 success = allowed and verified and created_after == "api"
                 self.assertEqual(result.returncode, int(not success), result.stderr)
                 self.assertEqual("Keep the return write deny on until the DC app JVM has exited"
-                                 in result.stdout, success)
+                                 in result.stdout, success and not retirement)
                 self.assertEqual("Skip the marker checks only after the rollback window has closed and replication is retired."
-                                 in result.stdout, success)
+                                 in result.stdout, success and not retirement)
+                self.assertEqual("Restored normal LATEST routing with reverse replication retired"
+                                 in result.stdout, success and bool(retirement))
                 self.assertEqual(shifted.exists(), allowed)
                 if quota:
                     self.assertEqual(shifted.with_suffix(".waits").read_text().splitlines(),
