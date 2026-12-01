@@ -1812,8 +1812,11 @@ traffic switch to provision the verification hostname.
    If the temporary pre-cutover DC writer backend is configured, its
    assertion audience is appended.
    Use the #89 build with comma-separated audience
-   support (at least `72e3419`) on the DC app. Cloud Run's single value remains
-   compatible with #92's deploy preflight.
+   support (at least `72e3419`) on the DC app. This is the DC app's list,
+   not Cloud Run's: the Cloud Run service uses `iap_audience` alone when
+   pre-DNS is disabled, or `iap_audience,predns_iap_audience` in that order
+   when pre-DNS is configured. The Cloud Run pre-DNS audience does not
+   belong in the DC app's list.
 3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
    deployed value as `dc_failback.configured_iap_audience`. The Terraform
    check warns on an unset or stale recorded value; it does not read the
@@ -1836,7 +1839,8 @@ traffic switch to provision the verification hostname.
    The last check is for TLS only; it does not replace the signed-in check.
    Before changing either route, compare the output with the live numeric
    backend IDs in order. Run this as a migration operator with project and
-   backend read access; #92 preflight checks only the Cloud Run audience.
+   backend read access; #92's deploy preflight for Cloud Run does not
+   verify the DC app's audience list.
 
    ```sh
    (
