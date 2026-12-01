@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 public class UserIapInterceptor implements HandlerInterceptor {
@@ -40,7 +41,16 @@ public class UserIapInterceptor implements HandlerInterceptor {
         if (!(handler instanceof HandlerMethod method)) {
             return true;
         }
-        Class<?> controller = method.getBeanType();
+        try {
+            authorize(request, response, method.getBeanType());
+            return true;
+        } catch (ResponseStatusException e) {
+            response.setStatus(e.getStatusCode().value());
+            return false;
+        }
+    }
+
+    private void authorize(HttpServletRequest request, HttpServletResponse response, Class<?> controller) {
         String assertion = request.getHeader(CloudRunIapFilter.ASSERTION_HEADER);
         var verifiedCaller = CloudRunIapFilter.verifiedCaller(request);
         boolean postOrDelete = HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod());
@@ -65,6 +75,5 @@ public class UserIapInterceptor implements HandlerInterceptor {
                 identity.authenticate(assertion);
             }
         }
-        return true;
     }
 }
