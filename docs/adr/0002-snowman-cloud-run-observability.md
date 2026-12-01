@@ -153,13 +153,16 @@ detect a check that has never emitted a result.
 
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC
-app until the freeze. Remove any optional DC IAP writer route before
-capturing the DMS boundary. Before freezing writes, copy the approved
+app until the freeze. There is no early writer handoff or early writer
+canary gate. The optional DC IAP writer route is only a temporary canary
+route after the legacy drain, not a legacy writer destination. Remove it
+before capturing the DMS boundary. Before freezing writes, copy the approved
 staging digest to the production registry if separate, without retagging.
 Verify the same digest resolves in production. Stage that production
 reference without traffic, with maintenance on and Quartz off. Verify the Ready
 revision, digest and IAP audiences, then pin it for pre-DNS while production
-DNS still points to DC. Pre-DNS canaries cover only programmatic writers.
+DNS still points to DC. Run the pre-DNS programmatic writer canaries only
+after promotion, not while the maintenance pin still serves.
 On the final hostname, verify browser reads and the expected write-deny
 502 from each writer's real origin before lifting the deny. Then verify
 authorized browser operations before resuming writers or retiring the

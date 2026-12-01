@@ -1918,10 +1918,11 @@ that the revision accepted the IAP assertion before draining the request;
 it does not verify access to the requested row.
 Require the signed-in HTTP 200 with the expected authorized row after
 promotion, before writer canaries and DNS, as in step 5 below.
-Stop before the freeze if any check fails. Leave the hostname attached
-through the pre-DNS canaries. To retire it, remove its DNS record, wait
-for traffic and the TTL to drain, and clear `predns_iap_access_members` and
-`predns_iap_audience` when moving `predns_hostname` to
+Stop before the freeze if any of the maintenance or IAP checks above fails.
+The post-promotion read and writer canaries do not gate the freeze.
+Leave the hostname attached through the pre-DNS canaries. To retire it,
+remove its DNS record, wait for traffic and the TTL to drain, and clear
+`predns_iap_access_members` and `predns_iap_audience` when moving `predns_hostname` to
 `detached_certificate_domains`. Apply before deleting the certificate.
 
 Before the same freeze, run `liquibase status --verbose` from the exact
@@ -3674,10 +3675,10 @@ If the deny is not already live, apply just the Cloud Armor policy change
 in [step 1 below](#apply-the-forced-api-deny). This PITR-only use does not
 require a completed probe DNS handoff; leave the DC API route off.
 Verify the priority-0 deny on every configured Cloud Run API policy.
-Do not run the shared database
-fence or switch the API to DC. With that deny live, set
-`cloud_sql_instance_name` and import the restored instance into the existing
-Terraform resource address. Recreate or import the app and Liquibase IAM
+Do not run the shared database fence or switch the API to DC.
+With that deny live, set `cloud_sql_instance_name` and import the restored
+instance into the existing Terraform resource address.
+Recreate or import the app and Liquibase IAM
 database users. Restore and verify workload IAM using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
 and the forced deny still live, before applying the connector and revision
