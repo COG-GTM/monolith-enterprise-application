@@ -524,7 +524,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
                       serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
-                      client_url="https://example.test/{clientId}"):
+                      client_url="https://example.test/{clientId}", verify=False, registry_image_available=True):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -564,6 +564,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             service["metadata"] = {"namespace": project_number}
         mock = """gcloud() {
           case "$1 $2 $3" in
+            "auth configure-docker us-central1-docker.pkg.dev") [[ "$4" == --quiet ]] ;;
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
             "run revisions describe") jq -ec --arg name "$4" '.[$name]' <<< "$MOCK_REVISIONS" ;;
             "compute backend-services describe")
@@ -591,6 +592,28 @@ class CloudRunPreflightTest(unittest.TestCase):
             *) return 1 ;;
           esac
         }
+        docker() {
+          case "$1" in
+            pull|create)
+              [[ "$2" == "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$APPROVED_RETURN_APP_DIGEST" &&
+                 "$MOCK_REGISTRY_IMAGE_AVAILABLE" == true ]] || return 1
+              if [[ "$1" == create ]]; then printf '%s\n' return-image; fi ;;
+            cp)
+              [[ "$2" == return-image:/app/Snowman.jar ]] || return 1
+              cp "$PWD/target/Snowman.jar" "$3" ;;
+            rm) [[ "$2" == return-image ]] ;;
+            *) return 1 ;;
+          esac
+        }
+        java() {
+          if [[ "$UPDATE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            return 99
+          fi
+          if [[ "$PREPARE_DC_RETURN" == true && "$3" != scripts/CheckReturnClientProjectsUrl.java ]]; then
+            return 99
+          fi
+          command java "$@"
+        }
         """
         with tempfile.TemporaryDirectory() as temp:
             return subprocess.run(
@@ -598,7 +621,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 env={**os.environ, "GCP_PROJECT_ID": project, "GCP_REGION": "us-central1",
                      "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
-                     "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                     "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
+                     "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if prepare and not verify else "",
+                     "MOCK_REGISTRY_IMAGE_AVAILABLE": str(registry_image_available).lower(),
                      "UPDATE_DC_RETURN": str(update).lower(),
                      "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": bootstrap_image,
@@ -656,6 +681,27 @@ class CloudRunPreflightTest(unittest.TestCase):
                 result = self.run_preflight("ssl://host:61617", client_url=url)
                 self.assertEqual(result.returncode, 0 if accepted else 1, result.stderr)
                 if not accepted:
+                    self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
+
+    def test_client_url_validation_follows_return_dispatch(self):
+        common = {"traffic": [{"revisionName": "snowman-maintenance", "percent": 100}],
+                  "serving_modes": {"snowman-maintenance": "true"}}
+        for mode, url, available, accepted in (
+            ("prepare", "https://example.test/{clientId}", True, True),
+            ("prepare", "https://example.test/{clientId}?q=a b", True, False),
+            ("prepare", "https://example.test/{clientId}", False, False),
+            ("verify", "https://example.test/{clientId}?q=a b", False, True),
+            ("update", "https://example.test/{clientId}?q=a b", False, True),
+        ):
+            with self.subTest(mode=mode, url=url, available=available):
+                result = self.run_preflight(
+                    "ssl://host:61617", prepare=mode != "update", verify=mode == "verify",
+                    update=mode == "update", maintenance=str(mode == "update").lower(),
+                    quartz="false" if mode == "update" else "true",
+                    client_url=url, registry_image_available=available, **common,
+                )
+                self.assertEqual(result.returncode, int(not accepted), result.stdout + result.stderr)
+                if not accepted and available:
                     self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
 
     def test_broker_url(self):
