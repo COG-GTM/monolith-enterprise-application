@@ -23,6 +23,12 @@
         <mvc:path-matching path-matcher="antPathMatcher" trailing-slash="true"/>
     </mvc:annotation-driven>
 
+    <mvc:interceptors>
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor">
+            <constructor-arg ref="iapIdentity"/>
+        </bean>
+    </mvc:interceptors>
+
     <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher"/>
 
     <!-- properties source -->

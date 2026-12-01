@@ -184,8 +184,8 @@ at most one active probe per instance and its result shared for one second.
 HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
 requests on SIGTERM, then closes the application context, scheduler and connection pool.
 
-For `GET /user/{id}`, `POST /user/update`, and `DELETE /user/{id}/delete`, the app
-verifies the Google-signed IAP assertion and compares its exact, case-sensitive
+All `/user` operations require a verified Google-signed IAP assertion before JSON
+is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
 Set `IAP_AUDIENCE`

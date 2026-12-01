@@ -64,7 +64,8 @@ public class UserHttpUTest {
         signingKey = new ECKeyGenerator(Curve.P_256).keyID("test-key").generate();
         IapIdentity identity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
-        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service, identity)).build();
+        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service))
+            .addInterceptors(new UserIapInterceptor(identity)).build();
         User user = new User();
         user.setUserId(1);
         user.setEmail(OWNER);
@@ -220,19 +221,35 @@ public class UserHttpUTest {
     @Test
     public void createPasswordCanOnlyBeSubmittedInJsonBody() throws Exception {
         mvc.perform(post("/user/create?password=query-value")
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
             .andExpect(status().isBadRequest());
         mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .content("password=form-value"))
             .andExpect(status().isUnsupportedMediaType());
         verify(service, never()).createUser(any());
 
         mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_JSON)
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .content("{\"userId\":1,\"password\":\"body-value\"}"))
             .andExpect(status().isOk());
         ArgumentCaptor<User> created = ArgumentCaptor.forClass(User.class);
         verify(service).createUser(created.capture());
         assertEquals("body-value", created.getValue().getPassword());
+    }
+
+    @Test
+    public void authenticatesCreateAndUpdateBeforeParsingInvalidJson() throws Exception {
+        for (String path : new String[]{"/user/create", "/user/update"}) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header(ASSERTION_HEADER, assertion(OWNER))
+                    .contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
+                .andExpect(status().isBadRequest());
+        }
+        verify(service, never()).createUser(any());
+        verify(service, never()).updateUser(any());
     }
 
     private String assertion(String email) throws JOSEException {
