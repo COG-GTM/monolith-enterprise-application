@@ -1669,6 +1669,7 @@ run "allow_production_cutover_fence_with_paging_channels" {
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     cutover_api_read_only                     = true
     notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
+    manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
   }
