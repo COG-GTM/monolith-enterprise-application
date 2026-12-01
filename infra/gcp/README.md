@@ -1041,15 +1041,14 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `API_REVISION` logs, with no unexpected fresh rows. If allocation or
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
-   Before switching production DNS, require each caller to make one successful
+   Before switching production DNS, require each approved canary principal to make one successful
    read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that backend as its audience. Use the verified
    `predns_hostname` HTTPS endpoint with explicitly approved principals;
    do not use the DC verification hostname or the private Cloud Run tag.
-   Include the migrated DC readers in this check; their usual reads on the
-   DC verification hostname do not count. Stop if the endpoint is not ready
-   or any caller has not passed.
+   Do not grant ordinary readers pre-DNS access to satisfy this check.
+   Stop if the endpoint is not ready or an approved canary has not passed.
    Through that production Cloud Run endpoint, read a known client that
    has no local projects and require the expected upstream project ID in
    the response. HTTP 200 alone is not a pass: the app can return the client
@@ -1106,6 +1105,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
    returns the expected authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
+   Other production readers verify their authorized reads through the
+   primary hostname after DNS moves, not through the pre-DNS hostname.
    At the same cutover, move the legacy `/user` writers from the private
    hardened listener to the primary Cloud Run IAP API hostname. Writers must
    sign in or use approved programmatic IAP credentials before sending
