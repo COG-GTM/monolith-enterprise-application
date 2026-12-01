@@ -752,8 +752,11 @@ variable "iap_synthetic_probe_service_account_email" {
   }
 
   validation {
-    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
-    error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(
+      [for member in setunion(var.iap_access_members, var.predns_iap_access_members) : lower(member)],
+      "serviceaccount:${lower(var.iap_synthetic_probe_service_account_email)}"
+    )
+    error_message = "Keep the synthetic probe out of the primary and pre-DNS caller lists; Terraform grants it access separately."
   }
 
   validation {

@@ -327,9 +327,13 @@ run "allow_programmatic_iap_on_the_api_backend" {
       one(google_iap_web_backend_service_iam_member.synthetic_probe).role == "roles/iap.httpsResourceAccessor" &&
       one(google_iap_web_backend_service_iam_member.synthetic_probe).member == "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com" &&
       one(one(google_iap_web_backend_service_iam_member.synthetic_probe).condition).expression == "request.path == \"/app/info\"" &&
-      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com")
+      !contains(keys(google_iap_web_backend_service_iam_member.access), "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com") &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.action == "deny(403)" && rule.priority == 1020
+      ]) == "request.path == '/app/info' && request.method != 'GET' && request.method != 'HEAD'"
     )
-    error_message = "Grant the dedicated synthetic probe IAP access separately on the main API backend."
+    error_message = "The primary probe may reach only exact /app/info via IAP and only with GET or HEAD through Cloud Armor."
   }
 
   assert {
@@ -346,6 +350,21 @@ run "reject_duplicate_synthetic_probe_grant" {
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_access_members                        = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_duplicate_predns_synthetic_probe_grant" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    predns_hostname                           = "predns.snowman.example.org"
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/54321"
+    predns_iap_access_members                 = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
 
   expect_failures = [var.iap_synthetic_probe_service_account_email]

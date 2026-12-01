@@ -172,10 +172,36 @@ destination bootstrap, set `notification_channels` to a non-empty list of
 on-call Cloud Monitoring channel resource names. Keep the list populated even
 after retiring reverse replication with all fences off. Before the production
 write freeze, verify the live Snowman HTTPS health uptime policy is enabled,
-lists those channels, and can page the on-call team. Do not freeze writes if
-this check fails. Staging and local plans may leave the list empty if their
+lists those channels, and can page the on-call team. Also complete the
+[paging probe isolation check](#paging-probe-isolation-check).
+Do not freeze writes if these checks fail. Staging and local plans may leave the list empty if their
 tfvars set `deployment_environment` to `"staging"` or `"local"`, respectively;
 never use those values to bypass the production gate.
+
+### Paging probe isolation check
+
+Use the dedicated probe's own Google-signed IAP credential. Verify the
+exact-path binding and check for broader direct or inherited access using
+the [IAP inheritance preflight](#iap-inheritance-preflight). Check each
+API backend the probe is allowed to use: Cloud Run, DC verification if
+configured, and the main API routed to DC during the staging failback
+rehearsal. Do not follow redirects.
+
+- On each backend in normal mode, require `GET /app/info` to return HTTP
+  200 with app-info JSON. On the same path send a bodyless POST; require
+  Cloud Armor to deny it, not the app. Run this method check with the
+  temporary write fences off in staging to exercise the permanent rule.
+- With the same credential, require IAP to deny a GET to a business
+  route on each active API backend (for example `/user/1`; use an approved
+  disposable fixture on DC verification). Also check `GET /app/info/`
+  on the primary API to prove that the grant is not a path prefix.
+  Where Cloud Armor denies a path first, record that deny separately
+  rather than treating it as an IAP deny. Test an Armor-permitted
+  business read to prove the IAP restriction.
+- Correlate each denial with the load balancer log and confirm the app
+  or DC listener did not receive the request. Record the backend,
+  method, path, and result without recording credentials. Stop if a
+  denial is missing or a request reaches a business route.
 
 ## Before a future staging deployment
 
@@ -479,8 +505,8 @@ never use those values to bypass the production gate.
   The pre-provisioned API grant lets paging continue on the primary hostname
   once `dc_failback.route_api` is on.
   All probe grants are restricted to exact `/app/info`, the read-only endpoint
-  used by #95. IAP matches the path, not the method; both DC Cloud Armor
-  policies enforce GET on that path. Do not add the probe
+  used by #95. IAP matches the path, not the method; the Cloud Run and
+  DC Cloud Armor policies allow only GET and HEAD on that path. Do not add the probe
   account to either backend's caller list.
   Set `iap_programmatic_client_id` when configuring the dedicated synthetic
   probe, even without a DC verification hostname.
