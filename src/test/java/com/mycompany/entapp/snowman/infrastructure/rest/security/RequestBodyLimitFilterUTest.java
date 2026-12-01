@@ -1,5 +1,9 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.security;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
+import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -11,6 +15,7 @@ import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.junit.Test;
+import org.springframework.web.method.HandlerMethod;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -33,14 +38,24 @@ public class RequestBodyLimitFilterUTest {
         var context = new ServletContextHandler("/");
         context.addFilter(new FilterHolder(new RequestBodyLimitFilter(64, timeoutMs)), "/*",
             EnumSet.of(DispatcherType.REQUEST));
+        var projectUpdate = new HandlerMethod(new ProjectRestEndpoint(), "updateProject", ProjectResource.class);
+        var clientCreate = new HandlerMethod(new ClientRestEndpoint(), "createClientInfo", ClientResource.class);
         context.addServlet(new ServletHolder(new HttpServlet() {
+            private final RequestBodyLimitFilter.RejectUnexpectedBody rejection =
+                new RequestBodyLimitFilter.RejectUnexpectedBody();
             private final RequestBodyLimitFilter.Enforce enforcement = new RequestBodyLimitFilter.Enforce();
 
             @Override
             protected void service(HttpServletRequest request, HttpServletResponse response)
                     throws ServletException, IOException {
                 try {
-                    if (enforcement.preHandle(request, response, null) && "POST".equals(request.getMethod())) {
+                    var handler = switch (request.getServletPath()) {
+                        case "/project/update" -> projectUpdate;
+                        case "/client/new" -> clientCreate;
+                        default -> null;
+                    };
+                    if (rejection.preHandle(request, response, handler)
+                            && enforcement.preHandle(request, response, handler) && handler != null) {
                         if ("/project/update".equals(request.getServletPath())) {
                             assertEquals("from body", request.getParameter("title"));
                             assertEquals("17", request.getParameter("projectId"));
@@ -66,7 +81,15 @@ public class RequestBodyLimitFilterUTest {
             for (String connection : new String[]{"close", "keep-alive"}) {
                 assertSlowUploadClosesConnection(port, timeoutMs, "POST", "/client/new", connection, "application/json");
             }
-            assertSlowUploadClosesConnection(port, timeoutMs, "GET", "/project/17", "keep-alive", null);
+            try (var socket = openRequest(port, "GET", "/project/17", 64, "{", "keep-alive", null)) {
+                assertImmediateClose(socket, timeoutMs);
+            }
+            try (var socket = new Socket("127.0.0.1", port)) {
+                socket.getOutputStream().write(("POST /cache/clientFindCache/clear HTTP/1.1\r\n"
+                    + "Host: localhost\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nx")
+                    .getBytes(StandardCharsets.US_ASCII));
+                assertImmediateClose(socket, timeoutMs);
+            }
             assertSlowUploadClosesConnection(port, timeoutMs, "POST", "/project/update", "keep-alive",
                 "application/x-www-form-urlencoded");
             String form = "title=from+body";
@@ -75,7 +98,7 @@ public class RequestBodyLimitFilterUTest {
                 assertEquals(200, status(socket));
             }
             try (var socket = openRequest(port, "GET", "/project/17", 65, "x", "close", null)) {
-                assertEquals(413, status(socket));
+                assertEquals(400, status(socket));
             }
             for (String path : new String[]{"/health", "/health/"}) {
                 try (var socket = openRequest(port, "GET", path, 64, "{")) {
@@ -86,6 +109,20 @@ public class RequestBodyLimitFilterUTest {
         } finally {
             server.stop();
         }
+    }
+
+    private static void assertImmediateClose(Socket socket, int timeoutMs) throws IOException {
+        socket.setSoTimeout(timeoutMs / 2);
+        var response = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+        assertEquals(400, Integer.parseInt(response.readLine().split(" ")[1]));
+        boolean closes = false;
+        String header;
+        while ((header = response.readLine()) != null && !header.isEmpty()) {
+            closes |= "Connection: close".equalsIgnoreCase(header);
+        }
+        assertTrue("400 did not advertise Connection: close", closes);
+        assertEquals("", header);
+        assertEquals(-1, response.read());
     }
 
     private static void assertSlowUploadClosesConnection(int port, int timeoutMs, String method, String path,

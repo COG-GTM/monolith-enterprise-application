@@ -194,8 +194,8 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; maximum request body size in bytes. The body check returns HTTP 413 when this limit is exceeded. On `/user` routes, Spring MVC matches the method and content type first (405 or 415 can come before 413), then checks IAP where required (401 can come before 413). `/health` and `/health/` are exempt. |
-| `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total time to read a limited body before HTTP 408, in addition to Jetty's idle timeout. `/health` and `/health/` do not read request bodies. |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC first matches the route, method and content type (including 405 or 415), and matched `/user` handlers requiring IAP authenticate before reading (including 401). |
+| `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set

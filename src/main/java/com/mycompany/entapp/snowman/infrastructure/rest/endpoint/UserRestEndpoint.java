@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter.ConsumesForm;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -58,6 +59,7 @@ public class UserRestEndpoint {
         return ResponseEntity.ok().build();
     }
 
+    @ConsumesForm
     @RequestMapping(value = "/update", method = RequestMethod.POST, consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
     public ResponseEntity<Void> updateExistingUserForm(HttpServletRequest request,
             @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) throws IOException {
