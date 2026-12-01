@@ -249,7 +249,7 @@ not copy inherited or `allServices` exemptions into this input.
 
 ### API rate-limit preflight
 
-[#86 at `3646ed7`](https://github.com/COG-GTM/monolith-enterprise-application/blob/3646ed73486334fca161cafe2d97e3f62cd846fa/infra/gcp/README.md#api-rate-limit-preflight)
+[#86's Terraform runbook](../../infra/gcp/README.md#api-rate-limit-preflight)
 defines `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`,
 off by default. Rehearse representative peaks, bursts and retries in
 staging, counting callers behind a shared NAT or proxy together. Require
@@ -260,6 +260,9 @@ without attesting, fencing, or routing to DC. The configured threshold and
 shared-NAT no-429 evidence are prerequisites for any staging apply that
 attests cutover readiness, applies a cutover, failback or return fence, or
 routes the API to DC.
+Keep `api_rate_limit` configured in production after retiring reverse
+replication, even with every fence off. Terraform rejects retirement in
+production without the threshold.
 
 Before freezing production writes, apply the rehearsed threshold separately
 and verify the live priority-2000 source-IP throttle on the primary, pre-DNS,
@@ -1267,18 +1270,22 @@ HA failover preserves the instance and connection name. For PITR, follow
 [#86's recovery procedure](../../infra/gcp/README.md#outage-forced-failback-fence).
 Keep writers paused, DC read-only, and the API off DC. Pause CI and routine
 Liquibase runs and verify in-flight deployments and migrations have finished.
-Before changing the maintenance inputs, verify the
-read-only DC health listener using
-[#86's DC failback health checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). If public
-health is not already there, save a separate plan that sets only
+Before changing the maintenance inputs, test the read-only DC listener
+using [#86's DC failback health checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+If the listener is healthy and public health is not already there, save a
+separate plan that sets only
 `dc_failback.route_health = true`, leaving `dc_failback.route_api = false`.
 Require only exact `/health` routing and its URL-map tests to change and
 reject any Cloud Run service or revision change. Apply only that reviewed plan.
 Require public `GET /health` to return HTTP 200 with `status: UP` and
 correlate it with a fresh DC listener log entry. Stop if verification fails.
+If the listener itself cannot serve healthy `/health`, record the failure
+and take step 1 of the [Cloud Run-only branch](#recover-when-dc-cannot-serve-health)
+instead. Do not use that branch to bypass an unverified DC routing plan.
 Keep the public HTTPS health uptime alert active and verify
 `notification_channels` routes failures to on-call in production.
-Only after verifying public health on DC, set the recovery Terraform inputs
+Only after verifying public health on DC or selecting the Cloud Run-only
+branch, set the recovery Terraform inputs
 `maintenance_mode = true` and `quartz_enabled = false`, then set
 `cutover_reverse_replication_verified = false` and
 `cutover_reverse_replication_instance_name = null`. Before adopting the
@@ -1299,6 +1306,8 @@ recovery.
 Verify and pin a new maintenance revision with Quartz off that targets
 the restored instance. Verify both workloads can connect and log in to the restored
 instance. Do not run the DMS promotion or DC API routing steps.
+If using the Cloud Run-only branch, continue at step 2 below instead of
+rebuilding DC reverse replication now.
 
 Before any reseed or channel reset, stop the DC reverse-replication
 channel and confirm it is idle: both replication threads are stopped, no
@@ -1341,6 +1350,42 @@ target, and Quartz startup through the private tag and pinned verifier.
 Pin 100% of Cloud Run traffic to the verified recovery revision by name,
 remove the temporary tag and verifier access, and restore public health
 to Cloud Run. Do not route API traffic to DC.
+
+#### Recover when DC cannot serve health
+
+Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health):
+
+1. Before the shared maintenance, forced-deny and IAM adoption steps,
+   keep both public routes on Cloud Run and set `pitr_cloud_run_only = true`.
+   Leave the rollback window open and keep `return_tag_access = "disabled"`
+   and the default Cloud Run URL disabled. Skip private tag verification.
+   Confirm DC is isolated from writes and Quartz is stopped; do not reseed
+   DC. Record that DC failback is unavailable. Complete the shared steps
+   above and leave the reverse-replication attestation cleared.
+2. With priority 0 still live, require public primary-host health to
+   report `UP` and the pinned Quartz-off maintenance revision exactly,
+   and a signed primary API GET to return HTTP 502. Reconcile post-restore
+   commits and drain former-primary revisions using the
+   [post-retirement evidence checks](#pitr-after-dc-retirement). Use any
+   available DC evidence without overwriting DC. Do not retire the replica
+   or repeat IAM restoration.
+3. Install and verify the priority-10 write deny with priority 0 still
+   live. Stage the approved normal-mode revision with no traffic and no
+   tag, then pin it by name under priority 0. Leave Terraform in
+   maintenance with Quartz off until the forced deny is removed. Verify
+   the serving revision, restored database target, exact public health
+   and Quartz check-ins. In the separate fence handoff apply, remove
+   priority 0, retain priority 10 and set `maintenance_mode = false`
+   and `quartz_enabled = true` to match the verified revision. Reject
+   any plan that changes the service or creates a revision. Run the
+   [primary-host PITR checks and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname).
+4. Leave `pitr_cloud_run_only` enabled after recovery. Before restoring
+   DC failback, repair DC, schedule a separate freeze, pause writes and
+   CI, and return Cloud Run to maintenance with Quartz off. Drain its
+   schedulers, then rebuild and verify reverse replication from the
+   current Cloud SQL primary using a fresh boundary, both marker GTIDs,
+   zero lag and the Quartz checks above. Clear `pitr_cloud_run_only`
+   only after re-attesting against the current instance.
 
 #### Verify PITR recovery on the primary hostname
 
@@ -1427,8 +1472,12 @@ data-owner approval for that loss or stop with writes fenced.
 Before deploying any Quartz-enabled revision, remove all tags, traffic
 and minimum instances from former-primary revisions or delete them.
 Inventory all such revisions, including untagged ones. Confirm zero
-active or idle instances, no new Quartz starts in their logs, and no
-fresh scheduler check-ins or live fired triggers on the former primary.
+active or idle instances and no new Quartz starts in their logs. If the
+former primary is reachable, confirm there are no fresh scheduler
+check-ins or live fired triggers. If it is unreachable, record the
+post-drain Cloud Run metrics and logs and verify there is no remaining
+workload connector path: grants are scoped only to the restored instance
+with no equivalent inherited access, or the former primary is stopped.
 Keep Quartz off if drain evidence is missing. Only then stage the approved
 normal-mode digest with Quartz on and no traffic.
 Check the resolved digest, database target and runtime settings before
@@ -1878,7 +1927,9 @@ live verifier execution (`run.executions.get`), inspect the service and
 revision, and shift traffic. Supply the approved digest and execution-name JSON:
 
 ```sh
-bash scripts/cloud-run-promote-return.sh --operator-verified \
+CLOUD_SQL_INSTANCE_NAME="$CLOUD_SQL_INSTANCE_NAME" \
+  APPROVED_RETURN_VERIFIER_DIGEST="$APPROVED_RETURN_VERIFIER_DIGEST" \
+  bash scripts/cloud-run-promote-return.sh --operator-verified \
   "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$APP_DIGEST" "$EXECUTION_JSON"
 ```
 

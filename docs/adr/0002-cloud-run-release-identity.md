@@ -210,6 +210,8 @@ Terraform requires on-call notification channels for cutover attestation,
 cutover, failback and return fences, and API routing to DC. Verify the
 [live paging policy](../migration/cloud-run-releases.md#production-paging-preflight)
 before freezing writes.
+Keep the production API throttle configured after DC retirement, even
+when all fences are off.
 For database-only applies, keep CI deploys paused from before planning until
 the live Cloud Run service and Liquibase job image digests are checked
 against their pre-plan values, as described in the [release runbook](../migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
@@ -245,6 +247,12 @@ For Cloud SQL, use a reviewed forward changeset through CI's fixed
 Liquibase `update` job. If data was lost, follow the PITR runbook
 [during the rollback window](../migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [after DC retirement](../migration/cloud-run-releases.md#pitr-after-dc-retirement).
+During the rollback window, use the
+[Cloud Run-only PITR branch](../migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health)
+only if DC itself cannot serve health. Keep public routes on Cloud Run
+and verify on the primary hostname under the forced deny, without a
+private tag. DC failback remains unavailable until repair and fresh
+reverse-replication attestation.
 Do not run `liquibase:rollback` against Cloud SQL.
 Use the [007 rollback procedure](../../README.md#roll-back-changeset-007)
 only for local and DC databases.

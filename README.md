@@ -718,6 +718,8 @@ to DC. Verify the rehearsed per-source-IP threshold is live before
 freezing writes. #86 blocks attestation, the write fences, and switching
 the API to DC until a threshold is configured. DC verification reads
 and the synthetic probe share that backend's optional per-source throttle.
+Keep `api_rate_limit` configured in production after DC retirement,
+even with every fence off.
 Production attestation, fences and API routing to DC also require on-call
 notification channels. Verify live paging before the freeze using the
 [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
@@ -814,14 +816,20 @@ reverse replication is verified, and both Quartz checks pass. Set
 `cloud_sql_instance_name`; clear both attestation inputs before a new
 DMS promotion or PITR adoption. After PITR during the rollback window, rebuild reverse replication
 from the restored instance and reattest only after the GTID, zero-lag and
-Quartz checks. No DC failback before reattestation. A
+Quartz checks. If DC cannot serve health, use the
+[Cloud Run-only PITR branch](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health):
+keep public routes on Cloud Run, verify on the primary hostname under
+the forced deny, and skip private tag verification. DC failback stays
+unavailable until DC is repaired and reverse replication is re-attested. A
 [timed staging PITR rehearsal](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 with DC ahead of the restore point must recover normal service within one
 hour or production cutover is blocked.
 After DC retirement, [PITR recovery](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement)
 requires reconciling commits after the restore point or recording the data
 owner's approval of the loss. Remove former-primary tags and verify its
-instances and schedulers are drained before restarting Quartz.
+instances and schedulers are drained before restarting Quartz. If the
+former primary is unreachable, record drain and no-connector evidence
+instead of live Quartz table checks.
 Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
