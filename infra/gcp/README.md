@@ -189,9 +189,15 @@ rehearsal. Do not follow redirects.
 
 - On each backend in normal mode, require `GET /app/info` to return HTTP
   200 with app-info JSON and `HEAD /app/info` to return HTTP 200 without
-  a body. On the same path send a bodyless POST; require
-  Cloud Armor to deny it, not the app. Run this method check with the
-  temporary write fences off in staging to exercise the permanent rule.
+  a body. For the pre-freeze Cloud Run check on the pinned maintenance
+  revision, require HTTP 503 and `Retry-After: 60` for both methods,
+  `{"status":"DRAINED"}` for GET and no body for HEAD. Correlate the
+  responses with requests to the pinned revision; this proves probe
+  admission, not database readiness. Do not unpin maintenance for the check.
+  Repeat the normal-mode checks on the writable revision before DNS moves.
+- On the same exact path send a bodyless POST; require Cloud Armor to deny
+  it, not the app. Run this method check with the temporary write fences
+  off in staging to exercise the permanent rule.
 - With the same credential, require IAP to deny a GET to a business
   route on each active API backend (for example `/user/1`; use an approved
   disposable fixture on DC verification). Also check `GET /app/info/`
@@ -1850,6 +1856,9 @@ writes fenced; do not grant execution back to CI.
    `API_REVISION` logs, with no unexpected fresh rows. If allocation or
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
+   Before switching production DNS, repeat the normal-mode Cloud Run
+   GET and HEAD checks in the [paging probe isolation check](#paging-probe-isolation-check)
+   on the serving revision.
    Before switching production DNS, require each approved programmatic
    writer to make one successful read-only HTTP 200 call through the
    **dedicated pre-DNS IAP backend**, returning the expected authorized
