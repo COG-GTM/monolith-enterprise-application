@@ -26,12 +26,17 @@ release_health() {
   return 1
 }
 
+describe_service() (
+  set +x
+  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json
+)
+
 restore_pin() {
   local revision=$1 updated=false traffic
   if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
     updated=true
   fi
-  if traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+  if traffic=$(describe_service |
     jq -ce '.status.traffic | arrays'); then
     if [[ "$updated" == true ]] && jq -e --arg revision "$revision" '
       map(select((.percent // 0) > 0)) |
@@ -60,7 +65,7 @@ if [[ ${1:-} == --restore-latest-after-dns && ( $# == 2 || ( $# == 3 && "$3" == 
   target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
   release_health "$revision" 6 true ||
     { echo "Keep the exact revision pinned: the verified DNS endpoint must serve healthy $revision." >&2; exit 1; }
-  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+  describe_service |
     jq -e --arg revision "$revision" --arg retired "$retired" '
       .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
       ($retired != "true" or .metadata.annotations["run.googleapis.com/default-url-disabled"] == "true") and
@@ -70,7 +75,7 @@ if [[ ${1:-} == --restore-latest-after-dns && ( $# == 2 || ( $# == 3 && "$3" == 
     ' > /dev/null ||
     { echo "Do not switch to LATEST: require $revision to be latest-created, latest-ready, untagged and pinned at 100%, with the default URL disabled on the retired-replica path. Verify the new revision before retrying." >&2; exit 1; }
   if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-latest ||
-    ! gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    ! describe_service |
     jq -e --arg revision "$revision" --arg retired "$retired" '
       .status.latestReadyRevisionName == $revision and .status.latestCreatedRevisionName == $revision and
       ($retired != "true" or
@@ -107,7 +112,9 @@ target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   { echo "Supply the approved app image digest." >&2; exit 1; }
-service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json)
+shell_flags=$-
+set +x
+service=$(describe_service)
 project_number=$(jq -er '.metadata.namespace | select(type == "string" and test("^[1-9][0-9]*$"))' <<< "$service")
 job_suffix="locations/$GCP_REGION/jobs/snowman-return-verification"
 job="projects/$GCP_PROJECT_ID/$job_suffix"
@@ -151,6 +158,8 @@ check_database "$maintenance" true && check_database "$revision" false ||
 
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
+unset service
+if [[ "$shell_flags" == *x* ]]; then set -x; fi
 service_url="https://${tag_url#https://return-check---}"
 receipt=$(
   set +x
@@ -209,7 +218,7 @@ read -r -p "Confirm the pre-start Quartz checks passed and the rebuilt DC revers
   { echo "Tagged return requires a live reverse-replication attestation for $CLOUD_SQL_INSTANCE_NAME; a different instance or retired replica cannot qualify." >&2; exit 1; }
 
 check_route() {
-  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+  describe_service |
     jq -e --arg revision "$revision" --arg tag "$1" '
       ([.status.traffic[] | select((.percent // 0) > 0)] |
         length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true) and
@@ -243,7 +252,7 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
   check_route ""
   read -r -p "Tag removal confirmed. Record the database clock checkpoint now. Keep health on DC until tag access is disabled and the public invoker is restored. Then restore both Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
   [[ "$answer" == routes-ready ]] || exit 1
-  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+  describe_service |
     jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
   if release_health "$revision" 12 false; then
     echo "HTTPS health passed for $revision."

@@ -1902,7 +1902,10 @@ class CloudRunPreflightTest(unittest.TestCase):
             audience = "/projects/1234/global/backendServices/2"
             if overrides.get("predns") and not overrides.get("single_audience"):
                 audience += ",/projects/1234/global/backendServices/3"
-            spec = {"template": {"spec": {"containers": [{"env": [{"name": "IAP_AUDIENCE", "value": audience}]}]}}}
+            spec = {"template": {"spec": {"containers": [{"env": [
+                {"name": "IAP_AUDIENCE", "value": audience},
+                {"name": "JDBC_PASSWORD", "value": "template-fixture-password"},
+            ]}]}}}
             execution_name = VERIFIER_EXECUTION.replace("snowman-test", "1234") if overrides.get("numeric") else VERIFIER_EXECUTION
             job = execution_name.rsplit("/executions/", 1)[0]
             receipt = {"name": execution_name, "job": overrides.get("verified_job", job),
@@ -1975,6 +1978,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertNotIn("mock-token", result.stderr)
+                self.assertNotIn("template-fixture-password", result.stdout + result.stderr)
+                self.assertNotIn("fixture-password", result.stdout + result.stderr)
+                if expected == 0:
+                    self.assertIn("+ backends=(snowman)", result.stderr)
                 self.assertNotIn("Health was called after interrupting the shift", result.stderr)
                 self.assertEqual("gcloud run revisions delete" in result.stdout, expected == 0)
                 if overrides.get("health_status") == "429":
