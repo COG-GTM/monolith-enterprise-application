@@ -5,6 +5,7 @@ name: iac-policy-gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths: ["**/*.tf", "**/*.tfvars", "infra/**", "policy/**", "scripts/iac-guard/**", ".github/workflows/iac-policy-gate.yml"]
   push:
     branches: [master]
@@ -32,7 +33,6 @@ jobs:
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
       GCP_PLAN_SERVICE_ACCOUNT: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
     outputs:
       verdict: ${{ steps.gate.outputs.verdict }}
     steps:
@@ -46,6 +46,14 @@ jobs:
         with: { terraform_version: "1.9.8", terraform_wrapper: false }
 
       # ---- produce the plan ----------------------------------------------
+      - name: Check live plan inputs
+        if: env.GCP_WIF_PROVIDER != ''
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          if [ ! -f "${{ matrix.env }}.tfvars" ]; then
+            echo "::error::Missing $WORKDIR/${{ matrix.env }}.tfvars; commit the non-secret environment file before enabling WIF."
+            exit 1
+          fi
       - name: Authenticate to GCP (read-only plan identity, no keys)
         if: env.GCP_WIF_PROVIDER != ''
         uses: google-github-actions/auth@v2
@@ -76,16 +84,21 @@ jobs:
           { echo "## IaC policy gate (${{ matrix.env }})"; echo; echo '```'; \
             python3 "$GITHUB_WORKSPACE/scripts/iac-guard/check_tfplan.py" plan.json \
               --policy "$GITHUB_WORKSPACE/policy/approved-infra.yaml" --stage "$IAC_STAGE" --format text --no-marker; \
-            echo '```'; [ -z "$DEVIN_API_KEY" ] && echo "AI review: not run (no DEVIN_API_KEY)"; } > iac-review.md || true
+            echo '```'; } > iac-review.md
 
       # ---- AI review (Devin) ---------------------------------------------
       - name: AI plan review
         id: ai
-        if: env.DEVIN_API_KEY != ''
         working-directory: ${{ env.WORKDIR }}
         env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
           PR: ${{ github.event.pull_request.html_url }}
         run: |
+          if [ -z "$DEVIN_API_KEY" ]; then
+            echo "AI review: not run (no DEVIN_API_KEY)" >> iac-review.md
+            echo "exit=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           set +e
           python3 "$GITHUB_WORKSPACE/scripts/iac-guard/devin_review.py" \
             --pr "$PR" --stage "$IAC_STAGE" --report iac-report.json --out iac-review.md --plan plan.json
@@ -106,9 +119,13 @@ jobs:
         id: gate
         env:
           CHECK: ${{ steps.check.outputs.exit }}
-          AI: ${{ steps.ai.outputs.exit || '0' }}
+          AI: ${{ steps.ai.outputs.exit }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
+          case "$AI" in
+            0|2|3) ;;
+            *) echo "::error::AI review error"; exit 1 ;;
+          esac
           if [ "$CHECK" = "2" ] || [ "$AI" = "2" ]; then
             echo "verdict=BLOCK" >> "$GITHUB_OUTPUT"; echo "::error::Unapproved infrastructure — see the iac-policy-report artifact"; exit 1
           fi
