@@ -44,11 +44,13 @@ run "exclude_request_logs_with_password_query" {
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
         (resource.type="http_load_balancer" OR
          (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        AND httpRequest.status >= 400
+        AND httpRequest.status < 500
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude matching load-balancer and Cloud Run request logs from the project's default sink."
+    error_message = "Exclude only matching 4xx load-balancer and Cloud Run request logs from the project's default sink."
   }
 
   assert {
@@ -59,6 +61,7 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
         "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+        "https://snowman.example.org/projects?password=",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [

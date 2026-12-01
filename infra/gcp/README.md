@@ -212,10 +212,15 @@ or test real service behavior.
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Load-balancer API request logging stays disabled. The project also excludes
-  load-balancer and Cloud Run request entries from the `_Default` sink when
-  their URL contains a `password` query key, including mixed case and
-  percent-encoded names. These request logs are not routed by the immutable
+  Load-balancer API request logging stays disabled. The project excludes
+  load-balancer and Cloud Run request entries from the `_Default` sink only
+  when the response is HTTP 4xx and the URL on any path contains a `password`
+  query key, including mixed-case or percent-encoded names and empty values.
+  A caller can suppress a matching failed request log, but cannot hide a
+  successful request this way. The exclusion relies on deploying the app
+  from #89 with rejection of the password query key on every route, so those
+  requests return 4xx before the app acts. Non-4xx entries and entries without
+  a status are not excluded by this rule. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
   sinks that could retain these requests before enabling request logging or
   admitting traffic. The exclusion does not remove logs already stored.
