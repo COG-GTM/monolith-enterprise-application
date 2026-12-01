@@ -1707,7 +1707,7 @@ run "import_privately_used_public_service_subnet_routes" {
 
   variables {
     private_services_range = {
-      address       = "192.0.2.0"
+      address       = "11.0.0.0"
       prefix_length = 24
     }
   }
