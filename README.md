@@ -276,18 +276,14 @@ See [Scalability](#scalability) for more info.
 
 #### Failover and Recovery
 
-No F&R is supported. 
+Run multiple instances against the same MySQL schema and route HTTP traffic
+to healthy instances. If one instance stops, the surviving instances can
+serve new requests; an in-flight request on the stopped instance is not replayed.
 
-You can failover the application easily (assuming you are running 
-multiple instances to mimic multiple nodes servers). Just do a:
-
-```bash
-kill -9 [pid]
-```
-
-where pid is the process id of the particular application node server.
-
-But there is no Recovery. Because no Clustering options. Refer to [Clustering](#clustering) section.
+[Clustered Quartz](#clustering) uses the shared JDBC JobStore to detect failed
+schedulers and continue firing the persisted reporting trigger on surviving
+instances. The reporting job does not request Quartz recovery, so an interrupted
+execution is not replayed. This does not replace database failover or backups.
 
 #### Disaster and Recovery
 
