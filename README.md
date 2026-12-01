@@ -203,6 +203,8 @@ omit the limit to compare data on two standalone databases. The tool reads MySQL
 `Seconds_Behind_Source` (the maximum over channels from the configured source)
 before and after the scans, with
 UTC timestamps. Both samples must be available and within any configured limit.
+Lag and binlog metadata use separate connections so a failed metadata query does
+not interrupt table scans.
 This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
 its source UUID and applied binlog position as well as the lag metric before
 configuring the bot.

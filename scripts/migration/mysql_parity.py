@@ -103,37 +103,43 @@ def replica_lag(target, source_uuid=None):
     return {"state": "available", "seconds": max(lag)}
 
 
-def sample_lag(target, source_uuid):
+def read_metadata(prefix, reader, *args):
+    with connect(prefix) as connection:
+        return reader(connection, *args)
+
+
+def sample_lag(metadata, source_uuid):
     try:
-        lag = replica_lag(target, source_uuid)
+        lag = metadata("TARGET_MYSQL", replica_lag, source_uuid)
     except Error as exc:
         lag = {"state": "query_failed", "seconds": None, "mysql_errno": exc.errno}
     return {**lag, "sampled_at": datetime.now(timezone.utc).isoformat()}
 
 
 def source_position(source):
-    try:
-        with source.cursor() as cursor:
-            try:
-                cursor.execute("SHOW BINARY LOG STATUS")
-            except Error as exc:
-                if exc.errno != errorcode.ER_PARSE_ERROR:
-                    raise
-                cursor.execute("SHOW MASTER STATUS")
-            status = cursor.fetchone()
-    except Error:
-        return None
+    with source.cursor() as cursor:
+        try:
+            cursor.execute("SHOW BINARY LOG STATUS")
+        except Error as exc:
+            if exc.errno != errorcode.ER_PARSE_ERROR:
+                raise
+            cursor.execute("SHOW MASTER STATUS")
+        status = cursor.fetchone()
     return (status[0], status[1]) if status else None
 
 
 def source_commits_visible(source):
+    with source.cursor() as cursor:
+        cursor.execute("SELECT @@GLOBAL.gtid_mode = 'ON', @@GLOBAL.gtid_owned = ''")
+        gtid_enabled, no_owned_gtids = cursor.fetchone()
+    return bool(no_owned_gtids) if gtid_enabled else None
+
+
+def source_metadata(metadata, reader):
     try:
-        with source.cursor() as cursor:
-            cursor.execute("SELECT @@GLOBAL.gtid_mode = 'ON', @@GLOBAL.gtid_owned = ''")
-            gtid_enabled, no_owned_gtids = cursor.fetchone()
+        return metadata("SOURCE_MYSQL", reader)
     except Error:
         return None
-    return bool(no_owned_gtids) if gtid_enabled else None
 
 
 def binlog_file(name):
@@ -262,14 +268,14 @@ def scan_tables(source, target, source_tables, target_tables, names):
     return results
 
 
-def compare(source, target, excluded, max_lag, catch_up_timeout=30):
+def compare(source, target, excluded, max_lag, catch_up_timeout=30, *, metadata=read_metadata):
     source_id = database_identity(source)
     if source_id == database_identity(target):
         raise ValueError("Source and target resolve to the same MySQL server and schema")
-    before = sample_lag(target, source_id[0])
+    before = sample_lag(metadata, source_id[0])
     standalone = before["state"] == "not_a_replica"
     start_snapshot(source)
-    position = None if standalone else source_position(source)
+    position = None if standalone else source_metadata(metadata, source_position)
     start_snapshot(target)
     source_tables, target_tables = tables(source), tables(target)
     names = source_tables | target_tables
@@ -286,12 +292,16 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
     if mismatched:
         source.rollback()
         target.rollback()
-        confirmation = wait_for_position(target, source_id[0], position, catch_up_timeout, standalone)
+        try:
+            confirmation = metadata("TARGET_MYSQL", wait_for_position, source_id[0],
+                                    position, catch_up_timeout, standalone)
+        except Error:
+            confirmation = "position_unavailable"
         if confirmation == "applied":
-            commits_visible = source_commits_visible(source)
+            commits_visible = source_metadata(metadata, source_commits_visible)
             start_snapshot(source)
             start_snapshot(target)
-            retry_position = source_position(source)
+            retry_position = source_metadata(metadata, source_position)
             source_tables, target_tables = tables(source), tables(target)
             results = scan_tables(source, target, source_tables, target_tables,
                                   (source_tables | target_tables) - excluded)
@@ -312,7 +322,7 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
                 else:
                     entry["status"] = ("DRIFT" if confirmation in ("applied", "not_a_replica")
                                        else "UNCONFIRMED")
-    after = sample_lag(target, source_id[0])
+    after = sample_lag(metadata, source_id[0])
     lag_ok = max_lag is None or all(
         sample["seconds"] is not None and sample["seconds"] <= max_lag
         for sample in (before, after)

@@ -6,9 +6,14 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from mysql.connector import Error, errorcode
+from mysql.connector.errors import ReadTimeoutError
 
 from mysql_parity import column_expression, compare, is_loopback, replica_lag, summarize
 from mysql_parity import wait_for_position
+
+
+def mock_metadata(prefix, reader, *args):
+    return reader(MagicMock(), *args)
 
 
 class CliTest(unittest.TestCase):
@@ -100,7 +105,7 @@ class ReplicaLagTest(unittest.TestCase):
 class LagGateTest(unittest.TestCase):
     def test_failed_sample_on_either_side_of_scan_fails_lag_gate(self):
         available = {"state": "available", "seconds": 0}
-        unavailable = Error(errno=errorcode.ER_UNKNOWN_ERROR)
+        unavailable = ReadTimeoutError()
         table = {"rows": 0, "checksum": "0" * 64, "columns": ["id"]}
         for samples in [(available, unavailable), (unavailable, available)]:
             with (
@@ -111,7 +116,7 @@ class LagGateTest(unittest.TestCase):
                 patch("mysql_parity.table_summary", return_value=table),
                 patch("mysql_parity.replica_lag", side_effect=samples),
             ):
-                report = compare(MagicMock(), MagicMock(), set(), 0)
+                report = compare(MagicMock(), MagicMock(), set(), 0, metadata=mock_metadata)
                 self.assertEqual(report["status"], "LAG_FAILED")
                 lag = report["replication_lag"]
                 self.assertFalse(lag["passes"])
@@ -143,7 +148,7 @@ class DriftConfirmationTest(unittest.TestCase):
             patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
             patch("mysql_parity.replication_status", return_value=[channel]),
         ):
-            report = compare(source, target, set(), None, catch_up_timeout=0)
+            report = compare(source, target, set(), None, catch_up_timeout=0, metadata=mock_metadata)
         self.assertEqual(summarize_table.call_count, len(counts))
         self.assertEqual(source.start_transaction.call_count, 2 if retry else 1)
         self.assertEqual(target.start_transaction.call_count, 2 if retry else 1)
@@ -167,7 +172,7 @@ class DriftConfirmationTest(unittest.TestCase):
         self.assertEqual(report["drift_confirmation"]["state"], "timed_out")
 
     def test_unavailable_position_is_not_drift(self):
-        report = self.compare_replica(applied=100, positions=[None])
+        report = self.compare_replica(applied=100, positions=[ReadTimeoutError()])
         self.assertEqual(report["status"], "LAG_FAILED")
         self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
 
@@ -207,7 +212,7 @@ class DriftConfirmationTest(unittest.TestCase):
             patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
             patch("mysql_parity.wait_for_position", return_value="applied"),
         ):
-            report = compare(MagicMock(), MagicMock(), set(), None)
+            report = compare(MagicMock(), MagicMock(), set(), None, metadata=mock_metadata)
         self.assertEqual(report["status"], "LAG_FAILED")
         self.assertEqual({entry["table"]: entry["status"] for entry in report["tables"]},
                          {"first": "MATCH", "second": "UNCONFIRMED"})
