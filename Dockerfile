@@ -44,6 +44,7 @@ RUN mvn --batch-mode --no-transfer-progress test-compile
 
 FROM app AS dc-app
 COPY --from=dc-test-classes /build/target/test-classes/com/mycompany/entapp/snowman/infrastructure/rest/security/ComposeTestApplication.class ./test-classes/com/mycompany/entapp/snowman/infrastructure/rest/security/
+COPY src/test/compose/META-INF/application-context.xml ./test-classes/META-INF/
 ENTRYPOINT ["java", "-cp", "Snowman.jar:test-classes", "com.mycompany.entapp.snowman.infrastructure.rest.security.ComposeTestApplication"]
 
 FROM app
