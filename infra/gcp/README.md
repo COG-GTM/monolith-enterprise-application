@@ -1092,6 +1092,19 @@ Before proceeding, verify the live probe policy is enabled with every
 approved on-call channel and the probe has a fresh passing result.
 An expected maintenance 503 is not a pass.
 
+If the production rollback window has already closed and the signed-in
+probe has never been deployed, first verify the primary serves normal
+traffic and DNS points only to the load balancer IPv4. Set
+`iap_synthetic_probe_bootstrap = true` with both
+`iap_synthetic_probe_dns_handoff_verified = false` and
+`iap_synthetic_probe_paging_enabled = false`. Apply a reviewed plan
+that creates the probe and its prerequisites without detaching any
+existing paging or changing traffic. Require a fresh passing main-host
+result. In the next saved plan, clear the bootstrap flag and set both
+attestation and paging to `true` with the approved notification channels.
+Verify live attachment. Do not use bootstrap for a deployed probe or
+leave it set in production tfvars.
+
 In the production project, inspect the live Cloud
 Monitoring policies and record each policy's resource name, enabled state,
 and `notificationChannels`. Require enabled policies with every approved on-call channel on
@@ -3830,10 +3843,12 @@ If either delta is unaccounted for, stop and preserve DC untouched.
 Before rebuilding DC reverse replication, complete step 2 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
 the priority-10 write deny on the primary and any configured pre-DNS
-Cloud Run API policies. In either rollback-window PITR path, installing
-this write deny does not require a completed probe DNS handoff. Keep the
-DC API route off. On the healthy-DC path, keep the priority-0 deny live
-through the rebuild and re-attestation.
+Cloud Run API policies. Set `pitr_healthy_dc = true` in the same plan
+that installs `return_api_read_only`; keep it set until that write deny
+is lifted, then clear both together. Do not use this input for a return
+from DC. Neither rollback-window PITR path requires a completed probe DNS
+handoff to install the write deny. Keep the DC API route off and keep the
+priority-0 deny live through the healthy-DC rebuild and re-attestation.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
@@ -5175,7 +5190,10 @@ DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
 
 For a return from DC, keep `return_api_read_only = true` through this
-check. Only after it passes, set
+check. When the production signed-in probe is configured, keep its DNS
+handoff attestation and paging enabled through the return, including
+after the API route moves back to Cloud Run. Only after the replication
+check passes, set
 `return_api_read_only = false`
 and interactively apply the Cloud Run API policy change and remove the
 temporary Cloud Armor read grant.

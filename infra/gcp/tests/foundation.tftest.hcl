@@ -751,6 +751,31 @@ run "attach_signed_in_probe_channels_after_dns_handoff" {
   }
 }
 
+run "bootstrap_first_production_probe_after_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_bootstrap             = true
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      contains(keys(google_monitoring_uptime_check_config.iap_probe), "read") &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0
+    )
+    error_message = "The first production probe after rollback-window closure must be able to run before its passing result enables paging."
+  }
+}
+
 run "reject_cleared_probe_handoff_after_production_rollback_window" {
   command = plan
 
@@ -762,6 +787,49 @@ run "reject_cleared_probe_handoff_after_production_rollback_window" {
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     iap_synthetic_probe_dns_handoff_verified  = false
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
+}
+
+run "reject_muted_probe_after_production_rollback_window" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    rollback_window_open                      = false
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
+run "reject_cleared_handoff_and_muted_probe_during_production_return_to_cloud_run" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    return_api_read_only                      = true
+    rollback_window_open                      = true
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = false
+      route_api    = false
+    }
   }
 
   expect_failures = [var.iap_synthetic_probe_dns_handoff_verified]
@@ -2041,6 +2109,7 @@ run "allow_production_healthy_dc_pitr_write_deny_without_probe_handoff" {
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
     forced_failback_fence                     = true
     return_api_read_only                      = true
+    pitr_healthy_dc                           = true
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090

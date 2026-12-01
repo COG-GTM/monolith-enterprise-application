@@ -153,6 +153,12 @@ Do not stage an IAP rejection in maintenance or wait for a successful read
 to close Ticket 8. In Ticket 9, first require HTTP 200 from a fresh
 primary-host probe after DNS handoff and normal traffic resumes. Then
 enable probe paging and stage the IAP rejection page in staging.
+If the production rollback window has already closed without a deployed
+probe, use the [first-probe bootstrap](../../infra/gcp/README.md#production-paging-preflight)
+to deploy it without paging. Verify the first pass, then clear bootstrap
+and enable attestation and paging. Keep both enabled during DC failback
+and return to Cloud Run. A rollback-window PITR write fence does not
+establish handoff; healthy-DC PITR identifies that use explicitly.
 
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC

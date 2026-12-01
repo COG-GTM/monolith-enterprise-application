@@ -152,8 +152,8 @@ variable "cloud_sql_failback_fence" {
   nullable    = false
 
   validation {
-    condition     = !var.cloud_sql_failback_fence || !var.pitr_cloud_run_only
-    error_message = "Do not apply the Cloud SQL failback fence during Cloud Run-only PITR recovery."
+    condition     = !var.cloud_sql_failback_fence || !(var.pitr_cloud_run_only || var.pitr_healthy_dc)
+    error_message = "Do not apply the Cloud SQL failback fence during PITR recovery."
   }
 
   validation {
@@ -686,7 +686,7 @@ variable "iap_synthetic_probe_service_account_email" {
 }
 
 variable "iap_synthetic_probe_paging_enabled" {
-  description = "Attach notification channels to the main signed-in IAP probe policy. Set false before first production cutover until primary DNS and the signed-in probe are verified."
+  description = "Attach notification channels to the main signed-in IAP probe policy. Set false before first production cutover or during the explicit first-probe bootstrap until the signed-in probe is verified."
   type        = bool
   default     = true
   nullable    = false
@@ -698,6 +698,11 @@ variable "iap_synthetic_probe_paging_enabled" {
     )
     error_message = "Enable paging with non-empty on-call channels for the production signed-in IAP probe after DNS handoff and during failback, return, or recovery."
   }
+
+  validation {
+    condition     = !var.iap_synthetic_probe_bootstrap || !var.iap_synthetic_probe_paging_enabled
+    error_message = "Leave probe paging disabled during first-probe bootstrap."
+  }
 }
 
 variable "iap_synthetic_probe_dns_handoff_verified" {
@@ -708,14 +713,37 @@ variable "iap_synthetic_probe_dns_handoff_verified" {
 
   validation {
     condition     = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !local.iap_probe_post_handoff || var.iap_synthetic_probe_dns_handoff_verified
-    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC or after closing the rollback window."
+    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC, returning it to Cloud Run, or after closing the rollback window outside first-probe bootstrap."
+  }
+
+  validation {
+    condition     = !var.iap_synthetic_probe_bootstrap || !var.iap_synthetic_probe_dns_handoff_verified
+    error_message = "Clear first-probe bootstrap when attesting to a passing probe."
+  }
+}
+
+variable "iap_synthetic_probe_bootstrap" {
+  description = "Temporarily allow first deployment of an unattested, non-paging production probe after the rollback window has closed. Clear after the first passing result."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.iap_synthetic_probe_bootstrap || (
+      var.deployment_environment == "production" && !var.rollback_window_open && length(local.iap_probe) > 0 &&
+      !local.iap_probe_dc_transition && !var.forced_failback_fence && !var.return_api_read_only
+    )
+    error_message = "Use first-probe bootstrap only for a configured production probe after the rollback window closes, with no active transition or recovery fences."
   }
 }
 
 locals {
   production_iap_probe_handoff_ready = var.deployment_environment != "production" || length(local.iap_probe) == 0 || var.iap_synthetic_probe_dns_handoff_verified
 
-  iap_probe_post_handoff = try(var.dc_failback.route_api, false) || !var.rollback_window_open
+  iap_probe_dc_transition = try(var.dc_failback.route_api, false) || (
+    var.return_api_read_only && !var.pitr_cloud_run_only && !var.pitr_healthy_dc
+  )
+  iap_probe_post_handoff = local.iap_probe_dc_transition || (!var.rollback_window_open && !var.iap_synthetic_probe_bootstrap)
 }
 
 variable "manage_app_iap_settings" {
@@ -1108,6 +1136,21 @@ variable "pitr_cloud_run_only" {
   validation {
     condition     = !var.pitr_cloud_run_only || var.rollback_window_open
     error_message = "Use Cloud Run-only PITR only during the open rollback window."
+  }
+}
+
+variable "pitr_healthy_dc" {
+  description = "Identify rollback-window PITR with healthy DC when the shared Cloud Run write fence is enabled and the API has not moved to DC."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.pitr_healthy_dc || (
+      var.rollback_window_open && !var.pitr_cloud_run_only && var.return_api_read_only &&
+      try(var.dc_failback.verification_domain != null && !var.dc_failback.route_api, false)
+    )
+    error_message = "Use healthy-DC PITR only during the open rollback window with a DC verification hostname, the Cloud Run write fence, and no DC API routing."
   }
 }
 
