@@ -147,7 +147,10 @@ Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
 from the rehearsed values. Terraform rejects cutover attestation, cutover,
 failback and return fences, and switching the API to DC without a
-configured threshold in either environment. It cannot verify staging traffic or prevent a manual
+configured threshold in either environment. Keep the throttle configured
+in production after retiring reverse replication, including in normal
+operation with all fences off. Terraform rejects retirement in
+production without a configured threshold. It cannot verify staging traffic or prevent a manual
 freeze; the operator must verify the evidence and live policies before
 pausing writers.
 

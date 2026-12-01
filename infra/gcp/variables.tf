@@ -210,8 +210,11 @@ variable "api_rate_limit" {
   }
 
   validation {
-    condition     = var.api_rate_limit != null || !local.api_cutover_controls_enabled
-    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
+    condition = var.api_rate_limit != null || !(
+      local.api_cutover_controls_enabled ||
+      (var.deployment_environment == "production" && var.reverse_replica_retired)
+    )
+    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, routing the API to DC, or retiring reverse replication in production."
   }
 
   validation {

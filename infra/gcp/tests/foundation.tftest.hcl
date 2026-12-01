@@ -1537,6 +1537,20 @@ run "reject_invalid_api_throttle_interval" {
   expect_failures = [var.api_rate_limit]
 }
 
+run "reject_production_retirement_without_api_throttle" {
+  command = plan
+
+  variables {
+    deployment_environment  = "production"
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
 run "enable_cloud_run_after_reverse_replica_retirement" {
   command = plan
 
