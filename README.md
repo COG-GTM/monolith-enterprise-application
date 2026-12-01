@@ -440,7 +440,9 @@ queue; checking publishers after consumers switch does not count. Each deployed 
 consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
 subscription (created before the harness run; a subscription created afterward never receives it), decode the JSON body and match every field of the printed fixture (nested projects
 and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
-confirmed publish or Snowman's own decoding in tests does not count.
+confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
+queue switches only once that queue is empty on every broker serving it, or its remaining messages
+are bridged to the topic; a message left on the queue with no Pub/Sub copy is never read.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
