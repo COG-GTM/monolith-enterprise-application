@@ -691,6 +691,10 @@ public class UserHttpUTest {
             assertion(OWNER_SUBJECT, OWNER, AUDIENCE, ISSUER, Instant.now(), key));
     }
 
+    public static String maintenanceAssertion(String audience, ECKey key) throws JOSEException {
+        return assertion(OWNER_SUBJECT, OWNER, audience, ISSUER, Instant.now(), key);
+    }
+
     private static String assertion(String subject, String email, String audience, String issuer, Instant issuedAt, ECKey key)
             throws JOSEException {
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(),

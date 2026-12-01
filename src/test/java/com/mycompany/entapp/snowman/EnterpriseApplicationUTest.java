@@ -1,5 +1,8 @@
 package com.mycompany.entapp.snowman;
 
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.sun.net.httpserver.HttpServer;
 import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserHttpUTest;
@@ -21,12 +24,16 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.ConnectException;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLStreamHandler;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -194,6 +201,8 @@ public class EnterpriseApplicationUTest {
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table"}) {
             boolean healthy = !"missing-probe-table".equals(scenario);
+            boolean testAudiences = "quartz-off".equals(scenario);
+            var signingKey = testAudiences ? new ECKeyGenerator(Curve.P_256).keyID("startup-fixture").generate() : null;
             Path output = files.newFile().toPath();
             var command = new ProcessBuilder(java, "-cp", classpath, MaintenanceProbe.class.getName(), scenario)
                 .redirectErrorStream(true).redirectOutput(output.toFile());
@@ -202,6 +211,10 @@ public class EnterpriseApplicationUTest {
             env.remove("JAVA_TOOL_OPTIONS");
             env.remove("_JAVA_OPTIONS");
             env.remove("IAP_AUDIENCE");
+            if (testAudiences) {
+                env.put("IAP_AUDIENCE", "primary, pre-dns");
+                env.put("TEST_IAP_JWKS", new JWKSet(signingKey.toPublicJWK()).toString());
+            }
             env.put("K_SERVICE", "snowman");
             env.put("MAINTENANCE_MODE", "true");
             env.put("USER_OWNERSHIP_ENFORCED", "true");
@@ -234,6 +247,28 @@ public class EnterpriseApplicationUTest {
                 assertMaintenanceResponse(client, port, "DELETE", "/client/1", 401, "");
                 assertMaintenanceResponse(client, port, "GET", "/client/1", 401, "");
                 assertMaintenanceResponse(client, port, "GET", "/app/info", 503, "{\"status\":\"DRAINED\"}");
+                if (testAudiences) {
+                    for (String audience : new String[]{"primary", "pre-dns", "wrong"}) {
+                        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/1"))
+                            .timeout(Duration.ofSeconds(5))
+                            .header("X-Goog-IAP-JWT-Assertion", UserHttpUTest.maintenanceAssertion(audience, signingKey))
+                            .header("Sec-Fetch-Site", "cross-site");
+                        var response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+                        boolean allowed = !"wrong".equals(audience);
+                        assertEquals(audience, allowed ? 503 : 401, response.statusCode());
+                        assertEquals(audience, allowed ? "60" : null, response.headers().firstValue("Retry-After").orElse(null));
+                        assertEquals(audience, allowed ? "{\"status\":\"DRAINED\"}" : "", response.body());
+                    }
+                    for (String site : new String[]{"cross-site", "same-site"}) {
+                        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/update"))
+                            .timeout(Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.noBody())
+                            .header("X-Goog-IAP-JWT-Assertion", UserHttpUTest.maintenanceAssertion("pre-dns", signingKey))
+                            .header("Sec-Fetch-Site", site).build();
+                        var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+                        assertEquals(site, 403, response.statusCode());
+                        assertTrue(response.headers().firstValue("Retry-After").isEmpty());
+                    }
+                }
             } finally {
                 process.destroy();
                 if (!process.waitFor(10, TimeUnit.SECONDS)) {
@@ -285,6 +320,24 @@ public class EnterpriseApplicationUTest {
 
     public static class MaintenanceProbe {
         public static void main(String[] args) throws Exception {
+            if ("quartz-off".equals(args[0])) {
+                byte[] jwks = System.getenv("TEST_IAP_JWKS").getBytes(StandardCharsets.UTF_8);
+                URL.setURLStreamHandlerFactory(protocol -> !"https".equals(protocol) ? null : new URLStreamHandler() {
+                    @Override
+                    protected HttpURLConnection openConnection(URL url) throws IOException {
+                        if (!"https://www.gstatic.com/iap/verify/public_key-jwk".equals(url.toExternalForm())) {
+                            throw new IOException("Unexpected HTTPS request: " + url);
+                        }
+                        return new HttpURLConnection(url) {
+                            @Override public void connect() {}
+                            @Override public void disconnect() {}
+                            @Override public boolean usingProxy() { return false; }
+                            @Override public int getResponseCode() { return 200; }
+                            @Override public ByteArrayInputStream getInputStream() { return new ByteArrayInputStream(jwks); }
+                        };
+                    }
+                });
+            }
             try (var connection = DriverManager.getConnection(System.getenv("JDBC_URL"),
                     System.getenv("JDBC_USERNAME"), System.getenv("JDBC_PASSWORD"));
                     var statement = connection.createStatement()) {
