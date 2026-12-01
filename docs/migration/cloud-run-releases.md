@@ -1283,6 +1283,9 @@ the corresponding project number. Do not proceed unless resume succeeds.
    and verify it is absent with zero running instances.
    Then resume writes through the verified IAP-backed
    replacements. Confirm each writer succeeds as its own production identity.
+   Keep queued legacy `/user` deletes paused until this routine-write release
+   gate. Drain them only through verified IAP-backed replacements; passing an
+   individual canary is not permission to drain the queue.
    If a switch fails, pause that writer without reopening the legacy listener.
    Permanently retire the listener only after all callers pass and the old DNS
    TTL has expired. Resume CI after the cutover checks pass.

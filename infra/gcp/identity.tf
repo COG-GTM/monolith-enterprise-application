@@ -111,6 +111,15 @@ resource "google_service_account_iam_member" "app_ci" {
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_artifact_registry_repository_iam_member" "liquibase_executor_reader" {
+  count      = var.enable_liquibase_job ? 1 : 0
+  project    = var.project_id
+  location   = google_artifact_registry_repository.snowman.location
+  repository = google_artifact_registry_repository.snowman.repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = one(google_service_account.liquibase_executor).member
+}
+
 resource "google_project_iam_custom_role" "liquibase_executor_update" {
   count   = var.enable_liquibase_job ? 1 : 0
   project = var.project_id
@@ -137,15 +146,6 @@ resource "google_service_account_iam_member" "liquibase_executor_runtime" {
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
   member             = one(google_service_account.liquibase_executor).member
-}
-
-resource "google_artifact_registry_repository_iam_member" "liquibase_executor_reader" {
-  count      = var.enable_liquibase_job ? 1 : 0
-  project    = var.project_id
-  location   = google_artifact_registry_repository.snowman.location
-  repository = google_artifact_registry_repository.snowman.repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = one(google_service_account.liquibase_executor).member
 }
 
 resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {
