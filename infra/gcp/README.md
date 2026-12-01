@@ -568,7 +568,9 @@ listener. An unverified replacement blocks both. Do not send writes to the
 read-only DC verification hostname.
 
 **Plan a first-cutover API read outage.** Before the freeze, announce the
-window to affected readers and agree on the abort criteria. Reads on the
+window to affected readers, prepare the production DNS change for
+immediate submission after the post-promotion gates pass, and agree on the
+abort criteria. Reads on the
 DC verification hostname stop when its hardened app enters maintenance
 to serve DC health during candidate verification. Any remaining reads on
 the legacy app stop when it is shut down. Do not keep either app serving
@@ -1290,7 +1292,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Any failed or missing check blocks DNS cutover and retirement. Keep DC
    in maintenance with writes blocked while resolving failures.
 
-   At the production DNS move, direct migrated readers to the **primary
+   Submit the prepared production DNS change as soon as all required
+   post-promotion cutover gates and writer canaries pass. Do not schedule
+   unrelated work between sign-off and DNS submission. At the production
+   DNS move, direct migrated readers to the **primary
    IAP-protected API hostname backed by Cloud Run**. Verify a signed-in
    `GET /user/{id}` on the primary hostname returns the expected
    authorized record. Do not use the DC verification
