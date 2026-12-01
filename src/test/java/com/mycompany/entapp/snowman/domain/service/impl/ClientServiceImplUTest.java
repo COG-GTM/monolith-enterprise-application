@@ -87,6 +87,27 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void rejectsClientIdInUpstreamAuthorityEvenWhenAlsoPresentInPath() {
+        for (String url : List.of("https://{clientId}.example.test/projects/{clientId}",
+                "https://example.test:8{clientId}/projects/{clientId}",
+                "https://{clientId}@example.test/projects/{clientId}")) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> classUnderTest.setProjectsUrl(url));
+            assertEquals("CLIENT_SYSTEM_PROJECTS_URL must not contain {clientId} in its authority", failure.getMessage());
+        }
+    }
+
+    @Test
+    public void rejectsNonNumericClientIdsBeforeStartingAnUpstreamRequest() throws Exception {
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        for (String id : List.of("1/2", "1@2", "1:2", "1?2", "1#2")) {
+            mvc.perform(get("/client/{id}", id)).andExpect(status().is4xxClientError());
+        }
+        Mockito.verifyNoInteractions(clientRepository, clientSystemHttpClient);
+    }
+
+    @Test
     public void startsWithDefaultLoopbackOrRemoteHttpsProjectUrls() {
         try (var context = clientServiceContext(null)) {
             context.refresh();
