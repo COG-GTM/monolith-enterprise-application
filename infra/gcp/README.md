@@ -521,15 +521,16 @@ gcloud compute backend-services describe snowman-predns --global \
 
 Set `predns_iap_audience` to its real
 `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`.
-After the full apply, compare it with
-`terraform output -raw predns_backend_iap_audience`.
-In a separate interactive apply, verify the plan attaches its managed
+Before the first full interactive apply with pre-DNS enabled, verify its
+plan attaches the managed
 certificate, maps only this hostname's API to the dedicated
 `snowman-predns` IAP backend, and leaves exact `/health` on the same health
 backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. Only the primary policy gets the
 temporary `return_api_read_only` method deny.
+After the apply, compare `predns_iap_audience` with
+`terraform output -raw predns_backend_iap_audience`.
 Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
 by the pre-DNS audience and that existing hostnames are unchanged. If
 traffic is pinned, the template update alone will not update the serving
