@@ -1175,8 +1175,9 @@ respectively; never use those values to bypass the production gate.
   Set `client_system_projects_url` to the DC client system's HTTPS projects
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
-  The path or query must contain the literal `{clientId}` placeholder. HTTP is
-  permitted only on loopback and is not supported for the DC rollout.
+  Use exactly one literal `{clientId}` placeholder in the path or query,
+  with no other braces. HTTP is permitted only on loopback and is not
+  supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification and,

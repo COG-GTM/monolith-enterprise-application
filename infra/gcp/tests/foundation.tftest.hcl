@@ -5335,7 +5335,7 @@ run "accept_client_system_https_with_noncredential_query" {
   command = plan
 
   variables {
-    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2&clientId={clientId}"
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?sort=name&page=2"
   }
 }
 
@@ -5517,12 +5517,14 @@ run "reject_client_system_out_of_range_port" {
   expect_failures = [var.client_system_projects_url]
 }
 
-run "accept_client_system_client_id_in_query" {
+run "reject_client_system_duplicate_client_id_in_query" {
   command = plan
 
   variables {
     client_system_projects_url = "https://client-system.example.org/projects?client={clientId}&filter={clientId}"
   }
+
+  expect_failures = [var.client_system_projects_url]
 }
 
 run "reject_client_system_without_client_id" {
@@ -5550,6 +5552,36 @@ run "reject_client_system_extra_template_placeholder" {
 
   variables {
     client_system_projects_url = "https://client-system.example.org/{clientId}/{other}"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_client_id_placeholder_with_pattern" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/{clientId}/projects?filter={clientId:digits}"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_stray_opening_brace" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/{clientId}/projects?filter={"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_stray_closing_brace" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/{clientId}/projects?filter=}"
   }
 
   expect_failures = [var.client_system_projects_url]
