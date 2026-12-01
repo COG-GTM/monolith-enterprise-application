@@ -817,12 +817,14 @@ Cloud SQL's, or if the version pair is not replication-compatible.
 Rehearse the exact pair in staging and recheck versions after maintenance
 that can change the Cloud SQL patch level.
 
-Use a refreshed saved plan **only** for the targeted reverse-replication
-database steps below, including recovery. Target only the replica account,
+For the targeted reverse-replication database steps below, including
+recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
-network or API provisioning separately. Never include Cloud Run, routing,
-or other resources in a saved plan. Do not use `-refresh=false`.
+network or API provisioning separately. Do not include Cloud Run, routing,
+or other resources in these database plans. The only other saved-plan
+procedure is the targeted outage-forced API fence below. Do not use
+`-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
 and record the live image digests for the Cloud Run service and enabled
@@ -1936,15 +1938,24 @@ Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
 1. Set `forced_failback_fence = true` in the environment's Terraform inputs.
-   With both routes unchanged, run an interactive apply targeting the
-   Cloud Run API policies:
+   With both routes unchanged, save a refreshed plan targeting only the
+   primary Cloud Run API policy. If pre-DNS is configured, add
+   `-target='google_compute_security_policy.app["predns"]'` to the same
+   plan command:
 
    ```sh
-   terraform apply -target=google_compute_security_policy.app
+   terraform plan -out=forced-api-fence.tfplan \
+     -target='google_compute_security_policy.app["app"]'
+   terraform show forced-api-fence.tfplan
    ```
 
-   Approve only the Cloud Run API policy changes (`snowman` and, if
-   enabled, `snowman-predns`). Verify each live policy has
+   Reject the plan unless the only resource changes are in-place updates
+   to the selected policy instances (`snowman` and, if enabled,
+   `snowman-predns`) to add the priority-0 deny. A policy already fenced
+   may be unchanged. Reject any other changes, including to health or DC
+   policies, routes, IAM, or the database. Store the plan securely and
+   apply only the reviewed file with `terraform apply forced-api-fence.tfplan`.
+   Verify each live policy has
    a priority-0, non-preview `deny(502)` for all sources. A permitted IAP
    caller through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
