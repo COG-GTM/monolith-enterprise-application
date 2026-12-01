@@ -3300,12 +3300,17 @@ On success, keep the verifier job, exact successful execution, and
 `return-check` mapping live while promoting. Leave both public routes on
 DC, keep routine writes and CI paused, and keep the priority-10 write
 deny live. Save the exact execution response and run #92's operator
-helper from its checked-out revision. Set `APP_DIGEST` to the approved
-digest and `PR92_CHECKOUT` to the checkout path:
+helper from its checked-out revision. Set `APP_DIGEST` to the approved app
+digest, `APPROVED_RETURN_VERIFIER_DIGEST` to the independently approved
+`sha256:…` digest used in `return_verification_image`, and `PR92_CHECKOUT`
+to the checkout path. Read the adopted Cloud SQL instance name from the
+current Terraform workspace; it must match the recorded return target:
 
 ```sh
-run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
+SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
+  run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
   CLOUD_RUN_SERVICE=snowman GCP_PROJECT_ID="$PROJECT_ID" GCP_REGION="$REGION" \
+  APPROVED_RETURN_VERIFIER_DIGEST="$APPROVED_RETURN_VERIFIER_DIGEST" CLOUD_SQL_INSTANCE_NAME="$SQL_INSTANCE" \
   HEALTH_HOST="$PRIMARY_HOST" bash "$PR92_CHECKOUT/scripts/cloud-run-promote-return.sh" \
   --operator-verified "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$APP_DIGEST" \
   return-verifier-execution.json
