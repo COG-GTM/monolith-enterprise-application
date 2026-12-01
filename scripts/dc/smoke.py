@@ -1,13 +1,14 @@
 from argparse import ArgumentParser
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
 import json
 import re
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -54,6 +55,18 @@ def expect(method, path, expected, *, retry_after=None, **kwargs):
         check(headers.get("Retry-After") == retry_after, f"{method} {path}: expected Retry-After: {retry_after}")
     print(f"{method} {path} -> {status}", flush=True)
     return body
+
+
+def expect_body_read_timeout(method, path, partial_body, content_type=None):
+    with closing(HTTPConnection(urlsplit(BASE_URL).netloc, timeout=20)) as connection:
+        connection.putrequest(method, path)
+        connection.putheader("Content-Length", "64")
+        if content_type is not None:
+            connection.putheader("Content-Type", content_type)
+        connection.endheaders(partial_body)
+        with connection.getresponse() as response:
+            check(response.status == 408, f"{method} {path}: expected slow body to return 408, got {response.status}")
+    print(f"{method} {path} with an incomplete body -> 408", flush=True)
 
 
 def wait_for_snowman():
@@ -194,15 +207,26 @@ def check_legacy_user_access():
     with user_fixture() as (user_id, subject, email):
         path = f"/user/{user_id}"
         expect("GET", path, 401)
-        user = json.loads(expect("GET", path, 200, assertion=sign_iap_assertion(subject)))
+        owner = sign_iap_assertion(subject)
+        user = json.loads(expect("GET", path, 200, assertion=owner))
         check(user["userId"] == user_id and user["email"] == email, "Expected the seeded owner account")
         update = {"userId": user_id, "username": "smoke-user-updated", "email": "updated@example.test"}
+        non_owner = sign_iap_assertion(f"smoke-non-owner:{uuid4().hex}")
+        expect("POST", "/user/update", 403, assertion=non_owner, form=update)
+        expect("DELETE", f"{path}/delete", 403, assertion=non_owner)
+        expect("POST", "/user/update", 500, assertion=owner, form=update)
         expect("POST", "/user/create", 500, payload=update)
         expect("POST", "/user/update", 500, payload=update)
         expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
         expect("DELETE", f"{path}/delete", 200)
+    with user_fixture() as (user_id, _, _):
+        path = f"/user/{user_id}"
+        admin = sign_iap_assertion("smoke-admin")
+        expect("DELETE", f"{path}/delete", 200, assertion=admin)
+        expect("GET", path, 404, assertion=admin)
     print("Pre-cutover DC user smoke passed (unsigned read 401, signed owner read 200 without password, "
+          "signed non-owner update/delete 403, signed owner update 500, signed admin delete 200; "
           "unsigned create/update 500, first and repeat delete 200)", flush=True)
 
 
@@ -357,6 +381,8 @@ def main():
         expect("DELETE", delete_path, 200)
         expect_deleted("project", project_id)
 
+    expect_body_read_timeout("GET", "/project/1", b"x")
+    expect_body_read_timeout("POST", "/project/update", b"title=Smoke", "application/x-www-form-urlencoded")
     check_legacy_user_access()
     print("Simulated DC smoke test passed (19 endpoints)")
 
