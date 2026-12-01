@@ -91,6 +91,11 @@ def identifier(name):
     return "`" + name.replace("`", "``") + "`"
 
 
+def column_expression(name, data_type):
+    column = identifier(name)
+    return f"CAST({column} AS DOUBLE)" if data_type == "float" else column
+
+
 def summarize(rows):
     count = 0
     total = 0
@@ -111,17 +116,17 @@ def summarize(rows):
 def table_summary(connection, table):
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
             "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = %s",
             (table,),
         )
-        columns = sorted(name for (name,) in cursor)
+        columns = sorted(cursor)
     if not columns:
         raise ValueError(f"No visible columns for table {table!r}")
-    select = ", ".join(map(identifier, columns))
+    select = ", ".join(column_expression(name, data_type) for name, data_type in columns)
     with connection.cursor(raw=True) as cursor:
         cursor.execute(f"SELECT {select} FROM {identifier(table)}")
-        return {**summarize(cursor), "columns": columns}
+        return {**summarize(cursor), "columns": [name for name, _ in columns]}
 
 
 def compare(source, target, excluded, max_lag):

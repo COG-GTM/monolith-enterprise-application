@@ -3,10 +3,14 @@ from unittest.mock import MagicMock
 
 from mysql.connector import Error, errorcode
 
-from mysql_parity import replica_lag, summarize
+from mysql_parity import column_expression, replica_lag, summarize
 
 
 class ChecksumTest(unittest.TestCase):
+    def test_float_projection_preserves_stored_precision(self):
+        self.assertEqual(column_expression("a`b", "float"), "CAST(`a``b` AS DOUBLE)")
+        self.assertEqual(column_expression("a`b", "double"), "`a``b`")
+
     def test_order_independent_with_duplicates(self):
         first = (b"abc", b"")
         second = (b"c", None)
