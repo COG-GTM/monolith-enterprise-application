@@ -457,15 +457,48 @@ FROM QRTZ_SCHEDULER_STATE;
 ```
 
 Require zero rows, including stale rows; investigate any remaining scheduler
-state before proceeding. Then start the Cloud Run API revision without
-opening routine traffic, with
-`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`, CPU always allocated,
-and at least one minimum instance. Confirm at least one instance is running
-and verify that the table contains exactly
+state before proceeding.
+
+Pin 100% of Cloud Run traffic to the named maintenance revision, not
+`LATEST`, before creating the API revision with `MAINTENANCE_MODE=false`
+and `QUARTZ_ENABLED=true`. Use CPU always allocated and a **revision-level**
+minimum of one instance. A service-level minimum does not keep a
+zero-traffic revision running. For service YAML set
+`run.googleapis.com/minScale: "1"` on the revision template, not the service;
+if managing the service with gcloud instead of Terraform, the equivalent is
+`gcloud run services update SERVICE --min-instances=1`, which creates a
+revision. #86 already sets `template.scaling.min_instance_count = 1` and
+`cpu_idle = false` in `infra/gcp/run.tf`.
+
+Following #86's private tag verification procedure in `infra/gcp/README.md`,
+temporarily tag the exact ready API revision (`API_REVISION`) without giving
+it any production traffic. Keep internal/load-balancer ingress and restrict
+direct tag invocation to an approved authenticated in-VPC verifier. Do not
+route any public load-balancer hostname to the tag.
+
+```sh
+gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
+  --update-tags="quartz-check=${API_REVISION}"
+gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.traffic)'
+```
+
+Confirm the tag resolves to the intended revision at 0% and the named
+maintenance revision still has 100%. With the tag in place, confirm at least
+one instance is running and verify that the table contains exactly
 one fresh `snowman` row per running Quartz-enabled Cloud Run instance and
 no other rows. Match `INSTANCE_NAME` to the Quartz instance IDs in the Cloud
 Run startup logs and use the freshness query under [Clustering](#clustering).
-Do not switch DNS or reopen routine writes until these checks pass.
+Remove the tag after the check, whether it passes or fails:
+
+```sh
+gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
+  --remove-tags=quartz-check
+```
+
+Confirm the tag is gone and undo temporary verifier access using #86's
+cleanup procedure. On failure leave traffic pinned to maintenance. Do not
+switch DNS or reopen routine writes until these checks pass.
 
 For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
 DC IAP verification hostname. At the DNS move, switch those readers to
