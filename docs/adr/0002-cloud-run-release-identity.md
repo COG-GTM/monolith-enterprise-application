@@ -85,9 +85,21 @@ Cloud SQL and edge costs are covered in ADR 0001.
 
 See the [release runbook](../migration/cloud-run-releases.md). Application
 ownership and on-call remain TBD pending migration approval. Use the GitHub
-run and Cloud Monitoring uptime check to diagnose failures. Roll back by
-redeploying a prior compatible image digest with current runtime configuration;
-coordinate schema or DC failback with the approved cutover runbook.
+run and Cloud Monitoring uptime check to diagnose failures. A failed release
+can leave traffic pinned to the failed revision. To roll back, set
+`PREVIOUS_GOOD_REVISION` to the last healthy revision that is compatible with
+the current schema and route all traffic back to it:
+
+```bash
+gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+  --to-revisions="${PREVIOUS_GOOD_REVISION}=100" \
+  --project "$GCP_PROJECT_ID" --region "$GCP_REGION"
+```
+
+If that revision cannot be reused, redeploy a prior compatible image digest
+with current runtime configuration and explicitly route traffic to the resulting
+revision. Verify `/health` after switching traffic; coordinate schema rollback or
+DC failback with the approved cutover runbook.
 
 ## Policy exceptions requested
 
