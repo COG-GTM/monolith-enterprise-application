@@ -102,34 +102,23 @@ resource "google_service_account_iam_member" "app_ci" {
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
-resource "google_project_iam_custom_role" "ci_liquibase_deployer" {
-  count   = local.grant_ci_liquibase_access ? 1 : 0
-  project = var.project_id
-  role_id = "snowmanCiLiquibaseDeployer"
-  title   = "Snowman CI Liquibase deployer"
-  permissions = [
-    "run.jobs.get",
-    "run.jobs.update",
-    "run.operations.get",
-  ]
+resource "google_project_iam_custom_role" "ci_liquibase_job_reader" {
+  count       = local.grant_ci_liquibase_access ? 1 : 0
+  project     = var.project_id
+  role_id     = "snowmanCiLiquibaseJobReader"
+  title       = "Snowman CI Liquibase job reader"
+  permissions = ["run.jobs.get"]
 
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]
 }
 
-resource "google_cloud_run_v2_job_iam_member" "liquibase_ci" {
+resource "google_cloud_run_v2_job_iam_member" "ci_liquibase_job_reader" {
   count    = local.grant_ci_liquibase_access ? 1 : 0
   project  = var.project_id
   location = google_cloud_run_v2_job.liquibase[0].location
   name     = google_cloud_run_v2_job.liquibase[0].name
-  role     = one(google_project_iam_custom_role.ci_liquibase_deployer).name
+  role     = one(google_project_iam_custom_role.ci_liquibase_job_reader).name
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
-}
-
-resource "google_service_account_iam_member" "liquibase_ci" {
-  count              = local.grant_ci_liquibase_access ? 1 : 0
-  service_account_id = google_service_account.run["liquibase"].name
-  role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
 resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {
@@ -185,6 +174,32 @@ resource "google_cloud_run_v2_job_iam_member" "liquibase_executor" {
   name     = each.key == "update" ? one(google_cloud_run_v2_job.liquibase).name : one(google_cloud_run_v2_job.liquibase_status).name
   role     = one(google_project_iam_custom_role.liquibase_executor).name
   member   = one(google_service_account.liquibase_executor).member
+}
+
+resource "google_project_iam_custom_role" "liquibase_executor_updater" {
+  count       = var.enable_liquibase_job ? 1 : 0
+  project     = var.project_id
+  role_id     = "snowmanLiquibaseExecutorUpdater"
+  title       = "Snowman Liquibase executor updater"
+  permissions = ["run.jobs.update"]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "liquibase_executor_updater" {
+  count    = var.enable_liquibase_job ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = one(google_cloud_run_v2_job.liquibase).name
+  role     = one(google_project_iam_custom_role.liquibase_executor_updater).name
+  member   = one(google_service_account.liquibase_executor).member
+}
+
+resource "google_service_account_iam_member" "liquibase_executor_act_as" {
+  count              = var.enable_liquibase_job ? 1 : 0
+  service_account_id = google_service_account.run["liquibase"].name
+  role               = "roles/iam.serviceAccountUser"
+  member             = one(google_service_account.liquibase_executor).member
 }
 
 resource "google_service_account_iam_member" "liquibase_executor_impersonator" {

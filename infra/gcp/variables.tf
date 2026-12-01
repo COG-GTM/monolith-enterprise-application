@@ -343,7 +343,7 @@ variable "cloud_run_bootstrap_image" {
 }
 
 variable "liquibase_image" {
-  description = "Digest-pinned Liquibase image. Terraform manages it on the status job and uses it to seed the update job; CI owns subsequent update job image changes."
+  description = "Digest-pinned Liquibase image. Terraform manages it on the status job and uses it to seed the update job; the guarded executor owns subsequent update job image changes."
   type        = string
   default     = null
 

@@ -1437,10 +1437,9 @@ enabled. It also grants the `snowmanCiBackendReader` custom role, containing
 only `compute.backendServices.get`, on the main Snowman load-balancer
 backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. With
-`enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
-on the update job for reads, image updates and update-operation polling only.
-It grants Service Account User on the Liquibase runtime account for
-`actAs` when updating the job. CI cannot execute either Liquibase job.
+`enable_liquibase_job = true`, CI gets `run.jobs.get` on the update job and
+`run.executions.get`/`run.executions.list` on both Liquibase jobs. CI cannot
+update or execute either job and gets no `actAs` on the Liquibase runtime account.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1448,7 +1447,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 Both jobs pin `/liquibase/docker-entrypoint.sh` in Terraform. The update
 job pins `["update"]`; the status job pins `["status", "--verbose"]`.
-Only the update job's image is ignored by Terraform. The CI deployer's
+Only the update job's image is ignored by Terraform. The executor's
 `run.jobs.update` permission is used only to set the reviewed image by digest;
 Cloud Run IAM does not restrict the fields that permission can update.
 
@@ -1474,18 +1473,15 @@ Before enabling Liquibase releases, require #92 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
 
-1. The executor checks for unfinished executions before publishing begins.
-   Keep other deploys, executions and Terraform changes paused through
-   the run.
-2. CI checks the reviewed baseline and live v2 job JSON with `image=""`,
-   then publishes the reviewed digest with
-   `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST` and no
-   other configuration flags. CI hands off the digest, not a job
-   configuration, and cannot start the job.
-3. As `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`,
-   read fresh stored v2 job JSON immediately before executing. Check it
-   against the independently reviewed baseline and the full reviewed
-   image reference:
+1. Keep other deploys, executions and Terraform changes paused through resume.
+   CI pushes the image to Artifact Registry and records the digest without
+   changing the job.
+2. As `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`,
+   check for unfinished executions and guard the current job against the
+   independently reviewed baseline with `image=""`. Set only the image by
+   recorded digest with `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`.
+3. Read fresh stored v2 job JSON immediately before running it. Check it
+   against the same baseline and the full recorded image reference:
 
 ```sh
 jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
@@ -1505,12 +1501,14 @@ to succeed before continuing or resuming the app release.
 Set `liquibase_executor_impersonators` only to named users or service
 accounts that operate the guarded execution flow outside CI's control.
 The default is empty. The executor can read, run and poll only the two
-Liquibase jobs, without overrides or updates. Running the stored job
-without overrides does not require `actAs` on its runtime account.
+Liquibase jobs, without overrides. Only the update job receives the separate
+executor update grant. The executor gets `actAs` on the Liquibase runtime
+account for this update; running the stored job without overrides does not
+itself require `actAs`.
 IAM does not enforce the jq guard. Before enabling releases, verify
 effective IAM, including inherited and group grants: CI and principals
-it controls must not be able to execute either job, directly or through
-impersonation. Keep the guard, baseline, and executor access outside CI's
+it controls must not be able to update or execute either job, directly or
+through impersonation, or act as the Liquibase runtime account. Keep the guard, baseline, and executor access outside CI's
 control; do not make executor credentials available to the CI publish step.
 
 Apply the same check before running the status job, using
@@ -1999,29 +1997,33 @@ using the operator's job-scoped permissions.
    image inputs unset. Set staging `liquibase_executor_impersonators` to
    the approved guarded release principals. Follow the IAP audience setup
    above. Review the full
-   plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
+   plan for `ci_writer`, `app_ci`, and the Liquibase reader and executor grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
    `snowmanCiAppDeployer` on the app service and
-   `snowmanCiLiquibaseDeployer` on the Liquibase job,
-   `roles/iam.serviceAccountUser` on each runtime account, and the
+   `snowmanCiLiquibaseJobReader` on the Liquibase update job,
+   `snowmanCiLiquibaseExecutionReader` on both Liquibase jobs,
+   `roles/iam.serviceAccountUser` on the app runtime account only, and the
    `snowmanCiBackendReader` custom role on the main backend and, if configured,
    on `snowman-predns`. Verify that the
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
-   update the service (including traffic). Verify the Liquibase role can
-   read and update the job and poll the update operation, but cannot run the job.
-   Neither role grants delete, policy changes, or execution overrides.
-   Verify the executor grant on both jobs:
+   update the service (including traffic). Verify Liquibase CI roles grant
+   only job and execution reads, not job mutation or runtime `actAs`.
+   Verify the executor's run grants on both jobs and the updater grant on
+   the update job only, plus its Service Account User binding on the Liquibase
+   runtime account:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
-   gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiLiquibaseJobReader --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiLiquibaseExecutionReader --project=PROJECT_ID
    gcloud iam roles describe snowmanLiquibaseExecutor --project=PROJECT_ID
+   gcloud iam roles describe snowmanLiquibaseExecutorUpdater --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID

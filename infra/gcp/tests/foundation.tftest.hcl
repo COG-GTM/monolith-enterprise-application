@@ -863,8 +863,8 @@ run "bootstrap_cloud_run_without_published_workload_images" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
-    error_message = "An enabled job without a configured CI identity must not create deployer IAM grants."
+    condition     = length(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader) == 0 && length(google_cloud_run_v2_job_iam_member.ci_liquibase_execution_reader) == 0
+    error_message = "An enabled job without a configured CI identity must not create CI read grants."
   }
 
   assert {
@@ -2355,8 +2355,8 @@ run "empty_dms_destination" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
-    error_message = "A disabled job must not grant the configured deployer access to the job or its runtime identity."
+    condition     = length(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader) == 0 && length(google_cloud_run_v2_job_iam_member.ci_liquibase_execution_reader) == 0
+    error_message = "A disabled job must not grant the configured deployer read access."
   }
 
   assert {
@@ -2474,9 +2474,9 @@ run "grant_ci_access_to_liquibase" {
   }
 
   override_resource {
-    target          = google_project_iam_custom_role.ci_liquibase_deployer[0]
+    target          = google_project_iam_custom_role.ci_liquibase_job_reader[0]
     override_during = plan
-    values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseDeployer" }
+    values          = { name = "projects/snowman-test/roles/snowmanCiLiquibaseJobReader" }
   }
 
   override_resource {
@@ -2569,19 +2569,14 @@ run "grant_ci_access_to_liquibase" {
 
   assert {
     condition = (
-      one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
-        "run.jobs.get", "run.jobs.update", "run.operations.get"
-      ]) &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == one(google_project_iam_custom_role.ci_liquibase_deployer).name &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
-      one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
-      one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
-      one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+      one(google_project_iam_custom_role.ci_liquibase_job_reader).permissions == toset(["run.jobs.get"]) &&
+      one(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader).name == output.liquibase_job &&
+      one(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader).role == one(google_project_iam_custom_role.ci_liquibase_job_reader).name &&
+      one(google_cloud_run_v2_job_iam_member.ci_liquibase_job_reader).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
-    error_message = "CI must have only the job read, update, and polling permissions and runtime actAs needed to publish the Liquibase digest."
+    error_message = "CI must have only job read permissions on the Liquibase update job."
   }
 
   assert {
@@ -2630,6 +2625,33 @@ run "grant_guarded_liquibase_execution" {
     target          = google_project_iam_custom_role.liquibase_executor[0]
     override_during = plan
     values          = { name = "projects/snowman-test/roles/snowmanLiquibaseExecutor" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.liquibase_executor_updater[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanLiquibaseExecutorUpdater" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.liquibase_executor_updater).permissions == toset(["run.jobs.update"]) &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_executor_updater).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_executor_updater).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_executor_updater).name == output.liquibase_job &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_executor_updater).role == one(google_project_iam_custom_role.liquibase_executor_updater).name &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_executor_updater).member == one(google_service_account.liquibase_executor).member &&
+      one(google_service_account_iam_member.liquibase_executor_act_as).service_account_id == google_service_account.run["liquibase"].name &&
+      one(google_service_account_iam_member.liquibase_executor_act_as).role == "roles/iam.serviceAccountUser" &&
+      one(google_service_account_iam_member.liquibase_executor_act_as).member == one(google_service_account.liquibase_executor).member
+    )
+    error_message = "Only the executor receives update permission on the update job and actAs on its runtime account."
   }
 
   assert {
