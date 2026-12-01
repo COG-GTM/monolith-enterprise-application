@@ -758,7 +758,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `1a436ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/1a436ee)
+[#96 at `6a883d5`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a883d5)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
@@ -819,9 +819,10 @@ on every serving broker or its backlog has been bridged to the topic.
 Bridging the backlog does not satisfy the first condition. Before switching,
 recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its
-subscription to the time it stopped reading JMS so dual-publish copies of
-already-handled updates are acknowledged. Tolerate at most one duplicate per
-consumer.
+subscription to the time it stopped reading JMS, or earlier if a bridge
+published to the topic before then. Seek no later than the earliest first
+publish of any bridge to the topic to preserve unread bridged messages.
+Consumers must tolerate duplicates.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message

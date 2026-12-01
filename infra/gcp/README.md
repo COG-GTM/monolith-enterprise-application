@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `1a436ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/1a436ee)
+[#96 at `6a883d5`](https://github.com/COG-GTM/monolith-enterprise-application/commit/6a883d5)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -339,8 +339,10 @@ Before switching a queue's last JMS consumer, require both conditions in order:
    immediately before switching; if any appear, repeat the drain and recheck.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
-to the time it stopped reading JMS so dual-publish copies of already-handled
-updates are acknowledged. Tolerate at most one duplicate per consumer.
+to the time it stopped reading JMS, or earlier if any bridge published to
+the topic before that time. Seek no later than the earliest first publish
+of any bridge to that topic so unread bridged messages are not acknowledged
+by the seek. Consumers must tolerate duplicates.
 
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
