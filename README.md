@@ -165,11 +165,16 @@ MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
 
-And to rollback those particular patches:
+To roll back through 007 on a database at this release, first follow the
+[007 rollback procedure](#roll-back-changeset-007) below. Confirm that 008
+and 007 are the two most recently applied changesets before running:
 
-```xml
-mvn compile liquibase:rollback -Dliquibase.rollbackCount=1
+```bash
+mvn compile liquibase:rollback -Dliquibase.rollbackCount=2
 ```
+
+A count of one runs only 008's no-op rollback (`SELECT 1`). Do not use a
+larger count to roll back through 004 on a live database.
 
 ### Runtime configuration
 
@@ -708,7 +713,7 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
-Roll back changeset 007 in this order:
+#### Roll back changeset 007
 
 1. Freeze application and operator writes and let in-flight requests finish.
    Stop all upgraded instances against this database, replace them with the
@@ -722,7 +727,9 @@ Roll back changeset 007 in this order:
    SELECT COUNT(iap_subject) AS binding_count FROM `user`;
    ```
 
-   Then roll back 007. If the count is zero, the rollback removes
+   Then roll back 007 using the command in [Database Migration](#database-migration)
+   if 008 and 007 are the two most recently applied changesets. If the count
+   is zero, the rollback removes
    `user.iap_subject` and its unique index. If any binding exists, 007 retains the column,
    index, and bindings; Liquibase marks 007 as ran when reapplied to that
    retained schema. Both paths keep the wider email column.
