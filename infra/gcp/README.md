@@ -2523,11 +2523,13 @@ grants before using the job.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Before any maintenance revision apply or route change that can expose
-maintenance on the main API, start time-bounded Cloud Monitoring snoozes
-for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
-alerts. Keep public uptime and DC alerts active, and continue checking
-signed-in reads while the main hostname still serves DC. End both snoozes
-if return is abandoned, before any route rollback.
+maintenance on the main API, [create a time-bounded maintenance snooze](#create-a-maintenance-snooze)
+for every policy in `maintenance_snooze_policy_names`: Cloud Run API
+backend 5xx, all four SLO burn policies, and the main signed-in IAP
+paging policy if configured. Keep public uptime and DC alerts active,
+and continue checking signed-in reads while the main hostname still
+serves DC. End the maintenance snooze if return is abandoned, before
+any route rollback.
 If the forced fence is active, keep DC routes and the API deny in place
 while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
 and `quartz_enabled = false`. Review the interactive plan and reject unrelated
@@ -2725,7 +2727,7 @@ in staging that a caller outside the VPC cannot invoke the direct tag or
 service URL. If any check fails, leave both public routes on the live
 DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
 and perform the verifier, tag, and IAM cleanup below without invoking
-promotion or moving routes. End both paging snoozes if return is abandoned.
+promotion or moving routes. End the maintenance snooze if return is abandoned.
 Do not stop the serving DC app or resume its scheduler while the Cloud Run
 scheduler could be active.
 
@@ -2763,9 +2765,12 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    `RETURN_REVISION` still has 100%, set both `dc_failback.route_health`
    and `dc_failback.route_api` to false in an interactive apply. Just before
    that apply, recheck the [maintenance snooze](#create-a-maintenance-snooze).
-   If it ended, recreate it; if needed, extend it through the approved
-   route apply, propagation, and post-switch check window. Keep public
-   uptime and DC API 5xx unsnoozed. Acknowledge
+   Require an active snooze whose policy list covers every name in the
+   current `maintenance_snooze_policy_names` output through the approved
+   route apply, propagation, and post-switch check window. If it is
+   missing, expired, or has incomplete coverage, recreate it with the
+   full list; if the interval is too short, extend or recreate it.
+   Keep public uptime and DC API 5xx unsnoozed. Acknowledge
    `routes-ready` only after the routes are on Cloud Run. Do not route the
    public API to the maintenance revision during promotion.
 3. Require the helper's HTTPS health check to report `UP` for the exact
@@ -2775,7 +2780,7 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen, confirm the
    maintenance pin is restored, and restore both public routes to the
-   still-running DC app. End both snoozes before applying the route
+   still-running DC app. End the maintenance snooze before applying the route
    rollback; confirm DC health and signed-in reads before investigating.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
