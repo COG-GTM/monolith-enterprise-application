@@ -3055,6 +3055,12 @@ run "route_primary_api_and_health_to_dc" {
   }
 
   override_resource {
+    target          = google_compute_security_policy.app["dc-verification"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-verification" }
+  }
+
+  override_resource {
     target          = google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"]
     override_during = plan
     values          = { id = "projects/snowman-test/global/sslCertificates/predns" }
@@ -3200,6 +3206,7 @@ run "route_primary_api_and_health_to_dc" {
     condition = (
       google_compute_backend_service.dc_api[0].iap[0].enabled &&
       google_compute_backend_service.dc_api[0].security_policy == google_compute_security_policy.app["dc-api"].id &&
+      google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
       one(one(google_compute_backend_service.dc_api[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&
       one(google_compute_backend_service.dc_api[0].tls_settings).sni == var.dc_failback.verification_domain &&
       one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&
