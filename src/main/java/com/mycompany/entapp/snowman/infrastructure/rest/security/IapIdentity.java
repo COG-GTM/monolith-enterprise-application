@@ -22,7 +22,6 @@ import java.text.ParseException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -35,27 +34,26 @@ public class IapIdentity {
     private static final int MAX_TOKEN_AGE_SECONDS = 600 + 2 * CLOCK_SKEW_SECONDS;
 
     private final String audience;
-    private final Set<String> adminEmails;
+    private final Set<String> adminSubjects;
     private final DefaultJWTProcessor<SecurityContext> processor;
 
     @Autowired
     public IapIdentity(@Value("${iap.audience}") String audience,
-                       @Value("${iap.adminEmails}") String adminEmails) throws MalformedURLException {
-        this(audience, adminEmails, JWKSourceBuilder.<SecurityContext>create(PUBLIC_KEYS.toURL()).build());
+                       @Value("${iap.adminSubjects}") String adminSubjects) throws MalformedURLException {
+        this(audience, adminSubjects, JWKSourceBuilder.<SecurityContext>create(PUBLIC_KEYS.toURL()).build());
     }
 
-    IapIdentity(String audience, String adminEmails, JWKSource<SecurityContext> signingKeys) {
+    IapIdentity(String audience, String adminSubjects, JWKSource<SecurityContext> signingKeys) {
         this.audience = audience;
-        this.adminEmails = Arrays.stream(adminEmails.split(","))
+        this.adminSubjects = Arrays.stream(adminSubjects.split(","))
             .map(String::trim)
-            .filter(email -> !email.isEmpty())
-            .map(email -> email.toLowerCase(Locale.ROOT))
+            .filter(subject -> !subject.isEmpty())
             .collect(Collectors.toUnmodifiableSet());
 
         processor = new DefaultJWTProcessor<>();
         processor.setJWSKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.ES256, signingKeys));
         DefaultJWTClaimsVerifier<SecurityContext> claimsVerifier = new DefaultJWTClaimsVerifier<>(audience,
-            new JWTClaimsSet.Builder().issuer(ISSUER).build(), Set.of("iat", "exp", "email"));
+            new JWTClaimsSet.Builder().issuer(ISSUER).build(), Set.of("iat", "exp", "sub"));
         claimsVerifier.setMaxClockSkew(CLOCK_SKEW_SECONDS);
         processor.setJWTClaimsSetVerifier(claimsVerifier);
     }
@@ -66,16 +64,16 @@ public class IapIdentity {
         }
         try {
             JWTClaimsSet claims = processor.process(assertion, null);
-            String email = claims.getStringClaim("email");
+            String subject = claims.getStringClaim("sub");
             Date issuedAt = claims.getIssueTime();
             Date expiration = claims.getExpirationTime();
-            if (email == null || email.isBlank() || issuedAt == null || expiration == null
+            if (subject == null || subject.isBlank() || issuedAt == null || expiration == null
                 || issuedAt.toInstant().isAfter(Instant.now().plusSeconds(CLOCK_SKEW_SECONDS))
                 || !expiration.after(issuedAt)
                 || expiration.toInstant().isAfter(issuedAt.toInstant().plusSeconds(MAX_TOKEN_AGE_SECONDS))) {
                 throw unauthorized();
             }
-            return new Caller(email, adminEmails.contains(email.toLowerCase(Locale.ROOT)));
+            return new Caller(subject, adminSubjects.contains(subject));
         } catch (BadJOSEException | JOSEException | ParseException e) {
             throw unauthorized();
         }
@@ -85,6 +83,6 @@ public class IapIdentity {
         return new ResponseStatusException(HttpStatus.UNAUTHORIZED);
     }
 
-    public record Caller(String email, boolean admin) {
+    public record Caller(String subject, boolean admin) {
     }
 }

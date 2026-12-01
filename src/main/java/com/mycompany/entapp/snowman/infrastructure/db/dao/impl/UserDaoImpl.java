@@ -38,6 +38,7 @@ public class UserDaoImpl implements UserDao {
                 user.setUsername(rs.getString("username"));
                 user.setPassword(rs.getString("password"));
                 user.setEmail(rs.getString("email"));
+                user.setIapSubject(rs.getString("iap_subject"));
                 return user;
             }
         });

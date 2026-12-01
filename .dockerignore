@@ -3,6 +3,3 @@
 !src/
 !src/main/
 !src/main/**
-!docker/
-!docker/liquibase/
-!docker/liquibase/pom.xml

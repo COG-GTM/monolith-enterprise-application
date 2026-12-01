@@ -51,6 +51,9 @@ public class UserHttpUTest {
     private static final String AUDIENCE = "/projects/123/global/backendServices/456";
     private static final String ISSUER = "https://cloud.google.com/iap";
     private static final String OWNER = "owner@example.test";
+    private static final String OWNER_SUBJECT = "accounts.google.com:1001";
+    private static final String ADMIN_SUBJECT = "accounts.google.com:1002";
+    private static final String OTHER_SUBJECT = "accounts.google.com:1003";
 
     private final UserService service = mock(UserService.class);
     private MockMvc mvc;
@@ -59,12 +62,14 @@ public class UserHttpUTest {
     @Before
     public void setUp() throws JOSEException {
         signingKey = new ECKeyGenerator(Curve.P_256).keyID("test-key").generate();
-        IapIdentity identity = new IapIdentity(AUDIENCE, "Admin@Example.test",
+        IapIdentity identity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
-        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service, identity)).build();
+        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service))
+            .addInterceptors(new UserIapInterceptor(identity)).build();
         User user = new User();
         user.setUserId(1);
         user.setEmail(OWNER);
+        user.setIapSubject(OWNER_SUBJECT);
         user.setPassword("never-serialize-this");
         when(service.findUser("1")).thenReturn(user);
     }
@@ -77,6 +82,7 @@ public class UserHttpUTest {
         assertEquals(1, json.path("userId").asInt());
         assertEquals(OWNER, json.path("email").asText());
         assertFalse(json.has("password"));
+        assertFalse(json.has("iapSubject"));
         assertFalse(service.findUser("1").toString().contains("never-serialize-this"));
     }
 
@@ -140,7 +146,7 @@ public class UserHttpUTest {
 
     @Test
     public void deniesNonOwnerEvenIfTheirEmailIsInUpdateBody() throws Exception {
-        String assertion = assertion("other@example.test");
+        String assertion = assertion(OTHER_SUBJECT, "other@example.test");
         mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion))
             .andExpect(status().isForbidden());
         mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion)
@@ -153,17 +159,54 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void deniesReassignedOwnerAndAdminEmailsButHonorsTheOriginalSubject() throws Exception {
+        String reassignedOwner = assertion(OTHER_SUBJECT, OWNER);
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, reassignedOwner))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/user/update").header(ASSERTION_HEADER, reassignedOwner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, reassignedOwner))
+            .andExpect(status().isForbidden());
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, "admin@example.test")))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER_SUBJECT, "new-address@example.test")))
+            .andExpect(status().isOk());
+        verify(service, never()).updateUser(any());
+        verify(service, never()).deleteUser(1);
+    }
+
+    @Test
+    public void emailCannotClaimAnUnboundRecord() throws Exception {
+        service.findUser("1").setIapSubject(null);
+
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, null)))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    public void rejectsSignedAssertionWithoutASubject() throws Exception {
+        mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(null, OWNER)))
+            .andExpect(status().isUnauthorized());
+        verify(service, never()).findUser("1");
+    }
+
+    @Test
     public void adminCanReadAndDeleteAndOwnerCanSubmitPasswordInJson() throws Exception {
-        String admin = assertion("admin@example.test");
+        String admin = assertion(ADMIN_SUBJECT, "admin@example.test");
         mvc.perform(get("/user/1").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
         mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
         mvc.perform(post("/user/update").header(ASSERTION_HEADER, assertion(OWNER))
-                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1,\"password\":\"body-only\"}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":1,\"password\":\"body-only\",\"iapSubject\":\"" + OTHER_SUBJECT + "\"}"))
             .andExpect(status().isOk());
         verify(service).deleteUser(1);
         ArgumentCaptor<User> updated = ArgumentCaptor.forClass(User.class);
         verify(service).updateUser(updated.capture());
         assertEquals("body-only", updated.getValue().getPassword());
+        assertEquals(OWNER_SUBJECT, updated.getValue().getIapSubject());
     }
 
     @Test
@@ -178,14 +221,17 @@ public class UserHttpUTest {
     @Test
     public void createPasswordCanOnlyBeSubmittedInJsonBody() throws Exception {
         mvc.perform(post("/user/create?password=query-value")
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":1}"))
             .andExpect(status().isBadRequest());
         mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .content("password=form-value"))
             .andExpect(status().isUnsupportedMediaType());
         verify(service, never()).createUser(any());
 
         mvc.perform(post("/user/create").contentType(MediaType.APPLICATION_JSON)
+                .header(ASSERTION_HEADER, assertion(OWNER))
                 .content("{\"userId\":1,\"password\":\"body-value\"}"))
             .andExpect(status().isOk());
         ArgumentCaptor<User> created = ArgumentCaptor.forClass(User.class);
@@ -193,14 +239,36 @@ public class UserHttpUTest {
         assertEquals("body-value", created.getValue().getPassword());
     }
 
+    @Test
+    public void authenticatesCreateAndUpdateBeforeParsingInvalidJson() throws Exception {
+        for (String path : new String[]{"/user/create", "/user/update"}) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header(ASSERTION_HEADER, assertion(OWNER))
+                    .contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
+                .andExpect(status().isBadRequest());
+        }
+        verify(service, never()).createUser(any());
+        verify(service, never()).updateUser(any());
+    }
+
     private String assertion(String email) throws JOSEException {
-        return assertion(email, AUDIENCE, ISSUER, Instant.now(), signingKey);
+        return assertion(OWNER_SUBJECT, email);
+    }
+
+    private String assertion(String subject, String email) throws JOSEException {
+        return assertion(subject, email, AUDIENCE, ISSUER, Instant.now(), signingKey);
     }
 
     private String assertion(String email, String audience, String issuer, Instant issuedAt, ECKey key)
             throws JOSEException {
+        return assertion(OWNER_SUBJECT, email, audience, issuer, issuedAt, key);
+    }
+
+    private String assertion(String subject, String email, String audience, String issuer, Instant issuedAt, ECKey key)
+            throws JOSEException {
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(),
-            new JWTClaimsSet.Builder().issuer(issuer).audience(audience).claim("email", email)
+            new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject(subject).claim("email", email)
                 .issueTime(Date.from(issuedAt)).expirationTime(Date.from(issuedAt.plusSeconds(300))).build());
         jwt.sign(new ECDSASigner(key));
         return jwt.serialize();

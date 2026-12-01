@@ -15,6 +15,7 @@ public class User {
     private String username;
     private String password;
     private String email;
+    private String iapSubject;
     private String firstname;
 
     private String lastname;
@@ -51,6 +52,14 @@ public class User {
         this.email = email;
     }
 
+    public String getIapSubject() {
+        return iapSubject;
+    }
+
+    public void setIapSubject(String iapSubject) {
+        this.iapSubject = iapSubject;
+    }
+
     public String getFirstname() {
         return firstname;
     }
@@ -84,6 +93,7 @@ public class User {
             .append(username, user.username)
             .append(password, user.password)
             .append(email, user.email)
+            .append(iapSubject, user.iapSubject)
             .append(firstname, user.firstname)
             .append(lastname, user.lastname)
             .isEquals();
@@ -96,6 +106,7 @@ public class User {
             .append(username)
             .append(password)
             .append(email)
+            .append(iapSubject)
             .append(firstname)
             .append(lastname)
             .toHashCode();
