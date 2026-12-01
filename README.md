@@ -346,6 +346,47 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
+**Before the write freeze**, run `status --verbose` from the digest-pinned
+Liquibase release image against a staging database or a restored DC snapshot,
+not production. Require no pending changesets other than the already-recorded
+repeatable 008. To verify the filenames resolved by the image, run the same
+command against an empty disposable schema so that it lists all changesets,
+then compare each `(ID, AUTHOR, FILENAME)` tuple with the actual DC records.
+For example, in Bash, set `LIQUIBASE_IMAGE` to the release image's immutable
+`image@sha256:...` reference. Set `STAGING_JDBC_URL` and `EMPTY_JDBC_URL` to
+the two test schemas and export credentials that can reach both from the
+container. For IAM authentication, leave the password unset as described
+in the [Liquibase job setup](#liquibase-job).
+
+```bash
+set -euo pipefail
+release_status() {
+  docker run --rm -e "LIQUIBASE_COMMAND_URL=$1" \
+    -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
+    -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
+    -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
+    "$LIQUIBASE_IMAGE" status --verbose
+}
+
+release_status "$STAGING_JDBC_URL"
+release_status "$EMPTY_JDBC_URL" 2>&1 | awk -F '::' 'NF == 3 {
+  sub(/^[[:space:]]+/, "", $1)
+  print $2 "\t" $3 "\t" $1
+}' | LC_ALL=C sort > image-changesets.tsv
+
+mysql --login-path=snowman-dc --database="$DC_SCHEMA" --batch --raw --skip-column-names \
+  -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' \
+  | LC_ALL=C sort > dc-changesets.tsv
+
+test "$(wc -l < image-changesets.tsv)" -eq 14
+diff -u dc-changesets.tsv image-changesets.tsv
+```
+
+Use the DC login path for a read-only query. Stop and resolve any pending
+changeset other than 008, any missing record, or any filename mismatch before
+freezing writes. This check does not replace the Cloud SQL check after DMS
+catches up.
+
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
@@ -444,6 +485,7 @@ private-IP/IAM JDBC URL. With `enableIamAuth=true` and the Cloud SQL socket fact
 omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
 
+<a name="liquibase-job"></a>
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
 Java connector. Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
 to `src/main/resources/db/liquibase-changelog-schema.xml` and set
