@@ -60,6 +60,8 @@
         <property name="maxPoolSize" value="2"/>
         <property name="queueCapacity" value="1000"/>
         <property name="threadNamePrefix" value="domain-events-"/>
+        <property name="waitForTasksToCompleteOnShutdown" value="true"/>
+        <property name="awaitTerminationSeconds" value="10"/>
     </bean>
     <!-- End: Topic for asynchronous events between bounded contexts -->
 
