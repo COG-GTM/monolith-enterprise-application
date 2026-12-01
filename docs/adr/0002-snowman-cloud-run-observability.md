@@ -253,7 +253,7 @@ Before production cutover, demonstrate the one-hour PITR RTO with a
 restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
-Move public health to read-only DC in a separate saved plan without Cloud
+When the read-only DC listener is healthy, move public health to DC in a separate saved plan without Cloud
 Run changes and verify the listener before changing maintenance inputs.
 Set maintenance on and Quartz off in Terraform, then clear both
 attestation inputs before adopting the restored Cloud SQL instance.
@@ -272,6 +272,15 @@ signed-in reads, and Quartz checks; lift the write deny and pass writer
 canaries and their cleanup through the primary IAP hostname while still
 pinned. Then verify that following latest still serves the verified
 revision and repeat health and the signed read before declaring recovery.
+If DC cannot serve health, follow the
+[Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
+Keep both public routes on Cloud Run, skip private tag access and use the
+same API snooze. Verify primary-host health, the serving revision and
+Quartz before lifting the forced deny; the signed API GET still gets 502
+while the deny is live. Run the primary-host signed canaries after the
+forced deny is removed with the write deny still live. DC failback remains
+unavailable until DC is repaired and reverse replication is rebuilt and
+re-attested against the current instance.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
@@ -287,9 +296,9 @@ deny, verify the live GET/HEAD-only policy alongside it. After removing
 the forced deny, require a `return_api_read_only` Cloud Armor 502 for a
 signed write canary and HTTP 200 for a signed GET in staging and
 production once the verified non-maintenance revision is serving. For
-PITR, run these canaries through the primary hostname only. Between forced-deny
-removal and recovery revision rollout, a signed GET still returns maintenance
-HTTP 503. End the PITR snooze after the recovery checks and signed-in reads
+PITR, run these canaries through the primary hostname only. On the healthy-DC
+path, a signed GET still returns maintenance HTTP 503 between forced-deny
+removal and recovery revision rollout. End the PITR snooze after the recovery checks and signed-in reads
 pass, including a fresh monitor pass if configured. On abort, end it without
 waiting for a passing read; keep the applicable fences in place.
 Saved-plan review and live checks, not Terraform,
@@ -353,7 +362,9 @@ admin or writer grants. Its fixed job sends only GET to `/health` and
 the exact expected revision. The DC unsigned-read concurrency limit
 does not apply to the Cloud Run verifier. HTTP 503 still fails that
 execution; investigate and rerun the same fixed job within the deadline,
-leaving routes and fences unchanged. Neither check replaces
+leaving routes and fences unchanged. The `--operator-verified` helper
+receives the approved verifier digest and the adopted Cloud SQL instance
+name from Terraform. Neither check replaces
 the Quartz check. Drain DC Quartz before fencing DC and capturing the final boundary.
 The operator-managed DMS job to a fresh Cloud SQL target must show zero
 lag, no errors, full DC GTID containment and destination application
@@ -377,7 +388,8 @@ After the rollback window closes and DC failback resources and migration
 controls are cleared, `reverse_replica_retired = true` permits normal API and
 Quartz operation without a live reverse channel. The Cloud Run SLOs,
 burn alerts, public uptime, and configured main-host paging and maintenance
-snooze coverage remain in place. The DC verification synthetic and DC
+snooze coverage remain in place. Keep the production API throttle
+configured even with all fences off. The DC verification synthetic and DC
 API paging policy are no longer needed.
 For [PITR after DC retirement](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement),
 leave retirement set and put the method-specific write deny in place
@@ -385,7 +397,9 @@ before adopting the instance. Keep DC routes, failback fences and private
 tag access disabled; verify through the primary hostname. Reconcile commits
 after the restore point or record the data owner's approval of any loss.
 Remove former-primary tags and verify former-primary revisions and schedulers
-are drained before enabling Quartz.
+are drained before enabling Quartz. If the former primary is unreachable,
+record post-drain metrics and logs and prove no workload connector path
+remains in lieu of live Quartz table checks.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
 count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend
