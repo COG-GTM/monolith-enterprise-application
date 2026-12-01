@@ -2577,7 +2577,8 @@ run "failback_prepares_dc_without_switching_health" {
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "DC listener access log") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "while return tag access is prepared or private") &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "X-Snowman-Health-Origin: cloud-run") &&
-      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "aggregate 60-per-60-second Cloud Armor throttle") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "HTTP 429 on either the Cloud Run or DC health backend") &&
+      strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "aggregate 60-per-60-second throttle per backend") &&
       alltrue([for alert in google_monitoring_alert_policy.slo_burn :
         strcontains(one(alert.documentation).content, "maintenance_snooze_policy_names") &&
         strcontains(one(alert.documentation).content, "applied both marker transactions")
