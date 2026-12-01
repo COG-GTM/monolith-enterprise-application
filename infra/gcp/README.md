@@ -329,11 +329,14 @@ DNS/TLS, app, database and Slack destination are ready:
    In a controlled staging window, before the maintenance failure can open
    an incident, set `iap_synthetic_probe_paging_enabled = true` and apply
    with the approved staging Slack channel. Verify that the live main
-   policy has that channel attached and is enabled and unsnoozed. If an incident is
-   already open, disable the policy, verify the incident is closed, then
-   re-enable the policy with the channel still attached. If maintenance
-   is already serving, use the same reset to test a new incident without
-   leaving maintenance.
+   policy is enabled and unsnoozed with that channel attached. If an
+   incident is already open, disable the staging policy to stop evaluation,
+   then acknowledge and explicitly close the incident in Cloud Monitoring.
+   If it is still receiving observations, wait until they stop and retry
+   closure. Disabling the policy does not close the incident. Verify it is
+   closed before re-enabling the policy with the channel still attached.
+   Use this reset if maintenance is already serving; do not leave maintenance
+   to get a fresh incident.
    With `dc_failback.route_api = false` and staging DNS pointing only to
    the staging load balancer IPv4, use the maintenance revision's
    `GET /app/info` response as the expected failure; leave IAP grants
@@ -3760,8 +3763,10 @@ If either delta is unaccounted for, stop and preserve DC untouched.
 Before rebuilding DC reverse replication, complete step 2 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
 the priority-10 write deny on the primary and any configured pre-DNS
-Cloud Run API policies. Keep the priority-0 deny live through the rebuild
-and re-attestation.
+Cloud Run API policies. In either rollback-window PITR path, installing
+this write deny does not require a completed probe DNS handoff. Keep the
+DC API route off. On the healthy-DC path, keep the priority-0 deny live
+through the rebuild and re-attestation.
 
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the

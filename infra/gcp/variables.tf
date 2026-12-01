@@ -708,17 +708,14 @@ variable "iap_synthetic_probe_dns_handoff_verified" {
 
   validation {
     condition     = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !local.iap_probe_post_handoff || var.iap_synthetic_probe_dns_handoff_verified
-    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC, applying the return write fence, or after closing the rollback window."
+    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC or after closing the rollback window."
   }
 }
 
 locals {
   production_iap_probe_handoff_ready = var.deployment_environment != "production" || length(local.iap_probe) == 0 || var.iap_synthetic_probe_dns_handoff_verified
 
-  iap_probe_post_handoff = (
-    try(var.dc_failback.route_api, false) || var.return_api_read_only ||
-    !var.rollback_window_open
-  )
+  iap_probe_post_handoff = try(var.dc_failback.route_api, false) || !var.rollback_window_open
 }
 
 variable "manage_app_iap_settings" {

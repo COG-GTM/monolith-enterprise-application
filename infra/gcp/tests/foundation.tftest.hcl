@@ -2025,6 +2025,73 @@ run "allow_targeted_production_pitr_deny_without_probe_handoff" {
   }
 }
 
+run "allow_production_healthy_dc_pitr_write_deny_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+    return_api_read_only                      = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      route_api               = false
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "request.method != 'GET' && request.method != 'HEAD'"
+    )
+    error_message = "Healthy-DC PITR must install the write deny under priority 0 before the probe DNS handoff."
+  }
+}
+
+run "allow_production_cloud_run_only_pitr_write_deny_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+    return_api_read_only                      = true
+    pitr_cloud_run_only                       = true
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "request.method != 'GET' && request.method != 'HEAD'"
+    )
+    error_message = "Cloud Run-only PITR must install the write deny under priority 0 before the probe DNS handoff."
+  }
+}
+
 run "reject_targeted_production_database_fence_without_probe_handoff" {
   command = plan
 
