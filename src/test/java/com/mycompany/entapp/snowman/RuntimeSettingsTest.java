@@ -68,7 +68,7 @@ public class RuntimeSettingsTest {
     public void jdbcUrlRequiresMySqlHost() {
         var env = new HashMap<>(SETTINGS);
         for (String url : new String[]{"jdbc:mysql:invalid", "jdbc:mysql:///snowman", "jdbc:mysql://h1,,h2/db",
-                "jdbc:mysql://user:secret@db/db", "jdbc:postgresql://db/snowman"}) {
+                "jdbc:mysql://user:secret@db/db", "jdbc:postgresql://db/snowman", "jdbc:mysql://db/snowman?x=%zz"}) {
             env.put("JDBC_URL", url);
             var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.database(env));
             assertEquals("JDBC_URL must use jdbc:mysql:// with a host", error.getMessage());

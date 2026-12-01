@@ -66,17 +66,21 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         if (!url.startsWith("jdbc:mysql://")) {
             throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
         }
+        boolean valid;
         try {
-            var hosts = ConnectionUrlParser.parseConnectionString(url).getHosts();
-            if (url.indexOf('#') < 0 && !hosts.isEmpty() && hosts.stream().allMatch(
+            var parsed = ConnectionUrlParser.parseConnectionString(url);
+            var hosts = parsed.getHosts();
+            parsed.getProperties();
+            valid = url.indexOf('#') < 0 && !hosts.isEmpty() && hosts.stream().allMatch(
                     host -> host.getHost() != null && !host.getHost().isBlank()
-                            && host.getUser() == null && host.getPassword() == null)) {
-                return new Database(url, required(env, "JDBC_USERNAME"), required(env, "JDBC_PASSWORD"));
-            }
-        } catch (WrongArgumentException e) {
+                            && host.getUser() == null && host.getPassword() == null);
+        } catch (WrongArgumentException | IllegalArgumentException e) {
             throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
         }
-        throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
+        if (!valid) {
+            throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
+        }
+        return new Database(url, required(env, "JDBC_USERNAME"), required(env, "JDBC_PASSWORD"));
     }
 
     private static String brokerUrl(Map<String, String> env) {
