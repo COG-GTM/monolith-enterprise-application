@@ -382,11 +382,20 @@ DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
 
-If rolling back changeset 007, stop the upgraded build or replace it with
-a schema-compatible build before dropping `user.iap_subject`. Confirm
-no upgraded instance can still reach the database, including instances
-serving probes or direct requests, and prevent their restart. Pausing
-writes is not enough: health checks and `findUser` read the column.
+If rolling back changeset 007, freeze changes to IAP bindings and record
+`SELECT COUNT(*) FROM user WHERE iap_subject IS NOT NULL;` before rollback.
+Stop the upgraded build or replace it with a schema-compatible build
+before any rollback that can drop `user.iap_subject`. Confirm no upgraded
+instance can still reach the database, including instances serving probes
+or direct requests, and prevent their restart. Pausing writes is not
+enough: health checks and `findUser` read the column.
+
+With bindings present, 007 retains the column, its unique index, and its
+bindings. Verify the retained schema and rerun the binding count; it must
+be unchanged before reopening traffic. If the initial count was zero and
+007 dropped the column, verify its absence and verify a zero binding count
+after reapplying 007, before restarting the upgraded build. Never roll back
+through changeset 004 on a live database: its rollback truncates the user table.
 
 **Harden the DC listener before the write freeze.** After the schema changes
 and backfill, identify and notify direct Jetty readers and writers. Start the
@@ -424,6 +433,13 @@ separate ingress path that cannot reach unauthenticated writer routes.
 Verify the effective rules against the output, confirm connectivity from
 the approved sources and rejection from an unlisted source, and stop if
 the rules or checks do not match.
+
+Before moving writers, inventory client and project readers on the old
+listener and verify that each has moved to an approved replacement
+serving its routes. The verification hostname does not serve these routes.
+The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
+hardened app does not evict the old instance's cached clients and projects.
+Block the writer move until those readers have left the old listener.
 
 Before retiring the old listener, move legacy `/user` writers to that
 private hostname and port, not the IAP verification hostname. This legacy
@@ -493,10 +509,14 @@ Before promotion, keep `cutover_reverse_replication_verified = false`,
 defaults). Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
-not just the traffic target. A Terraform update does not change old
-revisions; stop or isolate noncompliant revisions and verify that they
-cannot connect before proceeding. Keep these settings until the DC
-reverse-replication check below passes.
+not just the traffic target. Revision settings are immutable: changing
+the Terraform template minimum only creates a new revision. Deploy a
+safe replacement first, then remove all traffic and tags from every
+unsafe revision and delete it. Re-read the service's traffic and tags
+and the Cloud Run revision inventory and check the retired revisions'
+instance counts (`run.googleapis.com/container/instance_count`). Block
+promotion until all unsafe revisions are gone and none are still running.
+Keep the safe settings until the DC reverse-replication check below passes.
 
 Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
@@ -819,8 +839,13 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    row as a canary; doing so would remove the writer's IAP subject binding.
    Stop the handoff if any required check fails. The live writer canary
    has not been exercised.
-   Close the unauthenticated DC writer port at cutover; do not leave it
-   open as a fallback.
+   Before closing the unauthenticated DC writer port, require every caller
+   using the hardened private listener to make a successful authorized call
+   on the Cloud Run IAP API for each route it uses, not just `/user`.
+   An unverified caller blocks port closure and cutover sign-off. Keep DC
+   in maintenance with writes blocked while resolving failures; do not
+   use the private listener as a write fallback. Close the port only after
+   all callers pass.
 
 ### First staging rollout after ARB approval
 
