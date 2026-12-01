@@ -66,6 +66,15 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.app.address
 }
 
+output "browser_writer_canary_endpoint" {
+  description = "Isolated listener IPv4 address (never publish in DNS) and IAP audience for final-hostname browser writer canaries."
+  sensitive   = true
+  value = local.browser_canary_audience == null ? null : {
+    ip_address   = one(google_compute_global_address.browser_canary).address
+    iap_audience = local.browser_canary_audience
+  }
+}
+
 output "dc_verification_endpoint" {
   description = "DNS A record to create and managed certificate to verify for the DC verification hostname, or null when disabled."
   value = local.dc_verification_domain == null ? null : {

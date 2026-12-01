@@ -181,18 +181,19 @@ their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
 `--noproxy '*'`. Keep the write deny active. A missing or failed read
 blocks cutover; the pre-DNS hostname is for canaries only.
-Cutover with browser writers is blocked until a principal-scoped control
-on the final primary hostname is implemented and passes the staging
-rehearsal in [cutover step 7](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
-The existing priority-10 deny cannot distinguish canary identities from
-other IAP users. Do not start the production freeze or clear the deny to
-run browser canaries. Rehearse switching to the scoped control without
-an unrestricted interval: ordinary signed-in writes must still receive
-the logged priority-10 502 with no database change, while approved
-browser writes from the real origin must succeed with backend and
-disposable database evidence. A pre-DNS write, a client-supplied identity
-header or an IP allowlist alone cannot satisfy this gate. Lift the deny
-only after the applicable canaries and post-DNS checks pass. Browser admins run a
+Cutover with browser writers is blocked until the separate
+[isolated IAP browser listener](../../infra/gcp/README.md#isolated-final-hostname-browser-writer-canaries)
+passes staging rehearsal for first cutover and re-cutover. It uses the
+final hostname on a separate IP and is closed by default; never publish
+that IP in DNS. Keep the public priority-10 fence active while opening
+the isolated listener. Ordinary signed-in writes via normal DNS must
+receive the matching priority-10 502 and deny log with no database change.
+Unapproved users must also be denied by IAP on the isolated listener.
+Require approved browser writes from the real origin to succeed with
+backend and disposable database evidence. A pre-DNS write, a client-supplied
+header or an IP allowlist alone cannot satisfy this gate. Close and verify
+the isolated listener before lifting the public deny, after all applicable
+canaries and post-DNS checks pass. Browser admins run a
 separate final-host delete canary in step 7
 from the real origin on the primary hostname. Owner-only browser writers
 prove self-delete with a dedicated non-admin identity in isolated staging;
@@ -216,8 +217,12 @@ After promotion, the cutover operator named in
 `liquibase_status_operator_member` runs the fixed status job without
 overrides and reads its logs through the status-only view with conditional
 `roles/logging.viewAccessor`, not project-wide log access. An approved
-principal outside CI uses the dedicated Liquibase executor for the guarded
-update. CI publishes the reviewed digest but cannot execute either job.
+principal outside CI uses the dedicated Liquibase executor: check the stored
+job against the reviewed baseline, update only the image to the approved
+digest, recheck, and execute the checked v2 etag without overrides. CI
+publishes the reviewed digest and stops; it cannot act as the Liquibase
+runtime, update the job, or execute either job. A separate CI publisher
+identity has job-scoped read-only access to verify the execution record.
 Both jobs pin the entrypoint and arguments in
 Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
 to verify the live job against the reviewed baseline before execution.
@@ -388,10 +393,11 @@ Verify the rebuilt reverse channel, new GTID boundary, zero lag, both marker GTI
 DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. After re-attestation, remove only the priority-0
 deny, leaving the verified write deny in place for normal-mode health,
-signed-in reads, and Quartz checks; lift the write deny and pass writer
-canaries and their cleanup through the primary IAP hostname while still
-pinned. Then verify that following latest still serves the verified
-revision and repeat health and the signed read before declaring recovery.
+signed-in reads, and Quartz checks. Run the PITR write canary and cleanup
+on the isolated IAP listener using the final primary hostname while the
+public priority-10 deny stays live. Close the isolated listener, verify
+that following latest still serves the verified revision, and repeat
+health, the signed read, and the public deny evidence before lifting the deny.
 If DC cannot serve health, do not move public health to DC or open private
 tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
@@ -439,7 +445,8 @@ both a signed project-delete GET and a signed non-GET write. Verify
 and `denied_by_security_policy`. During return, collect both logs on the
 primary and on pre-DNS only if configured for return. If `predns_hostname`
 is unset or retired, skip the pre-DNS probes, temporary logging, and
-evidence. For PITR, use the primary hostname only.
+evidence. For PITR, use the primary hostname only and use the isolated
+listener for the write canary even if routine browser writers are absent.
 Require HTTP 200 for an ordinary signed GET once the verified
 non-maintenance revision is serving. On the healthy-DC
 path, a signed GET still returns maintenance HTTP 503 between forced-deny
@@ -588,6 +595,11 @@ unknown loss; an unknown boundary requires approval for unbounded loss.
 If the former primary is unreachable,
 record post-drain metrics and logs and prove no workload connector path
 remains in lieu of live Quartz table checks.
+If an unattested probe is already deployed, keep bootstrap enabled until a
+fresh pass on the pinned recovery revision while the public deny is live.
+Clear bootstrap, attest, and enable paging in the deny-lift plan. If the
+first probe was never deployed, defer its inputs and bootstrap until normal
+service returns.
 The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
 count against the availability SLO and can fire the Cloud Run API backend
 5xx policy outside the snooze. Edge rejections do not reach the backend
@@ -662,6 +674,11 @@ Jetty listens only on loopback and that the TLS listener overwrites
 `X-Forwarded-Proto` and `X-Forwarded-Host` with the validated public HTTPS
 origin instead of relaying client-supplied values. Repeat these checks
 when switching the listener's upstream.
+Before the caller backfill, verify each legacy TLS listener entry point
+denies an unsigned disposable `DELETE /user/{id}/delete` without forwarding
+to Jetty or changing the row or its `iap_subject`. A Jetty response is not
+evidence of the listener deny. Keep the block through freeze and rollback
+while bindings exist.
 Require public `/health` to stay HTTP 200 with `status: UP`. Verify from the
 Quartz tables and DC row-based binlog that the surviving peer clears the
 exact stranded row without replaying the interrupted scheduled run.

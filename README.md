@@ -147,8 +147,9 @@ restore from backup instead.
 
 For Cloud SQL, use a reviewed forward changeset through the
 [guarded Liquibase flow](infra/gcp/README.md#liquibase-job-drift-gate).
-CI publishes the reviewed image by digest; the separate executor runs the
-stored `update` job only after it passes `liquibase-job.jq`. If data was lost, use
+CI pushes the reviewed image to Artifact Registry and records its digest;
+the separate executor updates the job to that digest and runs it only after
+the stored configuration passes `liquibase-job.jq`. If data was lost, use
 [PITR during the rollback window](infra/gcp/README.md#outage-forced-failback-fence)
 or [PITR after DC retirement](infra/gcp/README.md#recover-with-pitr-after-dc-retirement).
 Do not run `liquibase:rollback` against Cloud SQL.
