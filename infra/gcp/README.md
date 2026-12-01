@@ -263,10 +263,15 @@ before starting DMS. Do not run a full apply during migration.
    by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
    `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
    uses live load-balancer traffic, so it does not detect outages with no
-   requests. Review incidents in Cloud Monitoring. Before cutover, set
+   requests. Load-balancer request metrics can take up to 210 seconds to
+   appear after sampling. Time to page is roughly the configured duration
+   plus metric lag, with additional time possible for evaluation and
+   notification delivery. Review incidents in Cloud Monitoring. Before cutover, set
    `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
    and apply the configuration; the default empty list sends no notifications.
+   In staging, generate a sustained 5xx rate above the threshold and measure
+   time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
