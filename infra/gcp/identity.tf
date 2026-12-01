@@ -171,7 +171,7 @@ resource "google_cloud_run_v2_service_iam_member" "iap" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "public" {
-  count    = var.return_tag_access == "disabled" ? 1 : 0
+  count    = var.return_tag_access == "disabled" && google_cloud_run_v2_service.app.default_uri_disabled ? 1 : 0
   location = google_cloud_run_v2_service.app.location
   name     = google_cloud_run_v2_service.app.name
   role     = "roles/run.invoker"

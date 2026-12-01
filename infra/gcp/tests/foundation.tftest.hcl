@@ -4,6 +4,11 @@ mock_provider "google" {
     defaults        = { number = "123456789012" }
   }
 
+  mock_data "google_cloud_run_v2_service_iam_policy" {
+    override_during = plan
+    defaults        = { policy_data = "{\"bindings\":[]}" }
+  }
+
   mock_resource "google_compute_backend_service" {
     override_during = plan
     defaults        = { generated_id = 987654321 }
@@ -957,6 +962,25 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     )
     error_message = "When CI is also the designated operator, only the CI resource may manage the job grant."
   }
+}
+
+run "reject_private_return_tag_while_live_public_invoker_exists" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "private"
+  }
+
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values = {
+      policy_data = jsonencode({ bindings = [{ role = "roles/run.invoker", members = ["allUsers"] }] })
+    }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
 }
 
 run "verify_return_revision_while_blocking_api_writes" {

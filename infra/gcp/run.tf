@@ -1,3 +1,10 @@
+data "google_cloud_run_v2_service_iam_policy" "return_tag_access" {
+  count    = var.return_tag_access == "private" ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = local.snowman_name
+}
+
 resource "google_cloud_run_v2_service" "app" {
   name                 = local.snowman_name
   location             = var.region
@@ -8,6 +15,14 @@ resource "google_cloud_run_v2_service" "app" {
 
   lifecycle {
     ignore_changes = [template[0].containers[0].image]
+
+    precondition {
+      condition = var.return_tag_access != "private" ? true : try(alltrue([
+        for binding in jsondecode(one(data.google_cloud_run_v2_service_iam_policy.return_tag_access).policy_data).bindings :
+        !contains(binding.members, "allUsers")
+      ]), false)
+      error_message = "Apply return_tag_access = \"prepared\" first and verify the public invoker is gone before enabling the default URI."
+    }
 
     precondition {
       condition     = var.broker_secret_versions != null
