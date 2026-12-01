@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `ef773e3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef773e3)
+[#96 at `c411a7e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c411a7e)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -881,15 +881,20 @@ Before switching either consumer, inventory publishers on the deployed
 Use producer connections on every broker serving those queues (DC and any
 GCE rehost) and consult the queue owners. Verify each publisher delivers
 the same message to the matching Pub/Sub topic, directly or via a
-JMS-to-Pub/Sub bridge. For each bridged publisher, the production consumer
-must decode a bridged message and match its full body to what the publisher
+JMS-to-Pub/Sub bridge. A bridge reads its own copy of each send, for
+example via an ActiveMQ composite destination that forwards to the live
+queue and a separate bridge queue. It must never consume the live payroll
+or invoice queue while any JMS consumer still reads it, because they
+would compete for messages. For each bridged publisher, the production
+consumer must decode a bridged message and match its full body to what the publisher
 sent over JMS. Verify that `JMSCorrelationID` becomes `correlationId` and
 every publisher-set JMS property is carried as a same-name Pub/Sub
 attribute. Missing publisher or parity evidence blocks that queue's switch.
-The last JMS consumer switches only if both conditions hold: first, every
-JMS send to the queue is stopped or bridged to the matching Pub/Sub topic,
+The last JMS consumer starts Pub/Sub consumption only if both conditions
+hold: first, every JMS send to the queue is stopped or bridged to the matching Pub/Sub topic,
 including Snowman's own `both` dual-publish sends; second, the queue is empty
-on every serving broker or its backlog has been bridged to the topic.
+on every serving broker or its backlog is bridged to the matching topic
+after the last JMS consumer has stopped reading the queue.
 Bridging the backlog does not satisfy the first condition. Before switching,
 recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its

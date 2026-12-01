@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `ef773e3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef773e3)
+[#96 at `c411a7e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c411a7e)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -368,20 +368,28 @@ Before switching either consumer, inventory publishers on the actual
 Use producer connections on every broker serving those queues (DC and any
 GCE rehost) and consult the queue owners; Snowman's configuration alone is
 not sufficient. Confirm delivery of the same message on the matching Pub/Sub
-topic from every publisher, directly or via a JMS-to-Pub/Sub bridge. For
+topic from every publisher, directly or via a JMS-to-Pub/Sub bridge. A
+bridge reads its own copy of each send, for example from an ActiveMQ
+composite destination that forwards to both the live queue and a separate
+bridge queue. Never let a bridge consume from a live payroll or invoice
+queue while any JMS consumer still reads it: it would compete with those
+consumers and take messages they would otherwise receive. For
 each bridged publisher, the production consumer of that queue must decode
 a bridged message and match its full body to what the publisher sent over
 JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
 and every publisher-set JMS property as a same-name Pub/Sub attribute.
 Missing publisher or parity evidence blocks the switch for that queue.
-Before switching a queue's last JMS consumer, require both conditions in order:
+Before a queue's last JMS consumer starts Pub/Sub consumption, require both
+conditions in order:
 
 1. Verify every JMS send to that queue is stopped or bridged to the matching
    Pub/Sub topic, including Snowman's own `both` dual-publish sends.
-2. Verify the queue is empty on every broker serving it or its backlog has
-   been bridged to the matching topic. Bridging the backlog does not satisfy
-   the first condition. Recheck every broker for new unhandled messages
-   immediately before switching; if any appear, repeat the drain and recheck.
+2. Verify the queue is empty on every broker serving it or bridge its
+   remaining backlog to the matching topic only after the last JMS
+   consumer has stopped reading the queue. Bridging the backlog does
+   not satisfy the first condition. Recheck every broker for new unhandled
+   messages immediately before switching; if any appear, repeat the drain
+   and recheck.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
 no later than the earliest of the time it stopped reading JMS, the first direct
