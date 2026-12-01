@@ -5,7 +5,9 @@
  */
 package com.mycompany.entapp.snowman.domain.user.service.impl;
 
+import com.mycompany.entapp.snowman.domain.event.DomainEvent;
 import com.mycompany.entapp.snowman.domain.event.DomainEventPublisher;
+import org.mockito.ArgumentCaptor;
 import com.mycompany.entapp.snowman.domain.user.model.User;
 import com.mycompany.entapp.snowman.domain.user.repository.UserRepository;
 import com.mycompany.entapp.snowman.domain.user.service.UserService;
@@ -64,9 +66,14 @@ public class UserServiceImplUTest {
 
         Mockito.doNothing().when(userRepository).saveUser(user);
 
-        userService.createUser(user);
+        userService.updateUser(user);
 
         Mockito.verify(userRepository, Mockito.times(1)).saveUser(user);
+        ArgumentCaptor<DomainEvent> event = ArgumentCaptor.forClass(DomainEvent.class);
+        Mockito.verify(domainEventPublisher).publish(event.capture());
+        assertEquals("user", event.getValue().getContext());
+        assertEquals(DomainEvent.Type.UPDATED, event.getValue().getType());
+        assertEquals(1, event.getValue().getAggregateId());
     }
 
     @Test
