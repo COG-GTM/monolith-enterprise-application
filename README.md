@@ -834,8 +834,12 @@ require removing former-primary tags and
 verifying the revision and scheduler drain before recording the final
 commit boundary, reconciling, or enabling Quartz. If the former primary is
 unreachable, record drain and no-connector evidence instead of live Quartz
-table checks. On the Cloud Run-only and post-retirement paths, an unknown
-final boundary requires recorded data-owner approval of the unbounded loss.
+table checks. Do not stage a Quartz-enabled recovery revision before
+the verified drain, even with no traffic. Healthy-DC reconciliation
+includes commits from the former primary's final post-drain GTID set,
+not just those applied on DC. An unknown boundary or unreadable
+post-restore transaction requires explicit, recorded data-owner approval
+of the unknown loss.
 If a PITR canary POST gets no response, restore the write deny, drain
 in-flight writes, and rerun the exact-name lookup. Never retry the POST.
 Keep production CI
@@ -891,7 +895,9 @@ Do not grant admin for this check. Self-update is not a pass criterion:
 `saveUser` is unimplemented.
 Use gated saved plans for targeted reverse-replication database work and
 its DB IAM dependencies, the [outage-forced API fence](docs/migration/cloud-run-releases.md#dc-failback),
-the [health-only DC route switch](docs/migration/cloud-run-releases.md#dc-failback),
+the two rollback-window PITR health-only handoffs
+[to DC](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
+or [back to Cloud Run](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health),
 and the [return API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
 Use interactive applies for other Cloud Run or routing changes. For
 database-only applies, keep CI paused from before planning until both live image
@@ -1104,7 +1110,7 @@ Before deploying the Cloud Run maintenance revision, pass the
 [read-only DC listener, health, and IAP read checks](docs/migration/cloud-run-releases.md#dc-failback).
 Pass the [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
 Before changing maintenance inputs, move public health to read-only DC in
-its own reviewed saved plan with no Cloud Run service or revision change.
+its own reviewed interactive apply with no Cloud Run service or revision change.
 Verify health on the primary and any pre-DNS hostname before fencing
 either path. Start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
@@ -1177,11 +1183,15 @@ leave public uptime and DC alerts active.
    removed reader gets an IAP-generated HTTP 403 and an approved
    migration operator still gets HTTP 200.
 6. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for DC access-log proof and the API switch acceptance checks. Once the
-   primary API route is verified on DC, keep routine writers paused and
+   for DC access-log proof and the API switch acceptance checks. Verify
+   the public DC API's non-GET/HEAD deny and isolate the temporary writer
+   backend to one dedicated IAP principal before switching the API to DC.
+   Once the route is verified on DC, keep routine writers paused and
    run the [write canary and cleanup](docs/migration/cloud-run-releases.md#dc-failback-write-canary)
-   on the primary API hostname using approved programmatic IAP access,
-   not on the verification hostname. If post-switch verification fails, freeze DC
+   only on the temporary writer hostname as that principal. Remove the
+   backend and its grants after exact-row cleanup and verify the route
+   is gone before lifting the public deny in a separate apply.
+   If post-switch verification fails, remove the canary route, freeze DC
    writes and end any active failback snoozes before restoring the API
    route to Cloud Run. Confirm its API 5xx and main signed-in IAP paging
    policies are enabled and unsnoozed. Keep public health on DC and the

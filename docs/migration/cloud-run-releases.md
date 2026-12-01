@@ -164,7 +164,9 @@ failback is still in progress.
 
 Use refreshed saved plans for targeted reverse-replication database work,
 including recovery and its Cloud SQL IAM dependencies, the
-[outage-forced API fence and health-only DC route switch](#dc-failback), and the
+[outage-forced API fence](#dc-failback), the two rollback-window PITR
+health-only handoffs [to DC](#pitr-during-the-rollback-window) and
+[back to Cloud Run](#recover-when-dc-cannot-serve-health), and the
 [return API fence handoff](#hand-off-the-cloud-run-api-fence). Other Cloud
 Run or routing changes require interactive Terraform applies. For targeted
 reverse-replication database work, before planning,
@@ -1129,10 +1131,10 @@ Stop before entering Cloud Run maintenance if any check fails.
 
 With DC still read-only and Quartz off, set only
 `dc_failback.route_health = true` with `dc_failback.route_api = false`.
-Save and review a separate plan before changing the maintenance inputs.
+Review a separate interactive plan before changing the maintenance inputs.
 Require only exact `/health` routing and its URL-map tests to change,
 with no Cloud Run service or revision change. Apply only that reviewed
-plan. Require unauthenticated HTTP 200/UP on the primary
+plan interactively. Require unauthenticated HTTP 200/UP on the primary
 hostname and any configured `predns_hostname`; match a unique non-secret
 User-Agent, Host and exact path in a fresh DC listener log for each.
 Do not apply either fence until these checks pass. Keep health on DC.
@@ -1323,14 +1325,22 @@ Before any reseed or channel reset, stop the DC reverse-replication
 channel and confirm it is idle: both replication threads are stopped, no
 queued relay work remains, and channel status shows no active apply.
 Only then capture the executed GTID sets on fenced DC and restored Cloud
-SQL. Record
+SQL. With former-primary writes stopped, capture its final executed GTID
+set if reachable. Record
 `GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and verify a
 backup preserving the DC data and available binlogs for that difference.
-With the DBA and data owner, reconcile or reapply the newer DC commits
-to restored Cloud SQL while writers remain fenced, and verify the data
-against the preserved copy. Never mark unapplied GTIDs as executed. An
-unaccounted difference stops recovery with DC untouched; discarding later
-transactions is an owner decision outside this runbook.
+Separately identify commits absent from both DC and the restore with
+`GTID_SUBTRACT(GTID_SUBTRACT('<FORMER_PRIMARY_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>'), '<DC_EXECUTED_GTID_SET>')`.
+Preserve the former primary's available binlogs or exports for that
+delta; the DC backup cannot account for commits that never replicated.
+With the DBA and data owner, reconcile or reapply valid changes from both
+deltas under the write fences and verify against the preserved evidence.
+Never mark unapplied GTIDs as executed. If the former-primary boundary
+is unavailable or a post-restore-point transaction cannot be read and
+reconciled, record the evidence gap and any affected GTIDs as unknown
+loss. Require explicit, recorded data-owner approval for unknown loss or
+any unrecovered valid commit before continuing or reseeding DC. Otherwise
+stop with DC untouched.
 
 Before leaving maintenance or enabling Quartz, rebuild DC replication
 from a consistent seed and fresh GTID boundary on reconciled Cloud SQL,
@@ -1354,8 +1364,9 @@ Require the verified read-only DC health route before setting
 `return_tag_access` to `prepared` or `private`. Keep health on DC until
 tag access is `disabled` and the public Cloud Run invoker is restored.
 Adapt the [tagged return checks](#verify-the-private-return-tag)
-to the restored target: stage the approved digest with no traffic,
-maintenance off, and Quartz enabled; verify the exact revision, database
+to the restored target: only after the verified drain and reconciliation,
+stage the approved digest with no traffic, `MAINTENANCE_MODE=false`, and
+`QUARTZ_ENABLED=true`; verify the exact revision, database
 target, and Quartz startup through the private tag and pinned verifier.
 Pin 100% of Cloud Run traffic to the verified recovery revision by name,
 remove the temporary tag and verifier access, and restore public health
@@ -1393,8 +1404,9 @@ Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when
    Use any available DC evidence without overwriting DC. Do not retire
    the replica or repeat IAM restoration.
 3. Install and verify the priority-10 write deny with priority 0 still
-   live. Stage the approved normal-mode revision with no traffic and no
-   tag, then pin it by name under priority 0. Leave Terraform in
+   live. After the drain and reconciliation checks pass, stage the approved
+   digest with `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=true`, no traffic and
+   no tag, then pin it by name under priority 0. Leave Terraform in
    maintenance with Quartz off until the forced deny is removed. Verify
    the serving revision, restored database target, exact public health
    and Quartz check-ins. In the separate fence handoff apply, remove
@@ -1520,7 +1532,8 @@ report that exact maintenance revision UP.
 
 Complete the [former-primary drain checks](#verify-the-former-primary-drain)
 and [reconcile through the final commit boundary](#reconcile-through-the-final-commit-boundary).
-Only then stage the approved normal-mode digest with Quartz on and no traffic.
+Only then stage the approved digest with `MAINTENANCE_MODE=false`,
+`QUARTZ_ENABLED=true` and no traffic.
 Check the resolved digest, database target and runtime settings before
 pinning it by name under the write deny. Complete the
 [primary-host PITR checks and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname)
@@ -1541,7 +1554,11 @@ check-ins or live fired triggers. If it is unreachable, record the
 post-drain Cloud Run metrics and logs and verify there is no remaining
 workload connector path: grants are scoped only to the restored instance
 with no equivalent inherited access, or the former primary is stopped.
-Keep Quartz off if drain evidence is missing.
+On all PITR paths, stop if drain evidence is missing. Do not create a
+Quartz-enabled recovery revision before the drain is verified, even
+with `--no-traffic`: a tagged or traffic-referenced revision with a
+revision-level minimum instance and always-allocated CPU can start its
+scheduler without an HTTP request.
 
 #### Reconcile through the final commit boundary
 
@@ -1553,16 +1570,27 @@ commit from the restore point through the boundary, including late Quartz
 commits. Reconcile or reapply valid changes, verify against the preserved
 evidence and recheck if coverage is incomplete. Do not blindly replay the
 transaction that triggered recovery. Any unrecovered valid commit needs
-recorded data-owner approval. If the boundary cannot be established,
-record what could not be verified and stop unless the data owner
+recorded data-owner approval. An unreadable post-restore-point transaction
+is unknown loss even with a known final boundary. Record its affected
+GTID or binlog position and stop until the data owner explicitly approves
+that unknown loss and the approval is recorded. If the boundary cannot
+be established, record what could not be verified and stop unless the data owner
 explicitly approves the unbounded loss beyond the verified evidence.
 Record that approval; approval for a known delta does not cover it.
 Keep Quartz off and do not serve normal traffic until this check passes.
 
 ### Continue the audited failback
 
-After the audit and channel removal, keep API routing and the canary off,
-`read_only = ON`, and all non-DBA writers blocked and drained. Temporarily
+After the audit and channel removal, keep the API off DC, keep
+`read_only = ON`, and keep all non-DBA writers blocked and drained.
+Set `dc_failback.api_read_only = true` and
+`dc_failback.write_canary_verified = false`. Configure
+`dc_writer_replacement` with a distinct hostname, `failback_canary = true`,
+and exactly one dedicated IAP principal in `iap_members`. Follow
+[#86's failback canary setup](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+for DNS, TLS, IAP OAuth, and the DC app audience; do not change Cloud
+Run's audience. Verify effective access is limited to the canary principal.
+Do not send canary writes yet. Temporarily
 turn `super_read_only` off only for the DBA to restore the exact DC app
 and Liquibase write grants, then turn it back on. Do not alter the
 replication account. Compare both accounts' `SHOW GRANTS` against the
@@ -1602,14 +1630,22 @@ as `GET`. The verification hostname remains read-only throughout.
 Before the API switch, require
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
-entry. A passing uptime check alone does not prove DC served it. Then follow
+entry. A passing uptime check alone does not prove DC served it. Verify
+the live non-preview priority-10 `deny(502)` for non-GET/HEAD requests
+on `snowman-dc-api`. On the canary hostname, require a successful signed
+read by the dedicated principal and an IAP-generated 403 on a signed
+read by an ordinary API caller. Stop if any check fails. Only then switch
+API routing to DC. Follow
 [#86 for the routes moved by `dc_failback.route_api`](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 While `route_api` is on, a separate 5xx alert policy watches DC API traffic
 without changing the Cloud Run API policy.
 If post-switch verification fails, freeze DC writes, end both failback
 snoozes if still active, and apply `dc_failback.route_api = false` to restore
-the API route to Cloud Run. Verify the Cloud Run API 5xx and main signed-in
+the API route to Cloud Run. Clear `dc_failback.write_canary_verified` and
+remove the temporary canary route if present. Verify it is gone and
+drain in-flight canary writes before any exact-row lookup. Verify the
+Cloud Run API 5xx and main signed-in
 IAP synthetic paging policies are enabled and unsnoozed.
 For planned failback, keep public health on DC: the fenced Cloud Run app
 cannot query Cloud SQL. Verify public health and the maintenance response
@@ -1618,9 +1654,13 @@ on restored API routes, then stop the cutover. Do not reopen Cloud Run writes.
 <a id="dc-failback-write-canary"></a>
 
 Once the primary API route is verified on DC, keep routine writers paused.
-Use an approved programmatic IAP client authorized to create and delete
-the disposable row through the primary API hostname. Do not use the DC
-verification hostname or the private Jetty listener. Record an approved,
+Require signed reads to succeed and a harmless signed non-GET/HEAD request
+to receive Cloud Armor HTTP 502 on the primary and every retained API
+hostname. Recheck that an ordinary IAP caller is denied on the temporary
+canary hostname. Use only that hostname and its dedicated programmatic
+IAP principal to create and delete the disposable row. Do not use the
+primary API hostname, the DC verification hostname, or the private Jetty
+listener. Record an approved,
 run-specific name (at most 30 characters) and verify it does not exist in
 DC MySQL. Send one `POST /client/new` with `Content-Type: application/json`
 and the exact recorded name:
@@ -1644,7 +1684,17 @@ using `SELECT id FROM client WHERE client_name = ?` with the name bound.
 If one row matches, verify no projects reference it and delete only the row
 with that ID and name. If multiple rows match or the name differs, stop
 and reconcile without deleting any rows. Repeat the lookup and require
-zero rows. Do not resume routine writes until the canary and cleanup pass.
+zero rows.
+
+After the canary and exact-row cleanup pass, clear `dc_writer_replacement`
+and apply removal of the temporary hostname route, backend, and grants
+while the public DC deny is still live. Verify that the hostname no
+longer routes to that backend and remove its audience from the DC app
+and recorded configuration. In a separate interactive apply, set
+`dc_failback.api_read_only = false` and
+`dc_failback.write_canary_verified = true`. Verify that the plan removes
+the DC priority-10 deny without changing routes or Cloud Run fences.
+Verify the live policy and signed reads before resuming routine writes.
 
 Only after health and API traffic are on DC and all post-switch checks
 (including the writer canary and cleanup) pass,

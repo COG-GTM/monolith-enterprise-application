@@ -202,7 +202,7 @@ Cloud SQL and edge costs are covered in ADR 0001.
 
 Use refreshed saved plans for targeted reverse-replication database work
 and its DB IAM dependencies, the [outage-forced API fence](../migration/cloud-run-releases.md#dc-failback),
-the health-only DC route switch for failback and rollback-window PITR,
+the two rollback-window PITR health-only handoffs,
 and the [return API fence handoff](../migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
 Other applies that can change Cloud Run or routing are interactive.
 Production uses the default `deployment_environment = "production"`.
@@ -259,9 +259,11 @@ change the Cloud Run service or revisions. DC failback remains unavailable
 until repair and fresh reverse-replication attestation.
 In every PITR path, remove former-primary tags and verify the revision
 and scheduler drain before taking the final commit boundary, reconciling,
-or enabling Quartz. On the Cloud Run-only and post-retirement paths,
-stop if the boundary is unknown unless the data owner records approval
-of the unbounded loss. If a PITR canary POST gets no response, restore the
+or staging a Quartz-enabled recovery revision, even at zero traffic.
+Healthy-DC reconciliation includes the former primary's final post-drain
+GTID set as well as DC's. An unknown boundary or unreadable transaction
+requires explicit, recorded data-owner approval of the unknown loss.
+If a PITR canary POST gets no response, restore the
 deny, drain in-flight writes, and rerun the exact-name lookup without
 retrying the POST.
 [Both rollback-window staging drills](../migration/cloud-run-releases.md#timed-staging-pitr-rehearsals)
@@ -283,7 +285,7 @@ Terraform requires `dc_failback.verification_domain` for either DC route.
 Recheck the private listener and certificate if they or the hostnames
 changed after the read-only preflight. With DC still read-only, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
-Apply a separate reviewed saved plan limited to exact `/health` routing
+Use a separate interactive apply limited to exact `/health` routing
 and URL-map tests, with no Cloud Run service or revision change, before
 changing maintenance inputs.
 Require a healthy public `GET /health` and a matching DC listener log on
@@ -302,12 +304,16 @@ reopening DC writes or starting Quartz. Reopen the DC app with
 `USER_OWNERSHIP_ENFORCED=true`. Keep the DC verification hostname
 read-only. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 to validate each DC audience against its own live backend ID before routing.
-Follow the failback runbook's route scope and acceptance checks when
-setting `dc_failback.route_api = true`. Only after verifying that the
-primary API route serves DC, run the
+Verify the live non-GET/HEAD deny on the public DC API backend and
+verify that only the dedicated IAP principal can reach the temporary
+writer backend before setting `dc_failback.route_api = true`.
+After verifying that the primary API route serves DC and still denies
+writes, run the
 [authenticated write canary and cleanup](../migration/cloud-run-releases.md#dc-failback-write-canary)
-through the primary API hostname, not the verification hostname. Keep routine
-writers paused until both pass. Exercise the DC API backend during the
+only through the temporary writer hostname as that principal. After
+exact-row cleanup, remove the temporary backend and grants and verify
+the route is gone before lifting the public deny in a separate apply.
+Keep routine writers paused until those checks pass. Exercise the DC API backend during the
 staging rehearsal and immediately after the production API switch. While
 `route_api` is on, a separate 5xx alert policy watches DC API traffic. Restore
 connector enforcement only once both routes are on DC and post-switch checks
@@ -323,8 +329,9 @@ Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a planned failback post-switch check fails, freeze DC writes and end
 any active failback snoozes before restoring only the API route with
-`dc_failback.route_api = false`. Keep public health on DC and the Cloud SQL
-fence in place. Verify HTTP 503 with `{"status":"DRAINED"}` on the restored
+`dc_failback.route_api = false`. Clear the canary verification flag and
+remove the temporary canary route if present. Keep public health on DC
+and the Cloud SQL fence in place. Verify HTTP 503 with `{"status":"DRAINED"}` on the restored
 signed-in API route and keep writes frozen. On a separate, deliberate
 return, restore Cloud SQL access and verify Cloud Run health before setting
 `dc_failback.route_health = false`; never move public probes back to a
