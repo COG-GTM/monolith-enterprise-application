@@ -567,7 +567,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
                       serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
                       client_url="https://example.test/{clientId}", verify=False, registry_image_available=True,
-                      read_only_fence=API_READ_ONLY_FENCE, canary_audience=""):
+                      read_only_fence=API_READ_ONLY_FENCE, canary_audience="", canary_backend_present=True):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -615,7 +615,8 @@ class CloudRunPreflightTest(unittest.TestCase):
               case "$4 $8" in
                 "snowman --format=json(id,iap.enabled)") [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
                 "snowman-predns --format=json(id,iap.enabled)") printf '%s\\n' "$MOCK_PREDNS" ;;
-                "snowman-browser-canary --format=json(id,iap.enabled)") printf '%s\\n' '{"id":"4","iap":{"enabled":true}}' ;;
+                "snowman-browser-canary --format=json(id,iap.enabled)")
+                  [[ "$MOCK_CANARY_BACKEND_PRESENT" == true ]] && printf '%s\\n' '{"id":"4","iap":{"enabled":true}}' ;;
                 "snowman-predns --format=json")
                   case "$MOCK_RETURN_PREDNS" in
                     absent)
@@ -671,6 +672,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 ["bash", "-eo", "pipefail", "-c", mock + script],
                 env={**os.environ, "GCP_PROJECT_ID": project, "GCP_REGION": "us-central1",
                      "BROWSER_WRITER_CANARY_IAP_AUDIENCE": canary_audience,
+                     "MOCK_CANARY_BACKEND_PRESENT": str(canary_backend_present).lower(),
                      "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
@@ -864,6 +866,15 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(values=values, expected=expected):
                 result = self.run_preflight("ssl://host:61617", audience=values, canary_audience=expected)
                 self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_retired_canary_requires_unsetting_github_audience(self):
+        for configured in (True, False):
+            with self.subTest(configured=configured):
+                result = self.run_preflight("ssl://host:61617", canary_backend_present=False,
+                                            canary_audience="/projects/1/global/backendServices/4" if configured else "")
+                self.assertEqual(result.returncode, int(configured), result.stderr)
+                if configured:
+                    self.assertIn("unset BROWSER_WRITER_CANARY_IAP_AUDIENCE", result.stderr)
 
     def test_return_requires_the_write_fence_on_the_pre_dns_backend(self):
         main = "/projects/1/global/backendServices/2"
@@ -1121,6 +1132,19 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(drain_verified != "snowman-maintenance"), result.stderr)
                 if result.returncode:
                     self.assertIn("Complete the operator revision drain", result.stderr)
+
+    def test_first_cutover_requires_only_the_primary_write_fence(self):
+        for expression in (API_READ_ONLY_FENCE, "true"):
+            with self.subTest(expression=expression):
+                result = self.run_preflight(
+                    "ssl://host:61617", maintenance="true", quartz="false",
+                    traffic=[{"revisionName": "snowman-maintenance", "percent": 100}],
+                    serving_modes={"snowman-maintenance": "true"}, first_cutover=True,
+                    read_only_fence=expression, predns_fence=False,
+                )
+                self.assertEqual(result.returncode, int(expression != API_READ_ONLY_FENCE), result.stderr)
+                if result.returncode:
+                    self.assertIn("Enable cutover_api_read_only", result.stderr)
 
     def test_first_cutover_verifies_revision_settings_and_does_not_route(self):
         script = self.workflow_script("Verify first cutover revision remains in maintenance")

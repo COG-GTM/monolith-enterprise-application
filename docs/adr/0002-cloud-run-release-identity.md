@@ -178,9 +178,13 @@ public HTTPS origin. Before routing, the
 [listener checks](../migration/cloud-run-releases.md#dc-jetty-listener-checks)
 verify the loopback-only bind and that client-provided values do not reach
 Jetty. Repeat the checks when switching to a replacement.
-Before routing to the writable API revision, enable `cutover_api_read_only`,
+Before the freeze, enable `cutover_api_read_only`,
 the [primary Cloud
 Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-block).
+With the priority-10 deny active and before DNS moves, each writer uses
+its own production identity and existing primary IAP grant for a signed
+read on the primary hostname pinned to the load balancer IP. Missing
+primary IAP sign-off blocks the freeze.
 Route 100% of Cloud Run traffic to the verified API revision before DNS
 moves. Confirm an ordinary user's write through the primary load balancer
 gets HTTP 502 with matching deny logs and no database change before any
@@ -197,6 +201,9 @@ and the PITR write canary. If a canary fails, close the listener, restore
 and verify the full deny, and keep routine writes and CI paused. If no browser
 writers exist, keep the full deny through the applicable post-DNS checks.
 Close the isolated listener before removing the public fence and resuming writes.
+If retiring the backend, verify its audience is removed from the release
+revision and `BROWSER_WRITER_CANARY_IAP_AUDIENCE` is absent from the GitHub
+environment before CI resumes.
 Before DNS moves, require each production employee reader to use its
 own IAP credential for a signed `GET /employee/{id}` on the primary
 hostname with `--resolve` pinned to the Terraform load balancer IP and
@@ -209,11 +216,18 @@ writer-canary gate on the freeze. Legacy writers, including `/user` writers,
 stay on DC until the freeze and drain there. Rehearse each IAP-backed writer
 replacement in staging before cutover.
 `dc_writer_replacement` is a temporary canary route, not a handoff target.
-For Cloud Run cutover, remove any such route before fencing DC MySQL. For
+The pre-cutover route can be prepared with the primary deny active, but
+return and failback fences block it. For Cloud Run cutover, remove any
+such route before fencing DC MySQL. For
 failback to DC, use the separate canary procedure and remove the route
 before lifting the public DC write deny.
 A future early handoff would need a named, writable IAP-backed destination
 that writers actually use.
+The paging probe's IAP grant is for exact `/app/info` only; Cloud Armor
+permits only GET and HEAD there. The
+[operator isolation check](../../infra/gcp/README.md#paging-probe-isolation-check)
+requires both reads to succeed, POST and `/app/info/` to be denied, and
+an IAP-denied business GET to reach neither the app nor the DC listener.
 Writes to `/client`, `/employee`, and `/project` require a valid IAP JWT for a
 configured audience in every mode; they do not require a new role. Cloud Run
 also requires a verified assertion on every path except exact `/health`,

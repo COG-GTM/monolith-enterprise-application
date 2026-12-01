@@ -271,6 +271,7 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
     check_browser_listener_closed
     handoff_passed=true
     echo "Keep the public priority-10 deny active. Follow the isolated final-hostname canary procedure before lifting the public fence."
+    echo "If retiring that backend, verify its audience is absent from the service and BROWSER_WRITER_CANARY_IAP_AUDIENCE is absent from the GitHub environment before resuming CI."
     printf 'Keep maintenance available until --restore-latest-after-dns succeeds for %q. Only then drain and delete it: gcloud run revisions delete %q --project %q --region %q\n' \
       "$revision" "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
     exit 0

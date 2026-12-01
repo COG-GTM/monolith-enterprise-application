@@ -756,7 +756,7 @@ Signed `/employee` create and update still return the pre-existing HTTP
 500 seen on legacy main. Do not count either as a successful canary.
 
 **Primary IAP writer pre-freeze gate:** For every writer principal, use
-its production identity to make a signed, read-only GET to a protected
+its existing primary IAP grant and production identity to make a signed, read-only GET to a protected
 route on the primary hostname. Pin the connection to the production load
 balancer IP before DNS moves, retaining the primary hostname for TLS and
 HTTP routing. Require the expected authenticated read response or, while
@@ -767,7 +767,10 @@ for this gate. Verify #86's effective primary backend IAP policy
 (`iap_access_members` and inherited/group grants), `load_balancer_ip`, the
 numeric `iap_audience`, and, for programmatic writers,
 `iap_programmatic_client_id`. Stop before freeze if any principal cannot
-prove primary access.
+prove primary access. Keep `cutover_api_read_only = true` and the isolated
+browser listener closed during sign-off. Require a matching primary IAP
+backend log and verify a disposable write probe receives HTTP 502 with
+the matching enforced priority-10 deny log.
 
 **Browser writer pre-freeze gate:** Verify each real application origin
 (scheme, host, and effective port) equals the final primary API origin.
@@ -906,6 +909,9 @@ Verify live paging before the freeze using the
 Use the runbook's source IP, count, interval, and below/above-threshold
 HTTP results as DC switch evidence; DC API backend logging stays off.
 
+The optional IAP-gated DC writer route may be prepared with the primary
+priority-10 deny active. Keep it unused until legacy writers drain;
+return and failback fences still block this pre-cutover route.
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
 restart, and verify every writable legacy DC JVM has exited. Keep the
 hardened endpoint in maintenance with Quartz off except for an optional
@@ -1420,9 +1426,12 @@ Before deploying the Cloud Run maintenance revision, pass the
 Verify #86's dedicated paging probe account is outside every business-route
 IAP group and caller list, including inherited grants. Keep its existing
 IAP grant scoped to exact `/app/info` on the primary, DC verification, and
-DC API backends; add no roles. Require a signed GET to a protected
-business route to return IAP HTTP 403, not an app response, wherever that
-backend serves. Stop before freezing writes if isolation fails. Have #86
+DC API backends; Cloud Armor allows only GET and HEAD there. Add no roles.
+Follow [#86's paging probe isolation check](infra/gcp/README.md#paging-probe-isolation-check):
+verify GET and HEAD succeed, POST and `GET /app/info/` are denied, and a
+signed, Armor-permitted business GET is denied by IAP without reaching
+the app or DC listener. Match the load balancer logs. Stop before freezing
+writes if isolation fails. Have #86
 restore it or move the probe to public exact `GET /health` without IAP or
 to a separate IAP backend or path, and align the failback checks before
 retrying. With the isolated probe account, require signed exact

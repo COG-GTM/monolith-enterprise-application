@@ -690,6 +690,18 @@ or the corresponding project number. Do not proceed unless resume succeeds.
 
    <a id="pre-dns-iap-isolation"></a>
 
+   Before the freeze and before DNS changes, pass [#86's primary writer
+   sign-off](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Each writer uses its own production identity and existing primary IAP
+   grant for a signed GET on the primary hostname pinned to the production
+   load balancer IP. Require trusted TLS, the expected response and a
+   matching primary IAP backend log. During maintenance an authenticated
+   backend 503 proves access, not a successful read. Keep
+   `cutover_api_read_only = true` and the isolated browser listener closed.
+   Require a disposable write probe to yield HTTP 502 and a matching
+   priority-10 Cloud Armor deny log. Missing sign-off blocks the freeze;
+   separate pre-DNS programmatic canary access does not count.
+
    Before the freeze, follow [#86's pre-DNS backend setup](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
    [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md)
@@ -796,6 +808,9 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    table check alone does not prove the old RAMJobStore scheduler stopped.
    This freeze does not require a DC writer canary. If operators use
    [#86's optional DC canary](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+   the IAP-gated route may be prepared while the primary priority-10 deny
+   stays active. The pre-cutover route remains blocked by the return and
+   failback fences. If prepared,
    run it only after this drain and before fencing DC MySQL, using approved
    IAP callers and disposable data. If a temporary IAP writer route exists,
    pause and drain its writers, then clear `dc_writer_replacement` and remove
@@ -1042,8 +1057,8 @@ or the corresponding project number. Do not proceed unless resume succeeds.
 
    <a id="primary-cutover-write-block"></a>
 
-   Before routing any traffic to the writable API revision, set
-   `cutover_api_read_only = true` in a separate interactive apply. Verify
+   Keep `cutover_api_read_only = true` from pre-freeze writer sign-off.
+   Before routing any traffic to the writable API revision, reverify
    the live primary Cloud Run API backend `snowman` has the non-preview
    priority-10 Cloud Armor `deny(502)` for non-GET/HEAD requests and for
    the project delete path on every method,
@@ -1340,10 +1355,11 @@ apply, confirm the new revision receives 100% of traffic.
 ### Retire the isolated browser canary backend
 
 Follow the [foundation's listener closure and retirement steps](../../infra/gcp/README.md#close-the-isolated-browser-listener).
-After retiring the backend and removing its audience from the service through
-Terraform, unset `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the corresponding
-GitHub environment before resuming CI. If only closing the listener and keeping
-the backend and its audience, leave the variable set.
+After the Terraform apply, verify the backend is gone and the intended
+release revision no longer includes its audience in `IAP_AUDIENCE`.
+Unset `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the corresponding GitHub
+environment and verify the variable is absent before resuming CI. If only
+closing the listener and keeping the backend and its audience, leave it set.
 
 ### Verify digests after a database-only apply
 
@@ -1362,7 +1378,12 @@ bootstrap plan, configure at least one on-call channel in
 `notification_channels`; no entry may be blank.
 Before the write freeze, verify the live Snowman HTTPS
 health uptime policy is enabled, lists those channels, and can page
-on-call; stop before freezing writes if verification fails. The policy
+on-call. Complete [#86's paging probe isolation check](../../infra/gcp/README.md#paging-probe-isolation-check):
+its IAP grant matches exact `/app/info`, and Cloud Armor permits only GET
+and HEAD there. Verify GET and HEAD succeed, POST and `GET /app/info/`
+are denied, and an Armor-permitted business read is denied by IAP.
+Match deny logs and confirm the requests reached neither the app nor the
+DC listener. Stop before freezing writes if verification fails. The policy
 alerts when more than one uptime check location fails for 60 seconds.
 This Terraform requirement applies even with cutover, failback, and return
 controls disabled. Only actual staging and local environments may set

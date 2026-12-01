@@ -546,7 +546,7 @@ jobs:
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') &&
             canary_id=$(jq -er 'select(.iap.enabled == true) | .id | strings | select(test("^[1-9][0-9]*$"))' <<< "$canary_backend") &&
             [[ "$canary_audience" == "/projects/$project_number/global/backendServices/$canary_id" ]] ||
-              { echo "::error::Require the live IAP-enabled browser canary backend and its exact audience." >&2; exit 1; }
+              { echo "::error::Require the live IAP-enabled browser canary backend and its exact audience. If the backend was retired, verify its audience is absent from the service and unset BROWSER_WRITER_CANARY_IAP_AUDIENCE in this GitHub environment." >&2; exit 1; }
           fi
           predns_audience=
           predns_backend=
@@ -581,7 +581,12 @@ jobs:
             . == ([$audience, $predns, $canary] | map(select(length > 0)) | sort)
           ' <<< "$audiences" > /dev/null ||
             { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
-          if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+          if [[ "$FIRST_CUTOVER" == true || "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            fence=return_api_read_only
+            if [[ "$FIRST_CUTOVER" == true ]]; then
+              fence=cutover_api_read_only
+              backends=(snowman)
+            fi
             read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
             for backend in "${backends[@]}"; do
               policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
@@ -593,7 +598,7 @@ jobs:
                   any(.[]; .priority == 10 and .preview != true and
                     .action == "deny(502)" and .match.expr.expression == $match)
                 ' > /dev/null ||
-                { echo "::error::Enable return_api_read_only and verify the live priority-10 write block on $backend." >&2; exit 1; }
+                { echo "::error::Enable $fence and verify the live priority-10 write block on $backend." >&2; exit 1; }
             done
           fi
       - name: Check the release health route reaches Cloud Run
