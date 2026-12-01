@@ -396,8 +396,8 @@ Do not use it in production without passing Cloud Run-only staging
 evidence with the forced deny on and reverse-replication attestation
 cleared. Record the live non-preview priority-10 `deny(502)` with
 the runbook's exact expression (deny non-GET/HEAD and legacy project
-deletes on any method) on both the primary
-and pre-DNS API policies before removing priority 0 and verify it is
+deletes on any method) on the primary API policy and on pre-DNS only if
+configured for return, before removing priority 0. Verify the rule is
 unchanged after removal.
 Terraform permits restoring workload IAM under the forced deny only in
 maintenance with Quartz off and the SQL-only fence cleared. After
@@ -410,7 +410,9 @@ the forced deny, require HTTP 502 and matching load-balancer logs for
 both a signed project-delete GET and a signed non-GET write. Verify
 `DENY`, the expected policy (`snowman` or `snowman-predns`), priority 10,
 and `denied_by_security_policy`. During return, collect both logs on the
-primary and configured pre-DNS hostnames; for PITR, use the primary only.
+primary and on pre-DNS only if configured for return. If `predns_hostname`
+is unset or retired, skip the pre-DNS probes, temporary logging, and
+evidence. For PITR, use the primary hostname only.
 Require HTTP 200 for an ordinary signed GET once the verified
 non-maintenance revision is serving. On the healthy-DC
 path, a signed GET still returns maintenance HTTP 503 between forced-deny

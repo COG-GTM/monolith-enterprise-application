@@ -722,8 +722,9 @@ DNS/TLS, app, database and Slack destination are ready:
    and environment. For the production handoff gate, rehearse with the
    forced deny on and reverse-replication attestation cleared. Record the
    live non-preview priority-10 `deny(502)` with
-   the [write-deny expression](#hand-off-the-cloud-run-api-fence) on both the primary
-   and pre-DNS API policies before removing priority 0 and verify it is
+   the [write-deny expression](#hand-off-the-cloud-run-api-fence) on the
+   primary API policy and on pre-DNS only if configured, before removing
+   priority 0. Verify the rule is
    unchanged after removal. Reject any Cloud Run change in the saved plan
    that removes priority 0. Run the primary-host recovery
    canaries and follow the same snooze success or abort steps. Leave DC failback
@@ -801,8 +802,11 @@ DNS/TLS, app, database and Slack destination are ready:
    Verify the live priority-10 write deny
    before removing any forced deny. In staging and production, collect
    the [priority-10 log evidence](#hand-off-the-cloud-run-api-fence)
-   for a signed project-delete GET and a signed non-GET write on both the
-   primary and configured pre-DNS hostnames during return. Also require
+   for a signed project-delete GET and a signed non-GET write on the
+   primary hostname during return. If `predns_hostname` is set and the
+   hostname is still in use for return, repeat on pre-DNS using the
+   linked temporary logging procedure. Otherwise skip its probes,
+   logging steps, and policy evidence. Also require
    an ordinary signed read to return HTTP 200 on each hostname once it
    reaches the verified non-maintenance Cloud Run revision; traffic
    still routed to DC cannot verify this rule.
@@ -4856,20 +4860,22 @@ instance, then complete steps 2 and 3 of the API fence handoff below.
 
 #### Hand off the Cloud Run API fence
 
-Before using this handoff in production, rehearse it on both the primary
-and pre-DNS Cloud Run API policies in staging. In the Cloud Run-only PITR
-rehearsal, enter step 2 with `forced_failback_fence = true`,
+Before using this handoff in production, rehearse it in staging on the
+primary Cloud Run API policy and, if configured for the return, the
+pre-DNS policy. In the Cloud Run-only PITR rehearsal, enter step 2 with
+`forced_failback_fence = true`,
 `cutover_reverse_replication_verified = false`, and
 `cutover_reverse_replication_instance_name = null`. Record live policy
-evidence from both policies after step 2 and again after step 3: each must
-show a non-preview priority-10 `deny(502)` with the exact expression
+evidence from each applicable policy after step 2 and again after step 3:
+each must show a non-preview priority-10 `deny(502)` with the exact expression
 `(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')`.
 The path clause also denies legacy project deletes sent with GET or HEAD;
 it does not affect ordinary reads. Confirm priority 0
 is present in the first check and absent in the second, with priority 10
-unchanged. Rehearse both hosts in the return-from-DC checks in step 3
-and retain the matching request logs. Do not proceed in production
-without passing staging evidence from both hosts.
+unchanged. Rehearse the return-from-DC checks in step 3 and retain the
+matching request logs. Do not proceed in production without passing
+staging evidence for the primary and for pre-DNS if configured for
+the return.
 
 **Priority-10 log evidence:** Send a signed `GET /project/{id}/delete`
 using a verified unused numeric project ID, and a signed non-GET/HEAD
@@ -4941,14 +4947,16 @@ if a plan or live check does not match the step.
    of the HTTP checks here. For a return from DC in either the staging
    rehearsal or production, once each applicable API hostname reaches
    its Cloud Run policy and serves the verified non-maintenance revision,
-   collect the priority-10 log evidence above on the primary and
-   configured pre-DNS hostnames. Also require a signed
-   `GET /user/{id}` on each to return HTTP 200 with the expected record.
+   collect the priority-10 log evidence above and require a signed
+   `GET /user/{id}` to return HTTP 200 with the expected record.
    A hostname still routed to DC cannot exercise the Cloud Run policy.
-   Pre-DNS request logging is normally off. Before the probes, verify the
-   password-query exclusions above cover the load balancer on all
-   applicable sinks; keep routine traffic paused. Temporarily enable
-   full logging on the pre-DNS backend with
+   For a primary-only return (`predns_hostname` is unset or the pre-DNS
+   hostname has been retired), require only primary evidence and skip
+   all pre-DNS fence probes and logging enable/restore steps.
+   If pre-DNS is configured for the return, require evidence from both
+   hosts. Before the pre-DNS probes, verify the password-query exclusions
+   above cover the load balancer on all applicable sinks and keep routine
+   traffic paused. Temporarily enable full logging on the pre-DNS backend with
    `gcloud compute backend-services update snowman-predns --global --project="$PROJECT_ID" --enable-logging --logging-sample-rate=1.0`
    and describe the backend to verify it. After the probes, even if a
    check fails, restore the Terraform setting with the same update
