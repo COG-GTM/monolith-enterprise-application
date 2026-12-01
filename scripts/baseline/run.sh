@@ -173,7 +173,7 @@ mysql_addr=$(docker port "$db" 3306/tcp)
     cd "$work"
     mvn "${mvn_args[@]}" liquibase:update \
         "-Dliquibase.url=jdbc:mysql://$mysql_addr/snowman?allowPublicKeyRetrieval=true&useSSL=false&nullNamePatternMatchesAll=true" \
-        -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
+        -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml
 ) > "$run/liquibase.log" 2>&1
 echo 'LIQUIBASE: update complete'
 mysql_query -e "
