@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -34,6 +35,8 @@ public class EnterpriseApplication {
         webAppContext.setResourceBase(getResource("webapp"));
         webAppContext.setContextPath("/");
         webAppContext.setParentLoaderPriority(true);
+        webAppContext.setErrorHandler(new SnowmanErrorHandler());
+        server.setErrorHandler(new SnowmanErrorHandler());
 
         server.setHandler(webAppContext);
         server.start();

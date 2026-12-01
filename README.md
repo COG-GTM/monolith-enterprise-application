@@ -42,13 +42,65 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 8 or later (the Maven source and target level is Java 8)
 - Maven
-- MySQL
- 
- 
-1. Start up MySQL Server 
-2. run `run.sh` script
+- MySQL and ActiveMQ, or Docker for the disposable local demo
+
+### Run locally
+
+**Without GCP credentials:** Run the [disposable local demo harness](docs/migration/ab-658-baseline-inventory.md#repeat-the-isolated-baseline)
+with a current JDK 8 installation, Docker, curl and jq:
+
+```bash
+JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh
+```
+
+It starts its own MySQL and ActiveMQ, installs demo fixtures, and runs
+authenticated HTTP probes using a synthetic verifier mounted only into the
+temporary probe container. It stops the containers and prints the evidence
+directory when finished. The synthetic token is not accepted by the normal JAR.
+
+**With an approved Google service account:** Start a disposable MySQL
+`snowman` database on `localhost:3306` using the legacy local credentials
+in [`application.properties`](src/main/resources/application.properties)
+(the raw JDBC health check requires those defaults). Start ActiveMQ on
+`localhost:61616`, or pass `-Djms.brokerUrl=tcp://HOST:PORT` to Java. Apply
+the [database migration](#database-migration), then build the shaded JAR
+with the baseline compatibility options:
+
+```bash
+mvn -DskipTests -Dspring.version=4.3.30.RELEASE \
+  -Djetty.version=9.4.57.v20241219 -Djackson.databind.version=2.13.5 \
+  -Dhibernate.core.version=4.3.11.Final package
+```
+
+Set `SNOWMAN_TOKEN_AUDIENCE` to a distinct HTTPS identifier for the local
+instance. Configure at least one caller role via `SNOWMAN_OPERATOR_SUBJECTS`
+(only `GET /health` and `GET /app/info`) or `SNOWMAN_ADMIN_SUBJECTS` (also
+allows application routes). Use disjoint comma-separated numeric service
+account IDs, not emails; look up an ID with
+`gcloud iam service-accounts describe ACCOUNT --format='value(uniqueId)'`.
+For example, in the app's shell:
+
+```bash
+export SNOWMAN_TOKEN_AUDIENCE=https://snowman-local.example.invalid
+export SNOWMAN_OPERATOR_SUBJECTS=REPLACE_WITH_NUMERIC_SERVICE_ACCOUNT_ID
+java -Dport=8090 -jar target/Snowman.jar
+```
+
+In another shell, use the same audience and an existing account you are
+authorized to impersonate. Direct local requests need only the application
+token, not the Cloud Run token. Without it, even `/health` returns 401.
+
+```bash
+set +x
+app_token=$(gcloud auth print-identity-token \
+  --impersonate-service-account=ACCOUNT_EMAIL \
+  --audiences=https://snowman-local.example.invalid) &&
+  printf 'Authorization: Bearer %s\n' "$app_token" |
+    curl -q --fail --silent --show-error -H @- http://localhost:8090/health
+unset app_token
+```
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -129,17 +181,36 @@ to execute them in order to 'patch' up the database.
 
 To run, execute the maven liquibase plugin by...
 
-Running update patches:
+Running shared schema updates (no demo accounts or sample business data):
 
 ```xml
 mvn liquibase:update
 ```
 
-And to rollback those particular patches:
+For a disposable local database only, explicitly select
+`-Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml`
+to include the legacy fixtures. Do not use this changelog in staging or pilot.
+
+The servlet requires authenticated, role-authorized requests. See the
+[pilot access runbook](docs/migration/ab-660-access-verification.md) for caller
+roles, user response changes, and how to validate private ingress.
+
+To roll back the most recent patch, use the same changelog used for the
+update. For shared schema updates:
 
 ```xml
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
+
+For a disposable database initialized with the local-demo changelog:
+
+```bash
+mvn liquibase:rollback -Dliquibase.rollbackCount=1 \
+  -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml
+```
+
+Do not use the shared rollback command on a demo database: it does not see
+the demo changesets and can roll back the shared app version instead.
 
 ### <a name="scalability"></a>Scalability
 
