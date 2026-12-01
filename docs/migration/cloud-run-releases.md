@@ -282,9 +282,14 @@ probes, never evidence of health.
    the staging repository with maintenance on and Quartz off, as long as
    the service template still has both settings and no traffic tags exist.
    Bootstrap does not count as the staging release required for production.
-   When staging is ready for regular traffic, turn off maintenance through
-   Terraform and verify the serving revision. After that, a push to
-   `master` or a manual run without production promotion can deploy staging.
+   Signed protected reads return HTTP 503 while the bootstrap revision is
+   in maintenance. Follow [#85 at `aac48da`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aac48da/docs/migration/gcp-migration-plan.md):
+   after the bootstrap Liquibase update and staging cutover rehearsal, apply
+   the normal-mode settings through Terraform, then dispatch from `master`
+   without bootstrap, production promotion, first cutover, or return inputs.
+   CI routes to the release revision and reads its live environment. It must
+   explicitly set `MAINTENANCE_MODE=false` before the staging health smoke can
+   run. Do not run the live signed-read smoke until this check passes.
    If a newer commit has reached `master` before staging or production
    starts, the stale release stops before making cloud changes. Start a
    new run from current `master` to promote.

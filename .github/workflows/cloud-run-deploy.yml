@@ -914,6 +914,19 @@ jobs:
             jq --exit-status --arg revision "$RELEASE_REVISION" '
               ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
             ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
+      - name: Verify serving staging revision is out of maintenance
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e --arg revision "$RELEASE_REVISION" '
+              .metadata.name == $revision and
+              ([.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+                length == 1 and .[0].value == "false" and .[0].valueFrom == null)
+            ' > /dev/null ||
+            { echo "::error::Serving staging revision $RELEASE_REVISION must explicitly set MAINTENANCE_MODE=false before smoke testing."; exit 1; }
       - name: Smoke-test the load balancer health route
         if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash

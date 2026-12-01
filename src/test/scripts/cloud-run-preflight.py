@@ -973,6 +973,42 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(int(state.read_text()), attempts)
                     self.assertEqual(waits.read_text().splitlines(), ["10"] * (attempts - 1))
 
+    def test_staging_checks_live_serving_mode_before_smoke(self):
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/cloud-run-deploy.yml").read_text()
+        step = "Verify serving staging revision is out of maintenance"
+        gate = workflow.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("inputs.target == 'staging' && !inputs.staging_bootstrap", gate)
+        self.assertIn("RELEASE_REVISION: ${{ steps.release.outputs.revision }}", gate)
+        self.assertLess(workflow.index("- name: Route traffic to the release revision"), workflow.index(step))
+        self.assertLess(workflow.index(step), workflow.index("- name: Smoke-test the load balancer health route"))
+        mock = """gcloud() {
+          [[ "$*" == "run revisions describe snowman-stage --project snowman-test --region us-central1 --format=json" &&
+             -n "$MOCK_REVISION" ]] || return 1
+          printf '%s\\n' "$MOCK_REVISION"
+        }
+        """
+        normal = {"name": "MAINTENANCE_MODE", "value": "false"}
+        for name, settings, accepted in (
+            ("snowman-stage", [normal], True),
+            ("snowman-stage", [dict(normal, value="true")], False),
+            ("snowman-stage", [], False),
+            ("snowman-stage", [{"name": "MAINTENANCE_MODE", "valueFrom": {}}], False),
+            ("snowman-stage", [normal, normal], False),
+            ("snowman-other", [normal], False),
+            (None, [], False),
+        ):
+            with self.subTest(name=name, settings=settings):
+                revision = {"metadata": {"name": name}, "spec": {"containers": [{"env": settings}]}}
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + self.workflow_script(step)],
+                    env={**os.environ, "RELEASE_REVISION": "snowman-stage", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "MOCK_REVISION": json.dumps(revision) if name else ""},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(not accepted), result.stdout + result.stderr)
+                if not accepted:
+                    self.assertIn("must explicitly set MAINTENANCE_MODE=false before smoke testing", result.stdout)
+
     def test_first_cutover_requires_matching_staging_health_digest(self):
         record = self.workflow_script("Record verified staging health digest")
         require = self.workflow_script("Require same-run staging health evidence for first cutover")
