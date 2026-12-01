@@ -108,7 +108,7 @@ As part of the deployment process, Application is packaged up in a "uber" runnab
 This jar contains all dependencies copied in. And can be easily run from a command line with:
 
 ```java
-java -jar target/Snowman.jar
+java -jar snowman-app/target/Snowman.jar
 ```
 
 This whole process is achieved by the [Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/)
@@ -132,13 +132,13 @@ To run, execute the maven liquibase plugin by...
 Running update patches:
 
 ```xml
-mvn liquibase:update
+mvn -pl snowman-app liquibase:update
 ```
 
 And to rollback those particular patches:
 
 ```xml
-mvn liquibase:rollback -Dliquibase.rollbackCount=1
+mvn -pl snowman-app liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
 ### <a name="scalability"></a>Scalability
@@ -153,7 +153,7 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -jar -Dport=[port number] target/Snowman.jar
+java -jar -Dport=[port number] snowman-app/target/Snowman.jar
 ```
 
 where port number is an unused port
@@ -165,7 +165,7 @@ machine. Alternatively, you can give more memory to the JVM by tuning the min an
 parameters like the following:
 
 ```java
-java -jar -Xms256m -Xmx2048m target/Snowman.jar
+java -jar -Xms256m -Xmx2048m snowman-app/target/Snowman.jar
 ```
 
 ### <a name="clustering"></a>Clustering
