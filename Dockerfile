@@ -1,4 +1,4 @@
-FROM maven:3.9.11-eclipse-temurin-17 AS build
+FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS build
 WORKDIR /build
 COPY pom.xml ./
 COPY src/main/ src/main/
@@ -19,7 +19,7 @@ RUN connector=/root/.m2/repository/com/google/cloud/sql/mysql-socket-factory-con
         -DincludeScope=runtime -DexcludeArtifactIds=slf4j-api -DoutputDirectory=/jdbc \
     && cp "$connector"/*/mysql-socket-factory-connector-j-8-*.jar /jdbc/
 
-FROM liquibase/liquibase:4.29.2 AS liquibase
+FROM liquibase/liquibase:4.29.2@sha256:b940077d0581d7d425e1eb27a5a0c8b1e92398bc592868539db1c8e30ce9c75b AS liquibase
 COPY --from=liquibase-tls-driver /mysql-tls-driver.jar /liquibase/lib/
 COPY --from=build /root/.m2/repository/com/mysql/mysql-connector-j/*/mysql-connector-j-*.jar /liquibase/lib/
 COPY --from=cloud-sql-jdbc /jdbc/ /liquibase/lib/
@@ -30,7 +30,7 @@ ENV LIQUIBASE_COMMAND_DRIVER=com.mycompany.entapp.snowman.infrastructure.db.Liqu
 ENV LIQUIBASE_SEARCH_PATH=/liquibase/changelog
 CMD ["update"]
 
-FROM eclipse-temurin:17-jre-jammy AS app
+FROM eclipse-temurin:17-jre-jammy@sha256:fd8fcfc0a08450cb9989b780d5c2d4e62d10d94bb7a0624e41d5431dc09fbaf9 AS app
 WORKDIR /app
 COPY --from=build /build/target/Snowman.jar ./Snowman.jar
 USER 10001:10001
