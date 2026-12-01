@@ -72,7 +72,7 @@ string and leaves the Liquibase job password unset.
 With `register_iam_db_users = true`, #86's `google_sql_user.runtime["app"]`
 and `google_sql_user.runtime["liquibase"]` register both runtime accounts as
 Cloud SQL IAM database users. Terraform registers them during staging bootstrap;
-on the [DMS path](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion),
+on the [DMS path](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep registration disabled until after promotion. A DB administrator must
 apply and verify the app's runtime DML and the job's Liquibase grants on the
 target database before any Liquibase run. Verify #86's
@@ -84,7 +84,7 @@ and configure Connector/J to trust the database CA.
 
 Pause CI releases and manual Liquibase executions before changing Cloud SQL
 client-certificate mode. Entering or leaving that mode restarts Cloud SQL.
-Use [#86's database-only maintenance apply](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance);
+Use [#86's database-only maintenance apply](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance);
 do not bundle it with bootstrap, a release, digest reconciliation, or a
 routing apply. Wait for Cloud SQL to recover and verify an IAM-authenticated
 connector connection before proceeding. Keep releases paused if a cutover or
@@ -175,7 +175,14 @@ required ingress through GCP policy.
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
-   window. DMS copies those changes.
+   window. DMS copies those changes. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   deploy the hardened build behind the verification hostname alongside the
+   old listener, using the exact production foundation `dc_app_iap_audience`
+   output. Keep `QUARTZ_ENABLED=false` until the old listener is retired and
+   the old scheduler is confirmed stopped. Before retiring the old listener,
+   require a signed-in owner/admin `GET /user/{id}` canary that returns
+   HTTP 200 and the expected record without a `password` field. Confirm migrated readers
+   can read their authorized rows through IAP.
    Before freezing writes, run `liquibase status --verbose` from the exact
    candidate job image against a staging or DC-snapshot copy containing DC's
    applied changelog. Require no pending changesets other than repeatable 008,
@@ -208,22 +215,19 @@ required ingress through GCP policy.
    ```
 
    Stop before freezing writes if either status command fails, the copy lists
-   any unexpected pending change, or the comparison fails.
-   Before the write freeze, while the DMS destination is still read-only,
-   set up and verify a read-only account with read access to both replicated
-   tables: `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK`.
-   Once DC writes are frozen and DMS has caught up, use that account to run
-   `liquibase status --verbose` from the candidate image against the DMS
-   destination. This only checks for pending changesets; it does not run the
-   Quartz validation in changeset 008. Liquibase lists repeatable 008 as
-   pending even when DMS has copied its execution history. Keep forward
-   replication active: do not promote unless status succeeds and lists only
-   repeatable 008. Separately verify 008 is already recorded in
-   `DATABASECHANGELOG` as `EXECUTED` or `RERAN`; status alone cannot prove that.
-   After promotion,
-   follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
-   repeat the status and execution-history checks against the promoted database
-   and require the same results.
+   any unexpected pending change, or the comparison fails. Keep the sorted
+   image changelog as the pre-freeze manifest.
+   Once DC writes are frozen and DMS has drained, compare the final DC
+   `DATABASECHANGELOG` with that manifest again. Re-run the same image's
+   `liquibase status --verbose` against a fresh DC snapshot and require no
+   pending changesets apart from repeatable 008. Do not promote if either
+   check fails. Do not run Liquibase on the unpromoted DMS destination.
+   After promotion, with writes still frozen, follow [#86's promoted
+   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
+   repeatable 008, verify all 14 promoted rows
+   match the pre-freeze manifest, and confirm 008 is recorded as
+   `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
+   it does not run Quartz validation.
    If any check fails, stop the cutover; do not run `update`. Before approving
    the deployment, the approver records the digest of the exact image that
    passed the post-promotion checks in
@@ -253,7 +257,7 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
-   While writes are still frozen after promotion, follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   While writes are still frozen after promotion, follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    Create the built-in `snowman_reverse_replica` user. A DBA must revoke
    `cloudsqlsuperuser`, verify only the required replication privileges
    remain, and record the host and current password version in
@@ -269,13 +273,8 @@ required ingress through GCP policy.
    `*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
    Verify the channel is running before switching DNS or allowing Cloud Run
    to take writes.
-   Before changing production routing, follow #86's cutover checks:
-   deploy the hardened pre-cutover DC build with `IAP_AUDIENCE` set to the
-   exact production foundation output `terraform output -raw dc_app_iap_audience`.
-   Before retiring direct readers, require a signed-in `GET /user/{id}`
-   through the DC verification hostname as the owner or an allowed admin,
-   returning HTTP 200 and the expected record without a `password` field.
-   verify that every production `iap_access_members` caller has access on
+   Before changing production routing, verify that every production
+   `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
    require one successful read per caller through production main IAP before switching DNS.
 4. The workflow updates the image digests without changing Terraform-managed
@@ -313,7 +312,7 @@ comparison does not lift a separate cutover or failback pause.
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
-cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 for the backend layout, routing, Terraform inputs, and resource names.
 Terraform rejects either DC route without `dc_failback.verification_domain`.
 The private HTTPS listener must serve a trusted certificate for that name;
@@ -327,8 +326,9 @@ Enabling the DC verification hostname requires both
 Before freezing writes, verify the probe's grants and the shared client's
 registration on the Cloud Run API, DC verification, and separate DC API
 backends, as described by #86. Require the authenticated synthetic probe's
-`GET /app/info` on the main API host to return HTTP 200 and
-app-info JSON without redirects before freezing writes.
+`GET /app/info` on both the Cloud Run main API host and the read-only DC
+verification host to return HTTP 200 and app-info JSON without redirects
+before freezing writes. Do not probe the main host during Cloud Run maintenance.
 
 Pause all Liquibase job runs against Cloud SQL during failback: pause CI
 deployments, ensure queued or in-flight deploy jobs cannot make changes, and
@@ -372,9 +372,7 @@ Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
 Repeat the private-listener checks before either routing apply if the
 listener, certificate, or hostnames have changed since the last check.
-Run the signed-in canary write after reopening DC. The authenticated synthetic
-probe must also receive HTTP 200 and app-info JSON without redirects from
-`GET /app/info` on the DC verification host only.
+Run the signed-in canary write after reopening DC.
 After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
@@ -384,7 +382,7 @@ The first Terraform apply must not change API routing. Before the API switch, re
 a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then follow
-[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+[#86 for the routes moved by `dc_failback.route_api`](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
 and [#95 for cutover acceptance checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 Set `dc_failback.enable_canary_write = false` for the API switch; Terraform
 keeps the verification canary POST off whenever `route_api` is on.
@@ -426,5 +424,9 @@ that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
 only the Cloud Run service; it does not check the DC app. #86's Terraform
 check compares the recorded DC value with the three backend-specific
 audiences in order. It warns on a mismatch but does not read the running DC
-app; verify the deployed value and refresh both values after any backend
-replacement.
+app. Before routing, use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic) to compare each
+output entry with its own live backend ID in order and confirm that the
+running DC app uses that exact list. Stop on a mismatch and recheck after
+any backend replacement or deployment change. Exercise the DC API backend
+through the main and retained hostnames in the read-only staging routing
+rehearsal and immediately after the production API switch.

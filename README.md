@@ -173,9 +173,9 @@ cutover, and after rollback.
 Pause CI releases and manual Liquibase job executions against Cloud SQL during failback.
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
-Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
-`GET /app/info` on the main API host only before the write freeze and on the
-DC verification host only after reopening DC, before moving public `/health`.
+Before the write freeze, require HTTP 200 and app-info JSON from the
+authenticated synthetic `GET /app/info` on both the live Cloud Run API host
+and the read-only DC verification host. Do not target Cloud Run in maintenance.
 Before Cloud Run enters maintenance, verify the private HTTPS listener,
 health, and signed-in IAP reads while DC MySQL is still read-only.
 Stop before freezing writes if any check fails.
@@ -433,12 +433,14 @@ return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
 callers can still send `/user` writes directly to DC Jetty. Reads still
 require a verified IAP assertion and the owner-or-admin check; unsigned
-reads return HTTP 401. Set the hardened DC build's `IAP_AUDIENCE` at deployment
-to the exact `terraform output -raw dc_app_iap_audience` from the production
-foundation state. Before retiring direct readers, sign in through the DC
-verification hostname and require `GET /user/{id}` as the owner or an allowed
-admin to return HTTP 200 and the expected record without a `password` field.
-If it fails, do not retire direct readers.
+reads return HTTP 401. Follow [#86's parallel DC rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+run the hardened build behind the verification hostname alongside the
+old listener. Use the exact production foundation `dc_app_iap_audience`
+output and keep `QUARTZ_ENABLED=false` until the old listener is retired
+and its scheduler is confirmed stopped. Before retiring the old listener,
+require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
+200 and the expected record without a `password` field, then confirm the
+migrated readers can read their authorized rows through IAP.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -458,17 +460,19 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, DC rejects application writes, and DMS has caught
-up through the last DC write. While forward replication is still active,
-run `liquibase status --verbose` against the DMS destination with a read-only
-account. Do not promote unless repeatable 008 is the only pending changeset
-and its execution is already recorded in `DATABASECHANGELOG`. After promotion
-and before switching DNS, repeat both checks and record the exact image
+up through the last DC write. Before promotion, require only repeatable 008
+to appear pending on a fresh DC snapshot with the same image, and compare
+the final DC changelog with the pre-freeze manifest. Do not run Liquibase
+on the unpromoted DMS destination.
+After promotion and before switching DNS, check the promoted database
+against the same manifest and record the exact validated image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-for both pending-changeset checks and the required post-promotion
-Liquibase `update` that validates Quartz. Establish and verify DC reverse
-replication before switching DNS or allowing Cloud Run writes, following the
-[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+for the pending-changeset checks and the required post-promotion
+Liquibase `update` that validates Quartz while writes remain frozen.
+Establish and verify DC reverse replication before switching DNS or allowing
+Cloud Run writes, following the
+[Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
@@ -504,7 +508,9 @@ at startup. Each assertion must match a configured audience exactly. Use only th
 Cloud Run API audience on Cloud Run. CI accepts duplicate copies of that
 audience but rejects any other entry. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
-Cloud Run API, DC verification, and DC API audiences in that order. Follow the
+Cloud Run API, DC verification, and DC API audiences in that order. Before
+routing, compare each entry with its own live backend ID using [#86's operator
+check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). Follow the
 [release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)
 before starting the DC app. Verify a signed-in `GET /user/{userId}` through the
 IAP-protected DC verification backend before shifting API traffic. The same

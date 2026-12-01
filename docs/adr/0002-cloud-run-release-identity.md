@@ -33,14 +33,16 @@ Every production release must match the Liquibase image digest in the protected
 executing the job. Before the first cutover's write freeze, use the exact
 candidate job image to check a staging or DC-snapshot copy for no pending
 changes except repeatable 008, and match all 14 resolved changelog filenames
-to DC's `DATABASECHANGELOG` by changeset ID and author. Then require a read-only
-`liquibase status --verbose` against the DMS destination before stopping
-forward replication or promoting. Repeatable Quartz validation (008) is
-expected to be listed even if already applied; no other changeset may be
-pending. Verify separately that 008 is recorded in `DATABASECHANGELOG` as
-`EXECUTED` or `RERAN`. After promotion, repeat both checks; the approver
+to DC's `DATABASECHANGELOG` by changeset ID and author. Once writes are
+frozen and DMS has drained, recheck the final DC history against the same
+manifest and rerun status on a fresh DC snapshot before promotion, allowing
+only repeatable 008 to appear pending. Do not
+run Liquibase on the unpromoted destination. After promotion, with writes
+still frozen, require the promoted history to match the manifest with 008
+recorded as `EXECUTED` or `RERAN`, and require status to list no pending
+changes except repeatable 008. The approver
 records the digest of the exact image that passed against the promoted
-database. Neither status check runs 008. If any check fails, stop the
+database. Status does not run 008. If any check fails, stop the
 cutover without running `update`. This gate requires the #90 head carrying
 #89 `45938be`. Run `update` with the approved digest.
 It must succeed against the promoted database before app rollout or
@@ -114,7 +116,9 @@ and the live global Snowman backend ID. Only that audience is allowed on Cloud R
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
 CI verifies it without changing it. Only the pre-cutover
-DC app uses `USER_OWNERSHIP_ENFORCED=false`.
+DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+keep Quartz off on the hardened instance until the old listener is retired
+and its scheduler is confirmed stopped.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
@@ -164,7 +168,8 @@ Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause CI releases and manual Liquibase executions against Cloud SQL, and
 confirm the authenticated synthetic probe's
-`GET /app/info` returns HTTP 200 and app-info JSON on the main API host.
+`GET /app/info` returns HTTP 200 and app-info JSON on both the Cloud Run
+main API host and the read-only DC verification host before the freeze.
 Before Cloud Run enters maintenance, pass the DC listener, health, and
 signed-in IAP read checks while DC MySQL is still read-only. Stop if any
 check fails.
@@ -172,15 +177,17 @@ Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
 route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
 drain and DC replication catches up, drop the Cloud SQL replication channel
 from DC before reopening the DC app with `USER_OWNERSHIP_ENFORCED=true` for
-direct health, the signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host only. Terraform requires `dc_failback.verification_domain` for either
+the signed-in canary write. Terraform requires `dc_failback.verification_domain` for either
 DC route. Recheck the private listener and certificate before routing if
 they or the hostnames changed after the read-only preflight. After the checks pass, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
 Require a matching DC listener
 access log entry for the public `GET /health` before setting
 `dc_failback.route_api = true`. Follow the linked failback guidance for
-route scope and acceptance checks. While that flag is on, the canary POST
+route scope and acceptance checks. Use [#86's operator check](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to validate each DC audience against its own live backend ID before routing.
+Exercise the DC API backend during the staging rehearsal and immediately
+after the production API switch. While that flag is on, the canary POST
 stays off and a separate 5xx alert policy watches DC API traffic. Restore
 connector enforcement only once both routes are on DC and post-switch checks
 pass. Use a separate database-only apply and verify IAM connector access
