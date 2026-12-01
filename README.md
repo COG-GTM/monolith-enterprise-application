@@ -198,7 +198,7 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
-| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true` |
+| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true&socketTimeout=30000` (effective MySQL default; the pool supplies the timeout when omitted) |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
