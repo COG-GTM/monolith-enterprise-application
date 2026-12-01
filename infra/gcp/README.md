@@ -1429,7 +1429,9 @@ jq -es --arg job snowman-liquibase --arg image "$REVIEWED_IMAGE_BY_DIGEST" \
 Use the path to the checker in the reviewed workflow checkout. Both checks
 are blocking: on a failed read, command or args mismatch, or any non-image
 configuration drift, do not execute the job. Server and CLI bookkeeping
-fields are not configuration. Keep other deploys, executions and Terraform
+fields are not configuration, including the `client.knative.dev/nonce`
+execution-template label added by gcloud on the update job. All other
+labels must match. Keep other deploys, executions and Terraform
 changes paused. Bind the run to the checked job version by passing its
 nonempty v2 `etag` to `jobs:run` without overrides; on conflict, stop and
 reverify rather than retry unconditionally. Wait for the exact execution

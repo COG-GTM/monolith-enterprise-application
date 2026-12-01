@@ -44,6 +44,23 @@ class LiquibaseJobTest(unittest.TestCase):
         self.check_gate(True, baseline, live, image=self.reviewed_image)
         self.check_gate(False, baseline, live, image=self.old_image)
 
+    def test_allows_gcloud_execution_template_nonce_with_reviewed_image(self):
+        baseline = self.configuration(self.job)
+        live = deepcopy(baseline)
+        live["template"]["labels"] = {"client.knative.dev/nonce": "fresh_nonce_value"}
+        live["template"]["template"]["containers"][0]["image"] = self.reviewed_image
+        self.check_gate(True, baseline, live, image=self.reviewed_image)
+
+    def test_blocks_extra_label_alongside_gcloud_nonce(self):
+        baseline = self.configuration(self.job)
+        live = deepcopy(baseline)
+        live["template"]["labels"] = {
+            "client.knative.dev/nonce": "fresh_nonce_value",
+            "unreviewed": "label",
+        }
+        live["template"]["template"]["containers"][0]["image"] = self.reviewed_image
+        self.check_gate(False, baseline, live, image=self.reviewed_image)
+
     def test_blocks_command_or_args_drift_even_if_snapshot_and_live_match(self):
         for field, value in (("command", []), ("args", ["status", "--verbose"])):
             with self.subTest(field=field):

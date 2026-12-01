@@ -2274,13 +2274,16 @@ run "grant_ci_access_to_liquibase" {
   assert {
     condition = var.enable_liquibase_job && one([
       for jobs in [split("resource \"google_cloud_run_v2_job\" ", file("run.tf"))] : (
-        tolist(flatten([
-          for job in jobs : regexall("(?m)^\\s+ignore_changes\\s*=\\s*(.*)$", job)
+        {
+          for job in jobs : split("\"", job)[1] => flatten(regexall("(?m)^[ \\t]+ignore_changes[ \\t]*=[ \\t]*(.*)$", job))
           if startswith(job, "\"liquibase\"") || startswith(job, "\"liquibase_status\"")
-        ])) == tolist(["[template[0].template[0].containers[0].image]"])
+          } == {
+          liquibase        = ["[template[0].template[0].containers[0].image]"]
+          liquibase_status = []
+        }
       )
     ])
-    error_message = "Only the update job image may ignore drift; neither command nor args may be ignored."
+    error_message = "The update job must ignore only image drift, and the status job must ignore nothing."
   }
 
   assert {
