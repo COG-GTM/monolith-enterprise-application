@@ -457,13 +457,23 @@ canary hostname's `GET /app/info`; do not follow redirects or count an
 application-level denial. Record the hostname, TLS, routing, policy and
 allow/deny evidence. Do not freeze writes until these checks pass.
 
+Before freezing production writes, record the DC app and Liquibase
+accounts, hosts and original write privileges at their exact scopes
+using `SHOW GRANTS`. Rehearse the exact forward grant revokes with
+equivalent accounts and the same DMS configuration in staging. Record
+their source binlog positions and GTIDs and verify DMS either applies the
+statements or filters them as configured while still advancing to the
+recorded boundary. Stop if the staging destination GTID or applied
+position cannot be verified.
+
 Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the old writable
 instances have drained, no writes are in flight, and the DC endpoint now
 rejects application writes. Before capturing the final DC GTID and binlog
-position, have the DBA enable `super_read_only` on DC MySQL or verify an
-equivalent write fence for the app, Liquibase, operator and other writer
-accounts. Drain and disconnect all non-replication sessions and verify
+position, have the DBA revoke the recorded DC app and Liquibase write
+privileges, preserving the read access needed for health. Enable
+`super_read_only` on DC MySQL or verify an equivalent fence for operator
+and other writes. Drain and disconnect all non-replication sessions and verify
 there are no unresolved transactions and no remaining non-replication
 sessions except the DBA's fence-check session. Keep the fence active.
 Record the final DC GTID set and binlog position, wait for DMS to reach
@@ -932,14 +942,23 @@ these controls and the binlog audit in staging before production.
    200, without following redirects, and JSON with an integer `id` and a
    `version` field whose value is a string or null. Stop before freezing
    writes if either probe fails.
-   Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
-   `QUARTZ_ENABLED=false`.
-   Moving traffic to it freezes application writes; ordinary API requests
-   return 503. Cloud Run health still queries Cloud SQL at this point.
-   Before switching Cloud Run traffic to maintenance, start time-bounded
+   With DC MySQL still read-only and DC Quartz off, move public health
+   to DC before deploying or switching to the maintenance revision. In a
+   separate interactive Terraform apply, set only
+   `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
+   Approve only the exact `/health` routing and corresponding URL-map
+   tests. On the primary hostname and any configured pre-DNS hostname,
+   require an unauthenticated `GET /health` to return HTTP 200 and
+   `{"status":"UP"}`; match the Host, path and a unique non-secret
+   User-Agent in the DC listener log. If this fails, stop before the drain
+   or fence and restore the previous health route if needed. Keep public
+   health on DC throughout the drain, fence and API shift.
+   Before deploying Cloud Run maintenance, start time-bounded
    snoozes for the Cloud Run API backend 5xx alert and the main signed-in
    IAP synthetic paging alert. Keep public health checks and DC alerts
-   active.
+   active. Announce the freeze and pause writers, then deploy a Cloud Run
+   revision with `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`.
+   If traffic follows latest, deployment can start serving API 503s.
 2. Route 100% of Cloud Run traffic to that revision. Remove every traffic tag
    pointing to any older revision; a tagged URL can bypass the write freeze
    or start Quartz even when its revision receives 0% of ordinary traffic:
@@ -959,18 +978,10 @@ these controls and the binlog audit in staging before production.
    its last check-in is older than its check-in interval plus a 7.5-second
    margin. Scope all Quartz runtime row checks to `SCHED_NAME = 'snowman'`;
    unrelated schedulers on the shared JobStore do not count toward the gates.
-   With DC MySQL still read-only and DC Quartz off, move public health
-   **before revoking Cloud SQL access**. In a separate interactive Terraform
-   apply, set only `dc_failback.route_health = true` and leave
-   `dc_failback.route_api = false`. Approve only the exact `/health` routing
-   and corresponding URL-map tests. On the primary hostname, require an
-   unauthenticated `GET /health` to return HTTP 200 and `{"status":"UP"}`;
-   match the Host, path and a unique non-secret User-Agent in the DC
-   listener log. If this fails, stop before fencing Cloud SQL and restore
-   the previous health route if needed while Cloud Run still has DB access.
+   Confirm public health is still serving from DC before fencing Cloud SQL.
 4. Apply the Cloud SQL database fence and binlog audit even during planned
    failback; application maintenance is not a database fence. Follow the
-   shared [#86 Cloud SQL database fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/797e053fad659040fd80a5531180006eded2adc7/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
+   shared [#86 Cloud SQL database fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
    Keep the maintenance revision pinned and use
    `cloud_sql_failback_fence = true` with `forced_failback_fence = false`
    throughout planned failback. The former removes workload IAM access
@@ -1042,7 +1053,13 @@ these controls and the binlog audit in staging before production.
    resetting, to affect only the Cloud SQL channel. Confirm the channel
    is gone. Recheck the source GTID set and workload sessions immediately
    before lifting the DC write fence; stop if either has changed. Keep
-   the Cloud SQL fence in place while DC is authoritative. Keep the
+   the Cloud SQL fence in place while DC is authoritative. Once DC MySQL
+   is writable, keep DC API routing and the verification write canary off
+   while the DBA restores the recorded DC app and Liquibase write grants
+   to the same accounts at their original scopes. Compare `SHOW GRANTS`
+   for both accounts with the cutover record. Stop before starting Quartz
+   or enabling the write canary if any grant is missing or broader than
+   recorded. Keep Liquibase execution paused. Keep the
    Quartz-disabled DC instance serving public health while starting the
    replacement on a separate upstream port. Start the replacement
    against writable DC MySQL with `MAINTENANCE_MODE=false`,
@@ -1131,6 +1148,17 @@ these controls and the binlog audit in staging before production.
    verify no projects reference it and delete only that row by its
    verified ID and name. If multiple rows match, stop and reconcile them
    rather than deleting by name. Repeat the lookup and require zero rows.
+
+For the separate [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/README.md#return-traffic-to-cloud-run),
+use `return_api_read_only = true` after verifying the pinned Cloud Run
+maintenance revision and before restoring public routes to Cloud Run.
+Verify that both the primary and, if configured, pre-DNS Cloud Run API
+backends deny non-GET/HEAD requests with HTTP 502. It is not the primary-only
+`cutover_api_read_only` fence used for initial cutover. Keep both return
+denies active through the route shift and post-switch verification. If
+verification fails, keep the denies active and follow #86's rollback
+steps. Clear `return_api_read_only` only after the return checks and DC
+app drain pass, and verify the lift before resuming writes.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
