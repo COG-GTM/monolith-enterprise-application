@@ -22,10 +22,12 @@ import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
@@ -158,6 +160,29 @@ public class ClientServiceImplUTest {
         Client enriched = classUnderTest.getClient(client.getId());
         assertEquals(1, enriched.getProjects().size());
         assertEquals(42, enriched.getProjects().iterator().next().getId());
+    }
+
+    @Test
+    public void cancelsAndDoesNotRetryAnOversizedProjectBody() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        HttpResponse.ResponseInfo headers = mock(HttpResponse.ResponseInfo.class);
+        Mockito.when(headers.statusCode()).thenReturn(200);
+        Flow.Subscription subscription = mock(Flow.Subscription.class);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                HttpResponse.BodyHandler<String> handler = invocation.getArgument(1);
+                HttpResponse.BodySubscriber<String> subscriber = handler.apply(headers);
+                subscriber.onSubscribe(subscription);
+                subscriber.onNext(List.of(ByteBuffer.allocate(1024 * 1024)));
+                Mockito.verify(subscription, Mockito.never()).cancel();
+                subscriber.onNext(List.of(ByteBuffer.allocate(1)));
+                return subscriber.getBody().thenCompose(body -> response(200, body)).toCompletableFuture();
+            });
+
+        assertSame(client, classUnderTest.getClient(client.getId()));
+        Mockito.verify(subscription).cancel();
+        Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
     }
 
     @SuppressWarnings("unchecked")

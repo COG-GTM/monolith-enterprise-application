@@ -176,6 +176,8 @@ client-system call and any backoff use only the time left after the read.
 The connect timeout applies when establishing a new connection. The read timeout
 limits each wait for response headers and, separately, each read of the response
 body. Both phases must also fit within the total budget.
+Project responses larger than 1 MiB are cancelled without retry, leaving the
+local client result unchanged.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the

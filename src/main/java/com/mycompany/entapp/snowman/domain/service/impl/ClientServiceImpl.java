@@ -28,12 +28,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -43,6 +47,7 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
+    private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -89,7 +94,7 @@ public class ClientServiceImpl implements ClientService {
             CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
                 headers.complete(new ResponseHeaders(response.statusCode(), System.nanoTime()));
                 return response.statusCode() == HttpStatus.OK.value()
-                    ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
+                    ? new ProjectBodySubscriber()
                     : HttpResponse.BodySubscribers.replacing("");
             });
             try {
@@ -115,7 +120,7 @@ public class ClientServiceImpl implements ClientService {
             } catch (TimeoutException e) {
                 responseFuture.cancel(true);
             } catch (ExecutionException e) {
-                if (!(e.getCause() instanceof IOException)) {
+                if (!(e.getCause() instanceof IOException) || isBodyLimitExceeded(e.getCause())) {
                     break;
                 }
             } catch (InterruptedException e) {
@@ -147,6 +152,68 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private record ResponseHeaders(int status, long receivedAt) {
+    }
+
+    private static boolean isBodyLimitExceeded(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ProjectBodyTooLargeException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class ProjectBodyTooLargeException extends IOException {
+    }
+
+    private static final class ProjectBodySubscriber implements HttpResponse.BodySubscriber<String> {
+        private final HttpResponse.BodySubscriber<String> delegate =
+            HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+        private Flow.Subscription subscription;
+        private int remaining = MAX_PROJECT_BODY_BYTES;
+        private boolean tooLarge;
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            delegate.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            if (tooLarge) {
+                return;
+            }
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > remaining) {
+                    tooLarge = true;
+                    delegate.onError(new ProjectBodyTooLargeException());
+                    subscription.cancel();
+                    return;
+                }
+                remaining -= buffer.remaining();
+            }
+            delegate.onNext(buffers);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            if (!tooLarge) {
+                delegate.onError(throwable);
+            }
+        }
+
+        @Override
+        public void onComplete() {
+            if (!tooLarge) {
+                delegate.onComplete();
+            }
+        }
     }
 
     private Client processResponse(String body, Client client) {
