@@ -221,6 +221,29 @@ run "bootstrap_dms_without_app_inputs" {
   }
 }
 
+run "reconcile_dms_backups_without_app_inputs" {
+  command = plan
+
+  plan_options {
+    target = [google_sql_database_instance.snowman]
+  }
+
+  variables {
+    app_image              = null
+    liquibase_image        = null
+    broker_secret_versions = null
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].enabled &&
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].binary_log_enabled &&
+      google_sql_database_instance.snowman.settings[0].backup_configuration[0].transaction_log_retention_days == 7
+    )
+    error_message = "The targeted post-DMS plan must enable backups and seven-day PITR without deploying the app."
+  }
+}
+
 run "pinned_private_services_range" {
   command = plan
 

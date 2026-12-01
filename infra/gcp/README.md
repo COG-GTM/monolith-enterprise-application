@@ -58,8 +58,11 @@ or test real service behavior.
   private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
-  migration. After promotion, review and apply a fresh plan to reconcile the
-  settings, and verify automated backups and seven-day PITR before cutover.
+  migration. After promotion, run
+  `terraform plan -target=google_sql_database_instance.snowman -out=cloudsql-backups.tfplan`
+  to reconcile the backup settings without deploying Cloud Run or supplying
+  app inputs. Review and apply the saved plan, then verify automated backups
+  and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   For staging or after DMS promotion, create the two IAM database users out of band
   and grant only the required runtime DML or Liquibase DDL/changelog permissions.
