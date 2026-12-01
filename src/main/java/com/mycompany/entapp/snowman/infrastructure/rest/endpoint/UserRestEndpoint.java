@@ -62,8 +62,9 @@ public class UserRestEndpoint {
     @RequestMapping(value = "/update", method = RequestMethod.POST, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Void> updateExistingUser(@Valid @RequestBody UserResource userResource,
                                                     @RequestHeader(name = IAP_ASSERTION, required = false) String assertion) {
-        findAuthorizedUser(userResource.getUserId(), assertion);
+        User existing = findAuthorizedUser(userResource.getUserId(), assertion);
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
+        user.setIapSubject(existing.getIapSubject());
         userService.updateUser(user);
         return ResponseEntity.ok().build();
     }
@@ -107,7 +108,7 @@ public class UserRestEndpoint {
         } catch (EmptyResultDataAccessException e) {
             throw new ResponseStatusException(caller.admin() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN);
         }
-        if (!caller.admin() && !caller.email().equalsIgnoreCase(user.getEmail())) {
+        if (!caller.admin() && !caller.subject().equals(user.getIapSubject())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
         return user;

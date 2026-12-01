@@ -26,6 +26,8 @@ import static org.junit.Assert.assertTrue;
 @RunWith(MockitoJUnitRunner.class)
 public class UserRestEndpointUTest {
 
+    private static final String OWNER_SUBJECT = "accounts.google.com:1001";
+
     @Mock
     private UserServiceImpl userService;
 
@@ -41,6 +43,7 @@ public class UserRestEndpointUTest {
         try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
             User user = new User();
             user.setEmail("Email");
+            user.setIapSubject(OWNER_SUBJECT);
 
             UserResource userResource = new UserResource();
             userResource.setUserId(1);
@@ -51,7 +54,7 @@ public class UserRestEndpointUTest {
             userResource.setEmail("Email");
 
             Mockito.when(userService.findUser("1")).thenReturn(user);
-            Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller("Email", false));
+            Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller(OWNER_SUBJECT, false));
 
             mockedMapper.when(() -> UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
 
@@ -100,8 +103,9 @@ public class UserRestEndpointUTest {
 
             mockedMapper.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
             Mockito.doNothing().when(userService).updateUser(user);
+            user.setIapSubject(OWNER_SUBJECT);
             Mockito.when(userService.findUser("1")).thenReturn(user);
-            Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller("Email", false));
+            Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller(OWNER_SUBJECT, false));
 
             classInTest.updateExistingUser(userResource, "assertion");
 
@@ -115,7 +119,7 @@ public class UserRestEndpointUTest {
 
         Mockito.doNothing().when(userService).deleteUser(userId);
         Mockito.when(userService.findUser("1")).thenReturn(new User());
-        Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller("admin@example.test", true));
+        Mockito.when(iapIdentity.authenticate("assertion")).thenReturn(new IapIdentity.Caller("accounts.google.com:1002", true));
 
         classInTest.deleteUser(userId, "assertion");
 

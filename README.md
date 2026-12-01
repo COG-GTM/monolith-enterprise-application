@@ -159,7 +159,7 @@ MySQL Quartz tables. The app uses environment variables with these local develop
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
-| `IAP_AUDIENCE`, `IAP_ADMIN_EMAILS` | Unset; protected user operations fail closed |
+| `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 Client-system lookups have a six-second total HTTP budget, including backoff.
@@ -172,8 +172,10 @@ HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTT
 requests on SIGTERM, then closes the application context, scheduler and connection pool.
 
 For `GET /user/{id}`, `POST /user/update`, and `DELETE /user/{id}/delete`, the app
-verifies the Google-signed IAP assertion and compares its email with the **stored**
-user email or the comma-separated `IAP_ADMIN_EMAILS` allowlist. Set `IAP_AUDIENCE`
+verifies the Google-signed IAP assertion and compares its exact, case-sensitive
+`sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
+or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
+Set `IAP_AUDIENCE`
 to the backend service resource path (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`),
 not an OAuth client ID. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
@@ -182,6 +184,14 @@ for verification. User write payloads use JSON request bodies, never a password 
 the URL or form parameters. Cloud Run can record the request URL before the app
 rejects it, so clients must not include passwords in URLs even for requests they
 expect to fail. The existing persistence limitation in `UserDaoImpl.saveUser` is unchanged.
+
+Apply Liquibase changeset 007 before deploying this version. Existing rows start
+unbound and are accessible only to allowlisted admins. To grant an owner access,
+have a database operator verify the account-to-record mapping against a trusted
+identity source and populate `user.iap_subject` for that record. Use the full
+verified subject; do not infer the mapping from a current email address or
+automatically bind on first login. Replace any email-based admin configuration
+with the verified subjects of the intended admins; there is no email fallback.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
