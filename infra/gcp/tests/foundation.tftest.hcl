@@ -2133,6 +2133,76 @@ run "allow_production_healthy_dc_pitr_write_deny_without_probe_handoff" {
   }
 }
 
+run "healthy_dc_pitr_keeps_recovery_mode_when_opening_writes_for_canary" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    pitr_healthy_dc                           = true
+    return_api_read_only                      = false
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654324"
+    }
+  }
+
+  assert {
+    condition     = !anytrue([for rule in google_compute_security_policy.app["app"].rule : rule.priority == 10 && rule.action == "deny(502)"])
+    error_message = "Healthy-DC PITR must retain recovery mode while allowing the write canary."
+  }
+}
+
+run "healthy_dc_pitr_abort_restores_write_deny_before_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    pitr_healthy_dc                           = true
+    return_api_read_only                      = true
+    forced_failback_fence                     = false
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+    }
+  }
+
+  plan_options {
+    target = [google_compute_security_policy.app["app"]]
+  }
+
+  assert {
+    condition = (
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10]) &&
+      one([
+        for rule in google_compute_security_policy.app["app"].rule : one(one(rule.match).expr).expression
+        if rule.priority == 10
+      ]) == "request.method != 'GET' && request.method != 'HEAD'"
+    )
+    error_message = "Aborting the PITR canary must be able to restore the write deny alone before probe DNS handoff."
+  }
+}
+
 run "allow_production_cloud_run_only_pitr_write_deny_without_probe_handoff" {
   command = plan
 

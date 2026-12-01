@@ -1097,9 +1097,18 @@ probe has never been deployed, first verify the primary serves normal
 traffic and DNS points only to the load balancer IPv4. Set
 `iap_synthetic_probe_bootstrap = true` with both
 `iap_synthetic_probe_dns_handoff_verified = false` and
-`iap_synthetic_probe_paging_enabled = false`. Apply a reviewed plan
-that creates the probe and its prerequisites without detaching any
-existing paging or changing traffic. Require a fresh passing main-host
+`iap_synthetic_probe_paging_enabled = false`. Save a full plan with
+refresh enabled, then run this gate from `infra/gcp`:
+
+```bash
+set -o pipefail
+terraform show -json probe-bootstrap.tfplan | jq -e -f iap-probe-bootstrap-plan.jq
+```
+
+Proceed only if the gate confirms creation of a new main probe policy
+without modifying any existing alert policy. Review the rest of the plan
+for only the probe and its prerequisites, with no traffic changes, then
+apply that exact saved plan. Require a fresh passing main-host
 result. In the next saved plan, clear the bootstrap flag and set both
 attestation and paging to `true` with the approved notification channels.
 Verify live attachment. Do not use bootstrap for a deployed probe or
@@ -3846,8 +3855,8 @@ Before rebuilding DC reverse replication, complete step 2 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
 the priority-10 write deny on the primary and any configured pre-DNS
 Cloud Run API policies. Set `pitr_healthy_dc = true` in the same plan
-that installs `return_api_read_only`; keep it set until that write deny
-is lifted, then clear both together. Do not use this input for a return
+that installs `return_api_read_only`; keep it set even when lifting that
+deny for the canary so an abort can restore it. Do not use this input for a return
 from DC. Neither rollback-window PITR path requires a completed probe DNS
 handoff to install the write deny. Keep the DC API route off and keep the
 priority-0 deny live through the healthy-DC rebuild and re-attestation.
@@ -4003,7 +4012,8 @@ Keep routine writers and CI paused throughout:
    request in the load-balancer log) and verify the name remains absent.
 2. Keep the recovery revision pinned while the write deny is active; do not
    release it until the canaries below pass.
-3. Review and apply removal of the recovery write denies. Repeat the
+3. Review and apply removal of the recovery write denies. On the
+   healthy-DC path, keep `pitr_healthy_dc = true`. Repeat the
    signed read and require HTTP 200 with the expected record. Reconfirm
    the name is absent, then send the same signed write once. Require
    HTTP 200 and exactly one matching row in restored Cloud SQL; record
@@ -4020,6 +4030,9 @@ Run health and the signed read checks again through the primary hostname.
 If the handoff or either check fails, restore the write deny and verified
 recovery pin; keep CI paused and stop.
 
+On an abort of healthy-DC recovery, keep `pitr_healthy_dc = true` and
+restore the write deny with `return_api_read_only = true` even if probe
+DNS handoff has not been attested. Verify the priority-10 deny is live.
 If any other check fails, restore the write deny and verified maintenance pin;
 keep writers paused and, if it has not been retired, DC fenced.
 Never retry a POST whose outcome is unknown. If a POST gets no response,
@@ -4032,7 +4045,8 @@ with no referencing projects. If identity or uniqueness is uncertain,
 stop without deleting anything. Keep the PITR snooze active through the
 drain, lookup and cleanup while recovery continues within the approved
 window. After the canary, cleanup and handoff checks pass, require a fresh
-passing main-host monitor result if configured and
+passing main-host monitor result if configured. Clear `pitr_healthy_dc`
+only after those checks pass, then
 [end the PITR snooze](#end-the-freeze-snooze). Then resume routine writes
 and CI. If PITR is aborted instead, keep the applicable fences in place
 and follow the [abort snooze cleanup](#end-the-freeze-snooze) without waiting

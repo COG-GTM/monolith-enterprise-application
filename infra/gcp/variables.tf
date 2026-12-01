@@ -1140,17 +1140,17 @@ variable "pitr_cloud_run_only" {
 }
 
 variable "pitr_healthy_dc" {
-  description = "Identify rollback-window PITR with healthy DC when the shared Cloud Run write fence is enabled and the API has not moved to DC."
+  description = "Identify rollback-window PITR with healthy DC through recovery canary verification, including while the shared Cloud Run write fence is temporarily lifted."
   type        = bool
   default     = false
   nullable    = false
 
   validation {
     condition = !var.pitr_healthy_dc || (
-      var.rollback_window_open && !var.pitr_cloud_run_only && var.return_api_read_only &&
+      var.rollback_window_open && !var.pitr_cloud_run_only &&
       try(var.dc_failback.verification_domain != null && !var.dc_failback.route_api, false)
     )
-    error_message = "Use healthy-DC PITR only during the open rollback window with a DC verification hostname, the Cloud Run write fence, and no DC API routing."
+    error_message = "Use healthy-DC PITR only during the open rollback window with a DC verification hostname and no DC API routing."
   }
 }
 
