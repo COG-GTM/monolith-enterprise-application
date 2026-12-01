@@ -181,7 +181,7 @@ account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account and its WIF binding. The preflight reads the live project
 number from the Cloud Run service's `metadata.namespace`.
-[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/identity.tf)
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/identity.tf)
 grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
 `snowman-predns` for the live IAP backend ID checks.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)

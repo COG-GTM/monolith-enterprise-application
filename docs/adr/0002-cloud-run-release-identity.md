@@ -141,7 +141,7 @@ deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
-[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/identity.tf)
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/identity.tf)
 grants CI only `compute.backendServices.get` on `snowman` and, when enabled,
 `snowman-predns`. CI verifies the configured template audiences against
 the live backend IDs and project number. First cutover requires both
@@ -280,7 +280,7 @@ return, restore Cloud SQL access and verify Cloud Run health before setting
 `dc_failback.route_health = false`; never move public probes back to a
 fenced workload during planned failback rollback. A staging rehearsal must
 pass before production failback.
-Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep the read-only DC app serving and Cloud Run traffic pinned to
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/74497d691fa48f08874c0aa47488a651ab24cda4/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Drain DC Quartz before fencing and recording the final DC boundary. Use a runbook-managed DMS job to apply through that boundary on a fresh Cloud SQL target before promoting it. Keep the read-only DC app serving and Cloud Run traffic pinned to
 the exact maintenance revision until the zero-traffic revision, with a
 revision-level minimum of one instance behind `return-check`, passes
 the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
@@ -288,9 +288,11 @@ and a Quartz check-in within the last 22.5 seconds. The approved `prepare_dc_ret
 deploy a new app digest with no traffic. Once Terraform provisions the job
 for that live tag and revision, the separate `verify_dc_return_digest` dispatch
 validates the tag mapping and approved image digest, then executes the job
-without overrides. Temporary private `run.app` access requires
-the public invoker to be removed first; keep public health on DC while it
-is removed. Keep the private tag until the exact API revision has 100%
+without overrides. #86's fixed verifier uses only authenticated GET requests
+to `/health` and `/app/info`; keep its dedicated identity out of IAP, admin,
+and writer allowlists. Temporary private `run.app` access requires the public
+invoker to be removed first; Terraform requires public health on DC while
+tag access is prepared or private. Keep the private tag until the exact API revision has 100%
 of Cloud Run traffic. Confirm it is gone before recording the Quartz
 checkpoint. Disable the default URL before restoring the public invoker
 and routing.
@@ -301,8 +303,10 @@ both configured Cloud Run API backends before
 the shift. Keep the deny and client write pause through the post-switch
 health, IAP, deny, and fresh serving Quartz check-in checks. Within the
 rollback window, rebuild DC reverse replication from the consistent return
-seed before enabling Cloud Run Quartz or writes, and verify zero lag and
-no errors again before lifting the deny. Re-pin
+seed before enabling Cloud Run Quartz or writes. Keep the deny until the DC
+app exits and DC executes both marker GTIDs, with exact row checks, zero lag
+and no errors. Retire the reverse replica before permanent DC shutdown.
+Re-pin
 maintenance if a check fails. Only operators can delete the maintenance
 revision, after the post-tag handoff checks and verified restoration to
 100% latest routing.

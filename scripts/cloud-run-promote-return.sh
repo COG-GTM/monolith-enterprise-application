@@ -49,6 +49,7 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
     restore_pin "$revision" || exit 1
     exit 1
   fi
+  echo "Keep the return write deny on. Confirm the DC app JVM has exited and DC has applied both marker GTIDs and row changes before lifting it."
   exit 0
 fi
 
@@ -173,7 +174,7 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
   [[ "$answer" == verifier-removed ]] || exit 1
   gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --remove-tags=return-check
   check_route ""
-  read -r -p "Tag removal confirmed. Record the database clock checkpoint now. Then complete private URL cleanup and restore the Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
+  read -r -p "Tag removal confirmed. Record the database clock checkpoint now. Keep health on DC until tag access is disabled and the public invoker is restored. Then restore both Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
   [[ "$answer" == routes-ready ]] || exit 1
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
