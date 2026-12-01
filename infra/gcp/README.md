@@ -1169,7 +1169,12 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 2. As the cutover operator, run the fixed status job without overrides.
    The job-scoped role grants `run.jobs.run` and execution-monitoring
-   permissions; use existing authorized log access to read its output.
+   permissions. Terraform also grants that named operator
+   `roles/logging.viewer` on this project to read the execution logs.
+   This role can read standard logs across the project, not just job logs;
+   use a dedicated Snowman project or confirm this visibility is approved
+   before granting it in a shared project. Clear the operator input to
+   remove both grants when they are no longer needed.
    Verify effective IAM on both jobs, including inherited and group grants.
    Before proceeding, remove any old `run.jobs.runWithOverrides` grants
    for the operator or CI on either job and any operator execution grant
@@ -1631,7 +1636,8 @@ gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID"
   --region="$REGION" --wait
 ```
 
-Read that execution's logs as the same operator and verify the status
+Use the project's `roles/logging.viewer` grant to read that execution's
+logs as the same operator and verify the status
 output against the staging changeset manifest. Record the operator,
 digest, execution and result. A denied execution, polling failure,
 unreadable logs or unexpected changeset blocks the production freeze.

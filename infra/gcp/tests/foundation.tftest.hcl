@@ -1618,6 +1618,7 @@ run "empty_dms_destination" {
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
+      length(google_project_iam_member.liquibase_status_operator_logs) == 0 &&
       output.liquibase_job == null
     )
     error_message = "Before migration the default configuration must not even provision the Liquibase job."
@@ -1784,6 +1785,15 @@ run "grant_ci_access_to_liquibase" {
       one(google_cloud_run_v2_job_iam_member.liquibase_status_operator).member == var.liquibase_status_operator_member
     )
     error_message = "The operator must receive only execution and monitoring permissions on the status job, without overrides."
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_member.liquibase_status_operator_logs).project == var.project_id &&
+      one(google_project_iam_member.liquibase_status_operator_logs).role == "roles/logging.viewer" &&
+      one(google_project_iam_member.liquibase_status_operator_logs).member == var.liquibase_status_operator_member
+    )
+    error_message = "The named status operator must be able to read the execution logs without additional Cloud Run permissions."
   }
 
   assert {

@@ -159,6 +159,13 @@ resource "google_cloud_run_v2_job_iam_member" "liquibase_status_operator" {
   member   = var.liquibase_status_operator_member
 }
 
+resource "google_project_iam_member" "liquibase_status_operator_logs" {
+  count   = local.grant_liquibase_status_access ? 1 : 0
+  project = var.project_id
+  role    = "roles/logging.viewer"
+  member  = var.liquibase_status_operator_member
+}
+
 resource "google_project_iam_member" "cloud_sql" {
   for_each = var.forced_failback_fence || var.cloud_sql_failback_fence ? {} : local.sql_roles
   project  = var.project_id
