@@ -679,13 +679,16 @@ and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
 For Cloud Run, Terraform sets the runtime `IAP_AUDIENCE` from its `iap_audience`
-input, not from a GitHub environment variable. The app accepts one or more
+input and appends `predns_iap_audience` when `snowman-predns` is enabled.
+The app accepts one or more
 comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
-at startup. Each assertion must match a configured audience exactly. Use only the
-Cloud Run API audience on Cloud Run. CI accepts duplicate copies of that
-audience but rejects any other entry. For failback, set the DC app's
+at startup. Each assertion must match a configured audience exactly. With
+`snowman-predns` enabled, configure both audiences and set
+`PREDNS_BACKEND_IAP_AUDIENCE` in the protected GitHub environment to the
+verified Terraform output `predns_backend_iap_audience`. Otherwise use only
+the main Cloud Run API audience and leave that variable unset. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
 Cloud Run API, DC verification, and DC API audiences in that order. Before
 routing, compare each entry with its own live backend ID using [#86's operator
