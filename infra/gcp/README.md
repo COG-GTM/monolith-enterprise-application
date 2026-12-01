@@ -1043,8 +1043,10 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
    database connection intended for releases. Use an approved cutover
-   operator identity with `run.jobs.runWithOverrides` on this Liquibase
-   job and access to monitor the execution and read its logs. Do not use
+   operator identity with `run.jobs.runWithOverrides` for this status
+   check and `run.jobs.run` for the plain update in step 3, both on this
+   Liquibase job. The operator also needs access to monitor the executions
+   and read their logs. Do not use
    the CI deploy identity or grant it overrides. Override the args for
    this execution only, then read the logs. Require **no pending changesets
    apart from repeatable 008**:
