@@ -24,9 +24,9 @@ public class UserDaoImplUTest {
             UserDaoImpl dao = new UserDaoImpl();
             ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
 
-            assertFalse(dao.removeUnboundUser(1));
-            assertTrue(dao.removeUnboundUser(2));
-            assertTrue(dao.removeUnboundUser(2));
+            dao.removeUnboundUser(1);
+            dao.removeUnboundUser(2);
+            dao.removeUnboundUser(2);
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user", Integer.class).intValue());
             assertEquals("owner", jdbc.queryForObject("SELECT iap_subject FROM user WHERE id = 1", String.class));
         }

@@ -297,8 +297,11 @@ Every Cloud Run response to an IAP-verified request carries
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or
-`same-site` (different origin). Same-origin forms remain supported.
-Programmatic IAP clients do not need to send fetch metadata.
+`same-site` (different origin). Without `Sec-Fetch-Site`, a present
+`Origin` (or `Referer` if `Origin` is absent) must match the request's
+scheme, host, and port or the origin of an absolute HTTP(S) `IAP_AUDIENCE`
+entry. Google backend resource paths contain no host and do not add an
+allowed origin. Programmatic clients can omit all three headers.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
@@ -310,6 +313,10 @@ Snowman uses ActiveMQ Classic client 6.1.8. For
 [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt),
 use a patched broker: 5.18.7 or later in 5.18.x, 5.19.0 or later in 5.19.x,
 or 6.1.6 or later in 6.1.x. The client upgrade does not patch a separate broker.
+Verify the version of each deployed broker, including failover endpoints,
+before rollout. To test a packaged JAR against a local ActiveMQ Classic
+5.19.0 distribution on Java 17, run
+`java -cp target/Snowman.jar src/test/scripts/ActiveMqCompatibilitySmoke.java /path/to/apache-activemq-5.19.0`.
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
@@ -465,11 +472,21 @@ then compare each `(ID, AUTHOR, FILENAME)` tuple with the actual DC records.
 For example, in Bash, set `LIQUIBASE_IMAGE` to the release image's immutable
 `image@sha256:...` reference. Set `STAGING_JDBC_URL` and `EMPTY_JDBC_URL` to
 the two test schemas and export credentials that can reach both from the
-container. For IAM authentication, leave the password unset as described
+container. Set `DC_SCHEMA` to the DC schema name and configure the
+`snowman-dc` read-only MySQL login path. Both test schemas must be reachable
+from Docker's default network. For IAM authentication, leave the password unset as described
 in the [Liquibase job setup](#liquibase-job).
 
 ```bash
 set -euo pipefail
+: "${LIQUIBASE_IMAGE:?Set the digest-pinned Liquibase release image}"
+: "${STAGING_JDBC_URL:?Set the staging or restored snapshot JDBC URL}"
+: "${EMPTY_JDBC_URL:?Set the empty disposable schema JDBC URL}"
+: "${LIQUIBASE_COMMAND_USERNAME:?Export the username for both test schemas}"
+: "${DC_SCHEMA:?Set the DC schema name for the snowman-dc login path}"
+[[ "$LIQUIBASE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+work=$(mktemp -d)
+trap 'rm -f "$work"/{staging.log,empty.log,staging.tsv,image.tsv,dc.tsv,repeatable.tsv}; rmdir "$work"' EXIT
 release_status() {
   docker run --rm -e "LIQUIBASE_COMMAND_URL=$1" \
     -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
@@ -477,19 +494,26 @@ release_status() {
     -e LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml \
     "$LIQUIBASE_IMAGE" status --verbose
 }
-
-release_status "$STAGING_JDBC_URL"
-release_status "$EMPTY_JDBC_URL" 2>&1 | awk -F '::' 'NF == 3 {
-  sub(/^[[:space:]]+/, "", $1)
-  print $2 "\t" $3 "\t" $1
-}' | LC_ALL=C sort > image-changesets.tsv
+changesets() {
+  awk -F '::' '/^[[:space:]]+[^:]+::[^:]+::[^:]+$/ {
+    sub(/^[[:space:]]+/, "", $1)
+    sub(/[[:space:]]+$/, "", $3)
+    print $2 "\t" $3 "\t" $1
+  }' "$1" | LC_ALL=C sort
+}
+release_status "$STAGING_JDBC_URL" > "$work/staging.log" 2>&1 || { cat "$work/staging.log" >&2; exit 1; }
+release_status "$EMPTY_JDBC_URL" > "$work/empty.log" 2>&1 || { cat "$work/empty.log" >&2; exit 1; }
+changesets "$work/staging.log" > "$work/staging.tsv"
+changesets "$work/empty.log" > "$work/image.tsv"
+test "$(wc -l < "$work/image.tsv")" -eq 14
+awk -F '\t' '$1 == "008-validate-quartz-jobstore"' "$work/image.tsv" > "$work/repeatable.tsv"
+test "$(wc -l < "$work/repeatable.tsv")" -eq 1
+diff -u "$work/repeatable.tsv" "$work/staging.tsv"
 
 mysql --login-path=snowman-dc --database="$DC_SCHEMA" --batch --raw --skip-column-names \
   -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' \
-  | LC_ALL=C sort > dc-changesets.tsv
-
-test "$(wc -l < image-changesets.tsv)" -eq 14
-diff -u dc-changesets.tsv image-changesets.tsv
+  | LC_ALL=C sort > "$work/dc.tsv"
+diff -u "$work/dc.tsv" "$work/image.tsv"
 ```
 
 Use the DC login path for a read-only query. Stop and resolve any pending
@@ -929,8 +953,8 @@ All `/user` reads require a verified Google-signed IAP assertion. With
 before request bodies are parsed. On DC with enforcement disabled, an
 unsigned, valid `POST /user/update` returns HTTP 500 without looking up
 the user, matching the legacy status for both existing and missing IDs.
-Unsigned deletes are still allowed for unbound or missing users, but
-return HTTP 401 for a user with an IAP binding without deleting the row.
+Unsigned deletes return an empty HTTP 200 whether the user is unbound,
+bound, or missing. They delete only an unbound row and leave bindings intact.
 When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`

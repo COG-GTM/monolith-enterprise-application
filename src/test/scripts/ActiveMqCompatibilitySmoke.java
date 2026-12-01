@@ -1,0 +1,145 @@
+import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.InvoiceSystemAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.PayrollSystemAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import jakarta.jms.ObjectMessage;
+import org.apache.activemq.ActiveMQConnectionFactory;
+import org.springframework.context.annotation.AnnotationConfigUtils;
+import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jms.core.JmsTemplate;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+
+class ActiveMqCompatibilitySmoke {
+    public static void main(String[] args) throws Exception {
+        if (args.length != 1) {
+            throw new IllegalArgumentException("Pass the path to an extracted ActiveMQ Classic 5.19.0 distribution");
+        }
+        Path brokerHome = Path.of(args[0]).toAbsolutePath();
+        if (!Files.isRegularFile(brokerHome.resolve("lib/activemq-broker-5.19.0.jar"))) {
+            throw new IllegalArgumentException("Expected an ActiveMQ Classic 5.19.0 distribution");
+        }
+        var metadata = new Properties();
+        try (var stream = ActiveMQConnectionFactory.class.getResourceAsStream(
+                "/META-INF/maven/org.apache.activemq/activemq-client/pom.properties")) {
+            if (stream == null) {
+                throw new IllegalStateException("Missing packaged ActiveMQ client metadata");
+            }
+            metadata.load(stream);
+        }
+        if (!"6.1.8".equals(metadata.getProperty("version"))) {
+            throw new IllegalStateException("Expected packaged ActiveMQ client 6.1.8");
+        }
+        Path work = Files.createTempDirectory("snowman-activemq-smoke-");
+        int port;
+        try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            port = socket.getLocalPort();
+        }
+        String endpoint = "tcp://127.0.0.1:" + port;
+        Path config = Files.writeString(work.resolve("activemq.xml"), """
+            <beans xmlns="http://www.springframework.org/schema/beans"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+                                       http://activemq.apache.org/schema/core http://activemq.apache.org/schema/core/activemq-core.xsd">
+              <broker xmlns="http://activemq.apache.org/schema/core" persistent="false" useJmx="false">
+                <transportConnectors><transportConnector uri="%s"/></transportConnectors>
+              </broker>
+            </beans>
+            """.formatted(endpoint));
+        System.out.println("Broker logs: " + work);
+        Process broker = null;
+        try (var app = new GenericXmlApplicationContext()) {
+            broker = startBroker(brokerHome, work, config, port, "first");
+            String brokerUrl = "failover:(" + endpoint + ")?initialReconnectDelay=100&timeout=5000&maxReconnectAttempts=50";
+            app.getEnvironment().getPropertySources().addFirst(new MapPropertySource("smoke", Map.of(
+                "jms.brokerUrl", brokerUrl, "jms.username", "", "jms.password", "",
+                "jms.invoiceQueue", "smoke.invoice", "jms.payrollQueue", "smoke.payroll",
+                "jms.notificationTopic", "smoke.notification")));
+            var properties = new PropertySourcesPlaceholderConfigurer();
+            properties.setEnvironment(app.getEnvironment());
+            app.addBeanFactoryPostProcessor(properties);
+            app.load("classpath:META-INF/application-context-messaging.xml");
+            AnnotationConfigUtils.registerAnnotationConfigProcessors(app);
+            app.refresh();
+            var beans = app.getAutowireCapableBeanFactory();
+            var invoice = beans.createBean(InvoiceSystemAdapter.class);
+            var payroll = beans.createBean(PayrollSystemAdapter.class);
+            var invoiceQueue = app.getBean("invoiceJmsTemplate", JmsTemplate.class);
+            var payrollQueue = app.getBean("payrollJmsTemplate", JmsTemplate.class);
+            invoiceQueue.setReceiveTimeout(5000);
+            payrollQueue.setReceiveTimeout(5000);
+            var factory = app.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class);
+            factory.setTrustedPackages(java.util.List.of(ClientDTO.class.getPackageName()));
+            try (var connection = app.getBean("connectionFactory", jakarta.jms.ConnectionFactory.class).createConnection()) {
+                connection.start();
+                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, 1);
+                stopBroker(broker);
+                broker = startBroker(brokerHome, work, config, port, "second");
+                roundTrip(invoice, payroll, invoiceQueue, payrollQueue, 2);
+            }
+        } finally {
+            if (broker != null) {
+                stopBroker(broker);
+            }
+        }
+    }
+
+    private static void roundTrip(InvoiceSystemAdapter invoice, PayrollSystemAdapter payroll,
+            JmsTemplate invoiceQueue, JmsTemplate payrollQueue, int id) throws Exception {
+        var client = new ClientDTO();
+        client.setClientId(id);
+        invoice.sendProjectInfo(client);
+        var employee = new EmployeeDTO();
+        employee.setId(id);
+        payroll.sendEmployeeInfo(employee);
+        if (!(invoiceQueue.receive() instanceof ObjectMessage bill)
+                || !("ClientID-" + id).equals(bill.getJMSCorrelationID())
+                || !(bill.getObject() instanceof ClientDTO receivedClient) || receivedClient.getClientId() != id
+                || !(payrollQueue.receive() instanceof ObjectMessage pay)
+                || !("EmployeeId-" + id).equals(pay.getJMSCorrelationID()) || !pay.getBooleanProperty("pristine")
+                || !(pay.getObject() instanceof EmployeeDTO receivedEmployee) || receivedEmployee.getId() != id) {
+            throw new IllegalStateException("Invoice or payroll payload did not round-trip");
+        }
+        System.out.println("Client 6.1.8 / external broker 5.19.0: invoice and payroll passed "
+            + (id == 1 ? "before restart" : "after failover reconnect"));
+    }
+
+    private static Process startBroker(Path home, Path work, Path config, int port, String attempt) throws Exception {
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Dactivemq.home=" + home, "-Dactivemq.base=" + home, "-Dactivemq.conf=" + home.resolve("conf"),
+            "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", "xbean:" + config.toUri());
+        Process process = builder.redirectErrorStream(true).redirectOutput(work.resolve(attempt + ".log").toFile()).start();
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        try {
+            while (process.isAlive() && System.nanoTime() < deadline) {
+                try (var socket = new Socket("127.0.0.1", port)) {
+                    return process;
+                } catch (IOException e) {
+                    Thread.sleep(100);
+                }
+            }
+            throw new IllegalStateException("External broker did not start: " + work.resolve(attempt + ".log"));
+        } catch (Exception e) {
+            stopBroker(process);
+            throw e;
+        }
+    }
+
+    private static void stopBroker(Process process) throws InterruptedException {
+        process.destroy();
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            process.destroyForcibly().waitFor();
+        }
+    }
+}

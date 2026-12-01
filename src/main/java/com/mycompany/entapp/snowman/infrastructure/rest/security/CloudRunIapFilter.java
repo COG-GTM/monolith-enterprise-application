@@ -14,9 +14,15 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public class CloudRunIapFilter implements Filter {
 
@@ -24,19 +30,29 @@ public class CloudRunIapFilter implements Filter {
     private static final String VERIFIED_CALLER = CloudRunIapFilter.class.getName() + ".verifiedCaller";
 
     private IapIdentity identity;
+    private Set<Origin> audienceOrigins;
 
     public CloudRunIapFilter() {
     }
 
     CloudRunIapFilter(IapIdentity identity) {
+        this(identity, "");
+    }
+
+    CloudRunIapFilter(IapIdentity identity, String audiences) {
         this.identity = identity;
+        this.audienceOrigins = audienceOrigins(audiences);
     }
 
     @Override
     public void init(FilterConfig filterConfig) throws ServletException {
+        String audiences = System.getenv().getOrDefault("IAP_AUDIENCE", "");
+        if (audienceOrigins == null) {
+            audienceOrigins = audienceOrigins(audiences);
+        }
         if (identity == null && System.getenv("K_SERVICE") != null) {
             try {
-                identity = new IapIdentity(System.getenv().getOrDefault("IAP_AUDIENCE", ""),
+                identity = new IapIdentity(audiences,
                     System.getenv().getOrDefault("IAP_ADMIN_SUBJECTS", ""));
             } catch (MalformedURLException e) {
                 throw new ServletException(e);
@@ -89,11 +105,54 @@ public class CloudRunIapFilter implements Filter {
         return "/health".equals(path) || "/health/".equals(path) || "/app/info".equals(path);
     }
 
-    private static boolean isCrossOriginWrite(HttpServletRequest request) {
+    private boolean isCrossOriginWrite(HttpServletRequest request) {
         if (HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod())) {
             return false;
         }
-        return Collections.list(request.getHeaders("Sec-Fetch-Site")).stream()
-            .anyMatch(site -> "cross-site".equalsIgnoreCase(site) || "same-site".equalsIgnoreCase(site));
+        var sites = Collections.list(request.getHeaders("Sec-Fetch-Site"));
+        if (!sites.isEmpty()) {
+            return sites.stream().anyMatch(site -> "cross-site".equalsIgnoreCase(site) || "same-site".equalsIgnoreCase(site));
+        }
+        var headers = Collections.list(request.getHeaders(HttpHeaders.ORIGIN));
+        boolean hasOrigin = !headers.isEmpty();
+        if (!hasOrigin) {
+            headers = Collections.list(request.getHeaders(HttpHeaders.REFERER));
+        }
+        if (headers.isEmpty()) {
+            return false;
+        }
+        Origin source = headers.size() == 1 ? Origin.parse(headers.get(0), !hasOrigin) : null;
+        return source == null
+            || (!source.equals(Origin.of(request.getScheme(), request.getServerName(), request.getServerPort()))
+                && !audienceOrigins.contains(source));
+    }
+
+    private static Set<Origin> audienceOrigins(String audiences) {
+        return Arrays.stream(audiences.split(",")).map(String::trim).map(value -> Origin.parse(value, true))
+            .filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet());
+    }
+
+    private record Origin(String scheme, String host, int port) {
+        static Origin parse(String value, boolean allowPath) {
+            try {
+                URI uri = new URI(value);
+                if (uri.getHost() == null || uri.getRawUserInfo() != null || (!allowPath
+                        && (!uri.getRawPath().isEmpty() || uri.getRawQuery() != null || uri.getRawFragment() != null))) {
+                    return null;
+                }
+                return of(uri.getScheme(), uri.getHost(), uri.getPort());
+            } catch (URISyntaxException e) {
+                return null;
+            }
+        }
+
+        static Origin of(String scheme, String host, int port) {
+            if (host == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                    || port == 0 || port > 65535) {
+                return null;
+            }
+            return new Origin(scheme.toLowerCase(Locale.ROOT), host.toLowerCase(Locale.ROOT),
+                port == -1 ? ("https".equalsIgnoreCase(scheme) ? 443 : 80) : port);
+        }
     }
 }
