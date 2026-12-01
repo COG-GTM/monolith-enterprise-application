@@ -148,7 +148,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and #92's split workflow are merged.
+executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
 
 CI publishes the reviewed image to Artifact Registry and records the digest
 and environment, then stops without changing or running the job. The separate
@@ -158,9 +158,12 @@ updates only the image by digest, then re-reads and checks the stored job
 against the baseline and full digest. It runs the checked job by its nonempty
 v2 `etag` without overrides, stops on conflict and polls the exact execution
 to success. The operator records the exact successful execution, digest and
-environment outside CI's write access. A second CI dispatch verifies the
-completion record matches this release using the separate job-scoped
-execution-reader identity. Only then does the app deployer roll out the app.
+environment outside CI's write access. On resume, a second CI dispatch uses
+the separate job-scoped execution reader to verify the completion record.
+It rejects an execution whose container environment differs from the reviewed
+job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`. Only then does the
+app deployer roll out the app. The operator's Liquibase timeout does not count
+against CI's rollout budget.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
