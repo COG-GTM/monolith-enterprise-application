@@ -2259,6 +2259,29 @@ check-ins newer than 22.5 seconds. Only then set
 `cloud_sql_instance_name`. Do not start a DC failback or route API traffic
 to DC before this fresh attestation. Keep fences in place if any check fails.
 
+After re-attesting, keep routine writers and CI paused. Keep
+`dc_failback.route_api = false`. With the verified maintenance pin in
+place, verify the restored workload IAM and MySQL grants and establish
+the live `return_api_read_only` deny before replacing any unconditional
+Cloud Armor deny. Adapt the [return candidate checks](#rebuild-reverse-replication-for-the-return-target)
+to the restored Cloud SQL target: stage the approved digest with
+`MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
+Verify the exact revision, database target and Quartz startup through the
+restricted tag and pinned verifier. Pin 100% of Cloud Run traffic to that
+verified non-maintenance revision by name, clean up the tag and verifier
+access, and move public health to Cloud Run. Do not switch the API to DC.
+
+With the write deny still live, require public health to report the
+recovered revision as UP, signed-in reads to return expected data, and
+fresh Quartz check-ins from only the serving recovery revision. Then
+review and apply removal of any remaining Cloud Armor recovery write
+denies and verify that the live API policy permits writes again. Keep
+routine writers paused while running the signed disposable writer
+canaries and cleanup described in the cutover checks. Resume routine
+writes and CI only if those checks pass. If any recovery check fails,
+restore the write deny and verified maintenance pin; keep writes paused
+and DC fenced.
+
 Before production cutover, demonstrate the one-hour recovery time objective
 (RTO) with a timed staging rehearsal of this PITR path. Use a restore point
 behind the DC replica's already-applied transactions and keep DC MySQL
