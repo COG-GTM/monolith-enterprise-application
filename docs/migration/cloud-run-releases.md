@@ -249,8 +249,10 @@ probes, never evidence of health.
 
 ## First rollout and ongoing releases
 
-1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
-   and its [foundation prerequisites](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-a-future-staging-deployment).
+1. Follow the first staging rollout sequence in [#86's Terraform README at `0664981`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
+   Enable `monitoring.googleapis.com` before the targeted IAP bootstrap plan
+   or the first full plan if it is not already enabled. See the
+   [foundation prerequisites](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#before-a-future-staging-deployment).
    Each workload subnet in `subnet_cidrs` must be `/26` or larger and entirely
    within a Direct VPC egress IPv4 range: RFC 1918, RFC 6598
    (`100.64.0.0/10`), or Class E (`240.0.0.0/4`).
@@ -397,8 +399,12 @@ probes, never evidence of health.
    `run.jobs.runWithOverrides` access on either job for the operator and
    CI. Stop before freezing if either live job is missing, its
    configuration differs or effective IAM cannot be verified in staging.
-   The named operator also needs `roles/logging.viewer` on the project
-   to read the status execution logs; it does not grant job execution.
+   Use [#86's filtered log view](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#read-the-liquibase-status-execution-logs):
+   `roles/logging.viewAccessor` is conditioned to the exact
+   `snowman-liquibase-status` view in the `_Default` bucket, filtered to
+   the status job in the project and Cloud Run region. Verify log routing,
+   set `liquibase_status_log_bucket_location` if the bucket is not global,
+   and have the IAM owner review and remove old broad grants.
    Pin staging's `liquibase_image` to the exact approved staging digest;
    check the live status image and staging database target. As the named
    cutover operator, run `gcloud run jobs execute snowman-liquibase-status --project="$PROJECT_ID" --region="$REGION" --wait`
@@ -1043,7 +1049,7 @@ replication to catch up through the last Cloud Run write.
 Use the reverse-replication channel established at cutover. For planned
 failback the named maintenance pin is the API fence; leave
 `forced_failback_fence = false` (no HTTP 502 rule).
-For [outage-forced failback](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#outage-forced-failback-fence),
+For [outage-forced failback](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#outage-forced-failback-fence),
 save and review the API fence plan targeting only
 `google_compute_security_policy.app["app"]` and, if pre-DNS exists,
 `google_compute_security_policy.app["predns"]`. Reject any other resource
@@ -1055,8 +1061,13 @@ directed, drain Cloud SQL sessions and verify DC applied the captured
 boundary. Stop the replica channel without resetting it and audit the
 binlog interval and final Cloud SQL state before removing the channel or
 letting DC accept writes. Stop if the fence, catch-up or audit cannot be
-verified. The separate return-to-Cloud-Run path below still uses its own
-write block.
+verified. Cloud SQL must be reachable for the final GTID/binlog audit
+and source recheck. If it is unreachable, leave DC MySQL read-only and
+the API off DC. Recover in GCP with Cloud SQL HA failover or point-in-time
+recovery into a fresh instance. Promotion without the audit requires an
+explicit owner decision outside this runbook; there is no unaudited
+promotion procedure here. The separate return-to-Cloud-Run path below still
+uses its own write block.
 After the audit and channel removal, keep API routing and the canary off,
 `read_only = ON`, and all non-DBA writers blocked and drained. Temporarily
 turn `super_read_only` off only for the DBA to restore the exact DC app
@@ -1581,7 +1592,9 @@ Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
 DC verification, and DC API audiences, comma-separated in that order. Record
 that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
-`iap_audience` unchanged. CI's live audience checks cover only Cloud Run;
+`iap_audience` unchanged. Cloud Run uses its main API audience followed by
+its own pre-DNS audience when configured, never the DC verification or DC
+API audiences. CI's live audience checks cover only Cloud Run;
 they do not check the DC app. #86's Terraform
 check compares the recorded DC value with the three backend-specific
 audiences in order. It warns on a mismatch but does not read the running DC

@@ -168,8 +168,9 @@ Before freezing writes, pass the [live staging job and IAM gate](docs/migration/
 the cutover operator runs the staging status job at the approved digest
 and reads its execution logs. Repeat against the promoted production instance.
 The approved operator runs only the status job with job-scoped
-`run.jobs.run`, without overrides, and reads execution logs using
-`roles/logging.viewer` on the target project. The approved production CI job alone
+`run.jobs.run`, without overrides, and reads execution logs through the
+filtered `_Default` log view using a view-conditioned
+`roles/logging.viewAccessor` grant. The approved production CI job alone
 runs `update`.
 Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
@@ -861,7 +862,8 @@ at startup. Each assertion must match a configured audience exactly. With
 `snowman-predns` enabled, configure both Terraform audiences. CI uses
 #86's scoped `snowmanCiBackendReader` bindings to check the live backend
 IDs; no GitHub audience variable is needed. Otherwise use only the main
-Cloud Run API audience. For failback, set the DC app's
+Cloud Run API audience. Never add the DC API or DC verification audiences
+to Cloud Run. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
 Cloud Run API, DC verification, and DC API audiences in that order. Before
 routing, compare each entry with its own live backend ID using [#86's operator
