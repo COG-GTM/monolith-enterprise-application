@@ -417,9 +417,10 @@ the current health route. Stop before the freeze if this fails. This TLS
 check does not replace the later primary write-deny probe.
 
 After production DNS points at the load balancer and the primary
-Google-managed certificate and its domain are both `ACTIVE`, clear
-`primary_cutover_certificate_name`, review the proxy-only detachment and
-apply it. Verify trusted HTTPS again on the primary hostname; only then
+Google-managed certificate and its domain are both `ACTIVE`, wait at
+least another 30 minutes for the certificate to reach all Google Front
+Ends. Then clear `primary_cutover_certificate_name`, review the proxy-only
+detachment and apply it. Verify trusted HTTPS again on the primary hostname; only then
 retire the temporary Compute certificate through the key-handling workflow.
 
 ### Before cutover to the promoted Cloud SQL instance
