@@ -5121,6 +5121,14 @@ run "reject_gce_harness_without_instance_id" {
 run "omit_dual_publish_monitoring_without_harness" {
   command = plan
 
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
   assert {
     condition = (
       !contains(keys(google_logging_metric.integration_events), "dual_publish_confirmed") &&

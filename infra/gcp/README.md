@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `543aeb4`](https://github.com/COG-GTM/monolith-enterprise-application/commit/543aeb4)
+[#96 at `1a436ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/1a436ee)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -280,7 +280,9 @@ location, or VM instance ID and zone), and verify writer identity where
 available. Logger name and severity alone do not establish provenance.
 
 Pass `-Dharness.send=true` for both the positive control and each rehearsal
-run. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
+run. In Bash, read the broker password with `read -rs JMS_PASSWORD` and
+export it for the harness; never put it inline. Ordinary `mvn test`,
+`mvn verify`, and `mvn install` skip sending
 without that flag even when the harness environment variables are set;
 those runs do not count.
 
@@ -327,13 +329,19 @@ a bridged message and match its full body to what the publisher sent over
 JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
 and every publisher-set JMS property as a same-name Pub/Sub attribute.
 Missing publisher or parity evidence blocks the switch for that queue.
-Before draining a queue, verify every JMS send to it is stopped or
-bridged to the matching Pub/Sub topic, including Snowman's own `both`
-dual-publish sends.
-Then confirm the queue is empty on every broker serving it or its remaining
-messages have been bridged to the matching Pub/Sub topic. Recheck every
-broker for new unhandled messages immediately before switching the last
-JMS consumer. If any appear, repeat the drain and recheck before switching.
+Before switching a queue's last JMS consumer, require both conditions in order:
+
+1. Verify every JMS send to that queue is stopped or bridged to the matching
+   Pub/Sub topic, including Snowman's own `both` dual-publish sends.
+2. Verify the queue is empty on every broker serving it or its backlog has
+   been bridged to the matching topic. Bridging the backlog does not satisfy
+   the first condition. Recheck every broker for new unhandled messages
+   immediately before switching; if any appear, repeat the drain and recheck.
+
+Before starting Pub/Sub consumption, each consumer must seek its subscription
+to the time it stopped reading JMS so dual-publish copies of already-handled
+updates are acknowledged. Tolerate at most one duplicate per consumer.
+
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
 including nested projects and dates, and the `correlationId` message
