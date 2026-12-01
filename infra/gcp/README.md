@@ -1917,9 +1917,16 @@ when no reverse-replication account is configured yet. Terraform blocks
 replication is configured. It does not inspect DC's live MySQL version.
 
 After formally closing the rollback window, confirm Cloud SQL remains
-authoritative and API and health routes point to Cloud Run. If the DC
-reverse-replication channel still exists, use the channel-scoped stop and
-reset commands above to remove it. If connector enforcement was
+authoritative and API and health routes point to Cloud Run. Retire any DC
+reverse replica before permanent DC shutdown, including one rebuilt after
+a return to Cloud Run. For any remaining Snowman channel, stop it, verify
+both threads are stopped, and remove it. On DC MySQL 8.0.17–8.0.21, use
+`STOP SLAVE FOR CHANNEL '';` and `RESET SLAVE ALL FOR CHANNEL '';`.
+On 8.0.22+, use `STOP REPLICA FOR CHANNEL '';` and
+`RESET REPLICA ALL FOR CHANNEL '';`. Substitute the configured Snowman
+channel name if it is not the default. Verify that the channel is absent
+using the version-specific status command above; do not shut down DC
+until retirement is verified. If connector enforcement was
 relaxed, restore it in a database-only maintenance apply and verify that
 Cloud SQL recovers; the SSL mode change can restart the active database.
 Then remove the replication account and secret by clearing
