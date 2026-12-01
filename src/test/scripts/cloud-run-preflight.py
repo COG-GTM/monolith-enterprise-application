@@ -51,7 +51,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         script = self.workflow_script("Smoke-test the production application entrypoint", "dc-smoke.yml")
         mock = """docker() {
           case "$1 $2" in
-            "compose -f") printf 'mode=%s revision=%s\\n' "$MAINTENANCE_MODE" "$SMOKE_REVISION" ;;
+            "compose -f")
+              [[ "$USER_OWNERSHIP_ENFORCED" == true && "$(cat)" == *'K_SERVICE: snowman-ci-release'* ]] || return 1
+              printf 'mode=%s revision=%s\\n' "$MAINTENANCE_MODE" "$SMOKE_REVISION" ;;
             "compose ps") echo container ;;
             "image inspect"|"inspect --format={{.Image}}") echo image-id ;;
             *) return 1 ;;

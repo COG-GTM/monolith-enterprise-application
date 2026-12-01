@@ -106,11 +106,12 @@ jobs:
       - name: Smoke-test the production application entrypoint
         run: |
           start_release() {
-            MAINTENANCE_MODE="$1" SMOKE_REVISION="${2:-}" docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
+            MAINTENANCE_MODE="$1" USER_OWNERSHIP_ENFORCED=true SMOKE_REVISION="${2:-}" docker compose -f compose.yaml -f - up --no-build --no-deps --force-recreate -d app <<'YAML'
           services:
             app:
               image: snowman-ci-release-app
               environment:
+                K_SERVICE: snowman-ci-release
                 K_REVISION: "${SMOKE_REVISION}"
           YAML
             test "$(docker inspect --format='{{.Image}}' "$(docker compose ps --quiet app)")" = "$(docker image inspect --format='{{.Id}}' snowman-ci-release-app)"
