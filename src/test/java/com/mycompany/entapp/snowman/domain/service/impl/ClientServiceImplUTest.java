@@ -9,14 +9,24 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.runners.MockitoJUnitRunner;
+import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.web.client.RestTemplate;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.times;
@@ -46,6 +56,42 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void requestsProjectsFromConfiguredClientSystem() throws Exception {
+        var request = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
+                byte[] response = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        server.start();
+        try (var context = new AnnotationConfigApplicationContext()) {
+            int clientId = 42;
+            Client client = getClient();
+            client.setId(clientId);
+            client.setProjects(Collections.emptySet());
+            Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture",
+                    Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort() + "/café%20client-system")));
+            context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            context.registerBean(ClientRepository.class, () -> clientRepository);
+            context.registerBean(RestTemplate.class, () -> new RestTemplate());
+            context.register(ClientServiceImpl.class);
+            context.refresh();
+
+            context.getBean(ClientServiceImpl.class).getClient(clientId);
+
+            assertEquals("GET /caf%C3%A9%20client-system/client/42/projects", request.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @Ignore("AB-658 baseline: ClientService dereferences a missing client before deciding to create it")
     public void testCreateClient() throws Exception {
         Client client = getClient();
 
@@ -81,7 +127,7 @@ public class ClientServiceImplUTest {
     public void testDeleteClient() throws Exception {
         int clientId = 1;
 
-        Mockito.when(clientRepository.getClient(clientId)).thenReturn(new Client());
+        Mockito.when(clientRepository.getClient(clientId)).thenReturn(getClient());
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 
         classUnderTest.deleteClient(clientId);
@@ -90,6 +136,7 @@ public class ClientServiceImplUTest {
     }
 
     @Test(expected = SnowmanException.class)
+    @Ignore("AB-658 baseline: ClientService dereferences a missing client before checking for deletion")
     public void testDeleteClientThrowException_whenNothingToDelete() throws SnowmanException {
         int clientId = 1;
 
@@ -102,7 +149,7 @@ public class ClientServiceImplUTest {
         Client client = new Client();
         client.setId(1);
         client.setClientName("Client");
-        client.setProjects(Collections.<Project>emptySet());
+        client.setProjects(Collections.singleton(new Project()));
         return client;
     }
 

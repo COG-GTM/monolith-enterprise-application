@@ -14,13 +14,14 @@
     <import resource="application-context-rest.xml" />
 
     <!-- enabling @Controllers scanning -->
-    <context:component-scan base-package="com.mycompany.entapp.snowman">
-        <context:include-filter type="annotation" expression="javax.ws.rs.Path"/>
-    </context:component-scan>
+    <context:component-scan base-package="com.mycompany.entapp.snowman"/>
 
     <context:annotation-config/>
 
-    <mvc:annotation-driven validator="validator"/>
+    <mvc:annotation-driven validator="validator">
+        <mvc:path-matching path-matcher="legacyPathMatcher" trailing-slash="true"/>
+    </mvc:annotation-driven>
+    <bean id="legacyPathMatcher" class="org.springframework.util.AntPathMatcher"/>
 
     <!-- properties source -->
     <bean id="messageSource"
@@ -34,13 +35,6 @@
         <property name="validationMessageSource" ref="messageSource" />
     </bean>
 
-    <context:property-placeholder location="classpath:application.properties" />
-
-    <!--<bean-->
-        <!--class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">-->
-        <!--<property name="location">-->
-            <!--<value>application.properties</value>-->
-        <!--</property>-->
-    <!--</bean>-->
+    <context:property-placeholder />
 
 </beans>

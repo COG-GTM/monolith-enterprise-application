@@ -1,7 +1,5 @@
 # Enterprise Application : Snowman
 
-[![Build Status](https://travis-ci.org/colinbut/enterprise-application.svg?branch=master)](https://travis-ci.org/colinbut/enterprise-application)
-
 ## Table of Contents
 
 - [Preamble](#preamble)
@@ -42,13 +40,31 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
-- Maven
-- MySQL
- 
- 
-1. Start up MySQL Server 
-2. run `run.sh` script
+- JDK 21 and Maven 3.6.3 or newer to build and test.
+- MySQL 8.0 and ActiveMQ Classic for local runtime; neither is needed for the Maven build.
+- The disposable container smoke test requires Linux with Docker Buildx,
+  Bash, curl, jq, OpenSSL and GNU coreutils (`timeout` and GNU `date`).
+  macOS is unsupported with its stock tools. If using macOS, install GNU
+  coreutils (`gtimeout` and `gdate`) and put its `gnubin` directory ahead of
+  the system tools on `PATH` so the script finds them as `timeout` and `date`.
+
+```bash
+mvn -B -ntp clean verify
+docker buildx create --name snowman-builder --driver docker-container # one-time setup
+docker buildx build --builder snowman-builder --provenance=false --output=type=docker,rewrite-timestamp=true \
+  --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:local .
+bash scripts/container-smoke.sh snowman:local
+```
+
+See the [container runbook](docs/migration/ab-659-container-build.md) for required settings,
+release and startup procedures, and the distinction between local and GCP checks.
+See the [epic verification record](docs/migration/ab-657-epic-verification.md)
+for the combined integration-branch results and outstanding release gates.
+The disposable smoke harness uses a test-only identity verifier that is not
+included in the image. For a normal server run, configure
+`SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, and
+`SNOWMAN_ADMIN_SUBJECTS` for approved callers. See the
+[pilot access runbook](docs/migration/ab-660-access-verification.md).
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -105,10 +121,11 @@ Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One
 ### <a name="uber-jar"></a>Uber Jar
 
 As part of the deployment process, Application is packaged up in a "uber" runnable executable jar.
-This jar contains all dependencies copied in. And can be easily run from a command line with:
+This JAR contains the runtime dependencies. After configuring the environment and applying
+the database migration, run it with:
 
-```java
-java -jar target/Snowman.jar
+```bash
+java -jar target/Snowman-jar-with-dependencies.jar
 ```
 
 This whole process is achieved by the [Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/)
@@ -127,19 +144,19 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
 to execute them in order to 'patch' up the database.
 
-To run, execute the maven liquibase plugin by...
+Maven and API startup do not apply changesets. Run the release command once, with the
+migration database identity, before starting the API:
 
-Running update patches:
-
-```xml
-mvn liquibase:update
+```bash
+java -jar target/Snowman-jar-with-dependencies.jar migrate
 ```
 
-And to rollback those particular patches:
+This applies shared changesets only. For a disposable local database, add
+`--local-demo` after `migrate` to include fixture users and business data.
+Do not use the demo flag in staging or the pilot.
 
-```xml
-mvn liquibase:rollback -Dliquibase.rollbackCount=1
-```
+Coordinate schema rollback or restore with the database owner before deploying a
+schema-incompatible digest. See [ADR 0001](docs/adr/0001-private-gcp-synthetic-pilot.md).
 
 ### <a name="scalability"></a>Scalability
 
@@ -153,10 +170,13 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -jar -Dport=[port number] target/Snowman.jar
+java -Dport=<port> -jar target/Snowman-jar-with-dependencies.jar
 ```
 
-where port number is an unused port
+where the port number is unused and `PORT` is unset. This only starts
+another process: the client cache is per instance, and Quartz runs in each
+process unless `SNOWMAN_SCHEDULER_ENABLED=false` is set. This is not a
+verified multi-instance deployment.
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 
@@ -165,7 +185,7 @@ machine. Alternatively, you can give more memory to the JVM by tuning the min an
 parameters like the following:
 
 ```java
-java -jar -Xms256m -Xmx2048m target/Snowman.jar
+java -Xms256m -Xmx2048m -jar target/Snowman-jar-with-dependencies.jar
 ```
 
 ### <a name="clustering"></a>Clustering
