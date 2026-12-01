@@ -202,7 +202,8 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   seconds for the health probe (12 ten-second requests and 11 ten-second
   waits). Set a shorter, rehearsed Terraform timeout for those modes; the
   1,200-second default cannot fit with this reserve. CI checks the reserve
-  again before moving traffic. First cutover and Liquibase-only DC return
+  again before updating the service, since a no-traffic update can pin
+  the previously serving revision. First cutover and Liquibase-only DC return
   do not run that health probe and keep the 90-second margin.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for

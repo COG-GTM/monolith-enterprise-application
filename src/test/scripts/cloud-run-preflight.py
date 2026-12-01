@@ -1595,30 +1595,41 @@ class CloudRunPreflightTest(unittest.TestCase):
                 else:
                     self.assertIn("run jobs execute snowman-liquibase --wait", result.stdout)
 
-    def test_release_refuses_to_move_traffic_without_the_probe_budget(self):
-        script = self.workflow_script("Route traffic to the release revision")
+    def test_release_refuses_to_update_service_without_the_probe_budget(self):
+        script = self.workflow_script("Update the existing Cloud Run service")
         mock = """
         date() { printf '%s\\n' "$MOCK_NOW"; }
         gcloud() {
-          case "$*" in
-            *update-traffic*) echo 'moved traffic' ;;
-            *describe*) echo '{"status":{"traffic":[{"revisionName":"candidate","percent":100}]}}' ;;
+          case "$1 $2 $3" in
+            "run services update")
+              [[ "$*" == *'--no-traffic'* ]] || return 1
+              echo 'updated service' >&2
+              echo candidate ;;
+            "run services describe")
+              echo '{"metadata":{"annotations":{"run.googleapis.com/ingress":"internal-and-cloud-load-balancing"}}}' ;;
             *) return 1 ;;
           esac
         }
         """
         for remaining in (321, 320):
-            with self.subTest(remaining=remaining):
+            with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "output"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, **ROLLOUT_BUDGET, "DEPLOY_STARTED_AT": "1000",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "MOCK_NOW": str(2500 - remaining),
-                         "CLOUD_RUN_SERVICE": "snowman", "RELEASE_REVISION": "candidate",
+                         "CLOUD_RUN_SERVICE": "snowman", "APP_IMAGE": "app@" + APP_DIGEST,
+                         "FIRST_CUTOVER": "false", "PREPARE_DC_RETURN": "false", "GITHUB_OUTPUT": str(output),
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(remaining == 320), result.stdout + result.stderr)
-                self.assertIn("moved traffic" if remaining > 320 else "leaving traffic unchanged", result.stdout)
+                self.assertEqual("updated service" in result.stderr, remaining > 320)
+                if remaining > 320:
+                    self.assertEqual(output.read_text(), "revision=candidate\n")
+                else:
+                    self.assertIn("leaving the service and traffic unchanged", result.stdout)
+                    self.assertFalse(output.exists())
 
     def test_first_cutover_records_liquibase_success_only_after_execution(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
