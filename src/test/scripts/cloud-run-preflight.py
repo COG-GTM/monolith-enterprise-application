@@ -1496,7 +1496,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(target=target, approved=approved):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "TARGET": target, "APPROVED_LIQUIBASE_DIGEST": approved,
+                    env={**os.environ, **ROLLOUT_BUDGET, "TARGET": target, "APPROVED_LIQUIBASE_DIGEST": approved,
                          "LIQUIBASE_IMAGE": image, "LIQUIBASE_JOB": "snowman-liquibase",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
@@ -1523,7 +1523,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(args=args):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "TARGET": "staging", "STAGING_BOOTSTRAP": "true",
+                    env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "staging", "STAGING_BOOTSTRAP": "true",
                          "FIRST_CUTOVER": "false", "UPDATE_DC_RETURN": "false", "LIQUIBASE_IMAGE": image,
                          "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "DEPLOY_TIMEOUT_SECONDS": "1500",
@@ -1629,7 +1629,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 with self.subTest(success=success):
                     result = subprocess.run(
                         ["bash", "-eo", "pipefail", "-c", mock + script],
-                        env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "true",
+                        env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "production", "FIRST_CUTOVER": "true",
                              "APPROVED_LIQUIBASE_DIGEST": APP_DIGEST, "LIQUIBASE_IMAGE": "app@" + APP_DIGEST,
                              "LIQUIBASE_JOB": "snowman-liquibase", "GCP_PROJECT_ID": "snowman-test",
                              "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
@@ -1679,7 +1679,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 summary = Path(temp) / "summary"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "false", "UPDATE_DC_RETURN": "true",
+                    env={**os.environ, **ROLLOUT_BUDGET, "TARGET": "production", "FIRST_CUTOVER": "false", "UPDATE_DC_RETURN": "true",
                          "APPROVED_LIQUIBASE_DIGEST": "" if case == "unapproved" else APP_DIGEST,
                          "ARTIFACT_REGISTRY_REPOSITORY": repository, "LIQUIBASE_JOB": "snowman-liquibase",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1", "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE,
@@ -1862,7 +1862,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 receipt_path = Path(temp) / "receipt"
                 receipt_path.write_text(json.dumps({"name": execution_name, "succeededCount": 1}))
                 result = subprocess.run(
-                    ["bash", "-c", VERIFIER_HASH_MOCK + mock + script, "scripts/cloud-run-promote-return.sh", "--operator-verified",
+                    ["bash", "-c", VERIFIER_HASH_MOCK + mock + "exec 9>&2\nBASH_XTRACEFD=9\nset -x\n" + script,
+                     "scripts/cloud-run-promote-return.sh", "--operator-verified",
                      "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "APPROVED_RETURN_VERIFIER_DIGEST": VERIFIER_DIGEST,
@@ -1903,6 +1904,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn("mock-token", result.stderr)
                 self.assertNotIn("Health was called after interrupting the shift", result.stderr)
                 self.assertEqual("gcloud run revisions delete" in result.stdout, expected == 0)
                 if overrides.get("health_status") == "429":

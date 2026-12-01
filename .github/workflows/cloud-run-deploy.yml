@@ -235,6 +235,7 @@ jobs:
       - name: Check release permissions
         shell: bash
         run: |
+          set +x
           access_token=$(gcloud auth print-access-token)
           google_api() {
             curl --fail --silent --show-error --max-time 30 \
@@ -695,6 +696,7 @@ jobs:
           fi
           target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
           job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          set +x
           token=$(gcloud auth print-access-token)
           run_api() {
             curl --fail --silent --show-error --max-time 15 --header @- "$@" \
@@ -879,12 +881,13 @@ jobs:
               matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
             ' > /dev/null
           }
-          run_api() {
+          run_api() (
+            set +x
             local token
             token=$(gcloud auth print-access-token) || return
             curl --fail --silent --show-error --max-time 30 --header @- "$@" \
               <<< "Authorization: Bearer $token"
-          }
+          )
           run_url=https://run.googleapis.com/v2
           job_suffix="locations/$GCP_REGION/jobs/$RETURN_VERIFICATION_JOB"
           job_resource="projects/$GCP_PROJECT_ID/$job_suffix"

@@ -255,8 +255,12 @@ tag maps to the candidate at 0% with a revision-level minimum of one instance.
 For return-target and PITR adoption, follow the three separate,
 [reviewed saved-plan applies](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence):
 restore workload IAM in maintenance with Quartz off and any forced deny
-still live; install and verify the GET/HEAD-only policy while the forced
-deny stays live; then, if active, remove only the forced deny and verify
+still live, before applying connector or revision changes. Use the
+dedicated workload IAM saved-plan gate: allow missing bindings among the four workload grants
+to be created and allow replacement only to change the condition's
+instance name under the live forced deny. The reverse-replication gate
+still rejects replacement. Then install and verify the GET/HEAD-only
+policy while the forced deny stays live. If active, remove only the forced deny and verify
 the replacement is unchanged. In staging and production, once traffic
 exercises the Cloud Run API policy and the verified non-maintenance
 revision is serving, require a signed write to receive Cloud Armor
@@ -395,7 +399,11 @@ MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
 
-To roll back through 007, follow the [007 rollback procedure](#roll-back-changeset-007)
+For Cloud SQL, use a reviewed forward changeset through CI's fixed
+Liquibase `update` job, or follow the [PITR runbook](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
+if data was lost. Do not run `liquibase:rollback` against Cloud SQL.
+
+For local or DC databases only, follow the [007 rollback procedure](#roll-back-changeset-007)
 and confirm 008 and 007 are the two most recently applied changesets:
 
 ```bash
@@ -954,6 +962,8 @@ automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
 #### Roll back changeset 007
+
+This procedure applies to local and DC databases only, not Cloud SQL.
 
 Before rolling back changeset 007, stop application and operator writes and
 stop or replace every upgraded app instance that can reach the database.

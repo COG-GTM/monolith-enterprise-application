@@ -152,10 +152,12 @@ check_database "$maintenance" true && check_database "$revision" false ||
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
 service_url="https://${tag_url#https://return-check---}"
-token=$(gcloud auth print-access-token)
-receipt=$(curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
-  <<< "Authorization: Bearer $token")
-unset token
+receipt=$(
+  set +x
+  token=$(gcloud auth print-access-token) || exit
+  curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
+    <<< "Authorization: Bearer $token"
+)
 jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" \
     --arg revision "$revision" --arg tag "$tag_url" --arg service "$service_url" '
     def matches($name; $value):

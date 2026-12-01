@@ -425,6 +425,7 @@ probes, never evidence of health.
    ```bash
    (
      set -euo pipefail
+     set +x
      : "${PROJECT_ID:?}" "${REGION:?}"
      token=$(gcloud auth print-access-token)
      describe_job() {
@@ -1011,16 +1012,11 @@ probes, never evidence of health.
    send traffic to that exact revision, then apply
    [ADR 0002's rollback health checks](../adr/0002-cloud-run-release-identity.md#operations).
    A failed health check blocks promotion; it does not undo a completed
-   migration. Coordinate any schema rollback separately; CI only runs
-   Liquibase `update`. Before rolling back 007, stop or replace all upgraded
-   instances that can reach the database, including tagged and warm
-   revisions. Health checks and `findUser` still read `iap_subject` while
-   writes are paused. With writes frozen, record the non-null `iap_subject`
-   count before rollback. If bindings exist, 007 keeps the column and index;
-   verify the retained schema and unchanged count afterward. If the column
-   was removed, verify the pre-rollback count was zero and reapply and verify
-   007 before restarting the upgraded build. Never roll back through 004 on
-   a live database: it truncates the user table.
+   migration. On Cloud SQL, reverse a schema change with a reviewed forward
+   changeset through CI's fixed Liquibase `update` job, or follow the
+   [PITR procedure](#pitr-during-the-rollback-window) if data was lost.
+   Never run `liquibase:rollback` against Cloud SQL. For local and DC
+   databases only, see the [007 rollback procedure](../../README.md#roll-back-changeset-007).
 
 Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
 verify 100% of traffic follows the latest ready revision, not a pin left by a
@@ -1150,10 +1146,10 @@ uses its own write block.
 
 ### Hand off the Cloud Run API fence
 
-Use [#86 at `296f302`](https://github.com/COG-GTM/monolith-enterprise-application/blob/296f3029553a0bcea847f044864aa83759785c7e/infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
-for return-target and PITR adoption. Keep the verified maintenance
-revision pinned, Quartz off, both routes unchanged, and routine writes,
-Liquibase runs, and CI paused. Use a separate, securely stored plan for
+Use [#86 at `6e37e3d`](https://github.com/COG-GTM/monolith-enterprise-application/blob/6e37e3d4bcdaaa909799f9d5aba7478285283d35/infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
+for return-target and PITR adoption. Keep maintenance on, Quartz off,
+both routes unchanged, and routine writes, Liquibase runs, and CI paused.
+Use a separate, securely stored plan for
 each apply: save with `terraform plan -out=FILE`, review with
 `terraform show FILE`, and apply only that reviewed file with
 `terraform apply FILE`. Verify the live result before proceeding.
@@ -1172,15 +1168,34 @@ preflight plan, which must not be applied.
    `restore_workload_iam_under_forced_deny = true`. Terraform allows
    this override only with the forced deny enabled, the SQL fence
    cleared, maintenance on, and Quartz off. Target
-   `google_project_iam_member.cloud_sql` in the saved plan and permit
-   only the four workload grant restorations. Verify any forced deny
-   remains live on the primary and configured pre-DNS Cloud Run API
-   policies. After IAM propagates, verify all four conditions name only
-   the adopted instance, both workloads (including the pinned maintenance
-   revision) can connect and log in there,
-   and neither has effective access to the former primary through
-   direct, inherited, or group grants.
-2. **Install the GET/HEAD-only policy.** Set `return_api_read_only = true`
+   `google_project_iam_member.cloud_sql` in the saved plan. Verify any
+   forced deny remains live on the primary and configured pre-DNS Cloud
+   Run API policies before and after applying. Use #86's dedicated gate,
+   with `FORMER_INSTANCE` set to the recorded former instance. From the
+   repository root:
+
+   ```bash
+   (
+     set -o pipefail
+     terraform -chdir=infra/gcp show -json workload-iam-restore.tfplan |
+       jq -e --arg former "$FORMER_INSTANCE" -f infra/gcp/workload-iam-restore-plan.jq
+   )
+   ```
+
+   The plan may create missing bindings from the four workload IAM
+   grants scoped to the adopted instance. It may replace an existing
+   binding only under the live forced deny with maintenance on and
+   Quartz off, changing only the condition's instance name from the
+   former instance. Reject standalone deletes or other resource changes.
+   The reverse-replication saved-plan gate still rejects replacements;
+   do not use it for this step. After IAM propagates, verify all four
+   conditions name only the adopted instance and neither workload has
+   effective access to the former primary through direct, inherited, or
+   group grants. Complete this step before applying connector or
+   revision changes that depend on workload IAM.
+2. **Install the GET/HEAD-only policy.** After verifying the new
+   maintenance pin and both workloads' login to the adopted instance,
+   set `return_api_read_only = true`
    without changing either forced-deny input or removing the priority-0
    rule. Allow only the addition of the priority-10 write deny on the
    primary and configured pre-DNS policies and temporary CI policy-read
@@ -1216,22 +1231,23 @@ it. See [#86 at `2175336`](https://github.com/COG-GTM/monolith-enterprise-applic
 ### PITR during the rollback window
 
 HA failover preserves the instance and connection name. For PITR, follow
-[#86's recovery procedure at `296f302`](https://github.com/COG-GTM/monolith-enterprise-application/blob/296f3029553a0bcea847f044864aa83759785c7e/infra/gcp/README.md#outage-forced-failback-fence).
+[#86's recovery procedure at `6e37e3d`](https://github.com/COG-GTM/monolith-enterprise-application/blob/6e37e3d4bcdaaa909799f9d5aba7478285283d35/infra/gcp/README.md#outage-forced-failback-fence).
 Before adopting the fresh restore, set the recovery Terraform inputs
 `maintenance_mode = true` and `quartz_enabled = false`, then set
 `cutover_reverse_replication_verified = false` and
 `cutover_reverse_replication_instance_name = null`. Keep writers paused,
 DC read-only, and the API off DC. Import the restored instance as the
-active `cloud_sql_instance_name`, recreate or import its app and Liquibase
-database users, and repoint both connectors. Update the affected protected
+active `cloud_sql_instance_name` and recreate or import its app and
+Liquibase database users. Complete step 1 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence), keeping any forced
+deny live, before applying the connector or revision changes. Repoint both
+connectors. Update the affected protected
 GitHub environment's `CLOUD_SQL_INSTANCE_NAME` to the restored instance
 name and verify it matches Terraform's active instance before dispatching
 CI against the restored database. Keep normal releases paused through
 recovery.
 Verify and pin a new maintenance revision with Quartz off that targets
-the restored instance. Complete step 1 of the
-[API fence handoff](#hand-off-the-cloud-run-api-fence), keeping any forced
-deny live. Verify both workloads can connect and log in to the restored
+the restored instance. Verify both workloads can connect and log in to the restored
 instance. Do not run the DMS promotion or DC routing steps.
 
 Before any reseed or channel reset, stop the DC reverse-replication
@@ -1529,6 +1545,8 @@ workload IAM users target the promoted instance before restoring access.
 Update the protected environment's `CLOUD_SQL_INSTANCE_NAME` from the
 new Terraform output.
 
+Complete step 1 of the [API fence handoff](#hand-off-the-cloud-run-api-fence)
+before applying connector or revision changes that depend on workload IAM.
 Deploy a **new** Cloud Run maintenance revision from the same approved
 digest with no traffic or tag and with
 `maintenance_mode=true` and `quartz_enabled=false`. The previous pin
@@ -1540,8 +1558,10 @@ settings. Check its live JDBC URL against the promoted
 Quartz work have drained. Stop and leave DC serving if any check fails.
 Keep both routes on the live, read-only DC app through verification and until
 the routes switch. Keep client writes and normal releases paused.
-Complete the [API fence handoff](#hand-off-the-cloud-run-api-fence) for
-the promoted instance with the verified maintenance revision pinned.
+Verify both workloads can connect and log in to the adopted instance,
+then complete steps 2 and 3 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence) with the verified
+maintenance revision pinned.
 Keep `dc_failback.route_health = true` until the deliberate return
 has verified the intended Cloud Run revision is healthy and the private
 tag has been removed. Do not lift the fence or move health as part of
