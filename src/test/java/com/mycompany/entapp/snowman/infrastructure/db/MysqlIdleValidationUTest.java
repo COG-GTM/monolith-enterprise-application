@@ -19,13 +19,22 @@ import static org.junit.Assume.assumeTrue;
 public class MysqlIdleValidationUTest {
 
     @Test(timeout = 12000)
-    public void stalledMysqlPingDoesNotExceedTheCheckoutBudget() throws Exception {
+    public void stalledMysqlValidationDoesNotExceedTheCheckoutBudget() throws Exception {
+        assertStalledMysqlValidation(2000, 900, 3000);
+    }
+
+    @Test(timeout = 12000)
+    public void stalledMysqlValidationHonorsShortCheckoutBudget() throws Exception {
+        assertStalledMysqlValidation(250, 200, 750);
+    }
+
+    private void assertStalledMysqlValidation(long checkoutMs, long minimumMs, long maximumMs) throws Exception {
         String mysqlPort = System.getenv("MYSQL_VALIDATION_TEST_PORT");
         assumeTrue("Set MYSQL_VALIDATION_TEST_PORT to the port of a local MySQL fixture", mysqlPort != null);
         var loopback = InetAddress.getByName("127.0.0.1");
         var traffic = Executors.newFixedThreadPool(2);
         var stall = new AtomicBoolean();
-        var pingBlocked = new CountDownLatch(1);
+        var validationBlocked = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         try (var listener = new ServerSocket(0, 1, loopback)) {
             traffic.submit(() -> {
@@ -37,7 +46,7 @@ public class MysqlIdleValidationUTest {
                     byte[] buffer = new byte[8192];
                     for (int size; (size = input.read(buffer)) != -1;) {
                         if (stall.get()) {
-                            pingBlocked.countDown();
+                            validationBlocked.countDown();
                             resume.await();
                         }
                         output.write(buffer, 0, size);
@@ -50,7 +59,7 @@ public class MysqlIdleValidationUTest {
             try (var pool = new MysqlTlsDataSource(url, System.getenv("MYSQL_VALIDATION_TEST_USERNAME"),
                     System.getenv("MYSQL_VALIDATION_TEST_PASSWORD"))) {
                 pool.setMaximumPoolSize(1);
-                pool.setConnectionTimeout(2000);
+                pool.setConnectionTimeout(checkoutMs);
                 try (var connection = pool.getConnection()) {
                     assertEquals(0, connection.getNetworkTimeout());
                 }
@@ -62,10 +71,11 @@ public class MysqlIdleValidationUTest {
                 try {
                     assertThrows(SQLTransientConnectionException.class, pool::getConnection);
                     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                    assertEquals("Checkout did not send a ping through the proxy", 0, pingBlocked.getCount());
+                    assertEquals("Checkout did not validate through the proxy", 0, validationBlocked.getCount());
                     assertTrue("Stalled validation checkout took " + elapsedMs + "ms",
-                        elapsedMs >= 900 && elapsedMs < 3000);
-                    System.out.println("Checkout with a stalled MySQL ping and socketTimeout=0 failed in " + elapsedMs + "ms");
+                        elapsedMs >= minimumMs && elapsedMs < maximumMs);
+                    System.out.println(checkoutMs + "ms checkout with stalled MySQL validation and socketTimeout=0 failed in "
+                        + elapsedMs + "ms");
                 } finally {
                     resume.countDown();
                 }

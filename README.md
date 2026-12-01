@@ -358,8 +358,10 @@ to be dedicated to Snowman, in foreign-key dependency order.
 The six-second client lookup budget starts before the database read, so the
 client-system call and any backoff use only the time left after the read.
 To leave time for the database read, pool acquisition is capped at 3000 ms:
-`JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout, but a higher
-value or zero uses the 3000 ms cap. A checkout timeout fails the lookup
+`JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout (minimum
+250 ms), but a higher value or zero uses the 3000 ms cap. Idle connection
+validation is capped at the smaller of 1000 ms and the checkout timeout.
+A checkout timeout fails the lookup
 without calling client-system.
 The caller also stops waiting at the six-second deadline, including if a
 transaction stalls while starting or committing. The read-only lookup sets
@@ -513,6 +515,20 @@ digests have been [checked after apply](docs/migration/cloud-run-releases.md#ver
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.
+Before handing off routine writes, have each migrated writer use its real
+IAP identity on that Cloud Run hostname to perform an approved canary
+write it is authorized to make. Require HTTP 200, not 403, and
+verify the intended database change. Writers that deleted arbitrary users
+in legacy DC mode must have their verified IAP `sub` in
+`IAP_ADMIN_SUBJECTS` on Cloud Run; IAP access alone is not enough.
+For an administrator, confirm that allowlist entry and use
+`DELETE /user/{id}/delete` on a designated disposable user, not a live user.
+For a non-admin, use an approved owner-only write against its own test data.
+User create and update are not implemented in this build; do not use an
+update as the canary. An owner delete is suitable only if the writer's
+own bound row is designated disposable. If no safe, supported write exists,
+or if the canary fails, do not hand off that writer.
+
 Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
