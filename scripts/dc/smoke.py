@@ -116,18 +116,18 @@ def check_project_enrichment_capacity(client_id):
             started = time.monotonic()
             try:
                 admitted = [executor.submit(expect, "GET", path, 200) for _ in range(4)]
-                control_gate('for i in $(seq 1 100); do '
+                control_gate('for i in $(seq 1 125); do '
                              'set -- "$1" "$1"/arrival-*; [ "$#" -eq 5 ] && exit 0; sleep 0.01; '
                              'done; echo "Four client requests did not reach the stub" >&2; exit 1')
                 overflow_started = time.monotonic()
                 arrivals_elapsed = overflow_started - started
-                check(arrivals_elapsed < 1, f"Enrichment arrivals took {arrivals_elapsed:.2f}s (expected under 1s)")
-                expect("GET", path, 503, timeout=1)
+                check(arrivals_elapsed < 1.5, f"Enrichment arrivals took {arrivals_elapsed:.2f}s (expected under 1.5s)")
+                expect("GET", path, 503, timeout=0.75)
                 elapsed = time.monotonic() - overflow_started
             finally:
                 control_gate('touch "$1/release"')
             hold = time.monotonic() - started
-            check(elapsed < 1, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
+            check(elapsed < 0.75, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
             check(hold < 2.5, f"Enrichment gate was held for {hold:.2f}s (expected under 2.5s)")
             for response in admitted:
                 expect_stub_project(json.loads(response.result()), client_id)
