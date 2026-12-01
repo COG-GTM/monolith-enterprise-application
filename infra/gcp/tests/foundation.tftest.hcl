@@ -2885,10 +2885,10 @@ run "route_primary_api_and_health_to_dc" {
 
   assert {
     condition = (
-      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "snowman.example.org" &&
+      one(google_monitoring_uptime_check_config.health.monitored_resource).labels.host == "new.snowman.example.org" &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
-      one([for route in google_compute_url_map.app.test : route.service if route.host == "snowman.example.org" && route.path == "/health"]) == google_compute_backend_service.dc_health[0].id &&
-      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      one([for route in google_compute_url_map.app.test : route.service if route.host == "new.snowman.example.org" && route.path == "/health"]) == google_compute_backend_service.dc_health[0].id &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://new.snowman.example.org/app/info" &&
       one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables["IAP_READ_URL"] == "https://verify.snowman.example.org/app/info"
     )
     error_message = "Keep uptime on primary /health through the DC route move and keep both signed-in probes on their own hostnames when a pre-DNS host is configured."
