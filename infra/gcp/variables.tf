@@ -437,6 +437,17 @@ variable "enable_liquibase_job" {
   default     = false
 }
 
+variable "ci_deploy_service_account_email" {
+  description = "Existing ticket 0 CI deploy service account email. When set, grant it access to the enabled Liquibase job and its runtime identity."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ci_deploy_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.ci_deploy_service_account_email))
+    error_message = "Set ci_deploy_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+}
+
 variable "liquibase_task_timeout_seconds" {
   description = "Cloud Run task timeout in seconds for the Liquibase job."
   type        = number

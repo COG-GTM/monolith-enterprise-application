@@ -288,6 +288,14 @@ before starting DMS. Do not run a full apply during migration.
 
 ### Before the first Liquibase update after DMS promotion
 
+For CI-managed releases, set `ci_deploy_service_account_email` to the
+existing ticket 0 WIF deploy service account (the same email as #92's
+`GCP_DEPLOY_SERVICE_ACCOUNT`). With `enable_liquibase_job = true`, Terraform
+grants Cloud Run Developer on the job for update, run, and execution reads,
+and Service Account User on the Liquibase runtime account for `actAs`.
+Terraform does not create or configure WIF for the deploy identity. Use
+the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
+
 1. After promotion and workload IAM login verification, enable and provision
    the Liquibase job in the same project and Terraform state that created
    the DMS destination. Check that the `cloudSqlInstance` parameter in the

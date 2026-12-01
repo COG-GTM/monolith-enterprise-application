@@ -334,6 +334,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     )
     error_message = "Fresh staging must create the service and enabled job without a published workload image."
   }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
+    error_message = "An enabled job without a configured CI identity must not create deployer IAM grants."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -394,10 +399,58 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
 run "empty_dms_destination" {
   command = plan
 
+  variables {
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
   assert {
     condition     = length(google_cloud_run_v2_job.liquibase) == 0 && output.liquibase_job == null
     error_message = "Before migration the default configuration must not even provision the Liquibase job."
   }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
+    error_message = "A disabled job must not grant the configured deployer access to the job or its runtime identity."
+  }
+}
+
+run "grant_ci_access_to_liquibase" {
+  command = plan
+
+  variables {
+    enable_liquibase_job            = true
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
+      one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
+      one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "The existing deploy identity must receive job-scoped permissions and actAs on only the Liquibase runtime identity."
+  }
+}
+
+run "reject_invalid_ci_deploy_service_account_email" {
+  command = plan
+
+  variables {
+    ci_deploy_service_account_email = "operator@example.org"
+  }
+
+  expect_failures = [var.ci_deploy_service_account_email]
 }
 
 run "private_dms_routes" {
