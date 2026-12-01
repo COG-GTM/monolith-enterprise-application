@@ -42,13 +42,13 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -62,6 +62,8 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
+    private static final int MAX_DB_LOOKUP_WORKERS = 16;
+    private static final int MAX_QUEUED_DB_LOOKUPS = 4;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -77,16 +79,25 @@ public class ClientServiceImpl implements ClientService {
     @Autowired
     private ClientRepository clientRepository;
 
-    private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(0, DEFAULT_DB_LOOKUP_WORKERS, 30,
-        TimeUnit.SECONDS, new SynchronousQueue<>(), task -> {
+    private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(DEFAULT_DB_LOOKUP_WORKERS,
+        DEFAULT_DB_LOOKUP_WORKERS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_QUEUED_DB_LOOKUPS), task -> {
             Thread worker = new Thread(task, "snowman-client-lookup");
             worker.setDaemon(true);
             return worker;
         });
 
+    public ClientServiceImpl() {
+        clientLookups.allowCoreThreadTimeOut(true);
+    }
+
     @Value("${jdbc.maximumPoolSize:10}")
     void setLookupWorkers(int maximumPoolSize) {
-        clientLookups.setMaximumPoolSize(maximumPoolSize);
+        int workers = Math.min(maximumPoolSize, MAX_DB_LOOKUP_WORKERS);
+        if (workers < clientLookups.getCorePoolSize()) {
+            clientLookups.setCorePoolSize(workers);
+        }
+        clientLookups.setMaximumPoolSize(workers);
+        clientLookups.setCorePoolSize(workers);
     }
 
     @PreDestroy
@@ -156,22 +167,17 @@ public class ClientServiceImpl implements ClientService {
     private Client lookupClient(int clientId, long deadline) {
         var lookup = new FutureTask<>(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
         try {
-            try {
-                clientLookups.execute(lookup);
-            } catch (RejectedExecutionException e) {
-                if (clientLookups.isShutdown()) {
-                    throw new TransientDataAccessResourceException("Client database lookup executor is shut down", e);
-                }
-                if (!clientLookups.getQueue().offer(lookup, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
-                    throw new TimeoutException("No client database lookup worker became available");
-                }
-            }
+            clientLookups.execute(lookup);
             return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (RejectedExecutionException e) {
+            throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
         } catch (TimeoutException e) {
             lookup.cancel(true);
+            clientLookups.remove(lookup);
             throw new QueryTimeoutException("Client database lookup exceeded its deadline", e);
         } catch (InterruptedException e) {
             lookup.cancel(true);
+            clientLookups.remove(lookup);
             Thread.currentThread().interrupt();
             throw new TransientDataAccessResourceException("Client database lookup interrupted", e);
         } catch (ExecutionException e) {

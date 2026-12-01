@@ -48,7 +48,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -333,6 +335,56 @@ public class ClientServiceImplUTest {
             Mockito.verifyNoInteractions(clientSystemHttpClient);
         } finally {
             releaseWorker.release();
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
+    public void rejectsExcessLookupsImmediatelyWhileQueuedLookupsCanSucceed() throws Exception {
+        classUnderTest.setLookupWorkers(1);
+        var workerEntered = new CountDownLatch(1);
+        var releaseWorker = new CountDownLatch(1);
+        var client = getClient();
+        client.setProjects(Set.of(new Project()));
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> {
+            workerEntered.countDown();
+            releaseWorker.await();
+            return client;
+        });
+        Mockito.when(clientRepository.getClient(2)).thenReturn(client);
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
+        var callers = Executors.newFixedThreadPool(5);
+        try {
+            var first = callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus());
+            assertTrue("First lookup never entered its worker", workerEntered.await(3, TimeUnit.SECONDS));
+            var queued = new ArrayList<Future<Integer>>();
+            for (int i = 0; i < 4; i++) {
+                queued.add(callers.submit(() -> mvc.perform(get("/client/2")).andReturn().getResponse().getStatus()));
+            }
+            long waitForQueue = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (lookupExecutor.getQueue().size() < 4 && System.nanoTime() < waitForQueue) {
+                Thread.sleep(5);
+            }
+            assertEquals(4, lookupExecutor.getQueue().size());
+
+            long started = System.nanoTime();
+            mvc.perform(get("/client/3")).andExpect(status().isServiceUnavailable());
+            assertTrue("Overload should not wait for the lookup deadline",
+                System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
+            Mockito.verify(clientRepository, Mockito.never()).getClient(3);
+
+            releaseWorker.countDown();
+            assertEquals(200, first.get(2, TimeUnit.SECONDS).intValue());
+            for (var request : queued) {
+                assertEquals(200, request.get(2, TimeUnit.SECONDS).intValue());
+            }
+            Mockito.verify(clientRepository, times(4)).getClient(2);
+        } finally {
+            releaseWorker.countDown();
             callers.shutdownNow();
             classUnderTest.stopClientLookups();
         }

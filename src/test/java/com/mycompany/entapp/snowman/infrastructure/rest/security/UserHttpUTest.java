@@ -56,6 +56,7 @@ public class UserHttpUTest {
     private static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
     private static final String AUDIENCE = "/projects/123/global/backendServices/456";
     private static final String DC_AUDIENCE = "/projects/123/global/backendServices/789";
+    private static final String DC_VERIFICATION_AUDIENCE = "/projects/123/global/backendServices/987";
     private static final String ISSUER = "https://cloud.google.com/iap";
     private static final String OWNER = "owner@example.test";
     private static final String OWNER_SUBJECT = "accounts.google.com:1001";
@@ -154,9 +155,9 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void ownerCanReadTheSameRowThroughEitherBackend() throws Exception {
-        var failback = userMvc(AUDIENCE + ", " + DC_AUDIENCE);
-        for (String audience : new String[]{AUDIENCE, DC_AUDIENCE}) {
+    public void ownerCanReadTheSameRowThroughAllThreeFailbackAudiences() throws Exception {
+        var failback = userMvc(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE + "," + DC_AUDIENCE);
+        for (String audience : new String[]{AUDIENCE, DC_VERIFICATION_AUDIENCE, DC_AUDIENCE}) {
             String token = assertion(OWNER_SUBJECT, "updated-email@example.test", audience, ISSUER, Instant.now(), signingKey);
             String body = failback.perform(get("/user/1").header(ASSERTION_HEADER, token))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();

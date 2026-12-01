@@ -231,9 +231,11 @@ Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One
 ### <a name="uber-jar"></a>Uber Jar
 
 As part of the deployment process, Application is packaged up in a "uber" runnable executable jar.
-This jar contains all dependencies copied in. And can be easily run from a command line with:
+This jar contains all runtime dependencies. Before running it directly, export
+`JDBC_URL`, `JDBC_USERNAME`, and `JDBC_PASSWORD` as shown in the
+[local quickstart](#prerequisites), or use `./run.sh` for local defaults.
 
-```java
+```bash
 java -jar target/Snowman.jar
 ```
 
@@ -334,10 +336,10 @@ The caller also stops waiting at the six-second deadline, including if a
 transaction stalls while starting or committing. The read-only lookup sets
 a JDBC network timeout before transaction setup, capped at the remaining
 budget plus 500 ms even if the URL sets `socketTimeout=0`. The pool restores
-the normal timeout on reuse. Lookup workers are limited to the JDBC pool size.
-If they're busy, requests wait for a worker only until their existing deadline.
-The client lookup route responds with HTTP 503 if it cannot finish the database
-lookup in time.
+the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
+up to 16. When workers are busy, at most four requests can queue until their
+existing deadline. Further requests receive HTTP 503 immediately; admitted
+requests also receive HTTP 503 if the database lookup does not finish in time.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -401,7 +403,10 @@ DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 incompatible Quartz tables and backfill `user.iap_subject` for verified owner
 mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
-even when ownership enforcement is off. Explicitly set
+even when ownership enforcement is off. Migrate legacy GET callers of
+project create, update, and delete before that deploy. Those GET requests now
+return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
+`DELETE /project/{id}/delete`, respectively. Explicitly set
 `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
 callers can still reach `/user` directly on DC Jetty.
 DMS copies the schema, Liquibase changelog, and
@@ -536,10 +541,11 @@ Use `POST /cache/clientFindCache/clear` through IAP; only a verified subject in
 
 This option is limited kind of a way. You can opt to run this application in a higher spec 
 machine. Alternatively, you can give more memory to the JVM by tuning the min and max 
-parameters like the following:
+parameters like the following, after exporting the
+[required JDBC settings](#prerequisites):
 
-```java
-java -jar -Xms256m -Xmx2048m target/Snowman.jar
+```bash
+java -Xms256m -Xmx2048m -jar target/Snowman.jar
 ```
 
 ### <a name="clustering"></a>Clustering
@@ -589,8 +595,11 @@ keep them paused through the traffic shift.
    for the separate Cloud SQL restart apply and connectivity check before
    reopening DC. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
    `USER_OWNERSHIP_ENFORCED=true`,
-   `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
-   and `QUARTZ_ENABLED=true` to start the DC scheduler.
+   `IAP_AUDIENCE` set to the current `terraform output -raw dc_app_iap_audience`
+   value (Cloud Run API, DC verification, and DC API, comma-separated),
+   and `QUARTZ_ENABLED=true` to start the DC scheduler. Record the deployed
+   audience list in `dc_failback.configured_iap_audience`; refresh both if any
+   backend is replaced.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.
    Its clustered JobStore releases stranded triggers; a lost tick is not
    replayed. Cloud SQL and DC MySQL do not share locks, so running Quartz on
@@ -598,8 +607,8 @@ keep them paused through the traffic shift.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    IAP-protected DC verification backend and run the signed-in canary before shifting
    traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
-   for the DC access-log proof and primary-host IAP grants before moving
-   API routes. Leave Cloud Run in maintenance during and after the shift.
+   for the verification probe, the DC access-log proof, and the API switch
+   acceptance checks. Leave Cloud Run in maintenance during and after the shift.
 
 ```sql
 SELECT INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
