@@ -20,11 +20,19 @@ locals {
     "resource.labels.location = \"${google_cloud_run_v2_service.app.location}\"",
     "resource.labels.service_name = \"${google_cloud_run_v2_service.app.name}\"",
   ])
-  dual_publish_harness_scope  = "resource.type = \"${var.dual_publish_harness_resource_type}\""
-  dual_publish_harness_metric = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\" AND ${local.dual_publish_harness_scope} AND project = \"${var.project_id}\""
-  requests                    = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
-  request_latencies           = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
-  uptime_result               = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
+  dual_publish_harness_enabled = var.dual_publish_harness_resource_type != null
+  dual_publish_harness_label   = var.dual_publish_harness_resource_type == "cloud_run_job" ? "job_name" : "instance_id"
+  dual_publish_harness_value   = var.dual_publish_harness_resource_type == "cloud_run_job" ? var.dual_publish_harness_job_name : var.dual_publish_harness_instance_id
+  dual_publish_harness_scope   = local.dual_publish_harness_enabled ? "resource.type = ${jsonencode(var.dual_publish_harness_resource_type)}" : null
+  dual_publish_harness_metric = local.dual_publish_harness_enabled ? join(" AND ", [
+    "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\"",
+    local.dual_publish_harness_scope,
+    "resource.label.${local.dual_publish_harness_label} = ${jsonencode(local.dual_publish_harness_value)}",
+    "project = \"${var.project_id}\"",
+  ]) : null
+  requests          = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
+  request_latencies = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
+  uptime_result     = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
 
   run_promql_scope   = "monitored_resource=\"cloud_run_revision\", project_id=\"${var.project_id}\", location=\"${google_cloud_run_v2_service.app.location}\", service_name=\"${google_cloud_run_v2_service.app.name}\""
   request_rate       = "sum(rate({\"run.googleapis.com/request_count\", ${local.run_promql_scope}}[%s]))"
@@ -322,7 +330,7 @@ resource "google_monitoring_alert_policy" "latency" {
 }
 
 resource "google_logging_metric" "integration_events" {
-  for_each = {
+  for_each = { for key, event in {
     jms_transport_interrupted = {
       description = "ActiveMQ transport interruptions"
       logger      = "com.mycompany.entapp.snowman.infrastructure.messaging.BrokerConnectionFactory"
@@ -350,11 +358,11 @@ resource "google_logging_metric" "integration_events" {
       severity    = "INFO"
       harness     = true
     }
-  }
+  } : key => event if local.dual_publish_harness_enabled || !try(event.harness, false) }
 
   name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${try(each.value.harness, false) ? local.dual_publish_harness_scope : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
+  filter      = "${try(each.value.harness, false) ? "${local.dual_publish_harness_scope} AND resource.labels.${local.dual_publish_harness_label} = ${jsonencode(local.dual_publish_harness_value)}" : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
 
   label_extractors = try(each.value.harness, false) ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
 
@@ -381,7 +389,13 @@ moved {
   to   = google_logging_metric.integration_events["rest_retries"]
 }
 
+moved {
+  from = google_monitoring_alert_policy.dual_publish_unconfirmed
+  to   = google_monitoring_alert_policy.dual_publish_unconfirmed[0]
+}
+
 resource "google_monitoring_alert_policy" "dual_publish_unconfirmed" {
+  count                 = local.dual_publish_harness_enabled ? 1 : 0
   display_name          = "Snowman Pub/Sub dual publish unconfirmed"
   combiner              = "OR"
   enabled               = true

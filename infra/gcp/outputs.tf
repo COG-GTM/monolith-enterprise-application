@@ -32,7 +32,7 @@ locals {
 }
 
 output "maintenance_snooze_policy_names" {
-  description = "Full Cloud Monitoring policy names for cutover, failback, and return maintenance snoozes: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
+  description = "Create one cutover, failback, or return snooze per policy name: Cloud Run API backend 5xx, all SLO burn policies, and the main signed-in probe policy if configured."
   value = concat(
     local.api_maintenance_snooze_policy_names,
     [for key, policy in google_monitoring_alert_policy.iap_probe : policy.name if key == "read"],
@@ -40,7 +40,7 @@ output "maintenance_snooze_policy_names" {
 }
 
 output "ticket_8_staging_snooze_policy_names" {
-  description = "Staging-only Ticket 8 snooze: API backend 5xx and all SLO burn policies, excluding the main signed-in probe so it can page."
+  description = "Create one staging-only Ticket 8 snooze per policy name: API backend 5xx and all SLO burn policies, excluding the main signed-in probe so it can page."
   value       = var.deployment_environment == "staging" ? local.api_maintenance_snooze_policy_names : []
 }
 

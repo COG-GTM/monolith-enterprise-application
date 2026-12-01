@@ -265,8 +265,14 @@ No production path calls the payroll, invoice, or notification ports.
 The deployed app does not dual-publish; the JVM running `MessagingHarnessITest`
 emits these outcomes. Run it where its structured stdout reaches the
 rehearsal project's Cloud Logging. Set `dual_publish_harness_resource_type`
-to the monitored resource type on those entries (default `cloud_run_job`;
-use `gce_instance` for a VM exporting structured logs with the Ops Agent).
+to the monitored resource type on those entries: use `cloud_run_job` with
+`dual_publish_harness_job_name` equal to the exact `job_name` label, or
+`gce_instance` (a VM exporting structured logs with the Ops Agent) with
+`dual_publish_harness_instance_id` equal to the numeric `instance_id`
+label. With no harness scope configured, Terraform omits the dual-publish
+counters, chart and alert. Configure the harness before the positive control.
+If upgrading from the previous type-only filter, set the matching resource
+label before applying to keep the existing dual-publish metrics and alert.
 Restrict rehearsal-project log write access to the approved workloads and
 operators. For gate evidence, trust only the approved harness: filter by
 its exact `logName` and resource labels (such as Cloud Run job name and
@@ -321,9 +327,12 @@ a bridged message and match its full body to what the publisher sent over
 JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
 and every publisher-set JMS property as a same-name Pub/Sub attribute.
 Missing publisher or parity evidence blocks the switch for that queue.
-Switch a queue's last JMS consumer only when the queue is empty on every
-broker serving it, or its remaining messages have been bridged to the
-matching Pub/Sub topic.
+Before draining a queue, verify every publisher has stopped sending to
+JMS or the verified bridge is active for its remaining JMS publishers.
+Then confirm the queue is empty on every broker serving it or its remaining
+messages have been bridged to the matching Pub/Sub topic. Recheck every
+broker for new unhandled messages immediately before switching the last
+JMS consumer. If any appear, repeat the drain and recheck before switching.
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
 including nested projects and dates, and the `correlationId` message
@@ -348,7 +357,7 @@ planned outage and broker startup.
 
 ### Create a maintenance snooze
 
-Create a time-boxed Cloud Monitoring snooze in the target project before
+Create time-boxed Cloud Monitoring snoozes in the target project before
 startup maintenance is exposed, planned maintenance begins, or an outage
 fence is applied. The operator needs Monitoring Snooze Editor
 (`roles/monitoring.snoozeEditor`) or equivalent permissions. From `infra/gcp`,
@@ -357,8 +366,10 @@ does not need to be configured. Set `PROJECT_ID`, `START_UTC` (just before
 expected maintenance or fence responses), and `END_UTC` (the approved window
 deadline). Use RFC 3339 UTC timestamps on minute boundaries at least one
 minute apart. Check that the output contains Cloud Run API backend 5xx, the
-four burn-rate policies, and the main signed-in probe policy if configured.
-It must exclude public `/health`, DC API backend 5xx, and all other policies.
+four PromQL burn-rate policies, and the main signed-in probe policy if
+configured. It must exclude public `/health`, DC API backend 5xx, and all
+other policies. Cloud Monitoring allows only one policy per snooze for
+PromQL policies; create a separate snooze for each policy in the output.
 
 Do not enable the signed-in probe for the first time in an apply that
 starts maintenance, or while the main API is already in maintenance,
@@ -373,15 +384,22 @@ For first production cutover, follow the
 [production paging preflight](#production-paging-preflight).
 
 ```sh
-POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
-  gcloud monitoring snoozes create --project="$PROJECT_ID" \
-    --display-name="Snowman maintenance window" \
-    --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
+(
+  OUTPUT=${OUTPUT:-maintenance_snooze_policy_names}
+  POLICY_JSON="$(terraform output -json "$OUTPUT")" || exit 1
+  POLICIES="$(printf '%s\n' "$POLICY_JSON" | jq -er 'if length > 0 then .[] else error("No snooze policies") end')" || exit 1
+  for POLICY in $POLICIES; do
+    gcloud monitoring snoozes create --project="$PROJECT_ID" \
+      --display-name="Snowman maintenance window" \
+      --criteria-policies="$POLICY" --start-time="$START_UTC" --end-time="$END_UTC" || exit 1
+  done
+)
 ```
 
 Record every snooze resource name created for the operation, including
-replacements. Set `SNOOZE_NAME` to the name returned at creation. With CLI-only
-access, verify the policy list and that the current UTC time is at or
+replacements. Stop if any creation fails; verify all policies have coverage
+before proceeding. For each returned name, set `SNOOZE_NAME` and verify
+its single policy and that the current UTC time is at or
 after `interval.startTime` and before `interval.endTime`:
 
 ```sh
@@ -390,7 +408,7 @@ gcloud monitoring snoozes describe "$SNOOZE_NAME" --project="$PROJECT_ID" \
 date -u +%Y-%m-%dT%H:%M:%SZ
 ```
 
-Do not proceed until the snooze is active. Do not disable any policies. On
+Do not proceed until every required snooze is active. Do not disable any policies. On
 success or abort, follow [End the freeze snooze](#end-the-freeze-snooze).
 
 ### Staging verification after ARB approval
@@ -414,9 +432,11 @@ DNS/TLS, app, database and Slack destination are ready:
    the probe functions with `ALLOW_INTERNAL_AND_GCLB` ingress, verify the
    main monitor invokes its function through the default `run.app` URL.
    Before attaching the probe channel or starting the drill, create a
-   time-boxed staging snooze for exactly the policies in
+   time-boxed staging snooze per policy for exactly the policies in
    `terraform output -json ticket_8_staging_snooze_policy_names`: Cloud Run
-   API backend 5xx and all SLO burn policies. Do not use the regular
+   API backend 5xx and all SLO burn policies. Use the
+   [create command](#create-a-maintenance-snooze) with
+   `OUTPUT=ticket_8_staging_snooze_policy_names` instead. Do not use the regular
    maintenance snooze, which mutes the main probe. Keep the main signed-in
    probe and public uptime unsnoozed.
    In a controlled staging window, before the maintenance failure can open
@@ -553,8 +573,10 @@ DNS/TLS, app, database and Slack destination are ready:
    without overrides, using `run.jobs.run` and execution-monitoring
    permissions scoped to that job. Read execution logs through the
    [scoped status log view](#read-the-liquibase-status-execution-logs) and
-   confirm the operator has no broader effective log access. Only CI runs the
-   fixed update job with the same approved digest.
+   confirm the operator has no broader effective log access. CI only
+   publishes the approved digest. The separate Liquibase executor checks
+   the fixed `snowman-liquibase` job, updates the image by digest if needed,
+   rechecks the job, and runs it by checked etag without overrides.
    For Cloud SQL schema rollback, use a reviewed forward changeset through
    that job, or PITR if data was lost: use the
    [rollback-window procedure](#outage-forced-failback-fence) or the
@@ -1173,7 +1195,8 @@ destination bootstrap, set `notification_channels` to a non-empty list of
 on-call Cloud Monitoring channel resource names. Keep the list populated even
 after retiring reverse replication with all fences off. Before the production
 write freeze, verify the live Snowman HTTPS health uptime policy is enabled,
-lists those channels, and can page the on-call team. Also complete the
+lists those channels, and can page the on-call team. If
+`iap_synthetic_probe_service_account_email` is set, also complete the
 [paging probe isolation check](#paging-probe-isolation-check).
 Do not freeze writes if these checks fail. Staging and local plans may leave the list empty if their
 tfvars set `deployment_environment` to `"staging"` or `"local"`, respectively;
@@ -1223,8 +1246,8 @@ is missing, bootstrap the missing policies before freezing writes:
 2. Compare `terraform output -json maintenance_snooze_policy_names` with
    the full resource names of **all** live snooze-listed policies,
    including those just created. Stop if any are missing or unexpected.
-   Create a [cutover snooze](#create-a-maintenance-snooze) covering that
-   exact set. Verify it is active through the approved window before
+   Create one [cutover snooze](#create-a-maintenance-snooze) per policy in
+   that exact set. Verify all are active through the approved window before
    enabling the staged policies.
 3. Clear `startup_maintenance_pending_snooze_policies`. Apply a saved plan
    that only enables the staged policies and verify live policy status,
@@ -5729,13 +5752,13 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    and `dc_failback.route_api` to false and clear
    `dc_failback.write_canary_verified` in an interactive apply. Just before
    that apply, recheck the [maintenance snooze](#create-a-maintenance-snooze).
-   Require an active snooze whose policy list covers every name in the
+   Require an active snooze per policy covering every name in the
    current `maintenance_snooze_policy_names` output through the approved
    route apply, propagation, and post-switch check window. If it is
-   missing, expired, or has incomplete coverage, recreate it with the
-   full list; if the interval is too short, extend it in place or replace
-   it. If replacing a snooze, verify the replacement is active and covers
-   the full list, then end the superseded snooze if still active before
+   missing, expired, or has incomplete coverage, recreate the affected
+   snoozes; if an interval is too short, extend that snooze in place or
+   replace it. If replacing a snooze, verify the replacement is active
+   for its policy, then end the superseded snooze if still active before
    applying the route change. Keep both names for
    [cleanup](#end-the-freeze-snooze).
    Keep public uptime and DC API 5xx unsnoozed. Acknowledge

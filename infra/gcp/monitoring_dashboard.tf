@@ -68,7 +68,7 @@ locals {
           crossSeriesReducer = "REDUCE_SUM"
         }
       }
-    }
+    } if metric != "dual_publish_unconfirmed" || local.dual_publish_harness_enabled
   })
 }
 

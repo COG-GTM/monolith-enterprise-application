@@ -538,8 +538,8 @@ on-call channel before proceeding. Defer creation of missing snooze-listed
 policies until the primary API serves normal traffic.
 Outside the startup maintenance bootstrap, keep all alert policies
 enabled. Immediately before entering
-maintenance, create a time-boxed Cloud
-Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
+maintenance, create one time-boxed Cloud
+Monitoring snooze per policy for Cloud Run API backend 5xx, all four SLO burn-rate
 policies, and the main signed-in probe policy if configured, using the
 `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
@@ -767,7 +767,10 @@ snoozes; confirmed copies do not page.
 The deployed app does not call these messaging ports. Run
 `MessagingHarnessITest` where its JVM's structured stdout reaches the
 rehearsal project's Cloud Logging, and set
-`dual_publish_harness_resource_type` to match those entries.
+`dual_publish_harness_resource_type` to match those entries. Supply the
+exact `dual_publish_harness_job_name` for `cloud_run_job` or numeric
+`dual_publish_harness_instance_id` for `gce_instance`. Without a configured
+harness, Terraform omits the two counters, dashboard chart, and alert.
 Restrict rehearsal-project log write access and use the approved harness's
 exact `logName`, resource labels and, where available, writer identity
 when selecting gate evidence. A logger name is not a trust boundary.
@@ -808,9 +811,11 @@ must decode a bridged message and match its full body to what the publisher
 sent over JMS. Verify that `JMSCorrelationID` becomes `correlationId` and
 every publisher-set JMS property is carried as a same-name Pub/Sub
 attribute. Missing publisher or parity evidence blocks that queue's switch.
-Switch the last JMS consumer of a queue only once it is empty on every
-broker serving it, or its remaining messages are bridged to the matching
-Pub/Sub topic.
+First verify every publisher has stopped sending to JMS or the verified
+bridge is active for remaining JMS publishers. Then verify the queue is
+empty on every serving broker or its remaining messages have been bridged
+to Pub/Sub. Before switching its last JMS consumer, recheck every broker
+for new unhandled messages; repeat the drain and recheck if any appear.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message
