@@ -450,7 +450,10 @@ traffic switch to provision the verification hostname.
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant
    access here. Set the shared `iap_programmatic_client_id` and
    `manage_dc_iap_settings = true` after reviewing the DC backend's existing
-   settings. As with the main API backend, declare any non-default settings
+   settings. Terraform also requires `manage_app_iap_settings = true` for
+   this shared client. If the main API backend does not already register it,
+   complete the main-backend settings review above and declare any existing
+   non-default settings before opting in there. For DC, declare any non-default settings
    that must survive in Terraform (`google_iap_settings.dc_programmatic_access`)
    instead of editing them out of band. The same destruction guard applies.
    Before publishing DNS or enabling the canary, list project-level
