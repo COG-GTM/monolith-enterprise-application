@@ -1274,9 +1274,12 @@ lag and no replication errors.
 
 If any return check fails, including either marker check, keep the
 denies active and routine writes frozen and follow #86's rollback steps.
-After the routes are on
-Cloud Run, drain and stop the DC app, confirm its JVM has exited and
-verify that DC MySQL is still write-fenced. Require the recorded final
+After the routes are on Cloud Run, verify that DC MySQL is still
+write-fenced while the read-only DC app remains available for rollback.
+Only after that check passes, drain and stop the DC app and confirm its
+JVM has exited. If a later check fails, do not restore routes to a stopped
+app: restart and verify the read-only DC app with Quartz off before any
+DC route rollback, keeping both write fences in place. Require the recorded final
 DC boundary and both Cloud SQL application checks before clearing
 `return_api_read_only`. Verify the lift on both configured Cloud Run API
 backends before resuming writes and CI.
