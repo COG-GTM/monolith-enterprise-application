@@ -343,7 +343,7 @@ variable "cloud_run_bootstrap_image" {
 }
 
 variable "liquibase_image" {
-  description = "Digest-pinned Liquibase image. Terraform manages it on the status job and uses it to seed the update job; CI owns subsequent update job image changes."
+  description = "Digest-pinned Liquibase image. Terraform manages it on the status job and uses it to seed the update job; the guarded executor owns subsequent update job image changes."
   type        = string
   default     = null
 
@@ -1258,7 +1258,7 @@ variable "ci_deploy_service_account_email" {
 }
 
 variable "ci_liquibase_publisher_service_account_email" {
-  description = "Existing dedicated CI Liquibase publisher service account email. Grants update-job publishing and execution reads on both jobs when enabled, but no app deployment or job execution."
+  description = "Existing dedicated CI Liquibase publisher service account email. Grants only execution reads on both jobs when enabled, without job updates, execution, or Liquibase runtime actAs."
   type        = string
   default     = null
 

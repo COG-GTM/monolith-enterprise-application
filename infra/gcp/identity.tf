@@ -102,34 +102,32 @@ resource "google_service_account_iam_member" "app_ci" {
   member             = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
-resource "google_project_iam_custom_role" "ci_liquibase_deployer" {
-  count   = local.grant_ci_liquibase_access ? 1 : 0
+resource "google_project_iam_custom_role" "liquibase_executor_update" {
+  count   = var.enable_liquibase_job ? 1 : 0
   project = var.project_id
-  role_id = "snowmanCiLiquibaseDeployer"
-  title   = "Snowman CI Liquibase deployer"
+  role_id = "snowmanLiquibaseExecutorUpdate"
+  title   = "Snowman Liquibase executor image update"
   permissions = [
-    "run.jobs.get",
     "run.jobs.update",
-    "run.operations.get",
   ]
 
   depends_on = [google_project_service.foundation["iam.googleapis.com"]]
 }
 
-resource "google_cloud_run_v2_job_iam_member" "liquibase_ci" {
-  count    = local.grant_ci_liquibase_access ? 1 : 0
+resource "google_cloud_run_v2_job_iam_member" "liquibase_executor_update" {
+  count    = var.enable_liquibase_job ? 1 : 0
   project  = var.project_id
   location = google_cloud_run_v2_job.liquibase[0].location
   name     = google_cloud_run_v2_job.liquibase[0].name
-  role     = one(google_project_iam_custom_role.ci_liquibase_deployer).name
-  member   = "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
+  role     = one(google_project_iam_custom_role.liquibase_executor_update).name
+  member   = one(google_service_account.liquibase_executor).member
 }
 
-resource "google_service_account_iam_member" "liquibase_ci" {
-  count              = local.grant_ci_liquibase_access ? 1 : 0
+resource "google_service_account_iam_member" "liquibase_executor_runtime" {
+  count              = var.enable_liquibase_job ? 1 : 0
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
+  member             = one(google_service_account.liquibase_executor).member
 }
 
 resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {

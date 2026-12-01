@@ -222,7 +222,7 @@ never use those values to bypass the production gate.
   and enabled Liquibase jobs with the digest-pinned
   `us-docker.pkg.dev/cloudrun/container/hello` in `cloud_run_bootstrap_image`
   unless their optional initial image inputs are pinned by digest (`image@sha256:…`).
-  CI publishes and rolls out the real images for the service and update job;
+  CI publishes the real images; CI rolls out the app, and the guarded executor updates the job;
   Terraform ignores subsequent image updates on those two workloads. Terraform
   manages the status job's image through `liquibase_image`. Do not execute a
   placeholder job or admit application
@@ -1463,17 +1463,14 @@ backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. The app deployer
 gets no Liquibase job grants or `actAs` on the Liquibase runtime account.
 Set `ci_liquibase_publisher_service_account_email` to a separate existing
-WIF service account. #92 must use that identity for the Liquibase job
-publish and execution verification steps only. With
-`enable_liquibase_job = true`, it receives `snowmanCiLiquibaseDeployer`
-on the update job for reads, image updates and update-operation polling only.
-It grants Service Account User on the Liquibase runtime account for
-`actAs` when updating the job. The publisher cannot deploy the app or
-execute either job. The separate `snowmanCiLiquibaseExecutionReader` role
-gives the publisher only
+WIF service account. #92 must use that identity only to verify execution.
+With `enable_liquibase_job = true`, the `snowmanCiLiquibaseExecutionReader`
+role gives that identity only
 `run.executions.get` and `run.executions.list` on the two Liquibase
 jobs, for verifying the operator's completion record. It grants
-no job update, execution, override or cancel permission.
+no job update, execution, override or cancel permission. Neither CI identity
+may act as the Liquibase runtime. CI pushes the image to Artifact Registry
+with its existing repository grant; it never changes the stored job.
 Terraform does not create or configure WIF for these identities. Restrict
 their trust independently: the app deployer must not be able to impersonate
 the publisher, and the publisher must not inherit app deploy access. Use
@@ -1483,9 +1480,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 Both jobs pin `/liquibase/docker-entrypoint.sh` in Terraform. The update
 job pins `["update"]`; the status job pins `["status", "--verbose"]`.
-Only the update job's image is ignored by Terraform. The Liquibase publisher's
-`run.jobs.update` permission is used only to set the reviewed image by digest;
-Cloud Run IAM does not restrict the fields that permission can update.
+Only the update job's image is ignored by Terraform. Google requires
+[Service Account User on the job identity to configure its container image](https://cloud.google.com/run/docs/configuring/jobs/containers#required_roles).
+Only the guarded executor receives that grant on the Liquibase runtime
+and `run.jobs.update` on the update job. Use it only to set the reviewed
+image by digest; Cloud Run IAM does not restrict which fields it can update.
 
 In staging, configure `notification_channels` before enabling the jobs. In
 production, use the channels configured before the first plan. The Liquibase
@@ -1493,7 +1492,7 @@ job change alert counts Cloud Run UpdateJob and
 ReplaceJob Admin Activity audit logs for either job in the configured
 region. Set `liquibase_terraform_deployer_email` to the dedicated Terraform
 apply principal to exclude it; leave it unset to audit every writer.
-Expected CI image updates also generate the signal. Check the principal
+Expected executor image updates also generate the signal. Check the principal
 and job configuration when it fires; an alert is not a substitute for
 blocking an execution. Rehearse delivery in staging with an approved
 image-only update.
@@ -1512,15 +1511,15 @@ from execution and replace its empty-command expectation with the
 1. The executor checks for unfinished executions before publishing begins.
    Keep other deploys, executions and Terraform changes paused through
    the run.
-2. In the first dispatch, CI uses the Liquibase publisher identity to check
-   the reviewed baseline and live v2 job JSON with `image=""`,
-   then publishes the reviewed digest with
-   `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST` and no
-   other configuration flags. CI hands off the digest, not a job
-   configuration, and stops without starting the job or rolling out the app.
+2. In the first dispatch, CI pushes the reviewed image to Artifact Registry
+   and records its full digest reference and environment. CI stops without
+   updating or starting the job or rolling out the app.
 3. The approved operator impersonates
-   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com` and
-   read fresh stored v2 job JSON immediately before executing. Check it
+   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`. Check
+   the reviewed baseline and live v2 job JSON with `image=""` before
+   running `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
+   with no other configuration flags. Read fresh stored v2 job JSON
+   immediately before executing and check it
    against the independently reviewed baseline and the full reviewed
    image reference:
 
@@ -1608,7 +1607,7 @@ writes fenced; do not grant execution back to CI.
    in DMS. Do not use the separate staging database or run either job if its
    target differs. Verify the live status job uses the approved digest and
    the pinned command and args `["status", "--verbose"]`. Verify the update job uses the
-   pinned command and args `["update"]`; CI sets its image to the same approved digest
+   pinned command and args `["update"]`; the executor sets its image to the same approved digest
    before the executor runs it. Do not approve production CI before the status gate.
    From a MySQL session on the promoted
    application database, record the changeset identities imported from the source:
@@ -2084,32 +2083,31 @@ writes fenced; do not grant execution back to CI.
    image inputs unset. Set staging `liquibase_executor_impersonators` to
    the approved guarded release principals. Follow the IAP audience setup
    above. Review the full
-   plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
+   plan for the `ci_writer`, `app_ci`, and Liquibase IAM grants, then apply
    without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
    `snowmanCiAppDeployer` on the app service,
    `roles/iam.serviceAccountUser` on the app runtime account only, and the
    `snowmanCiBackendReader` custom role on the main backend and, if configured,
-   on `snowman-predns`. Verify the dedicated publisher has
-   `snowmanCiLiquibaseDeployer` on the update job,
-   `snowmanCiLiquibaseExecutionReader` on both Liquibase jobs, and
-   `roles/iam.serviceAccountUser` on the Liquibase runtime account only.
+   on `snowman-predns`. Verify the dedicated CI publisher has only
+   `snowmanCiLiquibaseExecutionReader` on both Liquibase jobs.
    Check effective IAM and WIF, including inherited grants, before proceeding.
    Verify that the
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
-   update the service (including traffic). Verify the Liquibase role can
-   read and update the job and poll the update operation, but cannot run the job.
-   Neither role grants delete, policy changes, or execution overrides.
-   Verify the executor grant on both jobs:
+   update the service (including traffic). Verify neither CI principal can
+   update or execute either job or act as the Liquibase runtime, directly
+   or through another identity. Verify the executor has the execution grant
+   on both jobs, an update grant on the update job only, and
+   `roles/iam.serviceAccountUser` on the Liquibase runtime account:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
    gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud iam roles describe snowmanCiAppDeployer --project=PROJECT_ID
-   gcloud iam roles describe snowmanCiLiquibaseDeployer --project=PROJECT_ID
+   gcloud iam roles describe snowmanLiquibaseExecutorUpdate --project=PROJECT_ID
    gcloud iam roles describe snowmanCiLiquibaseExecutionReader --project=PROJECT_ID
    gcloud iam roles describe snowmanLiquibaseExecutor --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
@@ -2182,13 +2180,13 @@ writes fenced; do not grant execution back to CI.
    `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
    and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
    The dispatcher selects staging; `target` is an internal reusable-workflow input.
-   Run the staging release with the Liquibase job publishing and execution
-   verification steps authenticated by WIF as the dedicated publisher.
+   Run the staging release with the Liquibase execution verification
+   step authenticated by WIF as the dedicated CI publisher.
    Use the app deployer for image repository pushes and app rollout,
    without broader Cloud Run roles for either identity. Verify from workflow
-   and audit logs that the publisher updates only the Liquibase image,
-   that the app deployer cannot act as the Liquibase runtime, and that the separate
-   executor follows the drift gate and polls its execution to success.
+   and audit logs that neither CI identity updates a job or acts as the
+   Liquibase runtime, and that the separate executor updates only the image,
+   follows the drift gate and polls its execution to success.
    Verify that the first dispatch stops after publishing. Before the
    second dispatch, check that a missing or incorrect completion record
    blocks rollout. Verify that CI accepts only the exact successful
