@@ -2147,9 +2147,20 @@ Verify the forwarding rule is gone, the isolated policy denies all
 requests, and a browser still pinned to the isolated address cannot
 connect. Remove the hostname overrides and verify normal DNS again.
 Only then clear the public fence in its own apply. Keep routine writes
-paused if either check fails. With the listener closed, remove its
-audience and members via Terraform when retiring the temporary resources;
-review any resulting Cloud Run revision change before shifting traffic.
+paused if either check fails.
+
+Closing the listener does not retire the backend. Whenever permanently
+retiring it after cutover, return, PITR, or an aborted rehearsal, keep CI
+paused. With the listener closed, clear
+`browser_writer_canary_iap_audience` and `browser_writer_canary_members`
+through Terraform. Review any resulting Cloud Run revision change before
+shifting traffic. Verify the backend is gone and the revision intended
+for release no longer includes its audience in `IAP_AUDIENCE`.
+Then remove the `BROWSER_WRITER_CANARY_IAP_AUDIENCE` variable from the
+matching GitHub deployment environment and verify it is absent before
+resuming CI. A stale value makes the deploy workflow require the retired
+backend and stop. If only closing the listener and retaining the backend
+for another rehearsal, leave its configured audiences in place.
 
 ### First staging rollout after ARB approval
 
