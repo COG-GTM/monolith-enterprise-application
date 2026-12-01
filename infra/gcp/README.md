@@ -68,8 +68,10 @@ Offline checks cannot exercise GCP API acceptance or a credentials-backed plan,
 provision the resources, or confirm live telemetry. Once the staging project,
 DNS/TLS, app, database and Slack destination are ready:
 
-1. Review the real plan and provision staging after approval. Verify external
-   `GET /health` returns 200 with `UP` and that protected routes still require IAP.
+1. Review the real plan and provision staging after approval. Deploy the
+   [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
+   before the outage drill: it returns HTTP 503 when MySQL is down. Verify
+   external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
    Confirm the uptime signal, both SLOs and the dashboard use the intended project,
    region and service and populate under representative traffic.
 2. In a controlled staging exercise, interrupt database connectivity and check
@@ -78,8 +80,8 @@ DNS/TLS, app, database and Slack destination are ready:
 3. Generate controlled 5xx and slow authenticated requests. Sustain the API
    backend 5xx rate above its configured threshold for the configured duration.
    Verify backend 5xx, p95 and SLO burn incidents and Slack delivery (allow for metric
-   ingestion and lookback windows). Deploy the cloud-ready build, exercise an
-   ActiveMQ transport interruption and recovery with an adapter invocation, and
+   ingestion and lookback windows). Exercise an ActiveMQ transport interruption
+   and recovery with an adapter invocation, and
    induce a retryable client-system failure. Verify all three integration counters.
 
 ## Before a future staging deployment
