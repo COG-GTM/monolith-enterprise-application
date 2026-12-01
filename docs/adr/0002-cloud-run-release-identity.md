@@ -219,7 +219,8 @@ and the [return API fence handoff](../migration/cloud-run-releases.md#hand-off-t
 Other applies that can change Cloud Run or routing are interactive.
 Production uses the default `deployment_environment = "production"`.
 Terraform requires at least one nonblank on-call notification channel for
-every production configuration, even when no cutover or failback controls are enabled. Verify the
+every production configuration. Set it before the first production plan,
+including the targeted DMS bootstrap plan. Verify the
 [live paging policy](../migration/cloud-run-releases.md#production-paging-preflight)
 before freezing writes.
 Keep the production API throttle configured after DC retirement, even

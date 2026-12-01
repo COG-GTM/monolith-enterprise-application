@@ -175,7 +175,8 @@ Before freezing writes, pass the [live staging job and IAM gate](docs/migration/
 the cutover operator runs the staging status job at the approved digest
 and reads its execution logs. Repeat against the promoted production instance.
 Every production Terraform configuration requires at least one on-call
-notification channel. Also pass the
+notification channel before the first production plan, including the
+targeted DMS bootstrap plan. Also pass the
 [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight)
 by verifying live paging before the freeze.
 The approved operator runs only the status job with job-scoped
@@ -801,8 +802,9 @@ the API to DC until a threshold is configured. DC verification reads
 and the synthetic probe share that backend's optional per-source throttle.
 Keep `api_rate_limit` configured in production after DC retirement,
 even with every fence off.
-Production attestation, fences and API routing to DC also require on-call
-notification channels. Verify live paging before the freeze using the
+Configure on-call notification channels before the first production
+Terraform plan, including the targeted DMS bootstrap plan.
+Verify live paging before the freeze using the
 [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
 Use the runbook's source IP, count, interval, and below/above-threshold
 HTTP results as DC switch evidence; DC API backend logging stays off.
