@@ -3,6 +3,9 @@ package com.mycompany.entapp.snowman.infrastructure.messaging;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.InvoiceSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.NotificationAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.PayrollSystemAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualInvoiceSystemAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualNotificationAdapter;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dual.DualPayrollSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubInvoiceSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubNotificationAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
@@ -12,6 +15,7 @@ import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -27,8 +31,11 @@ public class MessagingProviderUTest {
         assertEquals(MessagingProvider.ACTIVEMQ, MessagingProvider.resolve(" "));
         assertEquals(MessagingProvider.ACTIVEMQ, MessagingProvider.resolve("ActiveMQ"));
         assertEquals(MessagingProvider.PUBSUB, MessagingProvider.resolve(" PUBSUB "));
-        assertEquals(MessagingProvider.PUBSUB_PROFILE, MessagingProvider.PUBSUB.profile());
-        assertEquals(MessagingProvider.ACTIVEMQ_PROFILE, MessagingProvider.ACTIVEMQ.profile());
+        assertEquals(MessagingProvider.BOTH, MessagingProvider.resolve("Both"));
+        assertEquals(List.of(MessagingProvider.PUBSUB_PROFILE), MessagingProvider.PUBSUB.profiles());
+        assertEquals(List.of(MessagingProvider.ACTIVEMQ_PROFILE), MessagingProvider.ACTIVEMQ.profiles());
+        assertEquals(List.of(MessagingProvider.ACTIVEMQ_PROFILE, MessagingProvider.PUBSUB_PROFILE,
+            MessagingProvider.BOTH_PROFILE), MessagingProvider.BOTH.profiles());
     }
 
     @Test
@@ -58,6 +65,25 @@ public class MessagingProviderUTest {
             assertEquals("projects/snowman-test/topics/payroll-system",
                 context.getBean("payrollPublisher", PubSubTopicPublisher.class).getTopicName().toString());
         }
+    }
+
+    @Test
+    public void wiresDualAdaptersOverBothTransportsWhenProviderIsBoth() {
+        Map<String, Object> properties = Map.of("MESSAGING_PROVIDER", "both",
+            "PUBSUB_PROJECT_ID", "snowman-test", "PUBSUB_EMULATOR_HOST", "localhost:1");
+        try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+            assertTrue(context.getBean(PayrollSystemPort.class) instanceof DualPayrollSystemAdapter);
+            assertTrue(context.getBean(InvoiceSystemPort.class) instanceof DualInvoiceSystemAdapter);
+            assertTrue(context.getBean(NotificationPort.class) instanceof DualNotificationAdapter);
+            assertTrue(context.containsBean("connectionFactory"));
+            assertEquals(3, context.getBeansOfType(PubSubTopicPublisher.class).size());
+        }
+    }
+
+    @Test
+    public void bothRequiresPubSubProjectId() {
+        Map<String, Object> properties = Map.of("MESSAGING_PROVIDER", "both", "PUBSUB_EMULATOR_HOST", "localhost:1");
+        assertThrows(BeanCreationException.class, () -> MessagingContexts.start(properties));
     }
 
     @Test

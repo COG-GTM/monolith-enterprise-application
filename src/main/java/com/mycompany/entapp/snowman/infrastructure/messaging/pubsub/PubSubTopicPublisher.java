@@ -44,7 +44,7 @@ public class PubSubTopicPublisher implements DisposableBean {
     public PubSubTopicPublisher(String projectId, String topicId, String emulatorHost, long publishTimeoutMs)
         throws IOException {
         if (projectId == null || projectId.isBlank()) {
-            throw new IllegalArgumentException("PUBSUB_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is required when MESSAGING_PROVIDER=pubsub");
+            throw new IllegalArgumentException("PUBSUB_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is required when MESSAGING_PROVIDER is pubsub or both");
         }
         if (topicId == null || topicId.isBlank()) {
             throw new IllegalArgumentException("Pub/Sub topic id must not be blank");

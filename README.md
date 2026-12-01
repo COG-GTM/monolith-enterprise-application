@@ -218,10 +218,10 @@ environment variables with these local development defaults:
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
-| `MESSAGING_PROVIDER` | `activemq`; set `pubsub` to publish through Google Cloud Pub/Sub instead |
+| `MESSAGING_PROVIDER` | `activemq`; set `pubsub` to publish through Google Cloud Pub/Sub instead, or `both` to publish to ActiveMQ and Pub/Sub during the rollback window |
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
-| `PUBSUB_PROJECT_ID` | `GOOGLE_CLOUD_PROJECT`; required when `MESSAGING_PROVIDER=pubsub` |
+| `PUBSUB_PROJECT_ID` | `GOOGLE_CLOUD_PROJECT`; required when `MESSAGING_PROVIDER` is `pubsub` or `both` |
 | `PUBSUB_PAYROLL_TOPIC`, `PUBSUB_INVOICE_TOPIC`, `PUBSUB_NOTIFICATION_TOPIC` | `payroll-system`, `invoice-system`, `notification` |
 | `PUBSUB_EMULATOR_HOST`, `PUBSUB_PUBLISH_TIMEOUT_MS` | Unset (use Application Default Credentials), `5000` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
@@ -375,6 +375,13 @@ publish to be acknowledged. Every message has a `contentType=application/json`
 attribute. Payroll messages also carry `correlationId=EmployeeId-<id>` and
 `pristine=true`, invoice messages carry `correlationId=ClientID-<id>`, and
 notifications carry `payloadType`. No JMS beans are created in this mode.
+
+With `MESSAGING_PROVIDER=both`, each port publishes to ActiveMQ first, exactly as
+in `activemq` mode, then sends the same message to Pub/Sub. Use this mode during the
+rollback window, while payroll, invoice and notification consumers stay subscribed
+on JMS. If ActiveMQ fails, the error propagates and nothing is sent to Pub/Sub. If
+Pub/Sub fails after ActiveMQ accepted the message, the app logs an error and the
+call still succeeds, so a retry cannot send the JMS message twice.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when

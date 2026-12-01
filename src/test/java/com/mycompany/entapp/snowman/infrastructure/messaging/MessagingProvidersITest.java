@@ -40,7 +40,8 @@ import static org.junit.Assume.assumeTrue;
 
 /**
  * Publishes through the application's messaging ports and consumes what arrives on the broker.
- * Runs only when PUBSUB_EMULATOR_HOST (Pub/Sub emulator) or IT_ACTIVEMQ_BROKER_URL (ActiveMQ) is set.
+ * Runs only when PUBSUB_EMULATOR_HOST (Pub/Sub emulator) or IT_ACTIVEMQ_BROKER_URL (ActiveMQ) is set;
+ * MESSAGING_PROVIDER=both needs both.
  */
 public class MessagingProvidersITest {
 
@@ -152,6 +153,82 @@ public class MessagingProvidersITest {
             }
         } finally {
             connection.close();
+        }
+    }
+
+    @Test
+    public void bothKeepsActiveMqConsumersFedWhilePubSubSubscribersGetACopy() throws Exception {
+        String emulatorHost = System.getenv("PUBSUB_EMULATOR_HOST");
+        String brokerUrl = System.getenv("IT_ACTIVEMQ_BROKER_URL");
+        assumeTrue("PUBSUB_EMULATOR_HOST and IT_ACTIVEMQ_BROKER_URL must both be set",
+            emulatorHost != null && !emulatorHost.isBlank() && brokerUrl != null && !brokerUrl.isBlank());
+
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, Object> properties = new java.util.HashMap<>(Map.of(
+            "MESSAGING_PROVIDER", "both",
+            "PUBSUB_PROJECT_ID", PROJECT,
+            "PUBSUB_EMULATOR_HOST", emulatorHost,
+            "PUBSUB_PAYROLL_TOPIC", "payroll-" + suffix,
+            "PUBSUB_INVOICE_TOPIC", "invoice-" + suffix,
+            "PUBSUB_NOTIFICATION_TOPIC", "notification-" + suffix,
+            "JMS_BROKER_URL", brokerUrl,
+            "JMS_PAYROLL_QUEUE", "payroll-" + suffix,
+            "JMS_INVOICE_QUEUE", "invoice-" + suffix,
+            "JMS_NOTIFICATION_TOPIC", "notification-" + suffix));
+
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(emulatorHost).usePlaintext().build();
+        TransportChannelProvider channelProvider =
+            FixedTransportChannelProvider.create(GrpcTransportChannel.create(channel));
+        ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl);
+        factory.setTrustedPackages(List.of("com.mycompany.entapp.snowman.infrastructure.messaging.dto", "java.util"));
+        Connection connection = factory.createConnection();
+        try (TopicAdminClient topicAdmin = TopicAdminClient.create(TopicAdminSettings.newBuilder()
+                .setTransportChannelProvider(channelProvider)
+                .setCredentialsProvider(NoCredentialsProvider.create()).build());
+             SubscriptionAdminClient subscriptionAdmin = SubscriptionAdminClient.create(SubscriptionAdminSettings.newBuilder()
+                .setTransportChannelProvider(channelProvider)
+                .setCredentialsProvider(NoCredentialsProvider.create()).build())) {
+            for (String topic : List.of("payroll-" + suffix, "invoice-" + suffix, "notification-" + suffix)) {
+                topicAdmin.createTopic(TopicName.of(PROJECT, topic));
+                subscriptionAdmin.createSubscription(SubscriptionName.of(PROJECT, topic + "-sub"),
+                    TopicName.of(PROJECT, topic), PushConfig.getDefaultInstance(), 10);
+            }
+
+            connection.start();
+            Session session = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+            MessageConsumer notifications = session.createConsumer(session.createTopic("notification-" + suffix));
+
+            try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
+                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
+                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                context.getBean(NotificationPort.class).broadcastUpdates(client());
+            }
+
+            ObjectMessage jmsPayroll = (ObjectMessage) session.createConsumer(session.createQueue("payroll-" + suffix)).receive(5000);
+            assertNotNull("JMS payroll message", jmsPayroll);
+            assertEquals("EmployeeId-42", jmsPayroll.getJMSCorrelationID());
+            assertEquals(42, ((EmployeeDTO) jmsPayroll.getObject()).getId());
+            ObjectMessage jmsInvoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix)).receive(5000);
+            assertNotNull("JMS invoice message", jmsInvoice);
+            assertEquals("ClientID-9", jmsInvoice.getJMSCorrelationID());
+            ObjectMessage jmsNotification = (ObjectMessage) notifications.receive(5000);
+            assertNotNull("JMS notification message", jmsNotification);
+            assertEquals(9, ((ClientDTO) jmsNotification.getObject()).getClientId());
+
+            PubsubMessage payroll = pullOne(subscriptionAdmin, "payroll-" + suffix);
+            assertEquals("EmployeeId-42", payroll.getAttributesOrThrow("correlationId"));
+            assertEquals(42, JSON.readTree(payroll.getData().toByteArray()).get("id").asInt());
+            PubsubMessage invoice = pullOne(subscriptionAdmin, "invoice-" + suffix);
+            assertEquals("ClientID-9", invoice.getAttributesOrThrow("correlationId"));
+            PubsubMessage notification = pullOne(subscriptionAdmin, "notification-" + suffix);
+            assertEquals("ClientDTO", notification.getAttributesOrThrow("payloadType"));
+            System.out.println("Both consumed: ActiveMQ payroll=" + jmsPayroll.getJMSCorrelationID()
+                + " invoice=" + jmsInvoice.getJMSCorrelationID() + " notification=" + jmsNotification.getObject()
+                + "; Pub/Sub payroll=" + payroll.getAttributesMap() + " invoice=" + invoice.getAttributesMap()
+                + " notification=" + notification.getAttributesMap());
+        } finally {
+            connection.close();
+            channel.shutdownNow();
         }
     }
 
