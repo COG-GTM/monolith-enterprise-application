@@ -580,6 +580,54 @@ run "reject_combined_iap_admin_subjects" {
   expect_failures = [var.iap_admin_subjects]
 }
 
+run "adopt_named_return_database" {
+  command = plan
+
+  variables {
+    cloud_sql_instance_name  = "snowman-return"
+    enable_liquibase_job     = true
+    reverse_replication_host = "10.80.0.15"
+  }
+
+  override_resource {
+    target          = google_sql_database_instance.snowman
+    override_during = plan
+    values          = { connection_name = "snowman-test:us-central1:snowman-return" }
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.name == "snowman-return" &&
+      output.cloud_sql_instance_name == "snowman-return" &&
+      output.cloud_sql_connection_name == "snowman-test:us-central1:snowman-return" &&
+      toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"]) &&
+      alltrue([for user in google_sql_user.runtime : user.instance == "snowman-return"]) &&
+      google_sql_user.reverse_replication[0].instance == "snowman-return"
+    )
+    error_message = "The adopted Cloud SQL name must be used for the instance, its outputs, and all managed database users."
+  }
+
+  assert {
+    condition = alltrue([
+      for url in [
+        one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
+        one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"]),
+      ] : startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=snowman-test:us-central1:snowman-return&")
+    ])
+    error_message = "Both workload connector URLs must use the adopted Cloud SQL instance."
+  }
+}
+
+run "reject_invalid_cloud_sql_instance_name" {
+  command = plan
+
+  variables {
+    cloud_sql_instance_name = "Snowman_Return"
+  }
+
+  expect_failures = [var.cloud_sql_instance_name]
+}
+
 run "configure_liquibase_socket_timeout" {
   command = plan
 

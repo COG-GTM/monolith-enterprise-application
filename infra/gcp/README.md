@@ -859,7 +859,8 @@ an operator from bypassing the saved-plan workflow.
    Get the instance's private services access (PSA) DNS name and private IP:
 
    ```sh
-   gcloud sql instances describe snowman-mysql --project=PROJECT_ID \
+   SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name)
+   gcloud sql instances describe "$SQL_INSTANCE" --project=PROJECT_ID \
      --format='yaml(settings.ipConfiguration.serverCaMode,dnsNames,ipAddresses)'
    ```
 
@@ -2045,7 +2046,8 @@ window outside migration or failback.
    one available:
 
    ```sh
-   gcloud sql ssl server-certs create --instance=snowman-mysql --project=PROJECT_ID
+   SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name)
+   gcloud sql ssl server-certs create --instance="$SQL_INSTANCE" --project=PROJECT_ID
    ```
 
 2. Before rotating, verify client trust for the new certificate. Refresh
@@ -2054,7 +2056,7 @@ window outside migration or failback.
 3. Activate the replacement and check the new active expiration:
 
    ```sh
-   gcloud sql ssl server-certs rotate --instance=snowman-mysql --project=PROJECT_ID
+   gcloud sql ssl server-certs rotate --instance="$SQL_INSTANCE" --project=PROJECT_ID
    ```
 
    Verify IAM Connector access for the app and Liquibase and, if a DC
@@ -2087,12 +2089,10 @@ new job complete the initial load and enter CDC. Apply the same pre-freeze
 MySQL version, maintenance and probe-table checks from the cutover above.
 The foundation manages one active instance and does not provision the
 second target or the DMS job. Before the return, agree on and rehearse
-the Terraform state handoff with the database owner: preserve the former
-instance and use the promoted target's actual instance identity for the
-managed resource and its dependents. Do not approve any plan to replace or
-delete either database. Verify that the app and Liquibase IAM users,
-connector URLs and all new Cloud Run revisions will target the new
-instance before restoring workload access. Keep the old target fenced.
+the Terraform state handoff with the database owner. The
+`cloud_sql_instance_name` input defaults to `snowman-mysql`; changing it
+while the former instance is still bound in state would plan a replacement.
+Keep the old target fenced.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a
@@ -2135,6 +2135,28 @@ the following against the same final DC boundary:
 Recheck that the DC source boundary has not moved before promoting the
 new DMS destination. If any check fails, the evidence is unavailable,
 or the DC boundary has changed, keep writes frozen and do not proceed.
+
+After promoting the fresh destination, pause concurrent Terraform runs and
+back up state via the approved backend workflow. Detach the former instance
+from state without deleting it. Reconcile its instance-scoped SQL user
+state too: do not let Terraform delete users from the fenced former
+instance. Import users already present on the new primary at their intended
+addresses; review any missing user creation separately while writes remain
+frozen. Set `cloud_sql_instance_name` to the promoted instance name in the
+environment's Terraform inputs and import that instance into the existing
+resource address:
+
+```sh
+terraform state rm 'google_sql_database_instance.snowman'
+terraform import 'google_sql_database_instance.snowman' "projects/${PROJECT_ID}/instances/${PROMOTED_INSTANCE}"
+```
+
+Use the same environment inputs on import and plan. Before any apply,
+require the reviewed plan to show no replacement or deletion of either
+instance. Verify that the instance and connection name outputs, both
+workload IAM database users, and both connector URLs name the promoted
+instance. Keep the former primary fenced and stop if the handoff or
+workload target cannot be verified.
 
 A logical copy alone cannot satisfy the applied-position gate. If a logical
 copy is used to prepare a new replication baseline, verify destination

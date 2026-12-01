@@ -30,6 +30,18 @@ variable "rollback_window_open" {
   nullable    = false
 }
 
+variable "cloud_sql_instance_name" {
+  description = "Name of the active Cloud SQL instance managed by this foundation. Change it only as part of the reviewed return state handoff."
+  type        = string
+  default     = "snowman-mysql"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,97}$", var.cloud_sql_instance_name))
+    error_message = "Use a Cloud SQL instance name of 1–98 lowercase letters, digits, and hyphens, starting with a letter."
+  }
+}
+
 variable "cloud_sql_database_version" {
   description = "Cloud SQL MySQL version. Stay on the DC's MySQL 8.0 line until the rollback window is closed and DC failback and reverse replication are removed."
   type        = string

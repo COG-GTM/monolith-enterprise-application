@@ -23,6 +23,11 @@ output "predns_backend_iap_audience" {
   value       = local.predns_backend_audience
 }
 
+output "cloud_sql_instance_name" {
+  description = "Name of the active Cloud SQL instance for administration."
+  value       = google_sql_database_instance.snowman.name
+}
+
 output "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name for administration through a connector."
   value       = google_sql_database_instance.snowman.connection_name
