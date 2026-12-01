@@ -74,7 +74,7 @@ Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
 The dashboard also shows uptime and client-system retry and JMS transport
 event counts. The password-query exclusion affects request logs, not the
 structured application events on stdout that feed these counters. Excluding
-both 4xx and 5xx does not change those events, the native Cloud Run and
+matching request logs regardless of status does not change those events, the native Cloud Run and
 load-balancer metrics, or the uptime and signed-in probe results.
 
 When `iap_programmatic_client_id` and `iap_synthetic_probe_service_account_email`

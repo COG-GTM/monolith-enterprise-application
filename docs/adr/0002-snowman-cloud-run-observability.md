@@ -276,8 +276,9 @@ built-in expiry notices supplement the reminder; there is no native
 Cloud Monitoring metric for the active certificate's expiry.
 
 Primary load-balancer request logging starts on its first apply; verify
-the required sink exclusions first. The exclusion applies to 4xx/5xx
-request logs with a non-empty password query value. It does not remove
+the required sink exclusions first. The exclusion applies to Snowman
+request logs with a non-empty password query value, regardless of
+response status or whether a status is recorded. It does not remove
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
