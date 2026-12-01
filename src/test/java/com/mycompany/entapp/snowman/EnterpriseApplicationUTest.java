@@ -1,6 +1,7 @@
 package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
+import com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -12,6 +13,10 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.support.XmlWebApplicationContext;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -26,7 +31,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +42,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.handler;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class EnterpriseApplicationUTest {
 
@@ -115,6 +126,29 @@ public class EnterpriseApplicationUTest {
             assertEquals(4, healthCalls.get());
         } finally {
             server.stop();
+        }
+    }
+
+    @Test
+    public void trailingSlashHealthUsesTheRealMaintenanceController() throws Exception {
+        String url = "jdbc:h2:mem:maintenance_health";
+        try (var connection = DriverManager.getConnection(url, "sa", "fixture");
+                var statement = connection.createStatement();
+                var context = new XmlWebApplicationContext()) {
+            statement.execute("CREATE TABLE app_info (version VARCHAR(20))");
+            statement.execute("CREATE TABLE `user` (iap_subject VARCHAR(255))");
+            context.setServletContext(new MockServletContext());
+            context.setConfigLocation("classpath:META-INF/application-context-maintenance.xml");
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("maintenanceHealthFixture",
+                Map.of("jdbc.driverClassName", "org.h2.Driver", "jdbc.url", url, "jdbc.username", "sa",
+                    "jdbc.password", "fixture")));
+            context.refresh();
+
+            MockMvcBuilders.webAppContextSetup(context).build().perform(get("/health/"))
+                .andExpect(handler().handlerType(HealthCheckRestEndpoint.class))
+                .andExpect(handler().methodName("checkStatus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("{\"status\":\"UP\"}"));
         }
     }
 
