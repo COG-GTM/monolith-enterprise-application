@@ -151,8 +151,11 @@ tests and is never uploaded as a release artifact.
 
 Before enabling deployment, add the `VARIABLE_SCOPE_AUDIT_TOKEN` secret
 to each protected GitHub environment, `staging` and `production`, including
-before the first staging bootstrap. Follow the [release setup and token
-permissions](docs/migration/cloud-run-releases.md#github-and-gcp-configuration).
+before the first staging bootstrap. Before enabling CI for bootstrap,
+rehearse the image-only Liquibase drift guard on the Terraform-created
+staging job and record the reviewed baseline and passing evidence in the
+protected staging environment. Follow the [staging rollout sequence](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+and [release setup and token permissions](docs/migration/cloud-run-releases.md#github-and-gcp-configuration).
 
 Before approving a normal production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment

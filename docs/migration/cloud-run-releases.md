@@ -46,7 +46,7 @@ secret below). Every mode that runs Liquibase also requires
 | Mode | `staging` | `production` |
 | --- | --- | --- |
 | Normal release | None | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE` |
-| `staging_bootstrap` | None | Not supported |
+| `staging_bootstrap` | Liquibase guard settings above; no digest approval variables | Not supported |
 | `first_cutover` | Normal staging release runs first | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` |
 | `update_dc_return` | `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_APP_DIGEST` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
 | `prepare_dc_return` | `APPROVED_RETURN_APP_DIGEST`, `CLOUD_RUN_RETURN_IAM_VERIFIED` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
@@ -82,8 +82,8 @@ an empty scope, and GitHub can return 404 when a token lacks access, so
 an HTTP 404 also blocks the deployment. The audit
 then lists the target environment's variables and fetches protected values
 individually from that environment's API, rather than using queued
-workflow values. Staging bootstrap looks up only the optional placeholder,
-not the approval values. Missing required values, or unreadable values listed
+workflow values. Staging bootstrap looks up the Liquibase guard settings
+and optional placeholder, not the digest approval values. Missing required values, or unreadable values listed
 in the environment, block deployment. Optional values can be absent
 only when the environment inventory succeeds.
 The scope audit
@@ -343,16 +343,26 @@ probes, never evidence of health.
    before the full apply creates the service and job with #86's placeholder
    image. Leave `app_image` and `liquibase_image` unset. Do not execute
    the placeholder job or send application traffic to the placeholder service.
-   Even with the placeholder image, [#86's job template](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/run.tf#L203-L232)
-   explicitly sets `args = ["update"]` and leaves the entrypoint unchanged.
-   CI checks those job settings before replacing the image and again before
-   executing the job; it does not rely on the image's default arguments.
+   Even with the placeholder image, the [Terraform job template](../../infra/gcp/run.tf)
+   pins `/liquibase/docker-entrypoint.sh` and `args = ["update"]`.
+   With CI disabled, complete the
+   [Liquibase drift-gate rehearsal](../../infra/gcp/README.md#liquibase-job-drift-gate)
+   on the Terraform-created staging job. Capture the reviewed baseline
+   after a refreshed no-drift plan, and have an authorized operator publish
+   an approved Liquibase image by digest to staging Artifact Registry
+   independently of the bootstrap workflow. Record a passing guard check
+   before the image-only update and another after it against that digest,
+   plus delivery of the drift alert from the controlled staging drill.
+   Do not execute the job in this rehearsal. Store the baseline as
+   `LIQUIBASE_REVIEWED_JOB_JSON` in the protected staging environment and
+   set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` there only after review.
    Finish configuring the service and its real IAP audience, and make the
    load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
-   release updates the existing job to the real Liquibase image, runs it, and
+   release sets the existing job to that run's Liquibase image, runs it, and
    waits for success before switching the service to the real app image. No
    manual migration or separate `app_image` apply is needed.
-2. Once staging is provisioned and configured, set the repository variable
+2. Once staging is provisioned and the guard evidence and settings are in
+   place, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. The first staging rollout is a manual
    **Cloud Run CI/CD** dispatch from `master` with only `staging_bootstrap`
    selected, not a push. Leave `promote_to_production` and `first_cutover`

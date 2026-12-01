@@ -1986,7 +1986,16 @@ using the operator's job-scoped permissions.
    Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. With `maintenance_mode = true` and `ENABLE_GCP_DEPLOY=true`, manually
+4. Before enabling CI, complete the [Liquibase job drift gate](#liquibase-job-drift-gate)
+   rehearsal on the Terraform-created staging job. Have an authorized
+   operator publish an approved image by digest to staging Artifact
+   Registry independently of bootstrap. Capture the Terraform baseline
+   and record passing checks before and after the image-only update and
+   delivery of the drift alert; do not execute the migration in this
+   rehearsal. Set `LIQUIBASE_REVIEWED_JOB_JSON` and, only after reviewing
+   the evidence, `LIQUIBASE_GUARD_STAGING_VERIFIED=true` in the protected
+   staging environment. See the [release runbook](../../docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
+   Then, with `maintenance_mode = true` and `ENABLE_GCP_DEPLOY=true`, manually
    dispatch #92's `dc-smoke.yml` workflow from `master` with
    `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
    and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
