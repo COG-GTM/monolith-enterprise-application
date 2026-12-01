@@ -206,6 +206,14 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
+Rolling back changeset 007 intentionally keeps `user.iap_subject`, its unique
+index, and the wider email column. Roll back the application without removing
+these objects. If permanent schema removal is required, have a DBA first back up
+and verify the user-to-subject mappings, then remove the subject index and column
+manually; do not narrow the email column. If Liquibase has marked 007 rolled back
+while its objects remain, have the DBA verify the schema and reconcile the
+changeset history before running it again.
+
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty
 string for the app instead of using its local demo default. IAM database authentication
