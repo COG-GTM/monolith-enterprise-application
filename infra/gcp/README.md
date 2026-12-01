@@ -653,8 +653,11 @@ traffic is pinned, the template update alone will not update the serving
 revision; verify the actual traffic target before continuing.
 
 Publish its A record using `terraform output -raw load_balancer_ip` and
-wait for the certificate to be active. Verify trusted HTTPS, that an
-unauthenticated API request is rejected or sent to sign-in, and that an
+wait for the certificate to be active. Verify trusted HTTPS. In staging,
+send an unsigned `GET /user/{userId}` through the pre-DNS load balancer
+without following redirects. Require an IAP-generated HTTP 401 or an
+HTTP 302 to Google sign-in. Rely on #89's maintenance tests for the
+app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
 pre-DNS API. From an approved write-canary identity, send a signed-in
@@ -662,11 +665,7 @@ pre-DNS API. From an approved write-canary identity, send a signed-in
 HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
 that the revision accepted the IAP assertion before draining the request;
-it does not verify access to the requested row. In isolated Cloud Run
-staging, verify that the same protected path without an IAP assertion
-returns HTTP 401 rather than 503 when the request reaches the app. The
-public pre-DNS endpoint can reject or redirect an unsigned request at IAP
-before it reaches Cloud Run; do not bypass the production ingress policy.
+it does not verify access to the requested row.
 Require the signed-in HTTP 200 with the expected authorized row after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
