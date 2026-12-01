@@ -338,8 +338,10 @@ DNS/TLS, app, database and Slack destination are ready:
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
    Rehearse the post-promotion Liquibase gate in the cutover runbook:
-   the named operator runs the fixed status job without overrides, then
-   only CI runs the fixed update job with the same approved digest.
+   the named operator runs the fixed `snowman-liquibase-status` job
+   without overrides, using `run.jobs.run` and execution-monitoring
+   permissions scoped to that job. Only CI runs the fixed update job
+   with the same approved digest.
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.

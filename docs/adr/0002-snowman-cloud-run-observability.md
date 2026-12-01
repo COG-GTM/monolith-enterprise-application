@@ -147,8 +147,10 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
-At cutover, the named operator runs the fixed Liquibase status job without
-overrides. Only CI runs the fixed update job with the same approved digest.
+At cutover, the named operator runs the fixed `snowman-liquibase-status`
+job without overrides, using `run.jobs.run` and execution-monitoring
+permissions on that job only. Only CI runs the fixed update job with the
+same approved digest.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
 
