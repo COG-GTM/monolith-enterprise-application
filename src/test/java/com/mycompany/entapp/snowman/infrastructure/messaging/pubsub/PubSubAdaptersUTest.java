@@ -77,4 +77,20 @@ public class PubSubAdaptersUTest {
         json = new ObjectMapper().readTree(PubSubTopicPublisher.toJson(client));
         assertEquals(11, json.get("projectDTOS").get(0).get("projectId").asInt());
     }
+
+    @Test
+    public void databaseDatesUseTheSameIsoFormatAndRoundTrip() throws Exception {
+        java.sql.Date loaded = java.sql.Date.valueOf("2024-01-15");
+        ProjectDTO project = new ProjectDTO();
+        project.setProjectId(11);
+        project.setDateStarted(loaded);
+
+        byte[] json = PubSubTopicPublisher.toJson(project);
+        ProjectDTO decoded = new ObjectMapper().readValue(json, ProjectDTO.class);
+        ProjectDTO inMemory = new ProjectDTO();
+        inMemory.setProjectId(11);
+        inMemory.setDateStarted(new Date(loaded.getTime()));
+        assertEquals(new String(PubSubTopicPublisher.toJson(inMemory)), new String(json));
+        assertEquals(loaded.getTime(), decoded.getDateStarted().getTime());
+    }
 }

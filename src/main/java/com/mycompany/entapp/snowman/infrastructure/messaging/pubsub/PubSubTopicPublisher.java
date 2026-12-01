@@ -3,6 +3,8 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.pubsub;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.DateSerializer;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcTransportChannel;
@@ -30,6 +32,8 @@ public class PubSubTopicPublisher implements DisposableBean {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
         .registerModule(new JavaTimeModule())
+        // Hibernate loads DATE columns as java.sql.Date, which Jackson would otherwise write date-only
+        .registerModule(new SimpleModule().addSerializer(java.sql.Date.class, new DateSerializer()))
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private static final Duration MIN_RETRY_BUDGET = Duration.ofSeconds(10);
