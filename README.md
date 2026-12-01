@@ -544,12 +544,16 @@ sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
-Before moving production DNS, require each migrated reader to make a
+Before moving production DNS, route 100% of Cloud Run traffic to the exact
+verified API revision. Then require each migrated reader to make a
 successful call through production Cloud Run IAP. At the DNS move, switch
 those readers to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` returns the expected authorized record there. At the same
 cutover, move the legacy writers to the primary Cloud Run IAP hostname:
 they need IAP credentials and the endpoint's write authorization.
+On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
+check applies to IAP-authenticated `/user` writes even with ownership
+enforcement off. Only direct writes without IAP retain legacy behavior.
 Do not close the hardened DC writer port until each caller has verified an
 authorized Cloud Run IAP API call for every route it uses on that listener.
 Use gated saved plans only for targeted reverse-replication database work

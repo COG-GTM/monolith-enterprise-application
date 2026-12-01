@@ -385,9 +385,9 @@ required ingress through GCP policy.
    Require one fresh `snowman` row per running Quartz-enabled instance,
    matching startup logs, with no other fresh rows. Clean up the temporary
    verifier, tag and private URL access on either outcome. On failure, keep
-   maintenance pinned and writes frozen. On success, route to the exact
-   verified revision and require exact-revision public health and IAP checks
-   before changing DNS or reopening routine writes.
+   maintenance pinned and writes frozen. On success, route 100% of Cloud Run
+   traffic to the exact verified API revision and require exact-revision
+   public health and IAP checks before changing DNS or reopening routine writes.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
@@ -399,6 +399,9 @@ required ingress through GCP policy.
    `/user` writers from private DC Jetty to this same Cloud Run IAP hostname
    at the cutover. Require signed-in or approved programmatic IAP credentials
    and the write endpoint's authorization; unsigned legacy writes cannot continue.
+   With #89's legacy-mode IAP enforcement, signed `/user` writes require
+   owner-or-admin authorization even when ownership enforcement is off.
+   Only direct writes without IAP retain legacy behavior.
    Before closing the hardened DC writer port, inventory every caller and
    every route it uses on that listener. Require each caller to verify a
    successful authorized Cloud Run IAP API call for each such route. An
