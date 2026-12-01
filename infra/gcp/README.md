@@ -494,11 +494,37 @@ DNS/TLS, app, database and Slack destination are ready:
    unaccounted for. Verify the rebuilt channel at zero lag, both executed
    marker GTIDs on DC and the pre-start Quartz checks before reattesting
    for the restored instance.
-   After reattestation, follow the
-   [PITR recovery checks](#outage-forced-failback-fence) to verify the live
-   method-specific write deny before clearing `forced_failback_fence` in a
-   separate reviewed apply if it was set. Keep the API on Cloud Run and DC
-   read-only. Do not stop the timer until the verified normal-mode revision
+   If the forced fence is active, keep the API on Cloud Run and DC
+   read-only, and rehearse these three separately reviewed applies with
+   routine writers and CI paused:
+
+   - Adopt the restored target, verify its maintenance pin, and restore
+     the workload grants as in the
+     [return-target adoption checks](#adopt-and-verify-the-return-target).
+     Clear the two failback fence inputs only for the workload IAM apply
+     targeted to `google_project_iam_member.cloud_sql`; do not apply
+     an edge change. Verify both workloads can connect and log in to
+     the restored instance only, and that priority 0 still denies
+     all requests on the primary and configured pre-DNS API policies.
+   - After reattestation, set `forced_failback_fence = true` again in the
+     inputs and set `return_api_read_only = true`. Target only
+     `google_compute_security_policy.app["app"]` and, if configured,
+     `google_compute_security_policy.app["predns"]`. Reject the plan
+     unless it retains priority 0, adds priority 10 and leaves workload
+     IAM and routing unchanged. Do not run a full apply with the forced
+     flag set: it would revoke the restored grants. Inspect the live
+     policies to verify both rules are enforced, not in preview, and
+     priority 10 denies methods other than GET and HEAD. The live
+     priority-0 deny masks the priority-10 rule in HTTP responses.
+   - Only after that verification, set `forced_failback_fence = false`
+     while leaving `return_api_read_only = true`. In a separate apply
+     targeting the same policies, remove only priority 0. Verify it is
+     gone from both applicable policies, priority 10 remains enforced,
+     and the restored workload grants and API route are unchanged.
+     Stop if any plan or live verification differs from these expectations.
+
+   Continue with the [PITR recovery checks](#outage-forced-failback-fence).
+   Do not stop the timer until the verified normal-mode revision
    passes the foundation's primary-host PITR canaries, including the
    signed read, blocked write and verified handoff to latest. Require
    health and Quartz evidence and successful writer canaries and cleanup
