@@ -445,6 +445,20 @@ programmatic IAP credentials) before sending writes. Cloud Run enforces
 the endpoint's owner-or-admin or admin requirements; direct unauthenticated
 writes cannot continue there.
 
+Before handing off routine writes, have each migrated writer use its real
+IAP identity on that Cloud Run hostname to perform an approved canary
+write it is authorized to make. Require HTTP 200, not 403, and
+verify the intended database change. Writers that deleted arbitrary users
+in legacy DC mode must have their verified IAP `sub` in
+`IAP_ADMIN_SUBJECTS` on Cloud Run; IAP access alone is not enough.
+For an administrator, confirm that allowlist entry and use
+`DELETE /user/{id}/delete` on a designated disposable user, not a live user.
+For a non-admin, use an approved owner-only write against its own test data.
+User create and update are not implemented in this build; do not use an
+update as the canary. An owner delete is suitable only if the writer's
+own bound row is designated disposable. If no safe, supported write exists,
+or if the canary fails, do not hand off that writer.
+
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
