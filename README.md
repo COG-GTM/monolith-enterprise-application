@@ -415,6 +415,11 @@ rehearsal starts. Zero unconfirmed copies alone does not pass, since a run with
 `HARNESS_JMS_BROKER_URL` skips the harness: the rehearsal passes only when every payroll and
 invoice message the harness printed has exactly one matching `DualPublishConfirmed` entry
 (same `port` and `correlationId`) and the `DualPublishUnconfirmed` count is zero.
+Count both within the rehearsal's window only, from the start of its first harness run to the end of
+its last, and give the positive control its own disposable IDs so its entries can't be mistaken for
+rehearsal ones. A rehearsal run counts only if it printed `Pub/Sub target: Google Cloud project
+<rehearsal project>` and both fixtures; a run against the emulator, a JMS-only run, or a run that
+printed no fixture (for example a skipped harness) does not count.
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when

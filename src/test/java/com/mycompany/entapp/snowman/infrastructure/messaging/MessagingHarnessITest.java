@@ -54,6 +54,12 @@ public class MessagingHarnessITest {
         if (!properties.containsKey("PUBSUB_PROJECT_ID") && gcpProject != null) {
             properties.put("PUBSUB_PROJECT_ID", gcpProject);
         }
+        String emulatorHost = (String) properties.get("PUBSUB_EMULATOR_HOST");
+        System.out.println("Pub/Sub target: " + (MessagingProvider.resolve(System.getenv("MESSAGING_PROVIDER")) != MessagingProvider.BOTH
+            ? "none (JMS only)"
+            : emulatorHost != null && !emulatorHost.isBlank()
+                ? "emulator " + emulatorHost
+                : "Google Cloud project " + properties.get("PUBSUB_PROJECT_ID")));
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
             System.out.println("Each message below is sent once; not yet a pass. Each consumer must consume its"
                 + " message, match the JMSCorrelationID, deserialize the ObjectMessage body and match every field"
