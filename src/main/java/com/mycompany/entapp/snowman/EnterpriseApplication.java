@@ -11,12 +11,16 @@ import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URL;
 
 public class EnterpriseApplication {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(EnterpriseApplication.class);
     private static final int DEFAULT_PORT = 8090;
+    private static final long SHUTDOWN_DEADLINE_MS = 8500;
 
     private EnterpriseApplication() {
     }
@@ -41,11 +45,32 @@ public class EnterpriseApplication {
 
         server.setHandler(new GracefulHandler(webAppContext));
         server.setStopTimeout(8000);
-        server.setStopAtShutdown(true);
+        registerShutdownHook(server);
         server.start();
 
         server.join();
 
+    }
+
+    static void registerShutdownHook(Server server) {
+        Runtime runtime = Runtime.getRuntime();
+        runtime.addShutdownHook(new Thread(() -> {
+            var watchdog = new Thread(() -> {
+                try {
+                    Thread.sleep(SHUTDOWN_DEADLINE_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                runtime.halt(1);
+            }, "snowman-shutdown-deadline");
+            watchdog.setDaemon(true);
+            watchdog.start();
+            try {
+                server.stop();
+            } catch (Exception e) {
+                LOGGER.error("Server shutdown failed", e);
+            }
+        }, "snowman-shutdown"));
     }
 
     private static String getResource(String resourceName) {

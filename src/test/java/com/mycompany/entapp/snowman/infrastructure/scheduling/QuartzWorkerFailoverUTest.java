@@ -45,12 +45,12 @@ public class QuartzWorkerFailoverUTest {
     @Rule
     public TemporaryFolder files = new TemporaryFolder();
 
-    @Test(timeout = 45000)
+    @Test(timeout = 55000)
     public void survivorResumesTriggerHeldBeforeExecution() throws Exception {
         verifyFailover(KillPoint.ACQUIRED);
     }
 
-    @Test(timeout = 45000)
+    @Test(timeout = 55000)
     public void survivorResumesTriggerHeldDuringExecution() throws Exception {
         verifyFailover(KillPoint.EXECUTING);
     }
@@ -120,7 +120,7 @@ public class QuartzWorkerFailoverUTest {
                 assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
                 long killCompleted = System.currentTimeMillis();
 
-                await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(25));
+                await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(30));
                 var resumed = ticks(survivorEvents);
                 assertTrue("Survivor started before the killed worker exited", resumed.stream()
                     .allMatch(tick -> tick.started() > killCompleted));
@@ -172,8 +172,8 @@ public class QuartzWorkerFailoverUTest {
         ((Properties) properties.get("quartzProperties")).forEach((key, value) ->
             quartz.setProperty(((TypedStringValue) key).getValue(), ((TypedStringValue) value).getValue()));
         quartz.setProperty("org.quartz.scheduler.instanceId", id);
-        quartz.setProperty("org.quartz.jobStore.clusterCheckinInterval", "300");
-        quartz.setProperty("org.quartz.jobStore.misfireThreshold", "100");
+        assertEquals("7500", quartz.getProperty("org.quartz.jobStore.clusterCheckinInterval"));
+        assertEquals("5000", quartz.getProperty("org.quartz.jobStore.misfireThreshold"));
         if (killPoint == KillPoint.ACQUIRED) {
             AcquisitionBarrierJobStore.barrier = barrier;
             quartz.setProperty("org.quartz.jobStore.class", AcquisitionBarrierJobStore.class.getName());

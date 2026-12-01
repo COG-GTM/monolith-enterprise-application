@@ -1,7 +1,10 @@
 package com.mycompany.entapp.snowman;
 
 import com.sun.net.httpserver.HttpServer;
+import org.eclipse.jetty.server.Server;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,18 +17,24 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 public class EnterpriseApplicationUTest {
 
     private static final String INVALID_PORT = "stop-before-spring";
+
+    @Rule
+    public TemporaryFolder files = new TemporaryFolder();
 
     @Test
     public void legacyPortUsesDecimalEvenWithLeadingZeros() {
@@ -56,6 +65,50 @@ public class EnterpriseApplicationUTest {
             if (process.isAlive()) {
                 process.destroyForcibly();
             }
+        }
+    }
+
+    @Test(timeout = 25000)
+    public void sigtermBoundsBlockedServerShutdown() throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var folder = files.newFolder().toPath();
+        var process = new ProcessBuilder(java, "-cp", classpath, ShutdownProbe.class.getName(), folder.toString())
+            .inheritIO().start();
+        try {
+            assumeTrue(process.supportsNormalTermination());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!Files.exists(folder.resolve("ready")) && process.isAlive() && System.nanoTime() < deadline) {
+                Thread.sleep(25);
+            }
+            assertTrue("Shutdown probe did not start", Files.exists(folder.resolve("ready")) && process.isAlive());
+
+            process.destroy();
+            assertTrue("SIGTERM exceeded the Cloud Run shutdown window", process.waitFor(10, TimeUnit.SECONDS));
+            assertTrue("The shutdown hook never attempted server cleanup", Files.exists(folder.resolve("stopping")));
+            assertEquals("The watchdog must forcibly exit with an error", 1, process.exitValue());
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                process.waitFor(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    public static class ShutdownProbe {
+        public static void main(String[] args) throws Exception {
+            Path folder = Path.of(args[0]);
+            var server = new Server() {
+                @Override
+                protected void doStop() throws Exception {
+                    Files.createFile(folder.resolve("stopping"));
+                    new CountDownLatch(1).await();
+                }
+            };
+            server.start();
+            EnterpriseApplication.registerShutdownHook(server);
+            Files.createFile(folder.resolve("ready"));
+            server.join();
         }
     }
 

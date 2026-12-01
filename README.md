@@ -311,8 +311,12 @@ fails. Locally, the JSON is `{"status":"UP"}` or `{"status":"DOWN"}`. On Cloud
 Run it includes the revision from `K_REVISION`, for example
 `{"status":"UP","revision":"snowman-00001-abc"}` or
 `{"status":"DOWN","revision":"snowman-00001-abc"}`.
+
 The server drains in-flight HTTP requests on SIGTERM, then closes the
 application context, scheduler and connection pool.
+Quartz does not wait for running jobs. If cleanup stalls, for example on an
+unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
+within Cloud Run's 10-second shutdown window.
 
 All `/user` operations require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
@@ -413,6 +417,11 @@ A trigger at least 5 seconds late is treated as a misfire and advances to
 the next scheduled time rather than replaying missed ticks. Existing trigger
 settings are persisted; changing the interval or start delay in the environment
 does not reschedule an already registered trigger.
+
+`QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
+Set `QUARTZ_ENABLED=false` on the Cloud Run failback revision before starting the
+DC scheduler. That revision continues serving HTTP, but does not create a
+Quartz scheduler, run jobs, check in, or access the Quartz tables.
 
 See [Scalability](#scalability) for more info.
 
