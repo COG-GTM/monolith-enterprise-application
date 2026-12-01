@@ -1357,12 +1357,50 @@ run "configure_signed_in_dc_verification" {
   }
 }
 
-run "reject_programmatic_dc_iap_without_settings_ownership" {
+run "reject_dc_verification_without_synthetic_probe" {
   command = plan
 
   variables {
     manage_app_iap_settings    = true
+    manage_dc_iap_settings     = true
     iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/create"
+    }
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_dc_verification_without_programmatic_client" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654321"
+    }
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
+}
+
+run "reject_programmatic_dc_iap_without_settings_ownership" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -1380,6 +1418,10 @@ run "warn_when_dc_verification_audience_is_stale" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -1399,20 +1441,23 @@ run "warn_when_dc_verification_audience_is_stale" {
   expect_failures = [check.dc_iap_audience]
 
   assert {
-    condition     = length(google_iap_web_backend_service_iam_member.dc_synthetic_probe) == 0
-    error_message = "Do not grant DC IAP access for an unconfigured synthetic probe."
+    condition     = length(google_iap_web_backend_service_iam_member.dc_synthetic_probe) == 1
+    error_message = "Preparing DC verification must grant the dedicated probe access before the write freeze."
   }
 
   assert {
-    condition     = length(google_iap_settings.dc_programmatic_access) == 0
-    error_message = "Do not change the DC backend's IAP settings without a programmatic OAuth client ID."
+    condition     = length(google_iap_settings.dc_programmatic_access) == 1
+    error_message = "Preparing DC verification must register the shared programmatic client before the write freeze."
   }
 
   assert {
-    condition = one([
+    condition = toset([
       for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
       if rule.action == "allow"
-    ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))"
+      ]) == toset([
+      "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$'))",
+      "request.method == 'GET' && request.path == '/app/info'",
+    ])
     error_message = "The default verification policy must not permit any POST before the write freeze."
   }
 }
@@ -1421,7 +1466,11 @@ run "reject_dc_verification_without_migration_operators" {
   command = plan
 
   variables {
-    dc_verification_iap_members = []
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_verification_iap_members               = []
     dc_failback = {
       ip_address          = "10.80.2.25"
       port                = 8090
@@ -1438,6 +1487,10 @@ run "reject_dc_verification_on_application_domain" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address          = "10.80.2.25"
       port                = 8090
@@ -1510,6 +1563,10 @@ run "reject_malformed_dc_iap_audience_entry" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -1527,6 +1584,10 @@ run "reject_wildcard_dc_canary_path" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address          = "10.80.2.25"
       port                = 8090
@@ -1543,6 +1604,10 @@ run "reject_canary_on_synthetic_probe_read_path" {
   command = plan
 
   variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address          = "10.80.2.25"
       port                = 8090

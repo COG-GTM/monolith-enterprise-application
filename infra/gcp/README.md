@@ -486,16 +486,17 @@ traffic switch to provision the verification hostname.
    the literal path of the agreed canary POST on the DC app. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
    when enabled it can reach only `GET /user/{numeric userId}`,
-   `GET /app/info` if the synthetic probe account is configured, and that exact
-   POST on the separate IAP-protected DC backend when explicitly enabled.
+   `GET /app/info`, and that exact POST on the separate IAP-protected DC backend
+   when explicitly enabled.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals and explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant
-   access here. The synthetic probe receives its own grant from
-   `iap_synthetic_probe_service_account_email` and does not replace the
-   migration-operator list. Set the shared `iap_programmatic_client_id` and
-   `manage_dc_iap_settings = true` after reviewing the DC backend's existing
+   access here. Terraform requires both `iap_synthetic_probe_service_account_email`
+   (the dedicated same-project probe account) and `iap_programmatic_client_id`
+   (the shared OAuth client) when the verification hostname is enabled.
+   The probe receives its own grants and does not replace the migration-operator
+   list. Set `manage_dc_iap_settings = true` after reviewing the DC backend's existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,
    complete the main-backend settings review above and declare any existing
@@ -545,6 +546,10 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
+   Before freezing writes, confirm that the probe account and shared client ID
+   are configured in the applied failback environment, that the dedicated
+   probe grant is present on both IAP backends, and that the shared client is
+   registered on both. Do not freeze writes if any prerequisite is missing.
 4. Freeze application writes to Cloud SQL and pause CI deployments. Use a
    Snowman image built from PR #89 commit `b3b6c95` or a later commit that
    retains its Quartz switch. The image defaults `QUARTZ_ENABLED` to `true`,

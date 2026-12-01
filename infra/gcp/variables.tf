@@ -278,6 +278,11 @@ variable "iap_synthetic_probe_service_account_email" {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
   }
+
+  validation {
+    condition     = try(var.dc_failback.verification_domain, null) == null || var.iap_synthetic_probe_service_account_email != null
+    error_message = "Set iap_synthetic_probe_service_account_email when enabling the DC verification hostname."
+  }
 }
 
 variable "manage_app_iap_settings" {
@@ -305,6 +310,11 @@ variable "iap_programmatic_client_id" {
   validation {
     condition     = var.iap_programmatic_client_id == null || try(var.dc_failback.verification_domain, null) == null || var.manage_dc_iap_settings
     error_message = "Set manage_dc_iap_settings to true only after reviewing the DC verification backend settings and accepting full Terraform ownership."
+  }
+
+  validation {
+    condition     = try(var.dc_failback.verification_domain, null) == null || var.iap_programmatic_client_id != null
+    error_message = "Set iap_programmatic_client_id when enabling the DC verification hostname."
   }
 }
 
