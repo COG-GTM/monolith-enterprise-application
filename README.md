@@ -537,11 +537,12 @@ gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
 ```
 
 Confirm the live traffic allocation shows that exact API revision at
-100%, and verify its health and signed-in API access. Remove any remaining
-tags from the maintenance revision, wait for in-flight requests to drain,
-then delete that revision and confirm it is absent from the live revision
-list and has no running instances. Only then move DNS and reopen routine
-writes.
+100%, and verify its health and signed-in API access. Before moving DNS,
+complete the writer canary gate below. Only after those checks pass, remove
+any remaining tags from the maintenance revision, wait for in-flight
+requests to drain, then delete that revision and confirm it is absent from
+the live revision list and has no running instances. Only then move DNS
+and reopen routine writes.
 
 For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
 DC IAP verification hostname. At the DNS move, switch those readers to
@@ -552,34 +553,44 @@ the hardened DC app's allowlist. Verify a signed-in read on the Cloud Run
 API hostname; the DC verification hostname is not a fallback for reads
 while DC is in maintenance.
 
-At the same DNS move, switch every caller of the hardened DC private writer
+**Writer canary gate (before DNS and routine writes):** Inventory every
+production writer and the methods and routes it uses, including non-`/user`
+routes. Keep DC in maintenance and keep routine writers paused on both
+sides; only approved canary calls may reach the writable API during the
+check. Use #86's approved pre-cutover HTTPS endpoint with a valid
+certificate on the **production Cloud Run API IAP backend**, without
+changing live DNS. Each writer must use its own intended production
+credential (browser sign-in or approved programmatic IAP credentials) and
+verify an authorized call for each route it uses. Use approved disposable
+data for write canaries and confirm the expected result. A direct
+`return-check` invocation does not prove production IAP access.
+
+- For each migrated `/user` writer that deletes other users' rows, verify
+  its own IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run. Have it send
+  `DELETE /user/{id}/delete` for a separate approved disposable user not
+  bound to that writer. Require HTTP 200 and verify the row was deleted.
+- For a non-admin `/user` writer, verify ownership with its production
+  identity: `GET /user/{id}` must return HTTP 200 and its own row. Never
+  delete that row as a canary; it holds the unique `iap_subject` binding.
+  If separately exercising an owner delete, use a dedicated test subject
+  and its approved disposable row. User create and update are not
+  implemented in this build.
+
+If the pre-cutover endpoint is not ready, routine traffic cannot be kept
+paused, or any writer's check fails, stop the handoff. Keep routine writes
+frozen and DNS unchanged; pin Cloud Run traffic back to the named
+maintenance revision if already switched, and keep DC in maintenance. Do
+not reopen the private listener for writes as a fallback. Resolve the
+failure and pass the checks before moving DNS or resuming routine writes.
+
+At the DNS move, switch every caller of the hardened DC private writer
 listener to the primary Cloud Run IAP API hostname, including readers and
-callers of non-`/user` routes. Inventory the routes each caller uses and
-verify that each caller, using its intended production identity, completes
-an authorized call to every one of those routes on Cloud Run. Use browser
-sign-in or approved programmatic IAP credentials. Cloud Run enforces
-endpoint authorization; direct unauthenticated writes cannot continue there.
-Any unverified caller or route blocks cutover sign-off and closure of the
-private writer port. Keep DC in maintenance while resolving failures; do
-not reopen the listener for writes as a fallback. Close that port only
-after every caller passes and the old DNS TTL has expired.
-
-Before handing off routine writes, have each non-admin writer sign in on
-the Cloud Run hostname as itself and verify that `GET /user/{id}` returns
-HTTP 200 and its own row. Never delete that row as a canary: this would
-remove the writer's unique `iap_subject` binding. If a non-admin delete
-must be proven, sign in as a dedicated test subject and delete only the
-approved disposable row bound to that subject, never the writer's own row.
-
-For every migrated delete writer, verify that its own verified IAP `sub`
-is in `IAP_ADMIN_SUBJECTS` on Cloud Run. Have each writer use its actual
-production credential on the Cloud Run API hostname to send
-`DELETE /user/{id}/delete` for a separate approved disposable user not
-bound to that writer. Require HTTP 200 and verify the row was deleted.
-Because the row is not the writer's own, this call checks administrator
-authorization as well as IAP access. Block the handoff for any writer
-whose check fails; another writer's success is not sufficient. User
-create and update are not implemented in this build.
+callers of non-`/user` routes. Before closing the DC writer port, verify
+that every caller has completed an authorized Cloud Run IAP call with its
+production identity for every route it uses; the pre-cutover writer
+canaries count for the routes they checked. An unverified caller or route
+blocks cutover sign-off and port closure. Close the port only after all
+callers pass and the old DNS TTL has expired.
 
 Keep DC in maintenance and listening until the old DNS TTL has expired
 after the DNS switch, so cached-DNS clients cannot write to DC. All routes except
