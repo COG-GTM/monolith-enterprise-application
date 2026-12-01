@@ -314,7 +314,9 @@ DNS/TLS, app, database and Slack destination are ready:
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
    as described in the failback procedure. Verify the verification
-   canary POST is disabled after the full API switch. Restore
+   canary uses approved disposable data and verify the expected row in DC
+   MySQL before the API switch. Verify the canary POST is disabled after
+   the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -1858,10 +1860,14 @@ image digests before resuming CI.
    (still restricted to exact `/app/info`). Check that former readers
    cannot inherit access through operator groups or broader IAP grants
    listed above. Stop if any unexpected access remains.
-   Then set `dc_failback.enable_canary_write = true` and apply. Through the
-   verification hostname, sign in with IAP and confirm the canary write
-   succeeds and is recorded on DC. If it fails, stop and keep the
-   existing health route; do not move API traffic.
+   Then set `dc_failback.enable_canary_write = true` and apply with
+   `dc_failback.route_api = false`. As an approved migration operator
+   signed in through IAP on the verification hostname, send the exact POST
+   configured in `dc_failback.canary_write_path` (for example,
+   `POST /project/create`) with approved disposable data. Require HTTP
+   200 and verify the expected row was written in DC MySQL. If either
+   check fails, disable the canary, keep the existing health route, and
+   do not move API traffic.
 
    Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require

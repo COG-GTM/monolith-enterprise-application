@@ -176,7 +176,9 @@ While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains
 disabled until DC is writable and the runbook verifies that temporary
-reader access has been removed from the DC verification backend. Do not
+reader access has been removed from the DC verification backend. Before
+moving API traffic, require an IAP-authenticated POST with approved
+disposable data and verify the expected row in DC MySQL. Do not
 expect `GET /app/info` to succeed on either app in maintenance; the
 non-paging DC monitor is not a separate
 cutover gate. Before the foundation cutover attestation, Cloud Run defaults
