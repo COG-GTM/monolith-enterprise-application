@@ -223,6 +223,8 @@ digest, recheck, and execute the checked v2 etag without overrides. CI
 publishes the reviewed digest and stops; it cannot act as the Liquibase
 runtime, update the job, or execute either job. A separate CI publisher
 identity has job-scoped read-only access to verify the execution record.
+The executor can read images only from the Snowman Artifact Registry
+repository through its repository-scoped Reader grant.
 Both jobs pin the entrypoint and arguments in
 Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
 to verify the live job against the reviewed baseline before execution.
@@ -679,6 +681,10 @@ denies an unsigned disposable `DELETE /user/{id}/delete` without forwarding
 to Jetty or changing the row or its `iap_subject`. A Jetty response is not
 evidence of the listener deny. Keep the block through freeze and rollback
 while bindings exist.
+Keep queued legacy deletes paused until every required post-DNS check
+passes, the write fence is lifted, and routine writes resume. Then drain
+them only through each caller's verified IAP replacement, never through
+the legacy listener. A caller's successful canary does not release its queue.
 Require public `/health` to stay HTTP 200 with `status: UP`. Verify from the
 Quartz tables and DC row-based binlog that the surviving peer clears the
 exact stranded row without replaying the interrupted scheduled run.
