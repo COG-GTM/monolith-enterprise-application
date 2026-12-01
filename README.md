@@ -454,6 +454,9 @@ its auto-restart is disabled, and every old JVM has exited. Before retiring it,
 require the signed-in owner/admin `GET /user/{id}` canary to return HTTP
 200 and the expected record without a `password` field, then confirm the
 migrated readers can read their authorized rows on the DC verification hostname.
+Move legacy `/user` writers to the hardened instance's private Jetty
+endpoint before retiring the old listener. Verify a disposable user delete
+returns HTTP 200 and actually removes the row from DC MySQL.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
@@ -492,7 +495,9 @@ check, not a release or routing apply.
 Before moving production DNS, require each migrated reader to make a
 successful call through production Cloud Run IAP. At the DNS move, switch
 those readers to the primary Cloud Run IAP hostname and verify a signed-in
-`GET /user/{id}` returns the expected authorized record there.
+`GET /user/{id}` returns the expected authorized record there. At the same
+cutover, move the legacy writers to the primary Cloud Run IAP hostname:
+they need IAP credentials and the endpoint's write authorization.
 Use gated saved plans only for targeted reverse-replication database work
 and its DB IAM dependencies. Use interactive applies for Cloud Run or
 routing changes. Keep CI paused from before planning until both live image
@@ -686,7 +691,9 @@ Before deploying the Cloud Run maintenance revision, pass the
    IAP-protected DC verification backend and run the signed-in canary before shifting
    traffic to DC. Follow the [release runbook](docs/migration/cloud-run-releases.md#dc-failback)
    for the verification probe, the DC access-log proof, and the API switch
-   acceptance checks. The canary POST stays off while `route_api` is on.
+   acceptance checks. Keep reader and operator IAP grants separate, and
+   remove and verify former readers' access before enabling the canary POST.
+   The POST stays off while `route_api` is on.
    Leave Cloud Run in maintenance during and after the shift. Follow the
    runbook for the separate Cloud SQL restart apply after the checks pass.
 

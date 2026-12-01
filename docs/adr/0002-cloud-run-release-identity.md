@@ -125,7 +125,9 @@ its auto-restart is disabled, and every old JVM has exited. Migrated readers
 use the DC IAP verification hostname until the production DNS move. Each
 must also pass a read through production Cloud Run IAP before the move, then
 switch to the primary Cloud Run IAP hostname and verify a signed-in
-`GET /user/{id}` there.
+`GET /user/{id}` there. Legacy writers use the hardened private Jetty
+endpoint before cutover and authenticated Cloud Run IAP with endpoint
+authorization at cutover.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
@@ -212,7 +214,8 @@ maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before production failback.
-During [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run), keep traffic pinned to
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#return-traffic-to-cloud-run) in staging with the default
+`run.app` URL disabled. Keep traffic pinned to
 the exact maintenance revision until the tagged, zero-traffic revision is
 verified using revision logs and a fresh Quartz check-in. There is no
 GitHub-runner tag URL probe under #86's ingress. The approved

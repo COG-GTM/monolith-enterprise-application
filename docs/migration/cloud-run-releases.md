@@ -142,7 +142,8 @@ required ingress through GCP policy.
 
 ## First rollout and ongoing releases
 
-1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
+1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
+   and its [foundation prerequisites](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-a-future-staging-deployment).
    Use a staging database separate from the empty DMS destination. Set
    `enable_liquibase_job = true` and follow #86's targeted bootstrap to
    register both IAM database users before creating the job. A DB administrator
@@ -189,7 +190,12 @@ required ingress through GCP policy.
    its auto-restart is disabled, and every old JVM has exited. Before retiring it,
    require a signed-in owner/admin `GET /user/{id}` canary that returns
    HTTP 200 and the expected record without a `password` field. Confirm migrated
-   readers can read their authorized rows through the DC IAP verification hostname.
+   readers can read their authorized rows through the DC IAP verification hostname,
+   with reader access managed separately in `dc_verification_reader_iap_members`.
+   Before retiring the old listener, move legacy `/user` writers to the hardened
+   DC instance's private Jetty hostname and port, not the verification hostname.
+   Verify the handoff by deleting a disposable user on that private endpoint:
+   require HTTP 200 and confirm the row is gone from DC MySQL.
    Before freezing writes, run `liquibase status --verbose` from the exact
    candidate job image against a staging or DC-snapshot copy containing DC's
    applied changelog. Require no pending changesets other than repeatable 008,
@@ -269,7 +275,9 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
-   While writes are still frozen after promotion, follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   While writes are still frozen after promotion, follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Compare `SELECT VERSION();` on both systems and require a compatible
+   DC MySQL version at or above the Cloud SQL version.
    Create the built-in `snowman_reverse_replica` user. A DBA must revoke
    `cloudsqlsuperuser`, verify only the required replication privileges
    remain, and record the host and current password version in
@@ -279,7 +287,10 @@ required ingress through GCP policy.
    account and secret-version changes unless connector enforcement is required
    before and after the apply. #86 provisions the password through write-only
    inputs without storing new passwords in Terraform state.
-   After the restart and connector check, start the reverse channel from
+   After the restart and connector check, install and verify #86's
+   system-schema filter on the stopped reverse channel before `START REPLICA`.
+   Reapply and verify the filter before starting the channel after any DC MySQL
+   restart. Start the reverse channel from
    the verified Cloud SQL GTID set. The DC replica must trust the shared
    Google-managed Cloud SQL CA bundle and use the instance's private
    `*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
@@ -295,7 +306,10 @@ required ingress through GCP policy.
    through production main Cloud Run IAP before switching DNS. A read on the
    DC verification hostname does not count. At the DNS move, switch migrated
    readers to the primary Cloud Run IAP hostname and verify a signed-in
-   `GET /user/{id}` returns the expected authorized record there.
+   `GET /user/{id}` returns the expected authorized record there. Move legacy
+   `/user` writers from private DC Jetty to this same Cloud Run IAP hostname
+   at the cutover. Require signed-in or approved programmatic IAP credentials
+   and the write endpoint's authorization; unsigned legacy writes cannot continue.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
    references. Record the digests from each environment's job summary in
@@ -391,11 +405,16 @@ Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
 Repeat the private-listener checks before either routing apply if the
 listener, certificate, or hostnames have changed since the last check.
-Run the signed-in canary write after reopening DC.
+After reopening DC, and before enabling the canary POST, remove the reader
+grants in a separate apply with the canary off. Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to verify former readers cannot inherit access. Terraform refuses the write
+canary while `dc_verification_reader_iap_members` is nonempty.
+Run the signed-in canary write after those checks pass.
 After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
 the DC API backend for the primary and retained hostnames. The separate DC
-verification backend uses `dc_verification_iap_members` for operator grants.
+verification backend uses `dc_verification_iap_members` for operator grants
+and `dc_verification_reader_iap_members` for temporary reader grants.
 These grants do not move API routes. Cloud Armor allows `GET` and `HEAD`
 on the verification backend's exact read paths; run the signed-in checks
 as `GET`. The verification canary POST is separately controlled.
@@ -434,10 +453,12 @@ signed-in request through a restored route before stopping the DC app.
 Rehearse the full return in staging before returning production. For the
 CI deploy path, manually dispatch **Cloud Run CI/CD** on master with
 `prepare_dc_return` selected and `promote_to_production` off to target
-staging only. Rehearse both successful verification and restoring the
-maintenance pin after a failed health check.
+staging only. Leave the default `run.app` URL disabled and require a fresh
+Quartz check-in from the tagged zero-traffic revision before moving traffic.
+Rehearse both successful verification and restoring the maintenance pin
+after a failed health check.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#return-traffic-to-cloud-run)
 to stop the DC app and scheduler, pin 100% to the exact Cloud Run
 maintenance revision (not `LATEST`), and clear tags. Keep client writes
 and normal releases paused. Confirm the client write pause covers all writers
@@ -465,7 +486,8 @@ probes the tag. Ready alone does not verify database health: #86 has no
 HTTP startup/readiness probe or in-VPC revision probe. Before shifting
 traffic, verify the tagged revision's digest and runtime settings, app
 startup and Quartz initialization in that revision's logs, and a fresh
-Cloud Run scheduler check-in on Cloud SQL, as described in #86. If a check
+check-in in Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that
+revision, as described in #86. If a check
 fails, remove the tag and keep the maintenance pin. Before the switch, the
 maintenance revision still enforces the write block because it has 100% of
 traffic and the tag is not exposed. At the switch, the new revision can
@@ -473,7 +495,7 @@ accept writes. #86 does not install a separate edge write block for the
 post-switch checks: during those checks the freeze is a client-side
 operating requirement, not a server-side guarantee.
 
-Once those checks pass, set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`,
+Only after the tagged revision passes those checks, set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`,
 `GCP_REGION`, and `HEALTH_HOST` for the target, then run:
 
 ```sh
