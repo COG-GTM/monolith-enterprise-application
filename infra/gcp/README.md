@@ -238,16 +238,16 @@ DNS/TLS, app, database and Slack destination are ready:
    fetch its staged source and publish to the dedicated repository. Follow the
    [staging cutover gates](#reverse-replication-to-dc) before leaving maintenance
    and starting Quartz. After deploying the probe functions with
-   `ALLOW_INTERNAL_AND_GCLB` ingress, require fresh passing results in
-   Cloud Monitoring from **Snowman signed-in IAP read** and, when DC
-   verification is configured, **Snowman signed-in IAP read (DC verification)**.
-   Require timestamps after the ingress rollout and, for the main monitor,
-   after the normal-mode revision takes traffic. These results verify that
-   Cloud Monitoring can invoke each function through its default `run.app`
-   URL and that each function can mint a token and read `GET /app/info`
-   through IAP. If either required result is missing or failing, investigate
-   before running the drill; missing-data paging cannot detect a check that
-   has never reported. In staging, run the
+   `ALLOW_INTERNAL_AND_GCLB` ingress, require a fresh passing result in
+   Cloud Monitoring from **Snowman signed-in IAP read**, timestamped after
+   the ingress rollout and after the normal-mode revision takes traffic.
+   This verifies that Cloud Monitoring can invoke the function through its
+   default `run.app` URL and that the function can mint a token and read
+   `GET /app/info` through IAP. If the main result is missing or failing,
+   investigate before running the drill; missing-data paging cannot detect
+   a check that has never reported. Do not gate the main paging drill on
+   the DC verification monitor: HTTP 503 `DRAINED` is expected while DC is
+   in maintenance, and the read probe reports it as a failure. In staging, run the
    paging drill with the alert unsnoozed. With `dc_failback.route_api = false`,
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
    grant on the **main Cloud Run API backend**. Confirm failure and
@@ -312,7 +312,13 @@ DNS/TLS, app, database and Slack destination are ready:
    freeze and again before switching public health. Stop on any mismatch.
    Record passing private HTTPS listener, direct health, and signed-in DC
    reads while DC is read-only and before Cloud Run enters maintenance. If
-   any fails, stop the rehearsal without starting the freeze. Rehearse an
+   DC verification is configured, also require a fresh passing **Snowman
+   signed-in IAP read (DC verification)** result after both the ingress
+   rollout and the DC app reopens for reads with `MAINTENANCE_MODE=false`.
+   This verifies Cloud Monitoring can invoke the DC probe through its
+   default `run.app` URL and the probe can complete the signed-in read.
+   If any required check is missing or fails, stop the rehearsal without
+   starting the freeze. Rehearse an
    outage-forced failback separately: skip the pre-freeze Cloud Run
    `GET /app/info` and its fresh monitor pass, and record the outage reason.
    Still require the DC checks to pass. In both rehearsals, move exact
