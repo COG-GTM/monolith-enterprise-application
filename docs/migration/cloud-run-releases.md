@@ -1193,12 +1193,19 @@ preflight plan, which must not be applied.
    as removing priority 0, or changes IAM, routing, or anything else.
    After applying, verify priority 0 is absent and priority 10 is unchanged.
 
-As soon as a hostname reaches the Cloud Run API policy, confirm that an
-authorized write receives its priority-10 HTTP 502 and that GET/HEAD are
-not blocked by that rule. A hostname still routed to DC cannot exercise
-it. Keep the method-specific deny through the route changes and all
-post-switch checks. The primary-only `cutover_api_read_only` setting
-does not substitute for it.
+In both the staging rehearsal and production, once each applicable API
+hostname reaches the Cloud Run policy and serves the verified
+non-maintenance revision, send a signed non-GET/HEAD write canary on a
+harmless path and a signed `GET /user/{id}` for a known authorized
+record. Require HTTP 502 from `return_api_read_only` for the write and
+HTTP 200 with the expected record for the read. Correlate the primary
+write with the priority-10 Cloud Armor denial in the load-balancer log.
+For pre-DNS, where request logging is disabled, record the HTTP results
+with the live policy check. A hostname still routed to DC cannot exercise
+this policy. Stop with routine writes and CI paused on either failure.
+Keep this deny through the route changes and all post-switch checks.
+The primary-only `cutover_api_read_only` setting does not substitute for
+it. See [#86 at `2175336`](https://github.com/COG-GTM/monolith-enterprise-application/blob/21753365e96fba49b19983b5ddc647014721661c/infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
 
 ### PITR during the rollback window
 
@@ -1788,8 +1795,9 @@ Restore both load-balancer routes to Cloud Run
 (`dc_failback.route_health = false` and `dc_failback.route_api = false`)
 with the write block still active, then enter `routes-ready`.
 The helper checks exact-revision HTTPS health and waits for the
-operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD
-deny on both configured backends, and fresh `snowman` check-ins after the database checkpoint and within
+operator to confirm the signed GET and write-deny canaries from the
+[API fence handoff](#hand-off-the-cloud-run-api-fence) on both configured
+backends, and fresh `snowman` check-ins after the database checkpoint and within
 22.5 seconds, matched to serving instances via the revision's logs. CI
 does not query SQL. On any failure or interruption before confirmation it
 re-pins to maintenance; do not enter `checks-passed` if a check fails.
