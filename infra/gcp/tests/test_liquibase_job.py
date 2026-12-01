@@ -11,6 +11,18 @@ class LiquibaseJobTest(unittest.TestCase):
     old_image = "example/snowman-liquibase@sha256:" + "1" * 64
     reviewed_image = "example/snowman-liquibase@sha256:" + "2" * 64
 
+    def test_runbook_checks_job_idle_after_publication_before_image_update(self):
+        readme = self.gate.with_name("README.md").read_text()
+        gate = readme.split("#### Liquibase job drift gate", 1)[1].split(
+            "#### Production Liquibase executor preflight", 1
+        )[0]
+        publication = gate.index("CI pushes the reviewed image")
+        idle_check = gate.index("checks for unfinished executions")
+        update = gate.index("gcloud run jobs update")
+        self.assertLess(publication, idle_check)
+        self.assertLess(idle_check, update)
+        self.assertIn("Stop if the\n   job is not idle or the check fails", gate[idle_check:update])
+
     def configuration(self, job):
         return {
             "name": f"projects/example/locations/us-central1/jobs/{job}",

@@ -1671,15 +1671,15 @@ Before enabling Liquibase releases, require #92 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
 
-1. The executor checks for unfinished executions before publishing begins.
-   Keep other deploys, executions and Terraform changes paused through
-   the run.
-2. In the first dispatch, CI pushes the reviewed image to Artifact Registry
+1. In the first dispatch, CI pushes the reviewed image to Artifact Registry
    and records its full digest reference and environment. CI stops without
-   updating or starting the job or rolling out the app.
-3. The approved operator impersonates
-   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`. Check
-   the reviewed baseline and live v2 job JSON with `image=""` before
+   updating or starting the job or rolling out the app. Keep other deploys,
+   executions and Terraform changes paused through the run.
+2. After publication, the approved operator impersonates
+   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com` and
+   checks for unfinished executions of `snowman-liquibase`. Stop if the
+   job is not idle or the check fails. Check the reviewed baseline and
+   live v2 job JSON with `image=""` before
    running `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
    with no other configuration flags. Read fresh stored v2 job JSON
    immediately before executing and check it
@@ -1704,7 +1704,7 @@ the full reviewed image digest reference and the exact successful execution
 resource name in a completion record outside the publishing identity's
 write access.
 
-4. In a second dispatch, CI uses the Liquibase publisher identity to verify
+3. In a second dispatch, CI uses the Liquibase publisher identity to verify
    that record against the approved
    release environment and digest. Fetch the exact named execution from
    Cloud Run v2 under that environment's `snowman-liquibase` job, require
