@@ -35,7 +35,13 @@ rate above 5% for five minutes; both the threshold and duration are configurable
 
 Cloud Run request metrics cover requests reaching the Snowman container across
 revisions in the configured region, not failures at the load balancer or IAP. The
-30-day rolling availability SLO is 99.5% non-5xx, and the 30-day rolling latency SLO
+metrics have no request-path label, so they include unauthenticated `/health`
+probes whenever those probes reach Cloud Run. At low API traffic, successful
+probes can dilute the API's error and slow-request fractions in the SLOs and
+burn-rate alerts. The load balancer's API backend 5xx alert excludes those
+probes.
+
+The 30-day rolling availability SLO is 99.5% non-5xx, and the 30-day rolling latency SLO
 is 95% of requests within `request_latency_threshold_ms` (provisional default 1,000 ms;
 confirm with the service owner). Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute

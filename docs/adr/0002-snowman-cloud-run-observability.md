@@ -55,6 +55,10 @@ C4Container
   The external readiness probe covers failures not seen by the container.
 - **Latency:** Provisional 95% within 1,000 ms at the container over 30 days;
   confirm the threshold with the service owner before ARB.
+- **Scope limitation:** Cloud Run request metrics have no request-path label.
+  Unauthenticated `/health` probes reaching Cloud Run count toward both SLOs
+  and their burn-rate alerts; successful probes can mask API errors or slow
+  requests when API traffic is low.
 - **Burn rate:** A PromQL condition per objective and tier evaluates both
   lookback windows together. Availability compares the 5xx fraction to the
   allowed error fraction multiplied by the burn threshold. Latency uses the
