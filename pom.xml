@@ -418,7 +418,6 @@
                 <configuration>
                     <propertyFile>src/main/resources/db/liquibase.properties</propertyFile>
                     <driver>com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDriver</driver>
-                    <referenceDriver>com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDriver</referenceDriver>
                 </configuration>
             </plugin>
 

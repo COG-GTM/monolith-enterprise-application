@@ -6,9 +6,19 @@ import java.sql.SQLException;
 import java.util.Properties;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class MysqlTlsDriverUTest {
+
+    @Test
+    public void doesNotClaimAnH2ReferenceUrl() throws Exception {
+        var driver = new MysqlTlsDriver();
+        String url = "jdbc:h2:mem:snowman_diff";
+        assertFalse(driver.acceptsURL(url));
+        assertNull(driver.connect(url, new Properties()));
+    }
 
     @Test
     public void rejectsUnverifiedRemoteUrlsBeforeConnecting() throws Exception {
