@@ -25,7 +25,10 @@ valid_tls() {
     [ -s "$1/ca.crt" ] && [ -s "$1/server.crt" ] && [ -s "$1/server.key" ] &&
         openssl x509 -in "$1/ca.crt" -noout -checkend 86400 &&
         openssl x509 -in "$1/server.crt" -noout -checkend 86400 &&
-        openssl verify -no-CApath -no-CAstore -CAfile "$1/ca.crt" "$1/server.crt"
+        openssl verify -no-CApath -no-CAstore -CAfile "$1/ca.crt" "$1/server.crt" &&
+        cert_public_key=$(openssl x509 -in "$1/server.crt" -noout -pubkey) &&
+        server_public_key=$(openssl pkey -in "$1/server.key" -passin pass: -pubout) &&
+        [ "$cert_public_key" = "$server_public_key" ]
 }
 
 valid_truststore() {
