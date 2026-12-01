@@ -253,13 +253,18 @@ variable "iap_access_members" {
 }
 
 variable "iap_synthetic_probe_service_account_email" {
-  description = "Existing service account email used by the authenticated synthetic probe on the main API and optional DC verification backends."
+  description = "Existing service account email in this project used by the authenticated synthetic probe on the main API and optional DC verification backends."
   type        = string
   default     = null
 
   validation {
     condition     = var.iap_synthetic_probe_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.iap_synthetic_probe_service_account_email))
     error_message = "Set iap_synthetic_probe_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : endswith(var.iap_synthetic_probe_service_account_email, "@${var.project_id}.iam.gserviceaccount.com")
+    error_message = "The synthetic probe service account must belong to project_id."
   }
 
   validation {

@@ -163,6 +163,16 @@ run "reject_invalid_synthetic_probe_email" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
+run "reject_cross_project_synthetic_probe_email" {
+  command = plan
+
+  variables {
+    iap_synthetic_probe_service_account_email = "snowman-probe@other-project.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
 run "reject_programmatic_iap_without_settings_ownership" {
   command = plan
 

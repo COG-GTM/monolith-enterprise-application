@@ -210,7 +210,8 @@ or test real service behavior.
   Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
-  email. Terraform grants that account `roles/iap.httpsResourceAccessor`
+  email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
+  Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
   backend so the probe can continue after failback. Do not add the probe
   account to either backend's caller list.
