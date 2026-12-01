@@ -9,6 +9,26 @@ variable "region" {
   default     = "us-central1"
 }
 
+variable "audit_log_exempted_members" {
+  description = "Existing project IAM audit-log exemptions for the managed services, keyed by service and audit log type."
+  type        = map(map(set(string)))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = try(alltrue([
+      for service, log_types in var.audit_log_exempted_members :
+      contains(local.audit_log_services, service) &&
+      alltrue([
+        for log_type, members in log_types :
+        contains(local.audit_log_types, log_type) &&
+        alltrue([for member in members : trimspace(member) != ""])
+      ])
+    ]), false)
+    error_message = "Use Secret Manager or Cloud SQL service names, ADMIN_READ/DATA_READ/DATA_WRITE log types, and non-empty IAM member strings."
+  }
+}
+
 variable "manage_cloud_run_ingress_policy" {
   description = "Manage the project-wide run.allowedIngress organization policy. Enable only with approval from the project policy owner."
   type        = bool
@@ -132,6 +152,33 @@ variable "cutover_api_read_only" {
   type        = bool
   default     = false
   nullable    = false
+}
+
+variable "api_rate_limit" {
+  description = "Optional Cloud Armor API throttle per source IP, sized from staging traffic. Null disables it."
+  type = object({
+    count        = number
+    interval_sec = number
+  })
+  default = null
+
+  validation {
+    condition = var.api_rate_limit == null ? true : try(
+      var.api_rate_limit.count >= 1 && var.api_rate_limit.count <= 1000000 &&
+      floor(var.api_rate_limit.count) == var.api_rate_limit.count &&
+      contains([10, 30, 60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600], var.api_rate_limit.interval_sec),
+      false
+    )
+    error_message = "Set the API rate limit to a whole request count from 1 to 1000000 and a Cloud Armor interval of 10, 30, 60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, or 3600 seconds."
+  }
+
+  validation {
+    condition = var.api_rate_limit != null || !(
+      var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
+      var.return_api_read_only || try(var.dc_failback.route_api, false)
+    )
+    error_message = "Configure and verify the staging-sized API rate limit before attesting cutover readiness, applying the cutover or return write fence, or routing the API to DC."
+  }
 }
 
 variable "return_verification_image" {

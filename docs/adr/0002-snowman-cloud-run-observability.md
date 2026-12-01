@@ -77,7 +77,10 @@ C4Container
   confirm the threshold with the service owner before ARB.
 - **Scope:** Both SLOs and their burn alerts filter on the Cloud Run API
   backend service in the load balancer metrics, not the `/health` backend.
-  Rejections before backend dispatch are outside the SLOs. Cloud Run
+  Rejections before backend dispatch, including Cloud Armor API throttle
+  429s, are outside the SLOs and burn alerts. Those 429s are not 5xx and
+  do not affect public `/health` uptime, but can fail the signed-in API
+  probe. Check Cloud Armor logs and frontend request counts. Cloud Run
   container p95 and per-revision charts remain separate diagnostic signals.
   The signed-in monitor schedules one read per minute. Reads that reach the
   API backend count toward its SLOs and 5xx telemetry; at low traffic they can
@@ -152,7 +155,8 @@ Before the first cutover freeze, require a passing staging
 digest. Missing or failed evidence or a changed digest blocks the freeze.
 After promotion, the named operator runs the fixed production status job
 without overrides, using `run.jobs.run` and execution-monitoring
-permissions on that job only. Only CI runs the fixed update job with the
+permissions on that job only, plus project-level `roles/logging.viewer`
+to read its execution logs. Only CI runs the fixed update job with the
 same approved digest.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
@@ -160,6 +164,11 @@ logs for repeatable 008 before enabling Quartz.
 Complete the organization-scoped [IAP inheritance preflight](../../infra/gcp/README.md#iap-inheritance-preflight)
 before opening any pre-DNS, DC verification, or temporary DC writer host
 mapping.
+
+Complete the [API rate-limit preflight](../../infra/gcp/README.md#api-rate-limit-preflight)
+before freezing writes. Record the shared-NAT traffic test showing no
+429s for representative callers, and confirm the live policies match the
+rehearsed settings.
 
 Before freezing writes for first cutover or return, complete the
 [revision-aware health preflight](../../infra/gcp/README.md#revision-aware-health-preflight)
@@ -250,7 +259,14 @@ and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result against the primary
 hostname now served by DC if the paging monitor is configured. On the
 [return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
-verify before freezing writes that the live Cloud Run template references
+if outage-forced, wait for Cloud Run to be able to create revisions and
+verify the forced API deny remains live on the primary and any pre-DNS
+Cloud Run policies. Then create and verify the Ready
+maintenance revision from the approved digest with Quartz off, record
+its exact name as `MAINTENANCE_REVISION`, and verify the 100% named pin
+before staging the return candidate. If that fails, stop and leave both
+public routes on DC. For either return path, verify before freezing writes
+that the live Cloud Run template references
 the approved return image. If needed, stage it without shifting traffic,
 with Quartz off and both public routes on DC. Require the same image in the
 refreshed saved plan; use that plan only as evidence, never apply it.

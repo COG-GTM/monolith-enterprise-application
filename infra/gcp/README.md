@@ -87,6 +87,12 @@ A separate Cloud Run container alert covers p95 over the same latency target
 for five minutes. Its input and the Cloud Run request charts cover traffic
 reaching the container across revisions, including `/health` when served by
 Cloud Run. They are diagnostic signals, not the SLO measurements.
+
+Cloud Armor API throttle 429s are rejected before backend dispatch: they do
+not enter either backend SLO or burn alert and are not 5xx errors. Check
+Cloud Armor logs and frontend request counts for these caller-visible
+rejections. Public `/health` has separate policies; the signed-in API
+probe can fail if it receives an API throttle 429.
 The **Snowman Cloud Run observability** dashboard shows the API backend's
 request rate, 5xx fraction, and p95 latency over five-minute windows, with the
 same four-minute ingestion offset as the burn alerts. Compare them with the
@@ -331,7 +337,8 @@ DNS/TLS, app, database and Slack destination are ready:
    pre-DNS load balancer must receive an IAP-generated 401 or a 302 to
    Google sign-in; do not follow redirects or bypass ingress.
    Confirm the monitors do not switch to that hostname. Probe exact
-   `/health` using `curl --resolve` against the new load balancer IP and
+   `/health` using `curl --noproxy '*'` with `--resolve` against the new
+   load balancer IP and
    match the request in the DC listener log before removing the Cloud Run
    public invoker. Keep the primary-host uptime check enabled while that
    invoker is absent. Rehearse the foundation's pre-promotion DMS evidence
@@ -340,6 +347,13 @@ DNS/TLS, app, database and Slack destination are ready:
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
+   Complete the [API rate-limit preflight](#api-rate-limit-preflight).
+   Record peak rates, headroom, thresholds and passing no-429 results
+   for representative callers behind shared NATs on all applicable API
+   routes. Verify the live policies match the rehearsal before freezing
+   writes. Separately, correlate a controlled over-quota API 429 with
+   Cloud Armor logs and frontend `https/request_count`, not the backend
+   SLO metrics; confirm public uptime still passes.
    Before the first cutover freeze, complete the
    [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
    with the exact approved Liquibase digest. Missing or failed evidence
@@ -347,8 +361,9 @@ DNS/TLS, app, database and Slack destination are ready:
    post-promotion Liquibase gate in the cutover runbook:
    the named operator runs the fixed `snowman-liquibase-status` job
    without overrides, using `run.jobs.run` and execution-monitoring
-   permissions scoped to that job. Only CI runs the fixed update job
-   with the same approved digest.
+   permissions scoped to that job. Use the named operator's project-level
+   `roles/logging.viewer` grant to read the execution logs. Only CI runs the
+   fixed update job with the same approved digest.
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.
@@ -449,8 +464,15 @@ DNS/TLS, app, database and Slack destination are ready:
    errors stop. Revoking the probe's IAP grant tests the signed-in alert,
    not this backend policy. Keep the DC 5xx policy enabled and outside the
    freeze snooze.
-   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run). Before
-   freezing writes, verify the live Cloud Run template already references
+   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run). For
+   outage-forced return, wait until Cloud Run can create revisions again
+   and verify the forced API deny is still live on the primary and any
+   pre-DNS Cloud Run policies. With the deny in place, create and verify
+   the Ready maintenance revision from the approved digest, with
+   maintenance on and Quartz off. Record its exact name as
+   `MAINTENANCE_REVISION` and verify the 100% named pin before staging
+   the return candidate. On failure, stop and leave both routes on DC.
+   Before freezing writes, verify the live Cloud Run template references
    the exact approved return image. If needed, stage it without shifting
    traffic, with Quartz off and Cloud Run pinned to maintenance; keep both
    public routes on DC and the write fence in force. Verify the approved
@@ -657,6 +679,39 @@ If evidence is missing or the digest changed, repeat the staging check
 and do not start the freeze until it passes. This preflight does not
 replace the in-VPC exact-revision check on the production tag.
 
+## API rate-limit preflight
+
+`api_rate_limit` defaults to `null` (off). In staging, measure requests
+per source IP for the primary, pre-DNS and DC APIs, including the temporary
+DC writer route when used. Use representative peak traffic, bursts, and
+retries from the caller inventory. Count concurrent callers behind the
+same NAT or proxy together: they share one IP quota. Choose a supported
+`interval_sec` and a request `count` above the highest expected combined
+burst in that window, with headroom. Test the proposed settings using
+representative callers from shared egress. Require that expected requests
+pass without HTTP 429 and record the peak rates, headroom, chosen settings,
+and staging results. If there is no threshold that accommodates legitimate
+peaks while protecting the backend, stop and revisit the limit or caller
+egress design rather than exempting the shared source.
+
+Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
+to the recorded values in production before freezing writes. In a separate
+reviewed apply, enable the rule and check the live policies on the primary,
+pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
+Verify the priority-2000 rule throttles by source IP with the recorded
+threshold, returns HTTP 429 above it, and is not in preview. Existing WAF
+and write-fence denies take precedence. The health and read-only DC
+verification policies are unchanged. Budgets are per backend, not a shared
+quota across all routes.
+
+Do not start the production write freeze if the staging evidence is missing,
+any required policy is absent or in preview, or its live threshold differs
+from the rehearsed values. Terraform rejects cutover attestation, the
+cutover and return write fences, and switching the API to DC without a
+configured threshold. It cannot verify staging traffic or prevent a manual
+freeze; the operator must verify the evidence and live policies before
+pausing writers.
+
 ## Before a future staging deployment
 
 - Supply the existing billed `project_id`, `region` (defaults to `us-central1`),
@@ -670,8 +725,34 @@ replace the in-VPC exact-revision check on the production tag.
 - Ticket 0 supplies the GCS state bucket and deployment identity. Use a dedicated,
   nonpublic, versioned bucket per environment; pass its name with
   `terraform init -backend-config="bucket=BUCKET_NAME"`. This root enables the project APIs
-  it uses and manages the service-level audit logging configuration for Cloud SQL and
-  Secret Manager. Review existing settings before using a non-dedicated project.
+  it uses and manages the project-level audit configuration for Cloud SQL
+  and Secret Manager authoritatively. Use a dedicated project with no
+  pre-existing exemptions where possible. Before the first apply, have
+  the project IAM owner inspect the live audit policy:
+
+  ```sh
+  gcloud projects get-iam-policy "$PROJECT_ID" --format=json |
+    jq '[.auditConfigs[]? | select(.service == "cloudsql.googleapis.com" or .service == "secretmanager.googleapis.com")]'
+  ```
+
+  In a shared project, carry over every existing service-specific
+  `exemptedMembers` list under its exact service and log type in
+  `audit_log_exempted_members`, for example:
+
+  ```hcl
+  audit_log_exempted_members = {
+    "cloudsql.googleapis.com" = {
+      DATA_READ = ["serviceAccount:existing-reader@PROJECT_ID.iam.gserviceaccount.com"]
+    }
+  }
+  ```
+
+  The default is empty and would remove any unmanaged exemptions on
+  those two project-level service configurations. If the live policy
+  cannot be read or the plan would remove an existing exemption, stop
+  and reconcile with the IAM owner or use a dedicated project. Do not
+  copy inherited or `allServices` exemptions into these service-specific
+  entries.
 - Bootstrap the Artifact Registry repository, Cloud SQL instance, and Secret Manager
   secret containers before provisioning Cloud Run. Terraform creates the service
   and enabled Liquibase jobs with the digest-pinned
@@ -1058,11 +1139,13 @@ without removing any managed certificates or changing routes.
 
 Verify the new load balancer can complete trusted TLS for the primary
 hostname without moving DNS. Use the configured `domain` for
-`PRIMARY_HOST` and do not use `-k`:
+`PRIMARY_HOST` and do not use `-k`. Use `--noproxy '*'` on every
+`--resolve` probe: an HTTPS proxy can resolve the hostname itself and
+send the probe to the old DC endpoint rather than the pinned IP.
 
 ```sh
 LB_IP=$(terraform output -raw load_balancer_ip)
-curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
+curl --silent --show-error --noproxy '*' --output /dev/null --write-out '%{http_code}\n' \
   --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
 ```
 
@@ -1214,8 +1297,9 @@ Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
-for the approved Liquibase digest. Do not freeze writes if either check
-fails or the candidate digest changes.
+for the approved Liquibase digest, and pass the
+[API rate-limit preflight](#api-rate-limit-preflight). Do not freeze writes
+if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1717,7 +1801,12 @@ If failback is aborted, end it before the route rollback. A later
 
 2. As the cutover operator, run the fixed status job without overrides.
    The job-scoped role grants `run.jobs.run` and execution-monitoring
-   permissions; use existing authorized log access to read its output.
+   permissions. Terraform also grants that named operator
+   `roles/logging.viewer` on this project to read the execution logs.
+   This role can read standard logs across the project, not just job logs;
+   use a dedicated Snowman project or confirm this visibility is approved
+   before granting it in a shared project. Clear the operator input to
+   remove both grants when they are no longer needed.
    Verify effective IAM on both jobs, including inherited and group grants.
    Before proceeding, remove any old `run.jobs.runWithOverrides` grants
    for the operator or CI on either job and any operator execution grant
@@ -1903,7 +1992,8 @@ If failback is aborted, end it before the route rollback. A later
    non-`/user` routes. As an ordinary signed-in user, send a disposable
    `POST /client/new` with a unique name and no projects through the
    primary hostname, pinned to the new load balancer IP with
-   `curl --resolve` so the primary TLS name and Host header are preserved.
+   `curl --noproxy '*' --resolve` so the connection uses the pinned IP
+   directly while preserving the primary TLS name and Host header.
    Require trusted TLS, HTTP 502, and a matching primary load balancer
    Cloud Armor deny log for the request, not an IAP denial or application
    error. Correlate the exact host, path, and a unique non-secret User-Agent.
@@ -2186,7 +2276,8 @@ gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID"
   --region="$REGION" --wait
 ```
 
-Read that execution's logs as the same operator and verify the status
+Use the project's `roles/logging.viewer` grant to read that execution's
+logs as the same operator and verify the status
 output against the staging changeset manifest. Record the operator,
 digest, execution and result. A denied execution, polling failure,
 unreadable logs or unexpected changeset blocks the production freeze.
@@ -2343,7 +2434,7 @@ status job uses its intended Terraform digest.
    `API_HOST` to each hostname in turn, keeping verification-host SNI:
 
    ```sh
-   curl --silent --show-error --include \
+   curl --silent --show-error --include --noproxy '*' \
      --resolve 'VERIFICATION_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
      --header "Host: ${API_HOST}" 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
    ```
@@ -2967,9 +3058,13 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
 ### Return traffic to Cloud Run
 
 Rehearse the `return-check` sequence below in staging before production
-return. Keep 100% of Cloud Run traffic on the named maintenance revision
-and keep the DC load-balancer routes on a live, read-only DC app until
-the tagged revision passes the in-VPC HTTP and Quartz checks. Set
+return. Do not start an outage-forced return until Cloud Run can create
+revisions again. While waiting, leave both public routes on DC and keep
+the Cloud Run API and former database fences in place. After verifying
+and pinning a maintenance revision as described below, keep 100% of Cloud
+Run traffic on that named revision. During the return freeze, keep both
+DC load-balancer routes on a live, read-only DC app until the tagged
+revision passes the in-VPC HTTP and Quartz checks. Set
 `return_verification_image` to an approved, digest-pinned Python 3 image
 with CA certificates. The temporary `snowman-return-verification` job
 uses the app's Direct VPC egress subnet and Private Google Access. Its
@@ -2996,16 +3091,23 @@ Before pausing production writes, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved return app image. Set `APPROVED_RETURN_IMAGE` to the
 production registry's full image reference by that digest. Pause CI and
-other Cloud Run changes. Verify the **live service template** already
-references that exact image, not just an older revision serving traffic.
+other Cloud Run changes. Inspect the **live service template** for that
+exact image; checking only an older serving revision is insufficient.
 Setting `app_image` alone does not update an existing service because
 Terraform ignores changes to its image.
 
-If the template differs, have the authorized Cloud Run release operator
-stage the approved image before the freeze. Keep both public routes on DC
-and the existing API fence in force. Pin Cloud Run traffic to the verified
-maintenance revision by name and clear old tags. Stage only a maintenance
-revision, with no traffic shift and Quartz disabled:
+For outage-forced return, once Cloud Run can create revisions again,
+verify that the live forced API deny is still active on the primary and,
+if provisioned, pre-DNS Cloud Run policies. Keep it in place while
+preparing the maintenance pin. Do not assume there is a verified pin
+from before the outage.
+
+For either return path, reuse an existing verified maintenance pin only
+if it and the live template already use the approved digest. Otherwise,
+before the freeze, have the authorized Cloud Run release operator stage
+the approved image as a maintenance revision, with no traffic shift and
+Quartz disabled. Keep both public routes on DC and the existing fences
+in force:
 
 ```sh
 gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
@@ -3013,11 +3115,25 @@ gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic
   --project="$PROJECT_ID" --region="$REGION"
 ```
 
-Verify the new revision is Ready with the approved resolved digest, and
-that the maintenance pin, both DC routes and the write fence are unchanged.
-Even if no staging update was needed, check the refreshed Terraform plan
-for the approved image before freezing writes. In the production workspace
-with the current environment inputs and fences still in place, run:
+Verify the selected maintenance revision is Ready, its resolved digest is approved, and
+its settings are `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If
+revision creation or verification fails, stop the return and leave DC
+serving. Set `MAINTENANCE_REVISION` to the verified revision's exact name,
+pin 100% of Cloud Run traffic to it, and clear old tags. Do not move either
+public route off DC:
+
+```sh
+gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISION}=100" \
+  --clear-tags --project="$PROJECT_ID" --region="$REGION"
+```
+
+Verify the live named pin, both DC routes, and the unchanged fences.
+Do not stage the return candidate until the verified maintenance
+revision is recorded as `MAINTENANCE_REVISION` and pinned. Only after
+verifying the pin continue with the refreshed Terraform plan check
+before freezing writes, even if no staging update was needed. In the
+production workspace with the current environment inputs and fences
+still in place, run:
 
 ```sh
 set -o pipefail
