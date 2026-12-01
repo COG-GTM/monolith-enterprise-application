@@ -226,6 +226,21 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void expandsClientIdWithoutReencodingTheConfiguredUrl() {
+        Client client = getClient();
+        classUnderTest.setProjectsUrl("https://client-system.example.test/a%2Fb/{clientId}?filter=a%2fb&client={clientId}");
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                HttpRequest request = invocation.getArgument(0);
+                assertEquals("https://client-system.example.test/a%2Fb/" + client.getId() + "?filter=a%2fb&client="
+                    + client.getId(), request.uri().toString());
+                return response(200, "{\"project\":[{\"projectId\":42}]}");
+            });
+        assertEquals(42, classUnderTest.getClient(client.getId()).getProjects().iterator().next().getId());
+    }
+
+    @Test
     public void treatsRedirectToDifferentSchemeHostOrPortAsTerminal() {
         Client client = getClient();
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
