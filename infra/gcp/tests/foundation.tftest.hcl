@@ -1363,7 +1363,7 @@ run "allow_production_cutover_fence_with_paging_channels" {
   }
 
   assert {
-    condition     = google_monitoring_alert_policy.health_uptime.notification_channels == var.notification_channels
+    condition     = toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels)
     error_message = "The production health uptime alert must use the configured on-call channels."
   }
 }

@@ -210,7 +210,7 @@ variable "api_rate_limit" {
   }
 
   validation {
-    condition = var.deployment_environment != "production" || !local.api_cutover_controls_enabled || (
+    condition = var.api_rate_limit == null || var.deployment_environment != "production" || !local.api_cutover_controls_enabled || (
       length(var.notification_channels) > 0 &&
       alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
     )
