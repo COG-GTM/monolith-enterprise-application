@@ -824,8 +824,17 @@ these controls and the binlog audit in staging before production.
 1. Prepare the DC TLS listener with a verified read-serving DC instance
    (`MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`,
    `USER_OWNERSHIP_ENFORCED=true`) against read-only, still-replicating DC
-   MySQL. Keep both public routes on Cloud Run for this preflight. Deploy a
-   Cloud Run revision with `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`.
+   MySQL. Keep both public routes on Cloud Run and the DC verification
+   write canary off. Before maintenance, use the dedicated paging probe
+   account on both the live Cloud Run primary hostname and the read-only
+   DC verification hostname. Send exact `GET /app/info` with a Google-signed
+   bearer ID token that includes the account email and uses
+   `iap_programmatic_client_id` as its audience. On each host require HTTP
+   200, without following redirects, and JSON with an integer `id` and a
+   `version` field whose value is a string or null. Stop before freezing
+   writes if either probe fails.
+   Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
+   `QUARTZ_ENABLED=false`.
    Moving traffic to it freezes application writes; ordinary API requests
    return 503. Cloud Run health still queries Cloud SQL at this point.
    Before switching Cloud Run traffic to maintenance, start time-bounded
@@ -937,10 +946,11 @@ these controls and the binlog audit in staging before production.
    both can run reporting twice.
 5. After the DC restart, verify a signed-in `GET /user/{userId}` through the
    separate IAP-protected DC verification hostname before shifting traffic.
-   Run the exact `GET /app/info` probe there after DC reopens; require HTTP
-   200 and JSON with an integer `id` and a string or null `version`. The probe's
-   bearer token uses the `iap_programmatic_client_id` Terraform output, not
-   a backend audience from `IAP_AUDIENCE`. `/app/info` is not subject to
+   Repeat the exact `GET /app/info` preflight probe there after DC reopens
+   and on the primary host after the API route moves, using the same
+   account, audience, and HTTP/JSON checks. Use the Terraform
+   `iap_programmatic_client_id` output, not a backend audience from
+   `IAP_AUDIENCE`. `/app/info` is not subject to
    user ownership enforcement but returns HTTP 503 in maintenance mode.
 6. Reconfirm public exact `/health` is healthy and served by DC using the
    listener log. Keep that health route in place. Enable
