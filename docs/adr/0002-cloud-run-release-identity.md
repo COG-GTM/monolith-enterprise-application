@@ -87,6 +87,8 @@ deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
+Ticket 0 also grants `compute.backendServices.get` so CI can compare the
+service's IAP audience with the live global Snowman backend ID.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.

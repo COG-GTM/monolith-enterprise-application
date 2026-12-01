@@ -45,9 +45,13 @@ For Cloud Run, Terraform sets `IAP_AUDIENCE` from the required `iap_audience`
 input. Set it to the single Cloud Run API backend path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
 nonzero numeric IDs. The workflow checks this setting without changing it
-before pushing images or running migrations. If the backend ID is not yet
-available, follow the Terraform bootstrap instructions and replace the
-placeholder with the real Cloud Run audience before releasing.
+before pushing images or running migrations, and compares the configured ID
+with the live global `snowman` IAP backend. If the backend ID is not yet
+available or has changed, update the Terraform input to the current Cloud Run
+audience before releasing. The read-only lookup requires
+`compute.backendServices.get` in the deployment project. Ticket 0 must grant
+it to the CI deploy account through IAM; #86's existing bindings do not
+include it.
 
 Terraform supplies the Cloud SQL connector URL for both the app (`JDBC_URL`)
 and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in

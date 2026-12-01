@@ -166,6 +166,16 @@ jobs:
                   test("\\A/projects/0*[1-9][0-9]*/global/backendServices/0*[1-9][0-9]*\\z"))))
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
+          backend_id=$(gcloud compute backend-services describe snowman --global \
+            --project "$GCP_PROJECT_ID" --format='value(id)') ||
+            { echo "::error::Cannot read the Snowman IAP backend; the deploy identity needs compute.backendServices.get." >&2; exit 1; }
+          [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
+            jq --exit-status --arg backend_id "$backend_id" '
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "IAP_AUDIENCE" and
+                ((.value // "") | split(",") | any(.[]; test("/backendServices/" + $backend_id + "[\\x00-\\x20]*\\z"))))
+            ' <<< "$service" > /dev/null ||
+            { echo "::error::Set Terraform iap_audience to include the current Snowman IAP backend ID before releasing." >&2; exit 1; }
       - name: Push the release images to Artifact Registry
         id: publish
         shell: bash

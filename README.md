@@ -141,6 +141,8 @@ and `google_service_account_iam_member.liquibase_ci`.
 account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account, its WIF binding, and `resourcemanager.projects.get`.
+Ticket 0 also supplies `compute.backendServices.get` for the live IAP backend
+ID check.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
