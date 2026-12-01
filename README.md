@@ -154,8 +154,9 @@ Before production failback, pass the staging rehearsal in
 Enabling the DC verification hostname requires both Terraform inputs:
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
 Require HTTP 200 and app-info JSON from the synthetic probe's authenticated
-`GET /app/info` on the main API host before the write freeze, and on the DC
-verification host after reopening DC and before moving public `/health`.
+`GET /app/info` on the main API host before the write freeze. After reopening
+DC, require HTTP 200 and app-info JSON on the DC verification host and HTTP
+503 with `{"status":"DRAINED"}` on the main host before moving public `/health`.
 
 ### <a name="architecture"></a>Software Architecture
 

@@ -136,16 +136,19 @@ Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
 pause normal releases and confirm the authenticated synthetic probe's
 `GET /app/info` returns HTTP 200 and app-info JSON on the main API host.
-Route Cloud Run to a maintenance revision with `MAINTENANCE_MODE=true` and
-`QUARTZ_ENABLED=false` to freeze writes. After older instances and in-flight work
+Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
+route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
 drain and DC replication catches up, reopen the DC app for direct health, the
 signed-in canary, IAP checks, and the same synthetic probe on the DC verification
-host. Move public `/health` only after these checks pass.
+host. After the freeze, the main API probe must return HTTP 503 with
+`{"status":"DRAINED"}`. Move public `/health` only after these checks pass.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a post-switch check fails, restore public `/health` to Cloud Run immediately.
-On return, restore and verify public `/health` and any moved API routes on
-Cloud Run before stopping the DC app. A staging rehearsal must pass before
+On return, restore public `/health` and any moved API routes to Cloud Run,
+verify health, and require HTTP 503 with `{"status":"DRAINED"}` from a
+signed-in request through a restored API route if one moved, before stopping
+the DC app. A staging rehearsal must pass before
 production failback.
 
 After rollback, traffic stays pinned to the selected revision. Later

@@ -194,16 +194,14 @@ registered on both IAP backends, as described by #86. Require the authenticated
 synthetic probe's `GET /app/info` on the main API host to return HTTP 200 and
 app-info JSON without redirects before freezing writes.
 Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
-changes before starting failback. The ordinary release workflow does not
-detect active failback: it can run migrations, update the service and change
-revision routing before its health probe.
+changes before starting failback. Preflight blocks normal releases when the
+service is in maintenance, but does not coordinate with concurrent Terraform
+applies or detect every stage of failback.
 
 Follow [#89's maintenance-mode sequence](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering).
-Use an image from that commit or later that retains both switches. #86 does
-not yet manage `MAINTENANCE_MODE`; align its Terraform and return runbook
-before rehearsing. A Cloud Run revision still in maintenance cannot pass
-the signed-in API read required on return.
-First deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
+Use an image from that commit or later that retains both switches. Set
+#86's Terraform inputs `maintenance_mode = true` and `quartz_enabled = false`
+to deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
 `QUARTZ_ENABLED=false`. Verify it is the latest ready revision, route 100% of
 Cloud Run traffic to the latest revision, and remove older revision tags. This
 keeps health available but returns HTTP 503 for ordinary API requests. Wait
@@ -213,12 +211,9 @@ replication to catch up through the last Cloud Run write.
 Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
 probe must also receive HTTP 200 and app-info JSON without redirects from
-`GET /app/info` on the DC verification host. Keep Cloud Run in maintenance:
-`GET /app/info` on the main API host cannot return 200 while that host is
-routed to the maintenance revision. The main-host check must therefore pass
-before the freeze; #86's post-freeze instruction to check both hosts must be
-updated before rehearsing this sequence. Do not reopen Cloud Run writes to
-pass that check.
+`GET /app/info` on the DC verification host. After the freeze, the same
+request on the main API host must return HTTP 503 with `{"status":"DRAINED"}`.
+Keep Cloud Run in maintenance during the switch.
 
 Move public `/health` only after the DC checks pass. If any post-switch check
 fails, immediately restore public `/health` to Cloud Run and stop the cutover.
@@ -226,9 +221,12 @@ fails, immediately restore public `/health` to Cloud Run and stop the cutover.
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
 configured for the intended database before routing traffic. Restore public
-`/health` and any moved API routes to Cloud Run and verify them before stopping
-the DC app. After the DC app and scheduler stop, verify the
-Quartz-enabled Cloud Run revision is the latest ready revision and restore
+`/health` and any moved API routes to Cloud Run. Verify public health and,
+if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
+signed-in request through a restored route before stopping the DC app.
+After the DC app and scheduler stop, set `maintenance_mode = false` and
+`quartz_enabled = true` in Terraform. Verify the resulting Cloud Run
+revision is the latest ready revision and restore
 100% latest-revision routing. Normal CI releases neither set nor clear
 `MAINTENANCE_MODE` or `QUARTZ_ENABLED`; resume them only after #86's return
 checks pass.
