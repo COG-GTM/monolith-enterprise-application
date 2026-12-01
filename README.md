@@ -127,6 +127,14 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
 to execute them in order to 'patch' up the database.
 
+On the **legacy checkout**, use the standalone goal for a local or
+disposable database only. First confirm that
+`src/main/resources/db/liquibase.properties` points to that database:
+
+```bash
+mvn liquibase:update
+```
+
 With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#database-migration),
 set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
 `JDBC_PASSWORD` before running local Maven Liquibase. Do not set
