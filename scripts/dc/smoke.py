@@ -147,16 +147,19 @@ def check_user_ownership():
               "JSON/form updates: owner 500, non-owner 403; unauthenticated 401, admin 200)", flush=True)
 
 
-def check_health():
-    health = json.loads(expect("GET", "/health", 200))
+def check_health(path="/health"):
+    health = json.loads(expect("GET", path, 200))
     check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
 
 
 def check_maintenance():
     wait_for_snowman()
     check_health()
+    check_health("/health/")
+    expect("GET", "/app/info?password=smoke-placeholder", 400)
     expect("GET", "/app/info", 503, retry_after="60")
-    print("Maintenance smoke passed (health 200, app info 503 with Retry-After: 60)", flush=True)
+    print("Maintenance smoke passed (/health and /health/ 200, password query 400, "
+          "app info 503 with Retry-After: 60)", flush=True)
 
 
 def main():
