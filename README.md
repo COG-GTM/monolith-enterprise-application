@@ -226,6 +226,7 @@ example `?socketTimeout=5000`. Both the app and Maven Liquibase reject per-host
 timeouts. Hikari uses one network timeout for the whole pool, and the 30-second
 default applies only to that pool, not to Liquibase. The socket timeout limits
 waiting for a database read, separate from pool acquisition.
+The local Maven and Compose migration URLs omit `socketTimeout`.
 
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from
