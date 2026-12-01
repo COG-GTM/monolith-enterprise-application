@@ -604,7 +604,8 @@ Exempt a route only with source evidence from both builds, or equivalent
 staging evidence, showing that neither build supports it. Record the
 limitation and who was notified and when. A failed or missing required
 check still blocks port closure.
-For each owner-only delete writer, its own production IAP identity must
+Before DNS moves, each owner-only delete writer's own production IAP
+identity on `predns_hostname` must
 receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
 `POST /user/update` targeting another user's ID. Rehearse self-delete only
 in isolated staging with an approved disposable row bound to that writer.
@@ -621,7 +622,7 @@ Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
 Each migrated cross-user delete writer must use its own production IAP identity on the
-primary Cloud Run API hostname to send `DELETE /user/{id}/delete` for a
+`predns_hostname` before DNS moves to send `DELETE /user/{id}/delete` for a
 separate approved disposable user, not the row bound to that writer. Require
 HTTP 200 and confirm the row was deleted. Each writer's verified `sub` must
 be in `IAP_ADMIN_SUBJECTS`; another writer's success does not count. User create
