@@ -1239,7 +1239,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         repository = "us-central1-docker.pkg.dev/snowman-prod/snowman"
         image = f"{repository}/snowman@{APP_DIGEST}"
         health = json.dumps({"status": "UP", "revision": "snowman-maintenance"})
-        for name, latest, ref, resolved, quartz, body, accepted in (
+        for name, latest, ref, resolved, quartz, body, accepted, *database in (
             ("snowman-maintenance", False, image, APP_DIGEST, "false", health, True),
             ("other", False, image, APP_DIGEST, "false", health, False),
             ("snowman-maintenance", True, image, APP_DIGEST, "false", health, False),
@@ -1251,12 +1251,22 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-maintenance", False, image, APP_DIGEST, "false", '{"status":"UP"}', False),
             ("snowman-maintenance", False, image, APP_DIGEST, "false",
              '{"status":"UP","revision":"other"}', False),
+            ("snowman-maintenance", False, image, APP_DIGEST, "false", health, False,
+             database_env("snowman-former"), {}),
+            ("snowman-maintenance", False, image, APP_DIGEST, "false", health, False, [], {}),
+            ("snowman-maintenance", False, image, APP_DIGEST, "false", health, False,
+             database_env(), {"run.googleapis.com/cloudsql-instances": "snowman-test:us-central1:snowman-former"}),
+            ("snowman-maintenance", False, image, APP_DIGEST, "false", health, True,
+             database_env(), {"run.googleapis.com/cloudsql-instances": f"snowman-test:us-central1:{SQL_INSTANCE}"}),
         ):
-            with self.subTest(pin=name, latest=latest, image=ref, resolved=resolved, quartz=quartz, body=body):
+            db_env, annotations = database or (database_env(), {})
+            with self.subTest(pin=name, latest=latest, image=ref, resolved=resolved, quartz=quartz,
+                              body=body, database=database):
                 traffic = [{"revisionName": "snowman-maintenance", "percent": 100, "latestRevision": latest}]
-                revision = {"metadata": {"name": "snowman-maintenance"}, "spec": {"containers": [{
+                revision = {"metadata": {"name": "snowman-maintenance", "annotations": annotations},
+                            "spec": {"containers": [{
                     "image": ref, "env": [{"name": "MAINTENANCE_MODE", "value": "true"},
-                                          {"name": "QUARTZ_ENABLED", "value": quartz}]}]},
+                                          {"name": "QUARTZ_ENABLED", "value": quartz}] + db_env}]},
                     "status": {"imageDigest": f"{repository}/snowman@{resolved}",
                                "conditions": [{"type": "Ready", "status": "True"}]}}
                 result = subprocess.run(
@@ -1264,6 +1274,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "FIRST_CUTOVER": "true", "MAINTENANCE_REVISION": "snowman-maintenance",
+                         "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE,
                          "ARTIFACT_REGISTRY_REPOSITORY": repository, "STAGING_HEALTH_VERIFIED_DIGEST": APP_DIGEST,
                          "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED": name, "MOCK_BODY": body,
                          "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}}),
