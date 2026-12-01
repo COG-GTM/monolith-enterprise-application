@@ -89,9 +89,8 @@ public class UserHttpUTest {
         IapIdentity identity = new IapIdentity(audiences, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
-            .addFilters(new PasswordQueryFilter())
-            .addInterceptors(new UserIapInterceptor(identity, enforced))
-            .setControllerAdvice(new UserRequestBodyLimit()).build();
+            .addFilters(new PasswordQueryFilter(), new RequestBodyLimitFilter())
+            .addInterceptors(new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
     }
 
     @Test

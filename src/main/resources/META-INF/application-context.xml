@@ -27,6 +27,7 @@
         <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor" factory-method="fromEnvironment">
             <constructor-arg ref="iapIdentity"/>
         </bean>
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter$Enforce"/>
     </mvc:interceptors>
 
     <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher"/>

@@ -330,6 +330,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; JSON and legacy user update form bodies above this size return HTTP 413 |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set
@@ -441,8 +442,10 @@ Resolve any mismatch before allowing Cloud Run writes.
 
 Before the DMS full dump starts and before deploying the hardened build on
 DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
-`user.iap_subject` (007), and Quartz schema validation (008). Resolve any
-incompatible Quartz tables and backfill `user.iap_subject` for verified owner
+`user.iap_subject` (007), and Quartz schema validation (008). It validates the
+eleven named Quartz JobStore base tables; other `QRTZ_`-prefixed tables and
+views do not block it. Resolve any incompatibilities in those JobStore tables
+and backfill `user.iap_subject` for verified owner
 mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
 even when ownership enforcement is off. Identify callers that read `/user`
@@ -515,19 +518,20 @@ digests have been [checked after apply](docs/migration/cloud-run-releases.md#ver
 Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification)
 and completes a read through production main IAP before switching DNS.
-Before handing off routine writes, have each migrated writer use its real
-IAP identity on that Cloud Run hostname to perform an approved canary
-write it is authorized to make. Require HTTP 200, not 403, and
-verify the intended database change. Writers that deleted arbitrary users
-in legacy DC mode must have their verified IAP `sub` in
-`IAP_ADMIN_SUBJECTS` on Cloud Run; IAP access alone is not enough.
-For an administrator, confirm that allowlist entry and use
-`DELETE /user/{id}/delete` on a designated disposable user, not a live user.
-For a non-admin, use an approved owner-only write against its own test data.
-User create and update are not implemented in this build; do not use an
-update as the canary. An owner delete is suitable only if the writer's
-own bound row is designated disposable. If no safe, supported write exists,
-or if the canary fails, do not hand off that writer.
+Before handing off routine writes, have each non-admin writer sign in on
+the Cloud Run hostname as itself and verify that `GET /user/{id}` returns
+HTTP 200 and its own row. Never delete that row as a canary: this would
+remove the writer's unique `iap_subject` binding. If a non-admin delete
+must be proven, sign in as a dedicated test subject and delete only the
+approved disposable row bound to that subject, never the writer's own row.
+
+Prove the IAP write path separately: use an administrator whose verified
+IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run to send
+`DELETE /user/{id}/delete` for an approved disposable user. Require HTTP
+200 and verify the row was deleted. Legacy writers that deleted arbitrary
+users also need their own verified `sub` in that allowlist; IAP access
+alone is not enough. User create and update are not implemented in this
+build. Stop the handoff if a required check fails.
 
 Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. All routes except
