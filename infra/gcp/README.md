@@ -389,8 +389,9 @@ replace the in-VPC exact-revision check on the production tag.
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
   filters by status. The exclusion covers Snowman load-balancer and Cloud
-  Run request entries with a non-empty `password` query value, regardless
-  of response status or whether status is recorded. It matches mixed-case,
+  Run request entries with a non-empty `password` query value in either
+  `httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
+  status or whether status is recorded. It matches mixed-case,
   single-, double-, and mixed-encoded key names. Bare keys and empty
   values do not suppress logs. Deploy the app from #89, which rejects
   password query keys on every route. The 5xx alert uses
