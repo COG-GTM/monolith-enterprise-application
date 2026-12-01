@@ -22,12 +22,19 @@ passed to #86's `ci_deploy_service_account_email` input, and sets
 We will build and test without GCP credentials, then use per-environment
 federated identities from `master` to publish the production app and Liquibase
 images by digest. The simulated DC uses a separate test-only app image.
-For normal releases, we will run the existing Liquibase job before
-deploying the application and promote to production only on manual
-dispatch, after staging succeeds in the same run and the production
-environment approval gate is passed. Production `prepare_dc_return` and
+Each normal release uses a publish and a resume dispatch. CI can publish the
+reviewed image but has no Liquibase run, override or executor impersonation
+grant. The independent named operator uses the executor's job-scoped role to
+check the reviewed baseline with `liquibase-job.jq`, run against the checked
+etag without overrides, and poll the exact result. CI can only get and list
+executions on the two Liquibase jobs. Resume requires the verified same-commit
+publication record, matching environment and digest, and the latest exact
+successful execution started after publication. See the
+[operator procedure](../migration/cloud-run-releases.md#liquibase-publication-and-resume).
+Production requires manual dispatches, an exact-commit successful staging
+rollout, and protected production approval. Production `prepare_dc_return` and
 `verify_dc_return_digest` dispatches go to that approval gate after Maven
-and smoke without a same-run staging deploy. They rely on prior staging
+and smoke without a staging rollout in that dispatch. They rely on prior staging
 rehearsal and the return digest checks.
 Before API DNS cutover, set production `HEALTH_HOST` to Terraform's
 `predns_hostname`; switch it to Terraform's `domain` only after verifying
@@ -38,17 +45,16 @@ Before running Liquibase, the normal production preflight requires public
 production path accepts the distinctive Cloud Run bootstrap page with HTTP
 200 when the sole serving revision uses #86's exact bootstrap image.
 First cutover always requires HTTP 200/UP naming the attested maintenance
-revision pinned at 100% and running the same-run staging-verified digest.
+revision pinned at 100% and running the exact-commit staging-verified digest.
 A bootstrap page or status-only response does not pass first cutover.
 The `update_dc_return` dispatch keeps public health on DC and instead
 checks the live write deny, maintenance pin, and promoted database target
 before running Liquibase.
 Every normal production release must match the Liquibase image digest in the protected
-`production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
-executing the job. Staging publishes the digest in the same dispatch's job
-summary before production approval. Production uses that dispatch's build
-artifact and checks both digests against staging. The approver records the
-same-run Liquibase digest before approving the protected job.
+`production` environment's `APPROVED_LIQUIBASE_DIGEST` before publishing
+or verifying execution. Production uses the original staging build
+artifact and checks both digests against the selected staging resume.
+The approver records that exact Liquibase digest before approving production.
 Select `first_cutover` and start the production dispatch before the write freeze. Keep production
 awaiting approval. Before freezing writes, use that exact staging-published
 candidate job image to check a staging or DC-snapshot copy for no pending

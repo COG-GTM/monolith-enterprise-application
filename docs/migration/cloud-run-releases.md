@@ -31,7 +31,7 @@ projects and deployer identities so staging cannot release to production.
 | `LIQUIBASE_GUARD_STAGING_VERIFIED` | Leave unset in both protected environments until the Liquibase drift guard passes in staging. Record `true` only after reviewing the staging evidence. Missing or any other value blocks the Liquibase step. |
 | `LIQUIBASE_REVIEWED_JOB_JSON` | In each protected target environment, store the reviewed full Cloud Run v2 update-job JSON as one compact line. Capture it after a no-drift Terraform plan with deployments paused; the deploy identity must not be able to change it. Re-review after intentional configuration changes; never populate it from a live job during release. |
 | `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and Liquibase connector targets and workload IAM database usernames. |
-| `APPROVED_LIQUIBASE_DIGEST` | Required in `production` for first cutover and normal releases, and in either target environment for `update_dc_return`. Use the same-run staging summary for first cutover or a normal release. For return update, use the approved Liquibase digest already in the target registry and checked by the operator's fixed status job. Use `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_LIQUIBASE_DIGEST` | Required in `production` for first cutover and normal releases, and in either target environment for `update_dc_return`. Use the verified staging resume summary for the exact commit for first cutover or a normal release. For return update, use the approved Liquibase digest already in the target registry and checked by the operator's fixed status job. Use `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `APPROVED_RETURN_APP_DIGEST` | Required in either target environment for `update_dc_return`, `prepare_dc_return`, and `verify_dc_return_digest`. The approver records the app digest from passing staging health evidence, not from a new build or the dispatch input. The live service template must already use that digest. |
 | `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
@@ -222,21 +222,12 @@ When the Liquibase job is also enabled, the same input adds these bindings:
 
 - `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
   `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
-  `run.jobs.run`, `run.operations.get`, `run.executions.get`, and
-  `run.executions.list` in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/identity.tf).
-  CI uses the job-scoped v2
-  executions endpoint and refuses to start if any execution is unfinished
-  or the full list cannot be read. CI changes only the image digest. It
-  checks the stored job with `infra/gcp/liquibase-job.jq` against the protected
-  baseline before updating the image and again before executing, when it
-  also requires the reviewed image digest. A mismatch is drift:
-  stop, investigate the drift alert, and restore the pin through Terraform.
-  CI sends the checked job's etag, waits for that operation's exact execution
-  to succeed, and never retries an etag conflict as an unchecked run.
-  It executes the pinned `update` without overrides and does not get
-  `run.jobs.runWithOverrides`. The job-scoped update permission is not
-  field-scoped; the drift alert is a separate Terraform control.
-  Keep manual executions paused during CI.
+  and `run.operations.get`. The separate execution-reader role grants only
+  `run.executions.get` and `run.executions.list` on the two Liquibase jobs.
+  Verify effective IAM, including inherited and group grants: CI may publish
+  and read, but may not run either job, use overrides, or impersonate the executor.
+  The update permission is not field-scoped; the independent executor guard and
+  Terraform drift alert are separate controls.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,080 seconds
   for both the update and status jobs, configurable up to 1,180 seconds.
 
@@ -245,8 +236,8 @@ Before setting `LIQUIBASE_GUARD_STAGING_VERIFIED`, follow the
 in staging. With CI paused, record the reviewed Terraform baseline, successful
 guard checks before and after an approved image-only update, and delivery
 of the drift alert. Leave the gate unset if any evidence is missing.
-  CI checks the live single-task, no-retry update job before changing its
-  image and again before executing it. Normal releases and staging
+  CI checks the live single-task, no-retry update job before and after publication,
+  then again on resume. Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
   waits). The 1,080-second default leaves 100 seconds for earlier steps
@@ -328,6 +319,43 @@ Terraform rejects `cutover_reverse_replication_verified`,
 evidence or prevent a manual freeze. A 429 is retryable by the release health
 probes, never evidence of health.
 
+### Liquibase publication and resume
+
+Keep other releases, job executions, and Terraform changes paused from
+publication through resume. GitHub's per-environment concurrency covers a
+dispatch, not the gap between dispatches. Publish in the protected target
+environment without resume inputs. The release checks the job and idle
+execution list, updates only the image by reviewed digest, rechecks the job,
+and writes the environment, image, publication time and run ID to the
+summary. It stops before starting a job, changing the app or moving traffic.
+
+After successful publication, a named operator in
+`liquibase_executor_impersonators` uses a reviewed checkout and the approved
+baseline stored independently of CI:
+
+```sh
+bash scripts/cloud-run-execute-liquibase.sh "$PROJECT_ID" "$PROJECT_NUMBER" \
+  "$REGION" snowman-liquibase "$REVIEWED_IMAGE_BY_DIGEST" "$REVIEWED_JOB_JSON"
+```
+
+The helper impersonates `snowman-liquibase-executor@$PROJECT_ID.iam.gserviceaccount.com`,
+rejects unfinished executions, reads fresh v2 job JSON, runs
+`infra/gcp/liquibase-job.jq` with the reviewed digest, submits only the
+checked etag (no overrides), and polls the exact operation. Treat a drift,
+etag or polling failure as a stop; do not retry an unverified execution.
+The separately scoped status operator may use the
+[foundation status procedure](../../infra/gcp/README.md#liquibase-job-drift-gate).
+
+From the same master commit, dispatch again in the same target and mode with
+`liquibase_publication_run` and the full `liquibase_execution` resource
+name printed by the executor. For production app releases use the same
+`staging_release_run` in both dispatches. CI confirms the original workflow
+completed successfully for this commit and mode, checks the live job against
+the reviewed configuration and publication, and verifies the exact execution
+was created and started after publication, succeeded with the approved digest,
+and is still the job's latest. An execution can use either the project ID or
+the corresponding project number. Do not proceed unless resume succeeds.
+
 ## First rollout and ongoing releases
 
 1. Follow the first staging rollout sequence in [#86's Terraform README at `0664981`](https://github.com/COG-GTM/monolith-enterprise-application/blob/0664981ff3dd1e67f69a6b6391d43cbf9e4f44e8/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
@@ -359,9 +387,8 @@ probes, never evidence of health.
    set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` there only after review.
    Finish configuring the service and its real IAP audience, and make the
    load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
-   release sets the existing job to that run's Liquibase image, runs it, and
-   waits for success before switching the service to the real app image. No
-   manual migration or separate `app_image` apply is needed.
+   release publishes the job image, pauses for guarded operator execution, and
+   resumes only on verified success. No separate `app_image` apply is needed.
 2. Once staging is provisioned and the guard evidence and settings are in
    place, set the repository variable
    `ENABLE_GCP_DEPLOY` to `true`. The first staging rollout is a manual
@@ -371,10 +398,12 @@ probes, never evidence of health.
    `target` input; the workflow selects staging from these inputs, as in
    [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/5b72a2b696615a5f9bdd39fb24e37a80d646f8a0/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
    The staging template must have maintenance on
-   and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
+   and Quartz off. Follow [publication and resume](#liquibase-publication-and-resume).
+   The resume dispatch deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
    exact-revision health before restoring latest routing.
-   If bootstrap failed after moving traffic, rerun the same dispatch.
+   If bootstrap failed after moving traffic, retry resume with the same
+   evidence if it still passes all gates; do not restart Liquibase.
    CI also accepts a sole serving revision pinned to a Snowman digest in
    the staging repository with maintenance on and Quartz off, as long as
    the service template still has both settings and no traffic tags exist.
@@ -407,7 +436,7 @@ probes, never evidence of health.
    proves routing for a normal release. Only the normal production path
    accepts the distinctive Cloud Run bootstrap page with HTTP 200 when
    the sole serving revision uses the exact bootstrap image. First cutover
-   requires the Ready named maintenance pin at the same-run staging-verified production
+   requires the Ready named maintenance pin at the exact-commit staging-verified production
    digest and HTTP 200/UP naming that revision. The normal post-rollout
    check still requires HTTP 200/UP from
    the newly deployed revision. After a rollback to a legacy non-maintenance
@@ -417,18 +446,18 @@ probes, never evidence of health.
    verified revision). Confirm public `/health` reports that serving
    revision before running a normal release. Do not disable the preflight.
    To release to production, dispatch **Cloud Run CI/CD** from `master` with
-   `promote_to_production` selected. Production image releases require a
-   successful live staging release in that dispatch, under the staging CI
-   deploy identity. Save the workflow link showing successful Liquibase and
+   `promote_to_production` selected and `staging_release_run` set to the
+   successful staging resume run for the exact master commit. Save that link
+   showing verified Liquibase execution and
    app rollout, polling, revision reads and traffic verification. Mocked CI
    and IAM policy reads are not substitutes; resolve any live permission
-   denial before production. Staging publishes both digest references
-   in its job summary before the protected production job awaits approval.
-   Production loads the same run's build artifact and verifies both pushed
+   denial before production. Staging records both digest references before
+   protected production approval. Production loads the original staging
+   publication's build artifact and verifies both pushed
    digests match staging before making any Cloud Run changes. On first
    cutover it resolves the operator-verified production app digest instead
-   of tagging or pushing the app again. Do not approve
-   a digest from an earlier staging-only run: a separate dispatch builds again.
+   of tagging or pushing the app again. Do not approve an image from a different
+   commit or a staging publication not yet verified by staging resume.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
@@ -443,7 +472,7 @@ probes, never evidence of health.
    Require both [timed staging PITR rehearsals](#timed-staging-pitr-rehearsals)
    to meet the recovery point and recovery time limits.
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
-   Require the same dispatch's staging summary to record HTTP 200, `UP`,
+   Require the selected staging resume summary to record HTTP 200, `UP`,
    and the serving staging revision for the exact approved app digest.
    Keep staging health routed to Cloud Run for the rehearsal. Before
    Liquibase or any traffic change in a normal staging release, CI checks
@@ -452,7 +481,7 @@ probes, never evidence of health.
    revision. The post-rollout exact-revision probe still runs. Do not freeze
    production if the record is missing, reports status only, or the selected
    digest changed; repeat the rehearsal for that digest. After approval, CI
-   also refuses to run Liquibase or roll out without a matching same-run
+   also refuses to roll out without matching exact-commit
    staging health digest.
    Before freezing production writes, rehearse the workflow's
    first-cutover maintenance pin preflight against a live Cloud Run
@@ -595,7 +624,7 @@ probes, never evidence of health.
    the status job in the project and Cloud Run region. Verify log routing,
    set `liquibase_status_log_bucket_location` if the bucket is not global,
    and have the IAM owner review and remove old broad grants.
-   Before freezing, verify the same dispatch's successful staging
+   Before freezing, verify the selected staging resume's successful
    `snowman-liquibase` update used the exact digest awaiting production
    approval. Record the verified execution resource name from the staging
    job summary. In the staging project's Cloud Run job logs, filter by
@@ -684,7 +713,7 @@ probes, never evidence of health.
    is missing.
 
    For the actual cutover, if the repositories are separate, have the
-   release operator copy the same-run staging-verified app digest to
+   release operator copy the exact-commit staging-verified app digest to
    production before the freeze
    with `crane copy "${STAGING_APP_REPO}@${APP_DIGEST}" "${PROD_APP_REPO}@${APP_DIGEST}"`
    without tagging. Whether shared or separate, require
@@ -801,7 +830,7 @@ probes, never evidence of health.
    `gcloud run revisions delete REVISION --project PROJECT --region REGION`.
    Before DMS promotion, wait until each deleted revision is absent from the
    live revision list and instance metrics show no unsafe instances running.
-   Check the pin is Ready at the exact same-run staging-verified
+   Check the pin is Ready at the exact-commit staging-verified
    production image reference and test its `/health` on the
    live Cloud Run health route. Verify the live URL map points to the Cloud
    Run health backend, not DC, and correlate the request with Cloud Run
@@ -826,7 +855,7 @@ probes, never evidence of health.
    CI. Stop if the pin targets another database or health fails. Then follow [#86's promoted
    database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/a3d4f7101091a337bc4b388e78b01ed363d846a1/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    Before running `status` or approving the production job, copy the exact
-   Liquibase digest from this dispatch's staging summary into the production
+   Liquibase digest from the selected staging resume summary into the production
    registry if the registries are isolated. Use an approved operator with
    staging repository read and production repository write access; do not
    wait for the approval-gated CI push. For example, with registry
@@ -853,15 +882,15 @@ probes, never evidence of health.
    As the named `liquibase_status_operator_member`, run
    the status job with the
    [drift guard and checked etag](../../infra/gcp/README.md#liquibase-job-drift-gate)
-   without overrides. Only production CI runs the fixed `update` after
-   approval. Require no pending changesets apart from
+   without overrides. Only the named executor runs the fixed `update`
+   after production publication and approval. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
    `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
    it does not run Quartz validation.
    If any check fails, stop the cutover; do not run `update`. Before approving
-   the deployment, the approver records the Liquibase digest from the same
-   run's staging summary in `APPROVED_LIQUIBASE_DIGEST`; for the first cutover
+   publication, the approver records the Liquibase digest from the selected
+   staging resume summary in `APPROVED_LIQUIBASE_DIGEST`; for the first cutover
    that exact image must have passed the post-promotion checks. If a new run
    publishes a different digest, do not reuse the previous candidate's
    validation or approval. The production scope audit rejects repository
@@ -880,7 +909,7 @@ probes, never evidence of health.
    Before opening Cloud Run for production writes, record and retain the
    Cloud SQL app and Liquibase accounts' `SHOW GRANTS` at their original
    account, host, and privilege scopes as the cutover grant baseline.
-   CI waits for the job to succeed before updating the app by digest.
+   CI verifies the operator's exact successful execution before updating the app by digest.
    If the job fails, stop the cutover and keep writes frozen. In first-cutover
    mode, CI keeps the existing maintenance revision pinned, checks the
    Terraform template again just before updating the app, and verifies the
@@ -1272,7 +1301,7 @@ probes, never evidence of health.
    [ADR 0002's rollback health checks](../adr/0002-cloud-run-release-identity.md#operations).
    A failed health check blocks promotion; it does not undo a completed
    migration. On Cloud SQL, reverse a schema change with a reviewed forward
-   changeset through CI's fixed Liquibase `update` job, or follow the
+   changeset through the guarded fixed Liquibase `update` job, or follow the
    [PITR procedure](#pitr-during-the-rollback-window) if data was lost.
    Never run `liquibase:rollback` against Cloud SQL or legacy DC
    production: changeset 004's rollback truncates the `user` table.
@@ -2281,10 +2310,11 @@ selected for staging, or with `promote_to_production` as well for the
 same protected production approval as a normal release. Keep routine CI
 paused, traffic on the promoted-instance maintenance pin, Quartz off,
 and the return write block on. Do not make concurrent Terraform changes.
-CI checks the live fences and database, then runs only the fixed
-`snowman-liquibase` update without overrides using the approved digest
-already in the target registry. It does not deploy the app or move
-traffic. Require the successful CI execution and confirm
+CI checks the live fences and database and publishes the approved digest
+already in the target registry. The named executor runs only the fixed
+`snowman-liquibase` update without overrides; repeat the dispatch with
+`update_dc_return`, its publication run ID and the exact execution name.
+Neither dispatch deploys the app or moves traffic. Require verification and confirm
 `snowman:008-validate-quartz-jobstore` ran and passed in its logs before
 proceeding. Stop if any check fails. The later prepare and verify
 dispatches do not rerun Liquibase.
@@ -2415,7 +2445,7 @@ This dispatch does not deploy. It checks the
 live tag mapping and resolved image digest, matches the job's stored
 target to that mapping, and runs `snowman-return-verification` without
 overrides. CI waits for the exact execution to succeed and rechecks the
-mapping and digest. CI sends an empty body object to the v2 job run endpoint
+mapping and digest. CI sends only the checked job's etag to the v2 job run endpoint
 and polls the exact execution through v2, not the regional operation. The
 fixed job in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/run.tf#L294-L331)
 issues only Cloud Run invoker-authenticated `GET /health` and `GET /app/info` to the exact
