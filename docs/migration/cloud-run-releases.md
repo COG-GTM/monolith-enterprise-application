@@ -322,9 +322,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    URL map, DNS, managed TLS certificate, and effective IAP grants.
    Permit only approved canaries in `predns_iap_access_members`, including
    the production identities approved for writer canaries. Do not copy normal production grants;
-   rule out inherited access and group membership. While the dedicated
-   backend is in use, verify the actual serving revision accepts the
-   exact primary and pre-DNS API audiences, not either DC backend audience.
+   rule out inherited access and group membership.
    Copy the verified `predns_backend_iap_audience` to the protected variable
    before running CI with both audiences.
    Verify approved signed-in browser and service-token access with the
@@ -334,6 +332,24 @@ all Cloud Run services. Do not grant organization policy access to CI.
    `GET /app/info` through `predns_hostname`.
    Do not follow redirects or count an application-level denial. Record
    the TLS, routing, policy and allow/deny results; failure blocks the freeze.
+   If the service still runs the bootstrap placeholder, verify approved
+   identities reach its distinctive page through IAP (use its root path,
+   not `/app/info`). An IAP denial must still come from IAP. A placeholder
+   response proves edge access only, not Snowman's JWT verification.
+
+   Before freezing production writes, prove dual-audience JWT verification
+   on a serving Snowman revision with the exact main and pre-DNS audiences
+   for its environment and no DC audiences. If production still runs the
+   placeholder, rehearse this on the first Snowman staging bootstrap
+   revision with both staging IAP backends configured. Send authenticated
+   `GET /user/{id}` as an approved owner through each backend, require HTTP
+   200 for that owner's row, and verify both responses reached the intended
+   revision. Use a database where that disposable fixture is available and
+   temporarily take the staging revision out of maintenance for the check.
+   If a Snowman revision already serves production, perform the same
+   proof there before freezing. If production was still on the placeholder,
+   repeat the proof on its first serving Snowman API revision before writer
+   canaries or DNS cutover; production's DMS rollout cannot precede the freeze.
 
    Before freezing, require `gtid_mode = ON` and
    `enforce_gtid_consistency = ON`. At the freeze, pause and drain DC writers.
