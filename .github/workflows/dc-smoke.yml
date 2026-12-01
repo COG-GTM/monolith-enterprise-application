@@ -44,9 +44,10 @@ jobs:
         run: python3 scripts/dc/smoke.py
       - name: Show stack logs on failure
         if: failure()
+        shell: bash
         run: |
           docker compose ps --all
-          docker compose logs --no-color app liquibase activemq client-system
+          docker compose logs --no-color 2>&1 | sed 's/\(GENERATED ROOT PASSWORD:\).*/\1 [REDACTED]/'
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
