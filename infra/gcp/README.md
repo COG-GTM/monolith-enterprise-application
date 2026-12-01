@@ -848,8 +848,12 @@ for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
-[production paging preflight](#production-paging-preflight). Do not freeze writes
-if any check fails or a candidate digest changes.
+[production paging preflight](#production-paging-preflight). In the staging
+cutover rehearsal, run the step 6 post-DNS signed-in probe on the staging
+primary hostname from an IPv6-only network that uses DNS64 and requires
+NAT64 to reach the IPv4-only staging load balancer. Record the verified
+NAT64 peer address and successful authorized read. Do not freeze production
+writes if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1690,6 +1694,13 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    hostname as a fallback for reads while DC is in maintenance.
    Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
+   For DNS64 clients, a matching AAAA answer is not enough: make that
+   signed-in probe from each affected client network over NAT64. Use
+   `curl --ipv6 --noproxy '*' --write-out '\n%{remote_ip}\n'` with the
+   signed request on the primary hostname, without `--resolve` or
+   redirects. Require trusted TLS, an HTTP 200 with the expected authorized
+   record, and a connected peer address matching one of the validated
+   synthesized AAAA answers. An IPv4 or proxied success does not count.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
    primary hostname. Keep routine writes paused through step 7's browser
