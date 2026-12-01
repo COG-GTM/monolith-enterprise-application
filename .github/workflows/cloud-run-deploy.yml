@@ -226,8 +226,8 @@ jobs:
           connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
           jq -e '.template.containers[0]' <<< "$service" |
             jq -e --arg connection "$connection" --arg url JDBC_URL --arg user JDBC_USERNAME \
-              --arg account snowman-app -f scripts/cloud-run-check-database.jq > /dev/null ||
-            { echo "::error::The Cloud Run app connector and IAM database user must match the active Cloud SQL instance."; exit 1; }
+              --arg password JDBC_PASSWORD --arg account snowman-app -f scripts/cloud-run-check-database.jq > /dev/null ||
+            { echo "::error::The Cloud Run app connector and IAM database user must match the active Cloud SQL instance; without a nonempty literal password, require the Cloud SQL socket factory and enableIamAuth=true."; exit 1; }
           app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
@@ -266,8 +266,8 @@ jobs:
           job=$(google_api "$job_url")
           jq -e '.template.template.containers[0]' <<< "$job" |
             jq -e --arg connection "$connection" --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
-              --arg account snowman-liquibase -f scripts/cloud-run-check-database.jq > /dev/null ||
-            { echo "::error::The Liquibase connector and IAM database user must match the active Cloud SQL instance."; exit 1; }
+              --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase -f scripts/cloud-run-check-database.jq > /dev/null ||
+            { echo "::error::The Liquibase connector and IAM database user must match the active Cloud SQL instance; without a nonempty literal password, require the Cloud SQL socket factory and enableIamAuth=true."; exit 1; }
           runtime_sa=$(jq --exit-status --raw-output '.template.template.serviceAccount | select(type == "string" and length > 0)' <<< "$job") ||
             { echo "::error::Could not read the Liquibase job's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
@@ -350,9 +350,9 @@ jobs:
             if [[ "$PREPARE_DC_RETURN" == true ]]; then
               jq -e '.spec.containers[0]' <<< "$serving_revision" |
                 jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:${CLOUD_SQL_INSTANCE_NAME:-}" \
-                  --arg url JDBC_URL --arg user JDBC_USERNAME --arg account snowman-app \
+                  --arg url JDBC_URL --arg user JDBC_USERNAME --arg password JDBC_PASSWORD --arg account snowman-app \
                   -f scripts/cloud-run-check-database.jq > /dev/null ||
-                { echo "::error::Redeploy and pin a maintenance revision against the promoted Cloud SQL instance."; exit 1; }
+                { echo "::error::Redeploy and pin a maintenance revision against the promoted Cloud SQL instance, using the Cloud SQL socket factory and enableIamAuth=true for passwordless login."; exit 1; }
             fi
           done <<< "$serving_revisions"
           if [[ "$PREPARE_DC_RETURN" == true || "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then

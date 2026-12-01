@@ -115,7 +115,10 @@ and the Liquibase job (`LIQUIBASE_COMMAND_URL`). Do not embed credentials in
 either URL. Use `JDBC_USERNAME` and `JDBC_PASSWORD` for the app, and
 `LIQUIBASE_COMMAND_USERNAME` and `LIQUIBASE_COMMAND_PASSWORD` for the job.
 With Cloud SQL IAM authentication, Terraform sets the app password to an empty
-string and leaves the Liquibase job password unset.
+string and leaves the Liquibase job password unset. For either URL, preflight
+requires `socketFactory=com.google.cloud.sql.mysql.SocketFactory` and
+`enableIamAuth=true` unless the live configuration contains a nonempty
+literal password. The checks do not fetch secret-backed password values.
 With `register_iam_db_users = true`, #86's `google_sql_user.runtime["app"]`
 and `google_sql_user.runtime["liquibase"]` register both runtime accounts as
 Cloud SQL IAM database users. Terraform registers them during staging bootstrap;

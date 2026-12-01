@@ -126,11 +126,11 @@ check_database() {
         [if $maintenance == "true" then "false" else "true" end])
     ' |
     jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
-      --arg url JDBC_URL --arg user JDBC_USERNAME --arg account snowman-app \
+      --arg url JDBC_URL --arg user JDBC_USERNAME --arg password JDBC_PASSWORD --arg account snowman-app \
       -f "$script_dir/cloud-run-check-database.jq" > /dev/null
 }
 check_database "$maintenance" true && check_database "$revision" false ||
-  { echo "Require a redeployed maintenance pin and the return revision to target the promoted Cloud SQL instance." >&2; exit 1; }
+  { echo "Require a redeployed maintenance pin and the return revision to target the promoted Cloud SQL instance, using the Cloud SQL socket factory and enableIamAuth=true for passwordless login." >&2; exit 1; }
 
 tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
