@@ -631,6 +631,33 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if not accepted:
                     self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
 
+    def test_client_url_must_pass_application_validation(self):
+        for url, accepted in (
+            ("https://example.test/projects?client={clientId}&filter=a%20b%25", True),
+            ("http://127.0.0.2:8080/{clientId}", True),
+            ("http://[::1]:8080/{clientId}", True),
+            ("http://example.test/{clientId}", False),
+            ("http://[::2]/{clientId}", False),
+            ("ftp://example.test/{clientId}", False),
+            ("https:///projects/{clientId}", False),
+            ("https://bad_host.test/{clientId}", False),
+            ("https://example.test:65536/{clientId}", False),
+            ("https://{clientId}@example.test/projects", False),
+            ("https://example.test/{clientId}?filter=a b", False),
+            ("https://example.test/{clientId}\n", False),
+            ("https://example.test/{clientId}?filter=a\tb", False),
+            ("https://example.test/{clientId}?filter=a\u00a0b", False),
+            ("https://example.test/{clientId}?filter=%", False),
+            ("https://example.test/{clientId}?filter=%0", False),
+            ("https://example.test/{clientId}?filter=%GG", False),
+            *((f"https://example.test/{{clientId}}?filter={char}", False) for char in '"<>\\^`|'),
+        ):
+            with self.subTest(url=url):
+                result = self.run_preflight("ssl://host:61617", client_url=url)
+                self.assertEqual(result.returncode, 0 if accepted else 1, result.stderr)
+                if not accepted:
+                    self.assertIn("CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId}", result.stderr)
+
     def test_broker_url(self):
         for url, error in [
             ("ssl://host:61617?jms.clientID=snowman@staging", None),
@@ -819,8 +846,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "Smoke-test enforced user ownership", "Smoke-test maintenance mode"):
             block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
             self.assertNotIn("if:", block)
+        smoke = caller.split("\n  smoke:\n", 1)[1].split("\n  staging:\n", 1)[0]
         for step in ("- name: Export the release images", "- uses: actions/upload-artifact@"):
-            block = caller.split(step, 1)[1].split("\n      - ", 1)[0]
+            block = smoke.split(step, 1)[1].split("\n      - ", 1)[0]
             self.assertRegex(block, r"(?m)^ *if: .*&& !inputs\.prepare_dc_return &&")
 
     def test_prepare_return_requires_the_protected_staging_digest(self):

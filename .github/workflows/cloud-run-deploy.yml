@@ -234,6 +234,14 @@ jobs:
           exit 1
       - run: docker load --input snowman-images.tar.gz
         if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: snowman-release-validator
+          path: target
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT_ID }}
@@ -432,12 +440,13 @@ jobs:
               .name != "USER_OWNERSHIP_ENFORCED" or .value == "true")
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set USER_OWNERSHIP_ENFORCED=true in Cloud Run through Terraform before releasing." >&2; exit 1; }
-          jq --exit-status '
-            any(.spec.template.spec.containers[0].env[]?;
-              .name == "CLIENT_SYSTEM_PROJECTS_URL" and
-              ((.value // "") | test("\\A[^:/?#{}]+://[^/?#{}]*[/?][^#{}]*\\{clientId\\}[^{}]*\\z")))
-          ' <<< "$service" > /dev/null ||
-            { echo "::error::Set the Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId} in its path or query and no other braces before releasing." >&2; exit 1; }
+          jq --exit-status --join-output '
+            [.spec.template.spec.containers[0].env[]? | select(.name == "CLIENT_SYSTEM_PROJECTS_URL")] |
+            select(length == 1 and .[0].valueFrom == null) | .[0].value | strings |
+            select(test("\\A[^{}]*\\{clientId\\}[^{}]*\\z"))
+          ' <<< "$service" |
+            java -cp target/Snowman.jar com.mycompany.entapp.snowman.domain.service.impl.ClientProjectsUrl ||
+            { echo "::error::Set a valid Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId} in its path or query and no other braces. Require a valid host and port, and HTTPS or loopback HTTP." >&2; exit 1; }
           jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
               .name == "JMS_BROKER_URL" and ((.value // "") | test("\\S")))

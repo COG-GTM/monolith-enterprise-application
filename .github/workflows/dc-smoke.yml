@@ -102,6 +102,13 @@ jobs:
           cache: maven
       - run: mvn --batch-mode --no-transfer-progress -Dliquibase.should.run=false verify
       - run: python3 src/test/scripts/cloud-run-preflight.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true'
+        with:
+          name: snowman-release-validator
+          path: target/Snowman.jar
+          retention-days: 30
+          if-no-files-found: error
 
   smoke:
     name: Container build and simulated DC smoke test
