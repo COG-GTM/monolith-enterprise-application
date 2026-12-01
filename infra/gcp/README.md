@@ -2277,10 +2277,16 @@ Use the restored instance as the target for the import, IAM and connector,
 and maintenance revision steps only; do not run the DMS promotion or DC
 route-switch steps. Set `cloud_sql_instance_name` and import the restored
 instance into the existing Terraform resource address. Recreate or import
-the app and Liquibase IAM database users. Restore and verify workload IAM
-using step 1 of the
+the app and Liquibase IAM database users. Require the unconditional API
+deny before restoring workload IAM, even if Cloud Run can roll a
+maintenance revision. If the deny is not already live, apply just the
+Cloud Armor policy change in
+[step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
+on every configured Cloud Run API policy. Do not run the shared database
+fence or switch the API to DC. With that deny live, restore and verify
+workload IAM using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
-and any forced deny still live, before applying the connector and revision
+and the forced deny still live, before applying the connector and revision
 changes that depend on those grants. Repoint both connectors. Before
 serving traffic, verify and pin a new Cloud Run maintenance revision with
 Quartz off that targets the restored instance, and verify both workloads
@@ -2396,6 +2402,8 @@ on read-only DC as described in failback step 4. Keep DC MySQL read-only and
 pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
+
+#### Apply the forced API deny
 
 1. Set `forced_failback_fence = true` and
    `restore_workload_iam_under_forced_deny = false` in the environment's
