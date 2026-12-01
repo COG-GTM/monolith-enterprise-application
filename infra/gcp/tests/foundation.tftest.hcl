@@ -4591,6 +4591,54 @@ run "accept_client_system_query_words_containing_credential_substrings" {
   }
 }
 
+run "accept_client_system_url_valid_percent_escapes" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects%2Farchived?filter=one%20two%2fthree"
+  }
+}
+
+run "reject_client_system_url_unescaped_space" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/project list"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_bare_percent" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects%"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_short_percent_escape" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=%4"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_non_hex_percent_escape" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=%zz"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
 run "reject_client_system_url_userinfo_with_password" {
   command = plan
 

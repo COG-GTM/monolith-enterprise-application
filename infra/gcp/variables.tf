@@ -466,7 +466,7 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>https?)://(?:[^/?#@[:space:]]*@)?(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#].*)?$",
+          "^(?P<scheme>https?)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#](?:[^%[:space:]\\p{Z}\\x0b\\x85]|%[0-9a-f]{2})*)?$",
           lower(replace(var.client_system_projects_url, "{clientId}", "1"))
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&
@@ -482,7 +482,7 @@ variable "client_system_projects_url" {
         )
       ]), false)
     )
-    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces."
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Whitespace must be percent-encoded and percent escapes must have two hexadecimal digits."
   }
 }
 
