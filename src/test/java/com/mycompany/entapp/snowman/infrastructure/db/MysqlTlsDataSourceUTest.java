@@ -35,12 +35,15 @@ public class MysqlTlsDataSourceUTest {
         try (var dataSource = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
             for (String jdbcUrl : new String[]{
                 "jdbc:mysql://localhost/snowman?socketTimeout=1200",
+                "jdbc:mysql://localhost,127.0.0.1/snowman?socketTimeout=1200",
                 "jdbc:mysql:///snowman?socketFactory=com.google.cloud.sql.mysql.SocketFactory"
                     + "&cloudSqlInstance=project:region:demo&socketTimeout=1200"
             }) {
                 dataSource.setJdbcUrl(jdbcUrl);
                 var url = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties());
-                assertEquals("1200", url.getMainHost().getProperty("socketTimeout"));
+                for (var host : url.getHostsList()) {
+                    assertEquals("1200", host.getProperty("socketTimeout"));
+                }
                 assertNull(dataSource.getDataSourceProperties().getProperty("socketTimeout"));
             }
             dataSource.setJdbcUrl("jdbc:mysql://localhost/snowman");
@@ -49,13 +52,12 @@ public class MysqlTlsDataSourceUTest {
     }
 
     @Test
-    public void appliesDefaultOnlyToHostsWithoutTheirOwnTimeout() {
-        String jdbcUrl = "jdbc:mysql://address=(host=localhost)(socketTimeout=1200),127.0.0.1/snowman";
-        try (var dataSource = new MysqlTlsDataSource(jdbcUrl)) {
-            var hosts = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties())
-                .getHostsList();
-            assertEquals("1200", hosts.get(0).getProperty("socketTimeout"));
-            assertEquals("30000", hosts.get(1).getProperty("socketTimeout"));
+    public void rejectsHostScopedTimeoutsEvenWhenAGlobalTimeoutIsSet() {
+        String hostScoped = "jdbc:mysql://address=(host=localhost)(socketTimeout=1200),127.0.0.1/snowman";
+        for (String jdbcUrl : new String[]{hostScoped, hostScoped + "?socketTimeout=750"}) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> new MysqlTlsDataSource(jdbcUrl));
+            assertEquals("Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query",
+                failure.getMessage());
         }
     }
 

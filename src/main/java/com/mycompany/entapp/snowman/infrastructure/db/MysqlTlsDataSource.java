@@ -13,7 +13,7 @@ public class MysqlTlsDataSource extends HikariDataSource {
     @Override
     public void setJdbcUrl(String jdbcUrl) {
         MysqlTlsPolicy.validate(jdbcUrl, null);
-        boolean useDefault = MysqlTlsPolicy.isMysqlUrl(jdbcUrl) && !hasGlobalSocketTimeout(jdbcUrl);
+        boolean useDefault = MysqlTlsPolicy.isMysqlUrl(jdbcUrl) && needsDefaultSocketTimeout(jdbcUrl);
         super.setJdbcUrl(jdbcUrl);
         String key = PropertyKey.socketTimeout.getKeyName();
         if (useDefault) {
@@ -23,9 +23,14 @@ public class MysqlTlsDataSource extends HikariDataSource {
         }
     }
 
-    private static boolean hasGlobalSocketTimeout(String jdbcUrl) {
+    private static boolean needsDefaultSocketTimeout(String jdbcUrl) {
         var url = ConnectionUrlParser.parseConnectionString(jdbcUrl);
         String key = PropertyKey.socketTimeout.getKeyName();
-        return url.getProperties().keySet().stream().anyMatch(key::equalsIgnoreCase);
+        if (url.getHosts().stream().anyMatch(host ->
+                host.getHostProperties().keySet().stream().anyMatch(key::equalsIgnoreCase))) {
+            throw new IllegalArgumentException(
+                "Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query");
+        }
+        return url.getProperties().keySet().stream().noneMatch(key::equalsIgnoreCase);
     }
 }
