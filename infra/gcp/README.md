@@ -1428,8 +1428,8 @@ window outside migration or failback.
 
 Rehearse the `return-check` sequence below in staging before production
 return. Keep 100% of Cloud Run traffic on the named maintenance revision
-and keep the DC load-balancer routes in place until the tagged revision
-passes the in-VPC HTTP and Quartz checks. Use a Cloud Run image that
+and keep the DC load-balancer routes on a live, read-only DC app until
+the tagged revision passes the in-VPC HTTP and Quartz checks. Use a Cloud Run image that
 includes its `K_REVISION` as `revision` in `/health`. Provision the
 `snowman-return-verification` job with `return_verification_image` set to
 an approved, digest-pinned Python 3 image with CA certificates. It uses
@@ -1454,7 +1454,7 @@ unrestricted apply until the maintenance revision has been verified.
 
 Verify the Cloud Run maintenance revision targets the intended database
 and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
-DC routes in place. Before stopping DC, enable `return_api_read_only = true`
+DC routes in place. Enable `return_api_read_only = true`
 with an interactive apply. Verify the priority-10 Cloud Run API rule is
 live: non-GET/HEAD requests receive HTTP 502. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
@@ -1470,9 +1470,17 @@ including inherited grants, and that only approved identities have
 invocation access. Keep public health routed to DC during this interval.
 Do not set `return_tag_access = "private"` until that IAM check passes.
 
-Stop the DC app and confirm its process has exited and its Quartz reporting job
-is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Keep CI and client writes paused. Cloud Run traffic allocation is
+Do not stop the DC listener serving public traffic. If the serving DC
+instance has Quartz enabled, start a separate hardened DC instance on a
+private upstream port with `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=false`, against the same read-only DC database. Keep the
+TLS listener and NEG unchanged. Verify health and signed-in reads on the
+replacement, switch the TLS listener's upstream to it, and verify public
+health and signed-in reads again. Drain and stop only the former
+scheduler-enabled JVM. Confirm it exited and no DC Quartz run is in
+flight before starting Cloud Run with Quartz enabled. If DC cannot
+continue serving without its scheduler, stop the return before opening
+tag access. Keep CI and client writes paused. Cloud Run traffic allocation is
 not configured by Terraform. Before the Terraform apply, pin 100% of
 traffic to the exact, verified maintenance revision (not `LATEST`) and
 clear revision tags so the next revision is deployed with no serving traffic:
@@ -1522,8 +1530,10 @@ expected app-info JSON shape, with no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs and a fresh check-in in
 Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
 in staging that a caller outside the VPC cannot invoke the direct tag or
-service URL. If any check fails, remove the tag, keep traffic pinned and
-writes frozen, and investigate.
+service URL. If any check fails, leave both public routes on the live
+DC app, keep Cloud Run traffic pinned to maintenance and writes frozen,
+and perform the tag and IAM cleanup below. Do not stop the serving DC
+app or resume its scheduler while the Cloud Run scheduler could be active.
 
 On success or failure, remove the `return-check` tag, set
 `return_tag_access = "prepared"` and apply to disable `run.app` before
@@ -1534,7 +1544,9 @@ After success only, set `dc_failback.route_health = false` and
 `dc_failback.route_api = false` and apply to restore the load-balancer
 routes to Cloud Run. The maintenance revision must still have 100% of
 Cloud Run traffic. Confirm the public health route and the signed-in
-maintenance response before moving Cloud Run traffic.
+maintenance response before moving Cloud Run traffic. If the route apply
+or either check fails, restore both DC routes to the still-serving DC
+app and confirm its public health and signed-in reads. Keep writes frozen.
 
 Only after those checks pass, confirm the latest ready and latest
 created revisions still match `RETURN_REVISION`. If either changed,
@@ -1556,8 +1568,12 @@ Verify Cloud Run health reports `UP` and the exact verified revision;
 check IAP and a signed-in read again on that revision.
 Repeat the deny verification with an authenticated request using a method
 other than GET or HEAD against a harmless path. If any post-switch check
-fails, keep the rule enabled, re-pin to the maintenance revision and
-investigate. Only after all checks pass, set `return_api_read_only = false`
+fails, keep the rule enabled, re-pin to the maintenance revision, and
+restore both DC routes to the still-running DC app in an interactive
+apply. Confirm public health and signed-in reads on DC; keep writes frozen
+and investigate. Only after the routes and post-switch checks have passed,
+drain and stop the DC app and verify its JVM has exited. Then set
+`return_api_read_only = false`
 and interactively apply the Cloud Run API policy change. Then resume
 client writes and CI. Restore any needed revision tags only after verifying
 which revisions they expose.
