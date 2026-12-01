@@ -417,7 +417,10 @@ DNS/TLS, app, database and Slack destination are ready:
    before the freeze. Before submitting DNS, require each production
    employee reader's signed `GET /employee/{id}` through the primary IAP
    hostname pinned to the load balancer IP to return HTTP 200 and the
-   expected record. With curl, use `--noproxy '*'` with `--resolve`.
+   expected record. Use the
+   [pinned employee-reader probe](#before-cutover-to-the-promoted-cloud-sql-instance):
+   keep `--noproxy '*'` and `--resolve` and pass the bearer header from
+   stdin with `--header @-`, never as a process argument.
    Keep the primary write deny active for that check. Submit DNS as soon
    as that check and all other required post-promotion
    gates and writer canaries pass. End the window only after the readers'
@@ -502,8 +505,12 @@ DNS/TLS, app, database and Slack destination are ready:
    Terraform permits IAM restoration under an active forced deny only
    in maintenance with Quartz off and the SQL-only fence cleared.
    Verify the live GET/HEAD-only policy on the primary and any configured
-   pre-DNS API policy while the forced deny is still active, then verify
-   HTTP behavior through Cloud Run after removing only the forced deny.
+   pre-DNS API policy while the forced deny is still active. In staging
+   and production, after removing only the forced deny and once the
+   verified non-maintenance revision serves through the Cloud Run API
+   policy, require a signed write canary to receive the
+   `return_api_read_only` Cloud Armor 502 and a signed GET to return
+   HTTP 200 with the expected record.
    Separate saved-plan reviews and live checks enforce the order;
    Terraform does not.
 
@@ -575,8 +582,10 @@ DNS/TLS, app, database and Slack destination are ready:
    retains effective access to the former primary.
    Rehearse the same [saved-plan API fence handoff](#hand-off-the-cloud-run-api-fence)
    without changing either route. Verify the live method-specific rule
-   before removing any forced deny; only a hostname reaching the Cloud
-   Run API policy can verify the HTTP behavior of that rule.
+   before removing any forced deny. Run the same signed write-502 and
+   GET-200 checks in staging and production once the hostname reaches
+   the Cloud Run API policy and serves the verified non-maintenance
+   revision; traffic still routed to DC cannot verify this rule.
    Keep Cloud Run traffic pinned to maintenance. Before opening private
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
@@ -2210,13 +2219,19 @@ If failback is aborted, end it before the route rollback. A later
    through the **primary IAP backend on the new load balancer**. Keep DNS
    unchanged and the primary `cutover_api_read_only` write deny active.
    Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID:
+   credential and employee ID. Use Bash and curl 7.55+ to read the
+   Authorization header from stdin without putting the token in curl's
+   process arguments:
 
-   ```sh
-   curl --silent --show-error --noproxy '*' \
-     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
-     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
-     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```bash
+   (
+     set +x
+     curl --silent --show-error --noproxy '*' \
+       --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+       --header @- \
+       --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}" \
+       <<< "Authorization: Bearer ${IAP_ID_TOKEN}"
+   )
    ```
 
    Require trusted TLS, HTTP 200 without redirects, and the expected
@@ -3669,11 +3684,18 @@ if a plan or live check does not match the step.
    on every affected policy. Reject a plan that installs it while removing
    the priority-0 rule, or changes IAM, routing, or anything else. After
    applying, confirm the priority-0 rule is absent and the priority-10
-   rule is unchanged. Once a hostname reaches the Cloud Run API policy,
-   confirm an authorized write receives the rule's 502 and GET/HEAD are
-   not blocked by that rule; a hostname still routed to DC cannot
-   exercise it. Keep the return deny active through all shift and
-   post-switch checks.
+   rule is unchanged. In both the staging rehearsal and production,
+   once each applicable API hostname reaches its Cloud Run policy and
+   serves the verified non-maintenance revision, send a signed
+   non-GET/HEAD write canary on a harmless path and a signed
+   `GET /user/{id}` for a known authorized record. Require HTTP 502 for
+   the write and HTTP 200 with the expected record for the GET. On the
+   primary hostname, correlate the write with the priority-10 Cloud
+   Armor denial in the load-balancer log. On pre-DNS, which has request
+   logging disabled, record the HTTP results with the live policy check.
+   A hostname still routed to DC cannot exercise this policy. If either
+   check fails, stop with routine writes and CI paused. Keep the return
+   deny active through all shift and post-switch checks.
 
 #### Rebuild reverse replication for the return target
 
@@ -3994,9 +4016,10 @@ run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
    `routes-ready` only after the routes are on Cloud Run. Do not route the
    public API to the maintenance revision during promotion.
 3. Require the helper's HTTPS health check to report `UP` for the exact
-   revision. Verify a signed-in read, the authenticated write deny on a
-   harmless path, and a fresh Quartz check-in from every serving instance,
-   strictly later than the checkpoint and within 22.5 seconds, before
+   revision. Run the signed GET and write-deny canaries from the
+   [API fence handoff](#hand-off-the-cloud-run-api-fence), and require a
+   fresh Quartz check-in from every serving instance, strictly later than
+   the checkpoint and within 22.5 seconds, before
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen. End the
    maintenance snooze before restoring both public routes to the

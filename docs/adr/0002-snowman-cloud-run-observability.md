@@ -268,8 +268,11 @@ Terraform permits restoring workload IAM under the forced deny only in
 maintenance with Quartz off and the SQL-only fence cleared. Verify access
 to the adopted instance only, with no effective access to the former
 primary. Before removing the forced deny, verify the live GET/HEAD-only
-policy alongside it, then test HTTP behavior once traffic reaches the
-Cloud Run API policy. Saved-plan review and live checks, not Terraform,
+policy alongside it. After removing the forced deny, require a
+`return_api_read_only` Cloud Armor 502 for a signed write canary and
+HTTP 200 for a signed GET in staging and production once the verified
+non-maintenance revision serves through that Cloud Run API policy.
+Saved-plan review and live checks, not Terraform,
 enforce the order. The fence does not change the replication account.
 Rehearse the binlog audit in staging before relying on it in production.
 For cutover and return, follow the foundation's pre-freeze MySQL version
