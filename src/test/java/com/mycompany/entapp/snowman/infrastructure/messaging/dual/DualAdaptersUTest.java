@@ -158,6 +158,17 @@ public class DualAdaptersUTest {
     }
 
     @Test
+    public void wrappedVirtualMachineErrorsStillPropagate() {
+        InvoiceSystemAdapter jms = mock(InvoiceSystemAdapter.class);
+        PubSubInvoiceSystemAdapter pubSub = mock(PubSubInvoiceSystemAdapter.class);
+        OutOfMemoryError oom = new OutOfMemoryError("heap");
+        doThrow(new PubSubPublishException("Failed to publish", oom)).when(pubSub).sendProjectInfo(client);
+        assertSame(oom, assertThrows(OutOfMemoryError.class,
+            () -> new DualInvoiceSystemAdapter(jms, pubSub).sendProjectInfo(client)));
+        assertEquals(1, recorded.list.size());
+    }
+
+    @Test
     public void virtualMachineErrorsAreRecordedBeforeTheyPropagate() {
         InvoiceSystemAdapter jms = mock(InvoiceSystemAdapter.class);
         PubSubInvoiceSystemAdapter pubSub = mock(PubSubInvoiceSystemAdapter.class);

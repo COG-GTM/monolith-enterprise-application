@@ -29,8 +29,10 @@ public final class DualPublishOutcomes {
             .addKeyValue("correlationId", correlationId)
             .setCause(failure)
             .log("{} message {} was " + MESSAGE + " (a timed-out publish may still arrive)", port, correlationId);
-        if (failure instanceof VirtualMachineError error) {
-            throw error;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof VirtualMachineError error) {
+                throw error;
+            }
         }
     }
 
