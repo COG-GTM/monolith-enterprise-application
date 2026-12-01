@@ -151,7 +151,7 @@ run "reject_duplicate_dc_synthetic_probe_grant" {
     dc_verification_iap_members               = ["group:snowman-migration@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
   }
 
-  expect_failures = [var.iap_synthetic_probe_service_account_email]
+  expect_failures = [var.dc_verification_iap_members]
 }
 
 run "reject_invalid_synthetic_probe_email" {

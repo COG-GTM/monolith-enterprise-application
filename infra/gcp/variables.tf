@@ -271,11 +271,6 @@ variable "iap_synthetic_probe_service_account_email" {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.iap_access_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in iap_access_members; Terraform grants it access separately."
   }
-
-  validation {
-    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
-    error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
-  }
 }
 
 variable "manage_app_iap_settings" {
@@ -466,6 +461,11 @@ variable "dc_verification_iap_members" {
       alltrue([for member in var.dc_verification_iap_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
     )
     error_message = "Set at least one migration principal with a user:, group:, or serviceAccount: email when enabling the DC verification hostname."
+  }
+
+  validation {
+    condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
+    error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
   }
 }
 
