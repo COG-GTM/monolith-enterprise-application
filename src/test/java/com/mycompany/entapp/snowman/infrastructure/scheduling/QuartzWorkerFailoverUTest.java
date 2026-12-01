@@ -1,0 +1,202 @@
+package com.mycompany.entapp.snowman.infrastructure.scheduling;
+
+import org.h2.tools.Server;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
+import org.quartz.spi.JobFactory;
+import org.springframework.beans.factory.config.TypedStringValue;
+import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class QuartzWorkerFailoverUTest {
+
+    @Rule
+    public TemporaryFolder files = new TemporaryFolder();
+
+    @Test(timeout = 45000)
+    public void survivorContinuesWithoutRecoveringTheKilledWorkersTick() throws Exception {
+        String mysqlUrl = System.getenv("QUARTZ_TEST_MYSQL_URL");
+        if (mysqlUrl != null) {
+            verifyFailover(mysqlUrl);
+            return;
+        }
+        String database = "mem:quartz-failover";
+        try (var anchor = dataSource("jdbc:h2:" + database).getConnection()) {
+            ScriptUtils.executeSqlScript(anchor, new ClassPathResource("org/quartz/impl/jdbcjobstore/tables_h2.sql"));
+            var server = Server.createTcpServer("-tcpPort", "0", "-tcpDaemon", "-ifExists").start();
+            try {
+                verifyFailover("jdbc:h2:tcp://127.0.0.1:" + server.getPort() + "/" + database);
+            } finally {
+                server.stop();
+            }
+        }
+    }
+
+    private void verifyFailover(String url) throws Exception {
+        Path workerEvents = files.newFile("worker-events").toPath();
+        Path survivorEvents = files.newFile("survivor-events").toPath();
+        Path workerLog = files.newFile("worker.log").toPath();
+        String schedulerName = "failover-probe-" + UUID.randomUUID();
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var worker = new ProcessBuilder(java, "-cp", classpath, Worker.class.getName(), schedulerName, url,
+            workerEvents.toString())
+            .redirectErrorStream(true).redirectOutput(workerLog.toFile()).start();
+        try {
+            try {
+                await(() -> !worker.isAlive() || !ticks(workerEvents).isEmpty(), Duration.ofSeconds(10));
+                assertTrue("Worker exited before blocking in its tick", worker.isAlive());
+            } catch (AssertionError failure) {
+                throw new AssertionError("Worker did not start its tick: " + Files.readString(workerLog), failure);
+            }
+            try (var survivor = startScheduler(schedulerName, "survivor", url, survivorEvents, false)) {
+                var jdbc = new JdbcTemplate(dataSource(url));
+                await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM QRTZ_SCHEDULER_STATE "
+                    + "WHERE SCHED_NAME = ? AND INSTANCE_NAME = 'survivor'", Integer.class, schedulerName) == 1,
+                    Duration.ofSeconds(5));
+                var job = survivor.getBean(Scheduler.class).getJobDetail(JobKey.jobKey("reportingSnapshotJob"));
+                assertTrue(job.isConcurrentExecutionDisallowed());
+                assertFalse(job.requestsRecovery());
+
+                Thread.sleep(1000);
+                assertTrue("Survivor ran while worker still held the job", ticks(survivorEvents).isEmpty());
+                var lost = ticks(workerEvents);
+                assertEquals(1, lost.size());
+                worker.destroyForcibly();
+                assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
+
+                await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(25));
+                var resumed = ticks(survivorEvents);
+                assertTrue(resumed.stream().noneMatch(Tick::recovering));
+                assertTrue(resumed.stream().allMatch(tick -> tick.scheduled() > lost.get(0).scheduled()));
+                assertEquals(resumed.size(), resumed.stream().map(Tick::scheduled).distinct().count());
+                System.out.printf("Quartz worker killed in tick %d; survivor resumed at %d and %d without recovery%n",
+                    lost.get(0).scheduled(), resumed.get(0).scheduled(), resumed.get(1).scheduled());
+            }
+        } finally {
+            if (worker.isAlive()) {
+                worker.destroyForcibly();
+                worker.waitFor(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static DriverManagerDataSource dataSource(String url) {
+        return url.startsWith("jdbc:h2:")
+            ? new DriverManagerDataSource(url, "sa", "")
+            : new DriverManagerDataSource(url, System.getenv("QUARTZ_TEST_MYSQL_USERNAME"),
+                System.getenv("QUARTZ_TEST_MYSQL_PASSWORD"));
+    }
+
+    private static GenericXmlApplicationContext startScheduler(String schedulerName, String id, String url,
+            Path events, boolean block) {
+        var context = new GenericXmlApplicationContext();
+        context.load("classpath:META-INF/application-context-scheduling.xml");
+        var dataSource = dataSource(url);
+        context.registerBean("dataSource", DriverManagerDataSource.class, () -> dataSource);
+        context.registerBean("transactionManager", DataSourceTransactionManager.class,
+            () -> new DataSourceTransactionManager(dataSource));
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+            "quartz.reportingIntervalMs", "400", "quartz.reportingStartDelayMs", "250", "quartz.threadCount", "2")));
+        context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+        var factory = context.getBeanFactory();
+        var properties = Arrays.stream(factory.getBeanDefinitionNames()).map(factory::getBeanDefinition)
+            .filter(bean -> ClusteredSchedulerFactoryBean.class.getName().equals(bean.getBeanClassName()))
+            .findFirst().orElseThrow().getPropertyValues();
+        var quartz = new Properties();
+        ((Properties) properties.get("quartzProperties")).forEach((key, value) ->
+            quartz.setProperty(((TypedStringValue) key).getValue(), ((TypedStringValue) value).getValue()));
+        quartz.setProperty("org.quartz.scheduler.instanceId", id);
+        quartz.setProperty("org.quartz.jobStore.clusterCheckinInterval", "300");
+        quartz.setProperty("org.quartz.jobStore.misfireThreshold", "100");
+        properties.add("quartzProperties", quartz);
+        properties.add("schedulerName", schedulerName);
+        properties.add("jobFactory", (JobFactory) (bundle, scheduler) -> new ProbeJob(events, block));
+        context.refresh();
+        return context;
+    }
+
+    private static void await(BooleanSupplier condition, Duration timeout) throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue("Timed out waiting for Quartz worker", condition.getAsBoolean());
+    }
+
+    private static List<Tick> ticks(Path events) {
+        try {
+            return Files.readAllLines(events).stream().filter(line -> !line.isEmpty()).map(line -> {
+                String[] fields = line.split(",");
+                return new Tick(Long.parseLong(fields[0]), Boolean.parseBoolean(fields[1]));
+            }).toList();
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private record Tick(long scheduled, boolean recovering) {
+    }
+
+    public static class Worker {
+        public static void main(String[] args) throws Exception {
+            try (var context = startScheduler(args[0], "worker", args[1], Path.of(args[2]), true)) {
+                Thread.currentThread().join();
+            }
+        }
+    }
+
+    private static class ProbeJob extends ReportingSnapshotJob {
+        private final Path events;
+        private final boolean block;
+
+        private ProbeJob(Path events, boolean block) {
+            super(null);
+            this.events = events;
+            this.block = block;
+        }
+
+        @Override
+        protected void executeInternal(JobExecutionContext context) {
+            try {
+                Files.writeString(events, context.getScheduledFireTime().getTime() + "," + context.isRecovering() + "\n",
+                    StandardOpenOption.APPEND);
+                if (block) {
+                    Thread.currentThread().join();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+}

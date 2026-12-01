@@ -322,8 +322,11 @@ java -jar -Xms256m -Xmx2048m target/Snowman.jar
 ### <a name="clustering"></a>Clustering
 
 Quartz instances sharing the same MySQL schema coordinate the reporting snapshot
-through a clustered JDBC JobStore. Existing trigger settings are persisted; changing the
-interval or start delay in the environment does not reschedule an already registered trigger.
+through a clustered JDBC JobStore. Workers check in every 7.5 seconds.
+A trigger at least 5 seconds late is treated as a misfire and advances to
+the next scheduled time rather than replaying missed ticks. Existing trigger
+settings are persisted; changing the interval or start delay in the environment
+does not reschedule an already registered trigger.
 
 See [Scalability](#scalability) for more info.
 
