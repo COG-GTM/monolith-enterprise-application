@@ -196,7 +196,8 @@ or usage error. Confirmed drift takes precedence over a failed lag gate; the rep
 shows both. With a lag limit,
 missing permissions, an unhealthy replica, or a standalone target fails the gate;
 omit the limit to compare data on two standalone databases. The tool reads MySQL's
-`Seconds_Behind_Source` (the maximum over channels) before and after the scans, with
+`Seconds_Behind_Source` (the maximum over channels from the configured source)
+before and after the scans, with
 UTC timestamps. Both samples must be available and within any configured limit.
 This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
 its source UUID and applied binlog position as well as the lag metric before

@@ -79,7 +79,7 @@ def replication_status(target, timeout=None):
             target.read_timeout, target.write_timeout = read_timeout, write_timeout
 
 
-def replica_lag(target):
+def replica_lag(target, source_uuid=None):
     try:
         channels = replication_status(target)
     except Error as exc:
@@ -88,6 +88,10 @@ def replica_lag(target):
         return {"state": "permission_denied", "seconds": None}
     if not channels:
         return {"state": "not_a_replica", "seconds": None}
+    if source_uuid is not None:
+        channels = channels_from_source(channels, source_uuid)
+        if not channels:
+            return {"state": "unexpected_source", "seconds": None}
     lag = []
     for channel in channels:
         seconds = channel.get("Seconds_Behind_Source", channel.get("Seconds_Behind_Master"))
@@ -99,9 +103,9 @@ def replica_lag(target):
     return {"state": "available", "seconds": max(lag)}
 
 
-def sample_lag(target):
+def sample_lag(target, source_uuid):
     try:
-        lag = replica_lag(target)
+        lag = replica_lag(target, source_uuid)
     except Error as exc:
         lag = {"state": "query_failed", "seconds": None, "mysql_errno": exc.errno}
     return {**lag, "sampled_at": datetime.now(timezone.utc).isoformat()}
@@ -129,6 +133,13 @@ def binlog_file(name):
     return (prefix, int(number)) if dot and number.isdecimal() else None
 
 
+def channels_from_source(channels, source_uuid):
+    return [
+        channel for channel in channels
+        if channel.get("Source_UUID", channel.get("Master_UUID")) == source_uuid
+    ]
+
+
 def wait_for_position(target, source_uuid, position, timeout, standalone):
     deadline = time.monotonic() + timeout
     while True:
@@ -147,10 +158,7 @@ def wait_for_position(target, source_uuid, position, timeout, standalone):
             return "timed_out"
         if standalone and not channels:
             return "not_a_replica"
-        matching = [
-            channel for channel in channels
-            if channel.get("Source_UUID", channel.get("Master_UUID")) == source_uuid
-        ]
+        matching = channels_from_source(channels, source_uuid)
         if position is None or len(matching) != 1:
             return "position_unavailable"
         channel = matching[0]
@@ -248,7 +256,7 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
     source_id = database_identity(source)
     if source_id == database_identity(target):
         raise ValueError("Source and target resolve to the same MySQL server and schema")
-    before = sample_lag(target)
+    before = sample_lag(target, source_id[0])
     standalone = before["state"] == "not_a_replica"
     start_snapshot(source)
     position = None if standalone else source_position(source)
@@ -289,7 +297,7 @@ def compare(source, target, excluded, max_lag, catch_up_timeout=30):
                 else:
                     entry["status"] = ("DRIFT" if confirmation in ("applied", "not_a_replica")
                                        else "UNCONFIRMED")
-    after = sample_lag(target)
+    after = sample_lag(target, source_id[0])
     lag_ok = max_lag is None or all(
         sample["seconds"] is not None and sample["seconds"] <= max_lag
         for sample in (before, after)

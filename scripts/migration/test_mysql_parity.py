@@ -88,6 +88,14 @@ class ReplicaLagTest(unittest.TestCase):
         self.cursor.execute.side_effect = Error(errno=errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR)
         self.assertEqual(replica_lag(self.target), {"state": "permission_denied", "seconds": None})
 
+    def test_unrelated_replication_does_not_supply_lag(self):
+        self.cursor.fetchall.return_value = [{
+            "Source_UUID": "different", "Replica_IO_Running": "Yes",
+            "Replica_SQL_Running": "Yes", "Seconds_Behind_Source": 0,
+        }]
+        self.assertEqual(replica_lag(self.target, "source"),
+                         {"state": "unexpected_source", "seconds": None})
+
 
 class LagGateTest(unittest.TestCase):
     def test_failed_sample_on_either_side_of_scan_fails_lag_gate(self):
