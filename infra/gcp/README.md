@@ -696,27 +696,8 @@ an operator from bypassing the saved-plan workflow.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
-   Quartz tables exist there. Before enabling Quartz, confirm the DC JVM
-   that ran Quartz has exited and cannot restart with Quartz enabled.
-   Record its Quartz `INSTANCE_NAME` from its startup logs or the scheduler
-   table. On the promoted primary, require zero fresh scheduler rows:
-
-   ```sql
-   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
-   FROM QRTZ_SCHEDULER_STATE
-   WHERE LAST_CHECKIN_TIME >
-         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
-   ```
-
-   A check-in newer than 22.5 seconds blocks startup. Older DC rows do
-   not block it; leave them for Cloud Run Quartz's cluster recovery.
-   Stale rows do not prove a JVM stopped. Only after both gates pass, attest
-   `cutover_reverse_replication_verified = true` and deploy the approved
-   cutover revision with `maintenance_mode = false` and
-   `quartz_enabled = true`; keep routine writes frozen through the cutover
-   checks. Retain the attestation for the lifetime of this completed cutover,
-   including failback and return. Reset it and restore safe defaults before
-   another DMS promotion.
+   Quartz tables exist there. Keep Cloud Run in maintenance with Quartz
+   off until the Liquibase and Quartz gates in cutover step 3 pass.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC, set `require_cloud_sql_connector = true` in a
    separate gated plan targeting only `google_sql_database_instance.snowman`
@@ -791,7 +772,29 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
      --args=update --wait
    ```
 
-   Require a successful execution before unfreezing writes.
+   Require a successful execution, including repeatable 008's JobStore
+   validation, before enabling Quartz. Confirm reverse replication has
+   passed the canary gate above. Confirm the DC JVM that ran Quartz has
+   exited and cannot restart with Quartz enabled. Record its Quartz
+   `INSTANCE_NAME` from its startup logs or the scheduler table. On the
+   promoted primary, require zero fresh scheduler rows:
+
+   ```sql
+   SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
+   FROM QRTZ_SCHEDULER_STATE
+   WHERE LAST_CHECKIN_TIME >
+         CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED) - 22500;
+   ```
+
+   A check-in newer than 22.5 seconds blocks startup. Leave older DC rows
+   for Cloud Run Quartz's cluster recovery; stale rows do not prove a JVM
+   stopped. Only after all these gates pass, attest
+   `cutover_reverse_replication_verified = true` and deploy the approved
+   cutover revision with `maintenance_mode = false` and
+   `quartz_enabled = true`. Keep routine writes frozen through the cutover
+   checks. Retain the attestation for the lifetime of this completed cutover,
+   including failback and return. Reset it and restore safe defaults before
+   another DMS promotion.
 
 4. Before switching production DNS, confirm the production DC failback
    backends are provisioned as described below. Apply the production `iap_access_members`
