@@ -7,11 +7,12 @@
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
 
-    <!-- One changelog per bounded context. Order matters only for FKs: project.client_id -> client.id -->
+    <!-- One changelog per bounded context. client before project for the FK project.client_id -> client.id;
+         user last so the newest changeset is still 004_Insert_Dummy_Users (what rollbackCount=1 undoes on master). -->
     <include file="changelog/client/client.changelog.xml" relativeToChangelogFile="true" />
     <include file="changelog/project/project.changelog.xml" relativeToChangelogFile="true" />
     <include file="changelog/employee/employee.changelog.xml" relativeToChangelogFile="true" />
-    <include file="changelog/user/user.changelog.xml" relativeToChangelogFile="true" />
     <include file="changelog/appinfo/appinfo.changelog.xml" relativeToChangelogFile="true" />
+    <include file="changelog/user/user.changelog.xml" relativeToChangelogFile="true" />
 
 </databaseChangeLog>
