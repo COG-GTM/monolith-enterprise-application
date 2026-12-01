@@ -42,6 +42,21 @@ public class SnowmanAccessFilterUTest {
     }
 
     @Test
+    public void rejectsExcessiveJsonNestingInEitherJwtSegment() throws Exception {
+        SnowmanAccessFilter.TokenVerifier verifier = SnowmanAccessFilter.googleVerifier("https://app.invalid");
+        String openings = String.join("", Collections.nCopies(32, "["));
+        String closings = String.join("", Collections.nCopies(32, "]"));
+        String tooDeep = encode("{\"nested\":" + openings + "0" + closings + "}");
+        assertFalse(SnowmanAccessFilter.hasBoundedJsonNesting(tooDeep));
+        assertTrue(SnowmanAccessFilter.hasBoundedJsonNesting(
+            encode("{\"quoted\":\"" + openings + "\\\"{\"}")));
+        String header = encode("{\"alg\":\"RS256\"}");
+        String payload = encode("{\"aud\":\"https://app.invalid\",\"sub\":\"1001\",\"iat\":1,\"exp\":2}");
+        assertNull(verifier.verify(tooDeep + "." + payload + ".eA"));
+        assertNull(verifier.verify(header + "." + tooDeep + ".eA"));
+    }
+
+    @Test
     public void protectsRoutesAndAuditsWithoutLeakingRequestOrExceptionData() throws Exception {
         Logger logger = Logger.getLogger(SnowmanAccessFilter.class.getName());
         StringBuilder audit = new StringBuilder();

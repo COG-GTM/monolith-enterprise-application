@@ -3,6 +3,8 @@ package com.mycompany.entapp.snowman.infrastructure.rest;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.http.javanet.NetHttpTransport;
+import com.google.api.client.json.JsonParser;
+import com.google.api.client.json.JsonToken;
 import com.google.api.client.json.gson.GsonFactory;
 
 import javax.servlet.Filter;
@@ -13,9 +15,11 @@ import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -27,6 +31,7 @@ public final class SnowmanAccessFilter implements Filter {
     private static final Logger LOGGER = Logger.getLogger(SnowmanAccessFilter.class.getName());
     private static final String SUBJECT_PATTERN = "[0-9]{1,32}";
     private static final int MAX_AUTH_HEADER_LENGTH = 8192;
+    private static final int MAX_TOKEN_JSON_DEPTH = 32;
 
     private TokenVerifier verifier;
     private Set<String> operators;
@@ -84,8 +89,16 @@ public final class SnowmanAccessFilter implements Filter {
         return bearer -> {
             GoogleIdToken token;
             try {
+                if (bearer.length() > MAX_AUTH_HEADER_LENGTH) {
+                    return null;
+                }
+                String[] segments = bearer.split("\\.", 4);
+                if (segments.length != 3 || !hasBoundedJsonNesting(segments[0])
+                    || !hasBoundedJsonNesting(segments[1])) {
+                    return null;
+                }
                 token = GoogleIdToken.parse(json, bearer);
-            } catch (IOException | IllegalArgumentException ex) {
+            } catch (IOException | IllegalArgumentException | IllegalStateException | StackOverflowError ex) {
                 return null;
             }
             GoogleIdToken.Payload payload = token.getPayload();
@@ -96,6 +109,27 @@ public final class SnowmanAccessFilter implements Filter {
             }
             return google.verify(token) ? payload.getSubject() : null;
         };
+    }
+
+    static boolean hasBoundedJsonNesting(String segment) throws IOException {
+        int depth = 1;
+        byte[] bytes = Base64.getUrlDecoder().decode(segment);
+        try (JsonParser parser = GsonFactory.getDefaultInstance().createJsonParser(new ByteArrayInputStream(bytes))) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return false;
+            }
+            JsonToken token;
+            while ((token = parser.nextToken()) != null) {
+                if (token == JsonToken.START_OBJECT || token == JsonToken.START_ARRAY) {
+                    if (++depth > MAX_TOKEN_JSON_DEPTH) {
+                        return false;
+                    }
+                } else if ((token == JsonToken.END_OBJECT || token == JsonToken.END_ARRAY) && --depth == 0) {
+                    return parser.nextToken() == null;
+                }
+            }
+            return false;
+        }
     }
 
     @Override
