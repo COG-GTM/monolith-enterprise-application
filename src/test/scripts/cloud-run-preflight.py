@@ -307,6 +307,47 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
 
+    def test_operator_return_promotes_only_ready_revision_and_rolls_back_on_failed_health(self):
+        root = Path(__file__).resolve().parents[3]
+        script = (root / "scripts/cloud-run-promote-return.sh").read_text()
+        mock = """gcloud() {
+          case "$1 $2 $3" in
+            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run services update-traffic") printf '%s\\n' "$*" ;;
+            *) return 1 ;;
+          esac
+        }
+        curl() {
+          [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s\\n' "$MOCK_HEALTH" > "$2"
+          printf '%s' 200
+        }
+        sleep() { :; }
+        """
+        for ready, health_revision, expected, changes in (
+            ("snowman-return", "snowman-return", 0, ["--to-revisions=snowman-return=100"]),
+            ("snowman-return", "snowman-other", 1, ["--to-revisions=snowman-return=100",
+                                                  "--to-revisions=snowman-maintenance=100 --remove-tags=return-check"]),
+            ("snowman-maintenance", "snowman-return", 1, []),
+        ):
+            status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
+                      "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
+                                  {"revisionName": "snowman-return", "tag": "return-check"}]}
+            with self.subTest(ready=ready, health_revision=health_revision):
+                result = subprocess.run(
+                    ["bash", "-c", mock + script, "promote-return", "--operator-verified",
+                     "snowman-maintenance", "snowman-return"],
+                    env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                         "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
+                         "MOCK_SERVICE": json.dumps({"status": status}),
+                         "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual([line.split("--quiet ", 1)[1] for line in result.stdout.splitlines()
+                                  if line.startswith("run services update-traffic")], changes)
+
 
 if __name__ == "__main__":
     unittest.main()

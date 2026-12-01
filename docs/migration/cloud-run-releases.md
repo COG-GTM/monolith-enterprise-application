@@ -451,11 +451,19 @@ startup and Quartz initialization in that revision's logs, and a fresh
 Cloud Run scheduler check-in on Cloud SQL, as described in #86. If a check
 fails, remove the tag and keep the maintenance pin.
 
-Once those checks pass, send 100% to the exact verified revision. Require
-`https://$HEALTH_HOST/health` to return HTTP 200, `status: UP`, and that
-revision, and repeat the public health and signed-in IAP checks. If any
-check fails, immediately route 100% back to the named maintenance revision,
-remove the return tag, and keep writes and CI paused. After success, confirm
+Once those checks pass, set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`,
+`GCP_REGION`, and `HEALTH_HOST` for the target, then run:
+
+```sh
+bash scripts/cloud-run-promote-return.sh --operator-verified "$MAINTENANCE_REVISION" "$RETURN_REVISION"
+```
+
+The command rechecks Ready, the tag, and the maintenance pin, then sends
+100% to the exact verified revision. If the switch or the HTTPS
+`/health` check (HTTP 200, `status: UP`, exact revision) fails, it
+re-pins to maintenance and removes the tag. Repeat the public health
+and signed-in IAP checks. If any manual check fails, immediately re-pin
+to maintenance and remove the tag. Keep writes and CI paused. After success, confirm
 the verified revision is still the latest ready, restore latest-revision
 routing, clear the temporary tag, and resume client writes and normal CI
 only after #95's return checks pass.

@@ -255,11 +255,11 @@ jobs:
               exit 1
               ;;
           esac
-          if ! jq --exit-status --argjson service "$traffic" --arg code "$http_status" '
-              .revision as $revision |
-              (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
-              ($revision | type == "string" and length > 0) and
-              any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)
+          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
+              length == 1 and (.[0] | .revision as $revision |
+                (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
+                ($revision | type == "string" and length > 0) and
+                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision))
             ' "$health" > /dev/null; then
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
             bootstrap_image=us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
@@ -365,13 +365,14 @@ jobs:
         run: |
           gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
-            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+            jq --slurp --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+              length == 1 and (.[0] |
               $revision != $maintenance and
               .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision and
               ([.status.traffic[] | select((.percent // 0) > 0)] |
                 length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
               ([.status.traffic[] | select((.tag // "") != "")] |
-                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0)
+                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
             ' > /dev/null || { echo "::error::The tagged return revision is not ready or traffic is not pinned to maintenance."; exit 1; }
           printf 'Tagged return revision: %s. Traffic remains on %s. Follow the operator verification and routing steps in the release runbook.\n' \
             "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
