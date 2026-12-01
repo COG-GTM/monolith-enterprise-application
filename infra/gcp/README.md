@@ -598,7 +598,10 @@ traffic switch to provision the verification hostname.
    time to notification before relying on this alert during failback.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
-   only if both pass. If either fails, stop the traffic switch.
+   only if both pass. If any post-switch verification fails, immediately set
+   `dc_failback.route_health = false` and apply to restore public `/health`
+   to Cloud Run. Confirm the public uptime probe reaches Cloud Run and passes.
+   Stop the cutover and investigate before retrying.
 6. **Do not shift API traffic** until the browser and service-caller DC checks,
    the canary write, and the public uptime probe have passed.
    To reuse the verified backend ID for the separate API switch, replace
