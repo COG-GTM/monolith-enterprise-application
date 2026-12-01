@@ -449,8 +449,10 @@ queue with no Pub/Sub copy is never read. While publishers send to both, each co
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
 (`gcloud pubsub subscriptions seek <subscription> --time=<time>`), which acknowledges those older
-copies; a copy published just after that time may still arrive once more, which consumers already
-tolerate.
+copies. If a bridge has published to the topic (a bridged publisher or the queue's backlog), seek
+no later than the bridge's first publish there instead, since no consumer read those messages over
+JMS and the seek would acknowledge them unread. Copies published after the seek time arrive again,
+which consumers already tolerate.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
