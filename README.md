@@ -171,6 +171,8 @@ listed. [#86 defines the fixed `snowman-liquibase-status` job](https://github.co
 Before freezing writes, pass the [live staging job and IAM gate](docs/migration/cloud-run-releases.md#liquibase-status-pre-freeze):
 the cutover operator runs the staging status job at the approved digest
 and reads its execution logs. Repeat against the promoted production instance.
+Also pass the [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight):
+configure on-call notification channels and verify live paging before the freeze.
 The approved operator runs only the status job with job-scoped
 `run.jobs.run`, without overrides, and reads execution logs through the
 filtered `_Default` log view using a view-conditioned
@@ -716,6 +718,9 @@ to DC. Verify the rehearsed per-source-IP threshold is live before
 freezing writes. #86 blocks attestation, the write fences, and switching
 the API to DC until a threshold is configured. DC verification reads
 and the synthetic probe share that backend's optional per-source throttle.
+Production attestation, fences and API routing to DC also require on-call
+notification channels. Verify live paging before the freeze using the
+[production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
 Use the runbook's source IP, count, interval, and below/above-threshold
 HTTP results as DC switch evidence; DC API backend logging stays off.
 
@@ -813,6 +818,10 @@ Quartz checks. No DC failback before reattestation. A
 [timed staging PITR rehearsal](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 with DC ahead of the restore point must recover normal service within one
 hour or production cutover is blocked.
+After DC retirement, [PITR recovery](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement)
+requires reconciling commits after the restore point or recording the data
+owner's approval of the loss. Remove former-primary tags and verify its
+instances and schedulers are drained before restarting Quartz.
 Keep production CI
 blocked until the operator completes the checks in the release runbook and
 sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
@@ -866,6 +875,7 @@ Do not grant admin for this check. Self-update is not a pass criterion:
 `saveUser` is unimplemented.
 Use gated saved plans for targeted reverse-replication database work and
 its DB IAM dependencies, the [outage-forced API fence](docs/migration/cloud-run-releases.md#dc-failback),
+the [health-only DC route switch](docs/migration/cloud-run-releases.md#dc-failback),
 and the [return API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
 Use interactive applies for other Cloud Run or routing changes. For
 database-only applies, keep CI paused from before planning until both live image
@@ -946,6 +956,10 @@ equivalent exclusions on any other sinks retaining these entries. If
 needed, apply `google_logging_project_exclusion.password_query_requests`
 first. Verify exclusions for both load-balancer and Cloud Run request
 entries regardless of response status, including entries without a status.
+Match request URLs at every method and Referer only for GET and HEAD.
+A password-bearing Referer on a write can remain in the logs to preserve
+the write audit trail. This is an accepted risk; callers should not send
+password-bearing page URLs.
 Before first apply, #86 must extend `local.password_query_url_pattern` to
 match non-empty `password` query values case-insensitively after either of
 `PasswordQueryFilter`'s two decoding passes. Preserve literal and
@@ -1072,8 +1086,11 @@ Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
 Before deploying the Cloud Run maintenance revision, pass the
 [read-only DC listener, health, and IAP read checks](docs/migration/cloud-run-releases.md#dc-failback).
-Move and verify public health on the read-only DC on both the primary
-and any pre-DNS hostname before fencing either path. Start the time-bounded
+Pass the [production paging preflight](docs/migration/cloud-run-releases.md#production-paging-preflight).
+Before changing maintenance inputs, move public health to read-only DC in
+its own reviewed saved plan with no Cloud Run service or revision change.
+Verify health on the primary and any pre-DNS hostname before fencing
+either path. Start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
 leave public uptime and DC alerts active.
 

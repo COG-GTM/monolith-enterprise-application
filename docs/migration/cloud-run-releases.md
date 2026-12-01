@@ -73,10 +73,10 @@ names means they are absent at that scope. A collision, missing token, or
 incomplete response blocks the deployment. Neither list documents HTTP 404 as
 an empty scope, and GitHub can return 404 when a token lacks access, so
 an HTTP 404 also blocks the deployment. The audit
-then, except for staging bootstrap, lists the target environment's
-variables and fetches protected approval values
+then lists the target environment's variables and fetches protected values
 individually from that environment's API, rather than using queued
-workflow values. Missing required values, or unreadable values listed
+workflow values. Staging bootstrap looks up only the optional placeholder,
+not the approval values. Missing required values, or unreadable values listed
 in the environment, block deployment. Optional values can be absent
 only when the environment inventory succeeds.
 The scope audit
@@ -119,11 +119,11 @@ its audience from the template through Terraform.
 
 Before the foundation's first apply enables full primary LB request
 logging, install the password-query exclusions on every sink that may
-retain these entries. The confirmed #86 version filters rejected requests
-only; before first apply, require the [README's updated logging gate](../../README.md#password-query-log-exclusion)
+retain these entries. Before first apply, verify the [README's logging gate](../../README.md#password-query-log-exclusion)
 for both load-balancer and Cloud Run request entries, including no-status
 entries and keys decoded by either application decoding pass. Bare or
-empty password keys remain logged.
+empty password keys remain logged. The exclusion applies to the request
+URL at every method and to the Referer only for GET and HEAD.
 
 Set `USER_OWNERSHIP_ENFORCED=true` on hardened DC.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -164,7 +164,7 @@ failback is still in progress.
 
 Use refreshed saved plans for targeted reverse-replication database work,
 including recovery and its Cloud SQL IAM dependencies, the
-[outage-forced API fence](#dc-failback), and the
+[outage-forced API fence and health-only DC route switch](#dc-failback), and the
 [return API fence handoff](#hand-off-the-cloud-run-api-fence). Other Cloud
 Run or routing changes require interactive Terraform applies. For targeted
 reverse-replication database work, before planning,
@@ -372,6 +372,7 @@ probes, never evidence of health.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
+   Pass the [production paging preflight](#production-paging-preflight).
    Require a passing [timed staging PITR rehearsal](#pitr-during-the-rollback-window).
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
    Require the same dispatch's staging summary to record HTTP 200, `UP`,
@@ -1047,12 +1048,24 @@ must still be absent. If either live digest changed or a workload was
 unexpectedly created or removed, keep CI paused and investigate. A successful
 comparison does not lift a separate cutover or failback pause.
 
+### Production paging preflight
+
+Use Terraform's default `deployment_environment = "production"` in
+production. Configure a nonempty `notification_channels` list for the
+on-call team before the write freeze. Verify the live Snowman HTTPS
+health uptime policy is enabled, lists those channels, and can page
+on-call; stop before freezing writes if verification fails. The policy
+alerts when more than one uptime check location fails for 60 seconds.
+Terraform blocks production cutover attestation, cutover, failback and
+return fences, and routing the API to DC without channels. Only actual
+staging and local environments may set `deployment_environment` to
+`"staging"` or `"local"` and leave the list empty.
+See [#86 at `8cf128aa`](../../infra/gcp/README.md#production-paging-preflight).
+
 ## DC failback
 
-[#86's default log-sink exclusion](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/project.tf)
-filters load-balancer and Cloud Run request logs with a nonempty password
-query value in `httpRequest.requestUrl` or `httpRequest.referer`, regardless
-of response status. This does not replace the app's password-query rejection.
+Follow the [password-query logging gate](../../README.md#password-query-log-exclusion).
+This exclusion does not replace the app's password-query rejection.
 
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
@@ -1066,6 +1079,8 @@ Before production failback, pass and record the staging rehearsal with a
 stranded Quartz trigger as described there.
 Pass the [API rate-limit preflight](#api-rate-limit-preflight) before
 freezing writes or switching the API to DC.
+Pass the [production paging preflight](#production-paging-preflight)
+before freezing writes.
 Before starting the rehearsal, verify #95 and #86 still agree on route scope and the paging probe target; earlier revisions disagreed on both.
 Enabling the DC verification hostname requires both
 `iap_synthetic_probe_service_account_email` and `iap_programmatic_client_id`.
@@ -1102,10 +1117,12 @@ service-caller read to return HTTP 200 from DC without redirects. The service
 caller uses a Google-signed OIDC ID token for `iap_programmatic_client_id`.
 Stop before entering Cloud Run maintenance if any check fails.
 
-With DC still read-only and Quartz off, apply only
-`dc_failback.route_health = true` in a separate interactive plan with
-`dc_failback.route_api = false`. Verify only exact `/health` routing and its
-URL-map tests change. Require unauthenticated HTTP 200/UP on the primary
+With DC still read-only and Quartz off, set only
+`dc_failback.route_health = true` with `dc_failback.route_api = false`.
+Save and review a separate plan before changing the maintenance inputs.
+Require only exact `/health` routing and its URL-map tests to change,
+with no Cloud Run service or revision change. Apply only that reviewed
+plan. Require unauthenticated HTTP 200/UP on the primary
 hostname and any configured `predns_hostname`; match a unique non-secret
 User-Agent, Host and exact path in a fresh DC listener log for each.
 Do not apply either fence until these checks pass. Keep health on DC.
@@ -1247,22 +1264,25 @@ it. See [#86 at `2175336`](https://github.com/COG-GTM/monolith-enterprise-applic
 ### PITR during the rollback window
 
 HA failover preserves the instance and connection name. For PITR, follow
-[#86's recovery procedure at `aa0dbc04`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aa0dbc04975090c8a56cc4d53e0ffdee8039df1d/infra/gcp/README.md#outage-forced-failback-fence).
-Before adopting the fresh restore, set the recovery Terraform inputs
-`maintenance_mode = true` and `quartz_enabled = false`, then set
-`cutover_reverse_replication_verified = false` and
-`cutover_reverse_replication_instance_name = null`. Keep writers paused,
-DC read-only, and the API off DC. Pause CI and routine Liquibase runs and
-verify in-flight deployments and migrations have finished. Verify the
+[#86's recovery procedure](../../infra/gcp/README.md#outage-forced-failback-fence).
+Keep writers paused, DC read-only, and the API off DC. Pause CI and routine
+Liquibase runs and verify in-flight deployments and migrations have finished.
+Before changing the maintenance inputs, verify the
 read-only DC health listener using
 [#86's DC failback health checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). If public
-health is not already there, apply a reviewed health-only plan setting
+health is not already there, save a separate plan that sets only
 `dc_failback.route_health = true`, leaving `dc_failback.route_api = false`.
+Require only exact `/health` routing and its URL-map tests to change and
+reject any Cloud Run service or revision change. Apply only that reviewed plan.
 Require public `GET /health` to return HTTP 200 with `status: UP` and
 correlate it with a fresh DC listener log entry. Stop if verification fails.
 Keep the public HTTPS health uptime alert active and verify
-`notification_channels` routes failures to on-call.
-Before adopting the restore, apply only the
+`notification_channels` routes failures to on-call in production.
+Only after verifying public health on DC, set the recovery Terraform inputs
+`maintenance_mode = true` and `quartz_enabled = false`, then set
+`cutover_reverse_replication_verified = false` and
+`cutover_reverse_replication_instance_name = null`. Before adopting the
+restore, apply only the
 [forced API deny policy change](../../infra/gcp/README.md#apply-the-forced-api-deny)
 if not already live. Verify the priority-0 deny on every configured Cloud
 Run API policy. Do not apply the shared database fence or switch the API
@@ -1396,7 +1416,21 @@ and verify workload logins and the Quartz-off maintenance pin against
 the restored instance. Require public health on the primary hostname to
 report that exact maintenance revision UP.
 
-Stage the approved normal-mode digest with Quartz on and no traffic.
+With writers and Quartz paused, have the DBA preserve the former primary's
+available binlogs and exports. Record the restore point, identify valid
+commits after it, and reconcile or reapply them to the restored instance.
+Verify the result against the preserved evidence; do not replay the
+transaction that triggered recovery. If any valid changes cannot be recovered,
+including an unknown delta when evidence is unavailable, require recorded
+data-owner approval for that loss or stop with writes fenced.
+
+Before deploying any Quartz-enabled revision, remove all tags, traffic
+and minimum instances from former-primary revisions or delete them.
+Inventory all such revisions, including untagged ones. Confirm zero
+active or idle instances, no new Quartz starts in their logs, and no
+fresh scheduler check-ins or live fired triggers on the former primary.
+Keep Quartz off if drain evidence is missing. Only then stage the approved
+normal-mode digest with Quartz on and no traffic.
 Check the resolved digest, database target and runtime settings before
 pinning it by name under the write deny. Complete the
 [primary-host PITR checks and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname)
@@ -1505,7 +1539,8 @@ outage-forced return until Cloud Run can create revisions again and the live
 unconditional deny has been verified. While waiting, leave both public
 routes on DC and keep the Cloud Run API and former database fenced.
 Pass the [API rate-limit preflight](#api-rate-limit-preflight) before freezing
-writes. Provision a fresh Cloud SQL destination and a new continuous DMS job from DC outside
+writes, and pass the [production paging preflight](#production-paging-preflight)
+for production. Provision a fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
 CDC before freezing writes. Keep the former Cloud SQL primary fenced and rehearse the
 Terraform state handoff without replacing or deleting either database.

@@ -202,8 +202,14 @@ Cloud SQL and edge costs are covered in ADR 0001.
 
 Use refreshed saved plans for targeted reverse-replication database work
 and its DB IAM dependencies, the [outage-forced API fence](../migration/cloud-run-releases.md#dc-failback),
+the health-only DC route switch for failback and rollback-window PITR,
 and the [return API fence handoff](../migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
 Other applies that can change Cloud Run or routing are interactive.
+Production uses the default `deployment_environment = "production"`.
+Terraform requires on-call notification channels for cutover attestation,
+cutover, failback and return fences, and API routing to DC. Verify the
+[live paging policy](../migration/cloud-run-releases.md#production-paging-preflight)
+before freezing writes.
 For database-only applies, keep CI deploys paused from before planning until
 the live Cloud Run service and Liquibase job image digests are checked
 against their pre-plan values, as described in the [release runbook](../migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
@@ -255,6 +261,9 @@ Terraform requires `dc_failback.verification_domain` for either DC route.
 Recheck the private listener and certificate if they or the hostnames
 changed after the read-only preflight. With DC still read-only, set
 `dc_failback.route_health = true` and leave `dc_failback.route_api = false`.
+Apply a separate reviewed saved plan limited to exact `/health` routing
+and URL-map tests, with no Cloud Run service or revision change, before
+changing maintenance inputs.
 Require a healthy public `GET /health` and a matching DC listener log on
 the primary and any pre-DNS hostname before fencing. Start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying
