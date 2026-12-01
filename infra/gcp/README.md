@@ -2668,6 +2668,12 @@ Record the affected GTIDs and obtain explicit, recorded data-owner
 approval of that unknown loss before reseeding or continuing recovery.
 If either delta is unaccounted for, stop and preserve DC untouched.
 
+Before rebuilding DC reverse replication, complete step 2 of the
+[API fence handoff](#hand-off-the-cloud-run-api-fence) to install and verify
+the priority-10 write deny on the primary and any configured pre-DNS
+Cloud Run API policies. Keep the priority-0 deny live through the rebuild
+and re-attestation.
+
 Before leaving maintenance or enabling Quartz, rebuild DC reverse
 replication from a consistent seed and fresh GTID boundary from the
 reconciled Cloud SQL instance. Do not reuse the former primary's channel
@@ -2687,7 +2693,7 @@ to DC before this fresh attestation. Keep fences in place if any check fails.
 
 After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
-place, complete steps 2 and 3 of the
+place, complete step 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
