@@ -48,7 +48,7 @@ secret below). Every mode that runs Liquibase also requires
 | Mode | `staging` | `production` |
 | --- | --- | --- |
 | Normal release | None | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE` |
-| `staging_bootstrap` | Liquibase guard settings above; no digest approval variables | Not supported |
+| `staging_bootstrap` | Liquibase guard settings above and `CLOUD_SQL_INSTANCE_NAME` in the protected staging environment; no digest approval variables | Not supported |
 | `first_cutover` | Normal staging release runs first | `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` |
 | `update_dc_return` | `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_APP_DIGEST` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
 | `prepare_dc_return` | `APPROVED_RETURN_APP_DIGEST`, `CLOUD_RUN_RETURN_IAM_VERIFIED` | Same, plus `CLOUD_RUN_CUTOVER_COMPLETE` |
@@ -409,6 +409,10 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    Do not execute the job in this rehearsal. Store the baseline as
    `LIQUIBASE_REVIEWED_JOB_JSON` in the protected staging environment and
    set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` there only after review.
+   Before the first publication, set `CLOUD_SQL_INSTANCE_NAME` in that
+   protected staging environment to the staging workspace's
+   `terraform output -raw cloud_sql_instance_name`. It must match the
+   live app connector and the reviewed Liquibase job baseline.
    Finish configuring the service and its real IAP audience, and make the
    load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
    release publishes the job image, pauses for guarded operator execution, and
@@ -957,10 +961,16 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    without overrides. Only the named executor runs the fixed `update`
    after production publication and approval. Require no pending changesets apart from
    repeatable 008, [verify the retained frozen DC manifest checksum and
-   compare all 14 promoted rows against it](../../README.md#compare-the-promoted-changeset-manifest),
-   and confirm 008 is recorded as
-   `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
-   it does not run Quartz validation.
+   compare all 14 promoted rows against it](../../README.md#compare-the-promoted-changeset-manifest).
+   Separately, with the same verified read-only `snowman-promoted` login,
+   query `DATABASECHANGELOG.EXECTYPE` for 008's exact identity:
+   `ID = '008-validate-quartz-jobstore'`, `AUTHOR = 'snowman'`, and
+   `FILENAME` equal to its exact filename in the retained manifest.
+   Require exactly one row with `EXECTYPE` equal to `EXECUTED` or `RERAN`.
+   Status lists 008 even if already applied. Neither status nor the manifest
+   identity comparison checks the execution type. The row can have
+   replicated from DC; it does not replace the
+   required post-promotion `update` that runs Quartz validation.
    If any check fails, stop the cutover; do not run `update`. Before approving
    publication, the approver records the Liquibase digest from the selected
    staging resume summary in `APPROVED_LIQUIBASE_DIGEST`; for the first cutover

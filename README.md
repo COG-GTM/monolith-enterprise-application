@@ -208,7 +208,8 @@ The approved operator runs only the status job with job-scoped
 filtered `_Default` log view using a view-conditioned
 `roles/logging.viewAccessor` grant. Only the separate operator-controlled
 executor runs `update`; production CI cannot start either Liquibase job.
-Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
+Use the [runbook's separate read-only execution-type check](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+to verify that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
 `update`. Status does not validate the Quartz schema. This gate requires the #90
 container changes carrying #89 `45938be`, which makes 008 run on every
