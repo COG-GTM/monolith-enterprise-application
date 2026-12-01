@@ -3566,9 +3566,13 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen, confirm the
    maintenance pin is restored, and restore both public routes to the
-   still-running DC app with `dc_failback.api_read_only = true`. End both
-   snoozes before applying the route
-   rollback; confirm DC health and signed-in reads before investigating.
+   still-running DC app. In the same interactive apply, set
+   `dc_failback.route_health = true`, `dc_failback.route_api = true`,
+   `dc_failback.api_read_only = true`, and
+   `dc_failback.write_canary_verified = false`, even if the failed switch
+   left the prior canary attestation in place. End both snoozes before
+   applying the rollback; confirm DC health and signed-in reads before
+   investigating.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
    `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.

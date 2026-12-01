@@ -3881,6 +3881,58 @@ run "reject_dc_api_writes_before_failback_canary_verification" {
   expect_failures = [var.dc_failback]
 }
 
+run "restore_read_only_dc_routes_after_failed_cloud_run_return" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    return_api_read_only                      = true
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = true
+      route_api               = true
+      api_read_only           = true
+      write_canary_verified   = false
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-health" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["dc-api"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-api" }
+  }
+
+  assert {
+    condition = (
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_api[0].id &&
+      one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.dc_health[0].id &&
+      one([for rule in google_compute_security_policy.app["dc-api"].rule : rule.action == "deny(502)" && !rule.preview if rule.priority == 10]) &&
+      length(google_compute_backend_service.dc_writer) == 0
+    )
+    error_message = "A failed return must allow both routes to be restored to DC with writes fenced and no canary backend."
+  }
+}
+
 run "reject_dc_health_route_without_verification_backend" {
   command = plan
 
