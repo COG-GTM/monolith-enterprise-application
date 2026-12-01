@@ -162,14 +162,19 @@ required ingress through GCP policy.
    pinned. Avoid concurrent Terraform applies during releases.
 4. The workflow updates the image digests without changing Terraform-managed
    runtime configuration, including `IAP_AUDIENCE`, backend URLs and secret
-   references. Before the next Terraform apply, check each environment's deploy
-   job (`staging` or `production`), not the overall workflow result. Use both
-   digests from that environment's job summary only if the job succeeded,
-   including its Liquibase execution and health probe. Otherwise, keep that
-   environment's previous known-good app and Liquibase digests. If staging
-   succeeds but production fails, update only staging's digests.
-   An unsuccessful health check fails the workflow and blocks promotion; it
-   does not roll back a revision or a completed schema change.
+   references. Record the digests from each environment's job summary in
+   `app_image` and `liquibase_image` only when that environment's deployment
+   succeeds, including Liquibase and the health probe. These Terraform inputs
+   are records for existing workloads: Terraform ignores image changes after
+   creation. Keeping or reverting their values does not restore either image.
+   If recovery requires restoring the previous images, first verify schema
+   compatibility. Use `gcloud run jobs update --image` with the previous
+   Liquibase digest without executing the job, and `gcloud run services update
+   --image` with the previous app digest. Deliberately route traffic to the
+   known-good revision (or the resulting revision if redeploying the old app)
+   and verify it using [ADR 0002's rollback checks](../adr/0002-cloud-run-release-identity.md#operations).
+   A failed health check blocks promotion; it does not undo a completed
+   migration. Coordinate any schema rollback separately.
 
 Before [rotating broker credentials](https://github.com/COG-GTM/monolith-enterprise-application/blob/aebacc92462bd5b0d89e0b59eb68b8c38187dbf8/infra/gcp/README.md#L149-L171),
 verify 100% of traffic follows the latest ready revision, not a pin left by a
