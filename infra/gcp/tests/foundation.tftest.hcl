@@ -5834,7 +5834,7 @@ run "reject_predns_probe_path_that_is_not_an_exact_read_fixture" {
     predns_hostname           = "preflight.snowman.example.org"
     predns_iap_access_members = ["user:snowman-canary@example.org"]
     predns_read_probe_paths   = ["/user/34/delete"]
-    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654321"
   }
 
   expect_failures = [var.predns_read_probe_paths]
