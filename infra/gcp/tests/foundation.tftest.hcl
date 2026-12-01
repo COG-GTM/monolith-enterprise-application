@@ -5776,10 +5776,13 @@ run "restrict_predns_verifier_to_client_reads_without_cutover_fences" {
   command = plan
 
   variables {
-    predns_hostname            = "preflight.snowman.example.org"
-    predns_iap_verifier_member = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
-    predns_iap_audience        = "/projects/123456789012/global/backendServices/987654325"
-    maintenance_mode           = false
+    predns_hostname                           = "preflight.snowman.example.org"
+    predns_iap_verifier_member                = "serviceAccount:predns-verifier@snowman-test.iam.gserviceaccount.com"
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
   }
 
   override_resource {
