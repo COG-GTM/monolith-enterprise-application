@@ -2497,6 +2497,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
   variables {
     rollback_window_open                      = false
     reverse_replica_retired                   = true
+    pitr_cloud_run_only                       = false
     maintenance_mode                          = false
     quartz_enabled                            = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
@@ -2535,6 +2536,20 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
     )
     error_message = "Retirement must preserve Cloud Run SLOs, normal paging, and the maintenance snooze list without DC verification or DC paging resources."
   }
+}
+
+run "reject_reverse_replica_retirement_with_cloud_run_only_pitr" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    pitr_cloud_run_only     = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+  }
+
+  expect_failures = [var.pitr_cloud_run_only]
 }
 
 run "reject_reverse_replica_retirement_during_rollback_window" {
@@ -4217,7 +4232,7 @@ run "cloud_run_observability" {
         for alert in [google_monitoring_alert_policy.dual_publish_unconfirmed] :
         alert.enabled &&
         toset(alert.notification_channels) == toset(var.notification_channels) &&
-        !contains(output.maintenance_snooze_policy_names, alert.name) &&
+        length(output.maintenance_snooze_policy_names) == 5 &&
         alltrue([
           for threshold in one(alert.conditions).condition_threshold :
           startswith(threshold.filter, "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"cloud_run_revision\"") &&

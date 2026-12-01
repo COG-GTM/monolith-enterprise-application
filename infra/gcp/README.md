@@ -799,10 +799,13 @@ DNS/TLS, app, database and Slack destination are ready:
    maintenance pin, its live JDBC URL, Quartz off, and both workloads'
    login access to the promoted instance only before the edge handoff.
    Verify the live priority-10 write deny
-   before removing any forced deny. Run the same signed write-502 and
-   GET-200 checks in staging and production once the hostname reaches
-   the Cloud Run API policy and serves the verified non-maintenance
-   revision; traffic still routed to DC cannot verify this rule.
+   before removing any forced deny. In staging and production, collect
+   the [priority-10 log evidence](#hand-off-the-cloud-run-api-fence)
+   for a signed project-delete GET and a signed non-GET write on both the
+   primary and configured pre-DNS hostnames during return. Also require
+   an ordinary signed read to return HTTP 200 on each hostname once it
+   reaches the verified non-maintenance Cloud Run revision; traffic
+   still routed to DC cannot verify this rule.
    Keep Cloud Run traffic pinned to maintenance. Before opening private
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
@@ -839,6 +842,9 @@ DNS/TLS, app, database and Slack destination are ready:
    serving DC JVM has exited and DC reverse replication executed both
    marker GTIDs and applied the marker insert and delete. Rehearse retiring
    the reverse replica before permanent DC shutdown at rollback-window closure.
+   If retiring after Cloud Run-only PITR, clear `pitr_cloud_run_only` in
+   the same saved plan that closes the rollback window and sets
+   `reverse_replica_retired = true`. Stop if it changes Cloud Run or the URL map.
    After removing DC failback resources and clearing the migration controls,
    rehearse normal API and Quartz operation with `reverse_replica_retired = true`.
    Keep `api_rate_limit` configured in production even with all fences off.
@@ -2694,7 +2700,8 @@ using the operator's job-scoped permissions.
    `MAINTENANCE_MODE=false`. Before moving traffic, set
    `cutover_api_read_only = true` in a separate interactive apply. Verify the
    primary `snowman` policy has a non-preview priority-10 `deny(502)` for
-   every method except GET and HEAD and the pre-DNS policy does not.
+   non-GET/HEAD requests and the legacy project-delete path on any
+   method, and the pre-DNS policy does not.
    Confirm the primary backend logs all requests for the deny probe.
    Set `API_REVISION` to the verified revision and assign
    it 100% of service traffic, not a target following `LATEST`:
@@ -2758,7 +2765,8 @@ using the operator's job-scoped permissions.
    directly while preserving the primary TLS name and Host header.
    Require trusted TLS, HTTP 502, and a matching primary load balancer
    Cloud Armor deny log for the request, not an IAP denial or application
-   error. Correlate the exact host, path, and a unique non-secret User-Agent.
+   error. Use the [priority-10 log evidence](#hand-off-the-cloud-run-api-fence)
+   below for this write and a signed project-delete GET on the same host.
    Verify zero rows with that client name in Cloud SQL before and after.
    If any result is missing or fails, keep the deny in place, re-pin
    maintenance, and stop before writer canaries or DNS.
@@ -4094,7 +4102,11 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    rebuild and re-attest DC reverse replication from the current Cloud SQL
    primary using the fresh boundary, marker GTIDs, zero-lag and Quartz
    checks above. Clear `pitr_cloud_run_only` only after those checks pass
-   and the fresh attestation names the current instance.
+   and the fresh attestation names the current instance. If retiring DC
+   instead of restoring failback, keep the flag enabled until the
+   [retirement plan](#upgrade-to-mysql-84-lts-after-the-rollback-window)
+   clears it together with closing the rollback window and attesting
+   retirement. Do not clear it on its own with the recovery revision active.
 
 #### Verify PITR recovery on the primary hostname
 
@@ -4111,8 +4123,10 @@ Keep routine writers and CI paused throughout:
    characters and verify it is absent from restored Cloud SQL. Send a
    signed JSON `POST /client/new` with `clientId: 0`, that
    `clientName`, and `projects: []`, without `Sec-Fetch-Site`. Require
-   HTTP 502 from the primary Cloud Armor write rule (correlate the
-   request in the load-balancer log) and verify the name remains absent.
+   HTTP 502 from the primary Cloud Armor write rule and verify the name
+   remains absent. Use the
+   [priority-10 log evidence](#hand-off-the-cloud-run-api-fence) below
+   for this write and a signed project-delete GET on the primary only.
 2. Keep the recovery revision pinned while the write deny is active; do not
    release it until the canaries below pass.
 3. Review and apply removal of the recovery write denies. On the
@@ -4570,10 +4584,13 @@ Retire the DC failback resources in a separate interactive apply:
    and access are gone and cannot restart, and Cloud Run serves both API
    and health. Clear any cutover, failback, or return fences and temporary
    writer or tag access through their respective cleanup steps. In a
-   separate reviewed plan, set `rollback_window_open = false` and
-   `reverse_replica_retired = true` and clear
+   separate saved plan, set `pitr_cloud_run_only = false`,
+   `rollback_window_open = false`, and
+   `reverse_replica_retired = true` together, and clear
    both `cutover_reverse_replication_verified` and
-   `cutover_reverse_replication_instance_name`. This permits normal Cloud Run
+   `cutover_reverse_replication_instance_name`. Inspect the saved plan and
+   stop unless it shows no Cloud Run or URL-map changes. Apply only that
+   reviewed plan. This permits normal Cloud Run
    operation, including Quartz, without an attestation for a live channel.
    Do not use retirement to bypass Quartz checks or to perform a DC
    failback or tagged return. Reset `reverse_replica_retired = false`
@@ -4850,7 +4867,22 @@ show a non-preview priority-10 `deny(502)` with the exact expression
 The path clause also denies legacy project deletes sent with GET or HEAD;
 it does not affect ordinary reads. Confirm priority 0
 is present in the first check and absent in the second, with priority 10
-unchanged. Do not proceed in production without passing staging evidence.
+unchanged. Rehearse both hosts in the return-from-DC checks in step 3
+and retain the matching request logs. Do not proceed in production
+without passing staging evidence from both hosts.
+
+**Priority-10 log evidence:** Send a signed `GET /project/{id}/delete`
+using a verified unused numeric project ID, and a signed non-GET/HEAD
+write canary with disposable data. Require HTTP 502 and a matching load
+balancer request log for each denial. Correlate the exact hostname,
+method, path, and a unique non-secret User-Agent for each probe.
+Require `jsonPayload.enforcedSecurityPolicy.outcome="DENY"`,
+`jsonPayload.enforcedSecurityPolicy.name` equal to `snowman` on the
+primary or `snowman-predns` on pre-DNS,
+`jsonPayload.enforcedSecurityPolicy.priority=10`, and
+`jsonPayload.statusDetails="denied_by_security_policy"`. A 502 by itself
+does not prove that Cloud Armor enforced this rule. Keep routine writers
+and CI paused and the fence in place if either log is missing or differs.
 
 Keep maintenance on, Quartz off, both routes unchanged,
 and routine Liquibase runs, client writes and CI paused. For each step,
@@ -4909,15 +4941,21 @@ if a plan or live check does not match the step.
    of the HTTP checks here. For a return from DC in either the staging
    rehearsal or production, once each applicable API hostname reaches
    its Cloud Run policy and serves the verified non-maintenance revision,
-   send a signed non-GET/HEAD write canary on a harmless path and a signed
-   `GET /user/{id}` for a known authorized record. Require HTTP 502 for
-   the write and HTTP 200 with the expected record for the GET. On the
-   primary hostname, correlate the write with the priority-10 Cloud
-   Armor denial in the load-balancer log. On pre-DNS, which has request
-   logging disabled, record the HTTP results with the live policy check.
-   A hostname still routed to DC cannot exercise this policy. If either
-   check fails, stop with routine writes and CI paused. Keep the return
-   deny active through all shift and post-switch checks.
+   collect the priority-10 log evidence above on the primary and
+   configured pre-DNS hostnames. Also require a signed
+   `GET /user/{id}` on each to return HTTP 200 with the expected record.
+   A hostname still routed to DC cannot exercise the Cloud Run policy.
+   Pre-DNS request logging is normally off. Before the probes, verify the
+   password-query exclusions above cover the load balancer on all
+   applicable sinks; keep routine traffic paused. Temporarily enable
+   full logging on the pre-DNS backend with
+   `gcloud compute backend-services update snowman-predns --global --project="$PROJECT_ID" --enable-logging --logging-sample-rate=1.0`
+   and describe the backend to verify it. After the probes, even if a
+   check fails, restore the Terraform setting with the same update
+   command using `--no-enable-logging` in place of both logging options,
+   and verify logging is disabled again before any further Terraform apply.
+   If any check fails, stop with routine writes and CI paused. Keep the
+   return deny active through all shift and post-switch checks.
 
 #### Rebuild reverse replication for the return target
 

@@ -406,10 +406,13 @@ first, then apply the dependent connector and revision changes. Verify
 the new maintenance pin and both workloads' login access to the adopted
 instance only before changing the edge policy. Before removing the forced
 deny, verify the live priority-10 write deny alongside it. After removing
-the forced deny, require a `return_api_read_only` Cloud Armor 502 for a
-signed write canary and HTTP 200 for a signed GET in staging and
-production once the verified non-maintenance revision is serving. For
-PITR, run these canaries through the primary hostname only. On the healthy-DC
+the forced deny, require HTTP 502 and matching load-balancer logs for
+both a signed project-delete GET and a signed non-GET write. Verify
+`DENY`, the expected policy (`snowman` or `snowman-predns`), priority 10,
+and `denied_by_security_policy`. During return, collect both logs on the
+primary and configured pre-DNS hostnames; for PITR, use the primary only.
+Require HTTP 200 for an ordinary signed GET once the verified
+non-maintenance revision is serving. On the healthy-DC
 path, a signed GET still returns maintenance HTTP 503 between forced-deny
 removal and recovery revision rollout. If the writer canary POST gets no
 response, restore the deny, drain in-flight writes, and redo the exact-name
@@ -535,6 +538,9 @@ routes still serve DC, end the snooze immediately. Do not wait for passing
 signed-in reads on abort. If a read fails, page on-call and escalate. Public
 uptime and DC API backend 5xx remain unsnoozed.
 
+If retiring after Cloud Run-only PITR, clear `pitr_cloud_run_only` in
+the same saved plan that closes the rollback window and sets
+`reverse_replica_retired = true`. Stop if it changes Cloud Run or the URL map.
 After the rollback window closes and DC failback resources and migration
 controls are cleared, `reverse_replica_retired = true` permits normal API and
 Quartz operation without a live reverse channel. The Cloud Run SLOs,
