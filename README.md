@@ -171,7 +171,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/87441ee97e99b49f049f97e28898c94bcd0d3115/.github/workflows/cloud-run-deploy.yml) are merged.
+executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/4ed361653ed2ce8ff60ceae4884fe24104b4ee8c/.github/workflows/cloud-run-deploy.yml) are merged.
 
 For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L520-L645),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
@@ -211,7 +211,10 @@ the separate job-scoped execution reader to verify the completion record.
 CI does not read either live Liquibase job configuration; the executor
 owns the live-job and idle-execution checks before updating the image.
 It rejects an execution whose container environment differs from the reviewed
-job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`. Only then does the
+job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`, or whose retry
+limit differs from the reviewed zero. On the first live staging execution,
+confirm the execution response explicitly reports `maxRetries: 0`; an omitted
+field also blocks resume. Only then does the
 app deployer roll out the app. The operator's Liquibase timeout does not count
 against CI's rollout budget.
 
