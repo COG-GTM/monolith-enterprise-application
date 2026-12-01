@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
 import org.springframework.stereotype.Component;
@@ -53,16 +54,20 @@ public class DomainEventAdapter implements DomainEventPublisher, DomainEventPort
             return;
         }
         final DomainEventDTO domainEventDTO = DomainEventDTOConverter.convertToDomainEventDTO(event);
-        taskExecutor.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    sendDomainEvent(domainEventDTO);
-                } catch (RuntimeException e) {
-                    LOGGER.warn("Could not publish domain event {}: {}", domainEventDTO, e.getMessage());
+        try {
+            taskExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        sendDomainEvent(domainEventDTO);
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Could not publish domain event {}: {}", domainEventDTO, e.getMessage());
+                    }
                 }
-            }
-        });
+            });
+        } catch (TaskRejectedException e) {
+            LOGGER.warn("Domain event queue full, dropping {}", domainEventDTO);
+        }
     }
 
     @Override

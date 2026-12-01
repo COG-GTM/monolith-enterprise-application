@@ -13,6 +13,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.core.task.SyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.jms.core.JmsTemplate;
 import org.mockito.internal.util.reflection.Whitebox;
 
@@ -109,5 +111,17 @@ public class DomainEventAdapterUTest {
         adapter.publish(new DomainEvent("user", DomainEvent.Type.DELETED, 3));
 
         assertNull(consumer.receive(500));
+    }
+
+    @Test
+    public void publishDoesNotFailCallerWhenEventQueueIsFull() {
+        Whitebox.setInternalState(adapter, "taskExecutor", new TaskExecutor() {
+            @Override
+            public void execute(Runnable task) {
+                throw new TaskRejectedException("queue full");
+            }
+        });
+
+        adapter.publish(new DomainEvent("user", DomainEvent.Type.DELETED, 3));
     }
 }
