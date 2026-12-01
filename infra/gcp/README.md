@@ -190,7 +190,9 @@ before starting DMS. Do not run a full apply during migration.
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
    traffic, so it does not detect outages with no requests. Review incidents in
-   Cloud Monitoring and attach an on-call notification channel before cutover.
+   Cloud Monitoring. Before cutover, set `notification_channels` to the on-call
+   channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
+   and apply the configuration; the default empty list sends no notifications.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.

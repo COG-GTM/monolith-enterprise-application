@@ -50,6 +50,12 @@ variable "domain" {
   type        = string
 }
 
+variable "notification_channels" {
+  description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
+  type        = list(string)
+  default     = []
+}
+
 variable "additional_certificate_domains" {
   description = "Extra hostnames to keep attached to the HTTPS proxy while preparing or draining a hostname cutover."
   type        = set(string)

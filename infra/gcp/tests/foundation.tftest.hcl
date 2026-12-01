@@ -451,6 +451,7 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
+    notification_channels = ["projects/snowman-test/notificationChannels/123"]
     dc_failback = {
       ip_address   = "10.80.2.25"
       port         = 8090
@@ -512,6 +513,11 @@ run "failback_switches_only_the_existing_uptime_route" {
       one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0
     )
     error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
+  }
+
+  assert {
+    condition     = toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
+    error_message = "The Cloud Run API backend alert must use the configured notification channels."
   }
 }
 

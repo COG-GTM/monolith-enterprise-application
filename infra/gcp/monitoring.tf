@@ -41,9 +41,10 @@ resource "google_monitoring_uptime_check_config" "health" {
 }
 
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
-  display_name = "Snowman Cloud Run API backend 5xx"
-  combiner     = "OR"
-  enabled      = true
+  display_name          = "Snowman Cloud Run API backend 5xx"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = var.notification_channels
 
   conditions {
     display_name = "5xx responses on the Cloud Run API backend"
