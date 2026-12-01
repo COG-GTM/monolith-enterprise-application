@@ -102,6 +102,19 @@ data "archive_file" "iap_probe" {
   }
 }
 
+locals {
+  base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  # The archive provider emits hex MD5; each 12-bit chunk maps to two Base64 characters.
+  iap_probe_archive_base64md5 = {
+    for key, archive in data.archive_file.iap_probe : key => "${join("", [
+      for chunk in regexall("...", "${archive.output_md5}0") : format("%s%s",
+        substr(local.base64_alphabet, floor(parseint(chunk, 16) / 64), 1),
+        substr(local.base64_alphabet, parseint(chunk, 16) % 64, 1),
+      )
+    ])}=="
+  }
+}
+
 resource "google_storage_bucket" "iap_probe" {
   for_each                    = local.iap_probe
   name                        = "${var.project_id}-${local.iap_probe_name}"
@@ -132,10 +145,18 @@ resource "google_project_iam_member" "iap_probe_staged_source" {
 }
 
 resource "google_storage_bucket_object" "iap_probe" {
-  for_each = local.iap_probe
-  name     = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
-  bucket   = google_storage_bucket.iap_probe[each.key].name
-  source   = data.archive_file.iap_probe[each.key].output_path
+  for_each       = local.iap_probe
+  name           = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
+  bucket         = google_storage_bucket.iap_probe[each.key].name
+  source         = data.archive_file.iap_probe[each.key].output_path
+  source_md5hash = local.iap_probe_archive_base64md5[each.key]
+
+  lifecycle {
+    postcondition {
+      condition     = self.md5hash == local.iap_probe_archive_base64md5[each.key]
+      error_message = "The uploaded signed-in probe source ZIP does not match the planned archive checksum. Regenerate and review the plan before building the probe."
+    }
+  }
 }
 
 resource "time_sleep" "iap_probe_build_iam" {

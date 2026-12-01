@@ -144,6 +144,8 @@ exist before the first build, a conditional grant allows reads only under
 each probe function's object prefix in that specific bucket. The account
 is not granted write access to the Snowman app image repository or access
 to unrelated objects.
+The source upload checks the stored ZIP's checksum against the saved plan
+before either function can build from its pinned object generation.
 Without both inputs, only the existing `/health` probe runs. Terraform
 requires both inputs before enabling a DC verification hostname. Native
 uptime-check OIDC cannot set this custom audience.
@@ -2038,8 +2040,11 @@ policy if configured. A service following latest can serve the maintenance
 revision as soon as it is ready. Keep public uptime and DC alerts active.
 [End the snooze](#end-the-freeze-snooze) after the post-DNS signed-in checks
 pass and the configured probe's paging is attached, or immediately if
-cutover is abandoned. If abandoning cutover returns DNS to the legacy
-listener, keep or restore the probe's empty channel list before reverting DNS.
+cutover is abandoned. If aborting the first cutover requires reverting
+DNS to the legacy listener, clear `iap_synthetic_probe_dns_handoff_verified`
+and restore `iap_synthetic_probe_paging_enabled = false` before reverting
+DNS. Do not clear the handoff attestation for failback or return through
+the load balancer.
 Inventory all Cloud Run revisions that can reach the promoted
 primary, including prestarted, tagged, and minimum-instance revisions.
 Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
@@ -2302,12 +2307,15 @@ When following #92's release guide for **DC failback**, use this branch's
 monitoring gates. Require a fresh passing **Snowman signed-in IAP read**
 result on the main hostname before the freeze if configured, except when
 a Cloud Run outage forces failback; record the reason in that case.
+For either failback path, verify the live main signed-in probe policy is
+enabled and has every approved on-call channel before freezing writes.
 Immediately before entering maintenance, activate a time-boxed snooze for
 Cloud Run API backend 5xx, the four SLO burn policies, and the main-host
 probe policy if configured. Keep public `/health` and DC API backend 5xx paging unsnoozed.
 After API cutover, require a fresh passing result from the same paging
 monitor on the primary hostname now served by DC, plus a successful signed-in read
-by an ordinary caller on the primary hostname, then end the snooze.
+by an ordinary caller on the primary hostname. Reverify the probe policy's
+live channel attachments before ending the snooze.
 If failback is aborted, end it before the route rollback. A later
 [return to Cloud Run](#return-traffic-to-cloud-run) has its own recovery checks.
 
@@ -2654,10 +2662,12 @@ If failback is aborted, end it before the route rollback. A later
    If the main signed-in probe is configured, require a fresh passing
    monitor result sampled after the DNS checks pass and normal Cloud Run
    traffic is serving. With the cutover snooze still active, set
-   `iap_synthetic_probe_paging_enabled = true` and review and apply a saved
+   `iap_synthetic_probe_dns_handoff_verified = true` and
+   `iap_synthetic_probe_paging_enabled = true`. Review and apply a saved
    plan that only attaches the approved notification channels to the main
    signed-in read policy. Verify those channels on the live policy and
-   retain the setting for normal operations. Do not end the cutover
+   retain both settings for normal operations, failback, return, and
+   recovery. Do not end the cutover
    snooze until paging is attached and the remaining cutover checks pass.
    End the announced read outage only after these signed-in checks pass.
    Configure programmatic writers to use their verified IAP clients on the
@@ -3179,9 +3189,12 @@ backend and stop if anyone other than the canary principal has access.
    planned failback, to the live main hostname backed by Cloud Run. For each
    read require HTTP 200 and app-info JSON with an integer `id` and a string
    or null `version`, without following redirects. Also require a fresh passing
-   **Snowman signed-in IAP read** result on the main hostname. If a Cloud Run
+   **Snowman signed-in IAP read** result on the main hostname. Verify the
+   live main signed-in probe policy is enabled and lists every approved
+   on-call channel. If a Cloud Run
    outage forces failback, skip only the Cloud Run read and fresh main-host
-   result, and record why. Do not probe the maintenance revision, which
+   result, and record why. The outage does not waive the live paging policy
+   check. Do not probe the maintenance revision, which
    returns HTTP 503 with `Retry-After: 60` on `/app/info`. If any required
    preflight check fails, stop before
    creating the snooze, entering Cloud Run maintenance, or freezing writes.
@@ -3483,7 +3496,9 @@ backend and stop if anyone other than the canary principal has access.
    serve authenticated API requests from DC. If the paging probe is configured,
    confirm it gets HTTP 200 and app-info JSON from the primary hostname
    now routed to DC, and require a fresh passing **Snowman signed-in IAP
-   read** result sampled after routing takes effect. Keep the
+   read** result sampled after routing takes effect. Verify the live
+   probe policy is still enabled with every approved on-call channel
+   before ending the snooze. Keep the
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
@@ -4997,6 +5012,8 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    and the write deny before ending the snoozes. Require a fresh passing
    uptime result, a manual signed-in GET /app/info from each production
    API caller, and a fresh passing main-host monitor result if configured.
+   If configured, also verify the live probe policy is enabled with every
+   approved on-call channel before ending the snoozes.
    If any of these post-switch checks fails after traffic follows latest,
    keep writers frozen and the Cloud Run write deny enabled. Verify that
    the [maintenance snooze](#create-a-maintenance-snooze) is active and

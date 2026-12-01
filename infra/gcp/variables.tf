@@ -680,6 +680,25 @@ variable "iap_synthetic_probe_paging_enabled" {
   type        = bool
   default     = true
   nullable    = false
+
+  validation {
+    condition = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !(
+      var.iap_synthetic_probe_dns_handoff_verified || try(var.dc_failback.route_api, false) ||
+      var.forced_failback_fence || var.cloud_sql_failback_fence || var.return_api_read_only ||
+      var.pitr_cloud_run_only || var.reverse_replica_retired
+      ) || (
+      var.iap_synthetic_probe_paging_enabled && length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    )
+    error_message = "Enable paging with non-empty on-call channels for the production signed-in IAP probe after DNS handoff and during failback, return, or recovery."
+  }
+}
+
+variable "iap_synthetic_probe_dns_handoff_verified" {
+  description = "Attest that primary DNS points to the IAP load balancer and the signed-in probe passes. Retain after first cutover, including during DC failback and return."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "manage_app_iap_settings" {

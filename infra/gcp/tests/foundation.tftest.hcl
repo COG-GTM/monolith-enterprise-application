@@ -583,11 +583,37 @@ run "monitor_signed_in_iap_read" {
   }
 }
 
+run "reject_upload_with_mismatched_probe_source_checksum" {
+  command   = apply
+  state_key = "mismatched_probe_archive"
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  }
+
+  plan_options {
+    target = [google_storage_bucket_object.iap_probe["read"]]
+  }
+
+  override_resource {
+    target = google_storage_bucket_object.iap_probe["read"]
+    values = { md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  expect_failures = [google_storage_bucket_object.iap_probe["read"]]
+}
+
 run "defer_signed_in_iap_paging_before_dns_cutover" {
   command = plan
 
   variables {
     deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    maintenance_mode                          = false
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
@@ -620,6 +646,92 @@ run "defer_signed_in_iap_paging_before_dns_cutover" {
     ])
     error_message = "Deferring signed-in probe paging must not detach other policies' notification channels."
   }
+}
+
+run "reject_muted_signed_in_probe_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
+run "reject_missing_signed_in_probe_channels_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    notification_channels                     = []
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
+}
+
+run "attach_signed_in_probe_channels_after_dns_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = true
+    iap_synthetic_probe_paging_enabled        = true
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      toset(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == toset(var.notification_channels)
+    )
+    error_message = "The live probe policy must have the approved on-call channels after handoff."
+  }
+}
+
+run "reject_muted_signed_in_probe_on_production_dc_route" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_paging_enabled        = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      route_health            = true
+      route_api               = true
+      api_read_only           = true
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  expect_failures = [var.iap_synthetic_probe_paging_enabled]
 }
 
 run "reject_cross_project_synthetic_probe_email" {
@@ -3850,7 +3962,13 @@ run "configure_signed_in_dc_verification" {
   override_resource {
     target          = google_storage_bucket_object.iap_probe["read"]
     override_during = plan
-    values          = { generation = 1735689600123456 }
+    values          = { generation = 1735689600123456, md5hash = "1B2M2Y8AsgTpgAmY7PhCfg==" }
+  }
+
+  override_data {
+    target          = data.archive_file.iap_probe["read"]
+    override_during = plan
+    values          = { output_md5 = "d41d8cd98f00b204e9800998ecf8427e" }
   }
 
   override_resource {
@@ -4025,6 +4143,11 @@ run "configure_signed_in_dc_verification" {
   assert {
     condition     = one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     error_message = "Enabling DC verification must not retarget the signed-in synthetic read from the main API."
+  }
+
+  assert {
+    condition     = google_storage_bucket_object.iap_probe["read"].source_md5hash == "1B2M2Y8AsgTpgAmY7PhCfg=="
+    error_message = "Configure the provider with the planned archive MD5 encoded as Base64."
   }
 
   assert {
