@@ -28,7 +28,9 @@ dedicated same-project runtime identity supplied through the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
 identity access only to exact `/app/info` on the main IAP backend and on the
 optional DC verification backend, where Cloud Armor allows only GET on that
-path. The monitor continues to target the main API hostname.
+path. The main monitor targets the main API hostname; with DC verification
+configured, a second monitor uses the same source and identity to check the
+DC hostname without paging.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
@@ -100,6 +102,8 @@ is introduced. The Terraform applying identity needs project Role Administrator
 role. The build account has only log entry creation at project scope; its
 Artifact Registry Writer and Storage Object Viewer grants are scoped to the
 dedicated probe image repository and probe source bucket, respectively.
+A conditional grant also permits reads of only the probe-function objects
+in the Google-managed staging bucket created during deployment.
 Access to staging Slack and bot
 configuration needs confirmation before enabling delivery.
 
@@ -125,12 +129,12 @@ During health-only failback the public probe reports DC readiness, while the
 IAP-protected API still goes to the Quartz-off Cloud Run revision. Public
 uptime paging stays enabled during drain and DC startup: `/health` still
 uses Cloud Run until DC passes its Quartz recovery, direct health, canary
-write, and IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
+write, and both hosts' IAP checks. Use the Quartz-off revision from PR #89 `b3b6c95` or later and
 confirm older revisions and in-flight Quartz jobs have drained before
 starting DC. The IAP synthetic read checks Cloud Run at the main hostname until
-API cutback. The optional DC `GET /app/info` route does not retarget the
-monitor. The pre-handoff DC IAP check is the foundation runbook's
-authenticated `GET /user/USER_ID`, not the synthetic read. API burn alerts and
+API cutback. Check fresh results from both monitors, then follow the pre-handoff
+runbook to verify authenticated `GET /app/info` on both hosts as the probe
+account and `GET /user/USER_ID` on DC as an authorized caller. API burn alerts and
 the Cloud Run p95 alert stay active. A green public probe
 does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
 to the same on-call channels. It depends on API traffic, not on the probe, and

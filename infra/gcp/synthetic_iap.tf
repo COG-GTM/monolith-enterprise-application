@@ -1,6 +1,11 @@
 locals {
   iap_probe      = var.iap_programmatic_client_id == null || var.iap_synthetic_probe_service_account_email == null ? toset([]) : toset(["read"])
   iap_probe_name = "snowman-iap-probe"
+  iap_probe_hosts = length(local.iap_probe) == 0 ? {} : merge(
+    { read = lower(var.domain) },
+    local.dc_verification_domain == null ? {} : { dc = local.dc_verification_domain },
+  )
+  iap_probe_names = { read = local.iap_probe_name, dc = "${local.iap_probe_name}-dc" }
 }
 
 resource "google_project_service" "iap_probe" {
@@ -89,6 +94,18 @@ resource "google_storage_bucket_iam_member" "iap_probe_build" {
   member   = google_service_account.iap_probe_build[each.key].member
 }
 
+resource "google_project_iam_member" "iap_probe_staged_source" {
+  for_each = local.iap_probe_hosts
+  project  = var.project_id
+  role     = "roles/storage.objectViewer"
+  member   = google_service_account.iap_probe_build["read"].member
+
+  condition {
+    title      = "${local.iap_probe_names[each.key]}-staged-source"
+    expression = "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-${data.google_project.iap_programmatic_access[0].number}-${var.region}/objects/${local.iap_probe_names[each.key]}/')"
+  }
+}
+
 resource "google_storage_bucket_object" "iap_probe" {
   for_each = local.iap_probe
   name     = "${data.archive_file.iap_probe[each.key].output_sha256}.zip"
@@ -97,20 +114,20 @@ resource "google_storage_bucket_object" "iap_probe" {
 }
 
 resource "google_cloudfunctions2_function" "iap_probe" {
-  for_each = local.iap_probe
-  name     = local.iap_probe_name
+  for_each = local.iap_probe_hosts
+  name     = local.iap_probe_names[each.key]
   location = var.region
 
   build_config {
     runtime           = "nodejs22"
     entry_point       = "snowmanIapRead"
-    service_account   = google_service_account.iap_probe_build[each.key].name
-    docker_repository = google_artifact_registry_repository.iap_probe[each.key].id
+    service_account   = google_service_account.iap_probe_build["read"].name
+    docker_repository = google_artifact_registry_repository.iap_probe["read"].id
 
     source {
       storage_source {
-        bucket = google_storage_bucket_object.iap_probe[each.key].bucket
-        object = google_storage_bucket_object.iap_probe[each.key].name
+        bucket = google_storage_bucket_object.iap_probe["read"].bucket
+        object = google_storage_bucket_object.iap_probe["read"].name
       }
     }
   }
@@ -122,7 +139,7 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     timeout_seconds       = 20
     environment_variables = {
       IAP_AUDIENCE = var.iap_programmatic_client_id
-      IAP_READ_URL = "https://${lower(var.domain)}${local.synthetic_probe_path}"
+      IAP_READ_URL = "https://${each.value}${local.synthetic_probe_path}"
     }
   }
 
@@ -133,12 +150,13 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     google_project_iam_member.iap_probe_build,
     google_artifact_registry_repository_iam_member.iap_probe_build,
     google_storage_bucket_iam_member.iap_probe_build,
+    google_project_iam_member.iap_probe_staged_source,
   ]
 }
 
 resource "google_monitoring_uptime_check_config" "iap_probe" {
-  for_each     = local.iap_probe
-  display_name = "Snowman signed-in IAP read"
+  for_each     = local.iap_probe_hosts
+  display_name = each.key == "read" ? "Snowman signed-in IAP read" : "Snowman signed-in IAP read (DC verification)"
   timeout      = "30s"
   period       = "60s"
 
@@ -150,7 +168,9 @@ resource "google_monitoring_uptime_check_config" "iap_probe" {
 
   depends_on = [
     google_iap_settings.app_programmatic_access,
+    google_iap_settings.dc_programmatic_access,
     google_iap_web_backend_service_iam_member.synthetic_probe,
+    google_iap_web_backend_service_iam_member.dc_synthetic_probe,
     google_project_service.foundation["monitoring.googleapis.com"],
     google_compute_global_forwarding_rule.https,
   ]
@@ -184,6 +204,6 @@ resource "google_monitoring_alert_policy" "iap_probe" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "The signed-in GET ${local.synthetic_probe_path} through the main HTTPS hostname failed or stopped reporting. This probe does not target the DC verification hostname. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant for this exact path; for 5xx, check the backend serving the main API and its database. Do not share tokens or response bodies."
+    content   = "The signed-in GET ${local.synthetic_probe_path} through the main HTTPS hostname failed or stopped reporting. The DC verification monitor is separate and does not page. Compare with the separate public /health check. Inspect Snowman signed-in IAP read execution logs in project `${var.project_id}`: a redirect or HTTP 401/403 suggests checking the registered programmatic OAuth client ID and the probe account's IAP grant for this exact path; for 5xx, check the backend serving the main API and its database. Do not share tokens or response bodies."
   }
 }

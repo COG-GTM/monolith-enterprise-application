@@ -33,7 +33,7 @@ remains behind IAP. The health alert opens when two or more checker locations fa
 for two minutes. During health-only failback the probe follows the same URL to
 the DC while the Quartz-off Cloud Run revision still serves protected traffic.
 During drain and DC startup, `/health` stays on Cloud Run. Move it only after
-DC passes its Quartz recovery, direct health, canary write, and IAP checks,
+DC passes its Quartz recovery, direct health, canary write, and both hosts' IAP checks,
 without pausing uptime paging. If post-switch verification fails, restore
 `/health` to the healthy Quartz-off Cloud Run revision and confirm public
 uptime before retrying. A green DC probe does not prove that the Cloud Run API is
@@ -87,8 +87,12 @@ Project IAM Admin alone does not grant these permissions. Terraform keeps
 the custom role even when the probe is disabled, but grants it only when
 both inputs are set. The role grants only log entry creation at project scope.
 The build account can write to the dedicated `snowman-iap-probe` Docker
-repository and read the probe source bucket; it is not granted write access
-to the Snowman app image repository or read access to unrelated buckets.
+repository and read the probe source bucket. Cloud Functions stages source
+in a Google-managed bucket during deployment. Because that bucket may not
+exist before the first build, a conditional grant allows reads only under
+each probe function's object prefix in that specific bucket. The account
+is not granted write access to the Snowman app image repository or access
+to unrelated objects.
 Without both inputs, only the existing `/health` probe
 runs. Native uptime-check OIDC cannot set this custom audience.
 
@@ -109,13 +113,14 @@ The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;
 the absence of a Cloud Run API burn alert is not evidence of DC health. Until
-API cutback, the signed-in monitor checks Cloud Run at the main hostname. The
-optional DC grant does not retarget it: the DC verification hostname can serve
-`GET /app/info` when the account is configured, but the monitor does not use
-that hostname. Before moving `/health`, verify DC IAP using
-the failback runbook's authenticated `GET /user/USER_ID` on the verification
-hostname, not the signed-in monitor. The health-only switch does not require
-any change to the probe's IAP grants.
+API cutback, the main signed-in monitor checks Cloud Run at the main hostname.
+With a DC verification hostname configured, **Snowman signed-in IAP read (DC
+verification)** uses the same identity and audience to call `GET /app/info`
+on that hostname each minute. The DC check does not page; failures are expected
+while DC is offline. Before moving `/health`, check fresh results from both
+monitors and complete the runbook's separate IAP checks, including direct
+probe-account reads on both hosts and the authorized `GET /user/USER_ID` on DC.
+The health-only switch does not require any change to the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
@@ -157,10 +162,15 @@ DNS/TLS, app, database and Slack destination are ready:
 
 1. Review the real plan and provision staging after approval. Deploy the
    [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
-   before the outage drill: it returns HTTP 503 when MySQL is down. Verify
+   before the outage drill: it returns HTTP 503 when MySQL is down. Terraform
+   registers the workload IAM database users at staging bootstrap or after DMS
+   promotion; a MySQL administrator must apply the SQL grants before any
+   Liquibase run. Verify
    external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
    In staging, verify the deployed synthetic function can mint the token,
-   reach `GET /app/info` through IAP, and report a passing result. Temporarily
+   reach `GET /app/info` through IAP, and report a passing result. Confirm the
+   build can fetch its staged source and publish to the dedicated repository,
+   and verify the DC-specific result once that backend is ready. Temporarily
    revoke only the probe account's IAP grant to confirm check failure and
    notification delivery, then restore it and confirm recovery. Offline tests
    cannot verify the function build or invocation, real token minting, IAP
@@ -796,6 +806,11 @@ traffic switch to provision the verification hostname.
    HTTP 200 and an application-info JSON response from each host without
    following redirects. If either read fails, stop and leave public
    `/health` on Cloud Run.
+
+   In Cloud Monitoring, also confirm passing results for **Snowman signed-in
+   IAP read** and **Snowman signed-in IAP read (DC verification)** sampled after
+   the DC app and IAP routes were ready. A passing main monitor does not
+   establish that the DC read passed.
 
    Once the Quartz recovery, DC health, canary and both hosts' IAP checks pass, set
    `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.

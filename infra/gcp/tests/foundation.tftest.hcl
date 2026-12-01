@@ -100,7 +100,8 @@ run "programmatic_iap_is_opt_in" {
       length(google_project_iam_member.iap_probe_build) == 0 &&
       length(google_artifact_registry_repository.iap_probe) == 0 &&
       length(google_artifact_registry_repository_iam_member.iap_probe_build) == 0 &&
-      length(google_storage_bucket_iam_member.iap_probe_build) == 0
+      length(google_storage_bucket_iam_member.iap_probe_build) == 0 &&
+      length(google_project_iam_member.iap_probe_staged_source) == 0
     )
     error_message = "Preserve the custom build role without granting it when the probe is disabled."
   }
@@ -270,9 +271,12 @@ run "monitor_signed_in_iap_read" {
       one(one(one(google_cloudfunctions2_function.iap_probe["read"].build_config).source).storage_source).bucket == google_storage_bucket.iap_probe["read"].name &&
       google_storage_bucket_iam_member.iap_probe_build["read"].bucket == google_storage_bucket.iap_probe["read"].name &&
       google_storage_bucket_iam_member.iap_probe_build["read"].role == "roles/storage.objectViewer" &&
-      google_storage_bucket_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member
+      google_storage_bucket_iam_member.iap_probe_build["read"].member == google_service_account.iap_probe_build["read"].member &&
+      google_project_iam_member.iap_probe_staged_source["read"].role == "roles/storage.objectViewer" &&
+      google_project_iam_member.iap_probe_staged_source["read"].member == google_service_account.iap_probe_build["read"].member &&
+      one(google_project_iam_member.iap_probe_staged_source["read"].condition).expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-123456789012-us-central1/objects/snowman-iap-probe/')"
     )
-    error_message = "Grant the builder object reads only on the bucket that holds the probe source."
+    error_message = "Grant object reads on the probe source bucket and limit reads on the managed staging bucket to this function's objects."
   }
 
   assert {
@@ -292,6 +296,7 @@ run "monitor_signed_in_iap_read" {
     condition = (
       one(one(google_monitoring_uptime_check_config.iap_probe["read"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["read"].id &&
       google_monitoring_uptime_check_config.iap_probe["read"].period == "60s" &&
+      toset(keys(google_monitoring_uptime_check_config.iap_probe)) == toset(["read"]) &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
     error_message = "Run the synthetic function every minute alongside the separate /health check."
@@ -1619,6 +1624,12 @@ run "configure_signed_in_dc_verification" {
   }
 
   override_resource {
+    target          = google_cloudfunctions2_function.iap_probe["dc"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe-dc" }
+  }
+
+  override_resource {
     target          = google_compute_backend_service.dc_verification[0]
     override_during = plan
     values = {
@@ -1750,6 +1761,22 @@ run "configure_signed_in_dc_verification" {
   assert {
     condition     = one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     error_message = "Enabling DC verification must not retarget the signed-in synthetic read from the main API."
+  }
+
+  assert {
+    condition = (
+      google_cloudfunctions2_function.iap_probe["dc"].name == "snowman-iap-probe-dc" &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).environment_variables == tomap({
+        IAP_READ_URL = "https://verify.snowman.example.org/app/info"
+        IAP_AUDIENCE = output.iap_programmatic_client_id
+      }) &&
+      one(google_cloudfunctions2_function.iap_probe["dc"].service_config).service_account_email == var.iap_synthetic_probe_service_account_email &&
+      one(one(google_monitoring_uptime_check_config.iap_probe["dc"].synthetic_monitor).cloud_function_v2).name == google_cloudfunctions2_function.iap_probe["dc"].id &&
+      google_monitoring_uptime_check_config.iap_probe["dc"].period == "60s" &&
+      toset(keys(google_monitoring_alert_policy.iap_probe)) == toset(["read"]) &&
+      one(google_project_iam_member.iap_probe_staged_source["dc"].condition).expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-123456789012-us-central1/objects/snowman-iap-probe-dc/')"
+    )
+    error_message = "Monitor the DC read with the existing IAP identity and narrowly scoped build access, without paging for DC verification."
   }
 }
 
