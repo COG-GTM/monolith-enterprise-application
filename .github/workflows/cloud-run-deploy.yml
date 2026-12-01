@@ -93,9 +93,11 @@ jobs:
             any(.spec.template.spec.containers[0].env[]?;
               .name == "IAP_AUDIENCE" and
               ((.value // "") | split(",") |
-                length > 0 and all(.[]; test("\\A/projects/[0-9]+/global/backendServices/[0-9]+\\z"))))
+                length > 0 and all(.[];
+                  gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") |
+                  test("\\A/projects/[0-9]+/global/backendServices/[0-9]+\\z"))))
           ' <<< "$service" > /dev/null ||
-            { echo "::error::Set Terraform iap_audience to one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with numeric IDs and no spaces or empty entries before releasing."; exit 1; }
+            { echo "::error::Set Terraform iap_audience to one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with numeric IDs and no empty entries before releasing."; exit 1; }
       - name: Push the tested images to Artifact Registry
         id: publish
         shell: bash

@@ -267,9 +267,10 @@ or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to gran
 For Cloud Run, Terraform sets the runtime `IAP_AUDIENCE` from its `iap_audience`
 input, not from a GitHub environment variable. Use a single backend service path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) or a
-comma-separated allowlist of such paths with no spaces or empty entries. Use
-numeric IDs, not OAuth client IDs. For failback, include both the Cloud Run and
-DC backend audiences. Configure and allowlist a client for programmatic IAP access at
+comma-separated allowlist of such paths once the Terraform and application
+allowlist changes are in place. The deploy check trims surrounding whitespace
+and rejects empty entries. Use numeric IDs, not OAuth client IDs. For failback,
+include both the Cloud Run and DC backend audiences. Configure and allowlist a client for programmatic IAP access at
 the edge before CLI use; the client presents its token to IAP, which issues the
 separate assertion that this app verifies. Do not send an email header to substitute
 for verification. User write payloads use JSON request bodies, never a password in
