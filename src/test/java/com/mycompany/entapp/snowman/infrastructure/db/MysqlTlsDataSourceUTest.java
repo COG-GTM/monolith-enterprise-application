@@ -8,14 +8,55 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class MysqlTlsDataSourceUTest {
+
+    @Test
+    public void clientCheckoutBoundsAnUnlimitedSocketTimeoutAndRestoresItOnReturn() throws Exception {
+        var networkTimeout = new AtomicInteger();
+        var physicalConnection = mock(Connection.class);
+        when(physicalConnection.getNetworkTimeout()).thenAnswer(call -> networkTimeout.get());
+        when(physicalConnection.isValid(anyInt())).thenReturn(true);
+        when(physicalConnection.getAutoCommit()).thenReturn(true);
+        doAnswer(call -> {
+            networkTimeout.set(call.getArgument(1));
+            return null;
+        }).when(physicalConnection).setNetworkTimeout(any(), anyInt());
+        var backing = mock(DataSource.class);
+        when(backing.getConnection()).thenReturn(physicalConnection);
+
+        try (var pool = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman?socketTimeout=0")) {
+            pool.setMaximumPoolSize(1);
+            pool.setDataSource(backing);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+            ClientLookupDeadline.call(deadline, () -> {
+                try (var connection = pool.getConnection()) {
+                    assertTrue(connection.getNetworkTimeout() > 0 && connection.getNetworkTimeout() <= 6500);
+                }
+                assertEquals(0, networkTimeout.get());
+                return null;
+            });
+            try (var connection = pool.getConnection()) {
+                assertEquals(0, connection.getNetworkTimeout());
+            }
+        }
+    }
 
     @Test
     public void springDatabaseStartupNamesTheMissingSetting() {

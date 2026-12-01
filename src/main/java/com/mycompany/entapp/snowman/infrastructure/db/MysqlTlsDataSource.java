@@ -3,6 +3,9 @@ package com.mycompany.entapp.snowman.infrastructure.db;
 import com.mysql.cj.conf.PropertyKey;
 import com.zaxxer.hikari.HikariDataSource;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+
 public class MysqlTlsDataSource extends HikariDataSource {
 
     private static final long MAX_POOL_ACQUISITION_MS = 3000;
@@ -22,6 +25,22 @@ public class MysqlTlsDataSource extends HikariDataSource {
     public void setConnectionTimeout(long timeoutMs) {
         super.setConnectionTimeout(timeoutMs == 0 ? MAX_POOL_ACQUISITION_MS
             : Math.min(timeoutMs, MAX_POOL_ACQUISITION_MS));
+    }
+
+    @Override
+    public Connection getConnection() throws SQLException {
+        Connection connection = super.getConnection();
+        try {
+            ClientLookupDeadline.applyNetworkTimeout(connection);
+            return connection;
+        } catch (SQLException | RuntimeException e) {
+            try {
+                connection.close();
+            } catch (SQLException closeFailure) {
+                e.addSuppressed(closeFailure);
+            }
+            throw e;
+        }
     }
 
     @Override

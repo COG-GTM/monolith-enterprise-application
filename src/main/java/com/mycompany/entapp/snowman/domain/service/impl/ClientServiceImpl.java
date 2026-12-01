@@ -13,6 +13,7 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.db.ClientLookupDeadline;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import jakarta.annotation.PreDestroy;
@@ -155,7 +156,7 @@ public class ClientServiceImpl implements ClientService {
     private Client lookupClient(int clientId, long deadline) {
         Future<Client> lookup;
         try {
-            lookup = clientLookups.submit(() -> clientRepository.getClient(clientId));
+            lookup = clientLookups.submit(() -> ClientLookupDeadline.call(deadline, () -> clientRepository.getClient(clientId)));
         } catch (RejectedExecutionException e) {
             throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
         }
