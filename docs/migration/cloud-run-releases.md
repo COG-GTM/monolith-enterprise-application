@@ -523,7 +523,10 @@ the corresponding project number. Do not proceed unless resume succeeds.
    before releasing the production job.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/e17e3d8f596523dd292e9fe01ac5beec4c7250fc/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
-   on DC MySQL before the DMS full dump starts. Backfill only existing
+   on DC MySQL before the DMS full dump starts. Pass the
+   [legacy user-delete block gate](../../README.md#legacy-user-delete-block-gate)
+   before any production backfill and before deploying the hardened DC build.
+   Backfill only existing
    `/user` callers, using their verified IAP subjects. Complete this before deploying the
    hardened DC build. Apply Quartz schema validation (008) in that same
    window. Before freezing writes, query `information_schema.COLUMNS`

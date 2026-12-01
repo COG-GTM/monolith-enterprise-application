@@ -445,7 +445,7 @@ MySQL always goes through the same TLS check as the app, regardless of
 `-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
 JDBC service provider on the Maven classpath; no driver override is needed.
 
-For Cloud SQL, use a reviewed forward changeset through CI's fixed
+For Cloud SQL, use a reviewed forward changeset through the guarded fixed
 Liquibase `update` job. If data was lost, use
 [PITR during the rollback window](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [PITR after DC retirement](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement).
@@ -654,10 +654,13 @@ Before the DMS full dump starts and before deploying the hardened build on
 DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 `user.iap_subject` (007), and Quartz schema validation (008). It validates the
 eleven named Quartz JobStore base tables, including exact primary-key
-columns and order, signed numeric types, string widths, and BLOB capacity;
+columns and order, signed numeric types, string widths, BLOB capacity,
+nullability, and extra required columns without defaults;
 other `QRTZ_`-prefixed tables and views
-do not block it. Resolve any incompatibilities in those JobStore tables
-and backfill `user.iap_subject` only for existing `/user` callers with
+do not block it. Resolve any incompatibilities in those JobStore tables.
+Pass the [legacy user-delete block gate](#legacy-user-delete-block-gate)
+before the `user.iap_subject` backfill and the hardened DC rollout. Backfill
+only for existing `/user` callers with
 verified owner mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
 even when ownership enforcement is off. Identify callers that read `/user`
@@ -676,13 +679,14 @@ budget in DC mode. An unsigned `POST /user/update` returns an empty
 HTTP 500 before lookup only with ownership enforcement off; hardened DC
 returns HTTP 401. With ownership enforcement off, unsigned
 `DELETE /user/{id}/delete` returns an empty HTTP 200 for bound, unbound,
-and missing users. It deletes only an unbound row and leaves bindings
-intact. On Cloud Run, every path except
+and missing users. It never looks up or deletes a row or changes bindings.
+On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
 run the hardened build behind the verification hostname alongside the
-old listener. On the DC TLS listener host, set
+old listener. Keep existing routes on legacy Jetty except for the blocked
+`/user` deletes. On the DC TLS listener host, set
 `HTTP_BIND_ADDRESS=127.0.0.1` and forward to the Jetty loopback port.
 The listener must overwrite `X-Forwarded-Proto` with `https` and
 `X-Forwarded-Host` with the validated public authority, including any
@@ -1133,7 +1137,12 @@ Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values a
 
 All `/user` reads require a verified Google-signed IAP assertion. With
 `USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
-before request bodies are parsed. When enforcement applies, reads, updates,
+before request bodies are parsed. On DC with enforcement disabled, an
+unsigned, valid `POST /user/update` returns HTTP 500 without looking up
+the user, matching the legacy status for both existing and missing IDs.
+Unsigned deletes return an empty HTTP 200 whether the user is unbound,
+bound, or missing. They do not look up or delete a row and never change bindings.
+When enforcement applies, reads, updates,
 and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
@@ -1193,9 +1202,34 @@ empty keys and key text inside other parameter values in the logs.
 Do not proceed with the first backend apply while an applicable exclusion
 still filters by HTTP status or misses a supported encoding.
 
+#### Legacy user-delete block gate
+
+After applying 007 and **before any production `iap_subject` backfill**,
+deny the legacy `/user/{id}/delete` route at the DC TLS listener on all
+methods and for every hostname that can reach legacy Jetty. Match the
+normalized path, including any configured prefix or alternate form that
+legacy would accept. Keep all other legacy writes on legacy Jetty until
+the normal production freeze. If callers can reach the legacy Jetty port
+without passing this policy, restrict direct access and route them through
+the protected listener; do not backfill while a bypass remains.
+
+Once the block is installed, seed a disposable bound user in the DC
+database and record its ID and subject. Without IAP credentials, send
+`DELETE /user/{id}/delete` for that ID through the public DC hostname
+over HTTPS. Require the listener's configured denial and a matching log
+showing no dispatch to legacy Jetty. Query DC MySQL by that exact ID and
+verify the row and subject are unchanged. Repeat for any other ingress
+to the legacy listener, confirm direct access cannot bypass the rule, and
+remove the disposable row through an authorized DBA session. If any
+result is missing or inconclusive, leave the deny in place and stop before
+backfill. Do not reopen this route during a listener or application
+rollback: keep the deny (or take the legacy listener offline) while
+bindings exist. The 007 rollback can retain existing bindings.
+
 Apply Liquibase changeset 007 before deploying this version. Existing rows start
 unbound and are accessible only to allowlisted admins. To grant an owner access,
-have a database operator verify the account-to-record mapping against a trusted
+first pass the [legacy user-delete block gate](#legacy-user-delete-block-gate).
+Then have a database operator verify the account-to-record mapping against a trusted
 identity source and populate `user.iap_subject` for that record. Use the full
 verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
@@ -1380,7 +1414,10 @@ leave public uptime and DC alerts active.
 4. Keep Cloud Run in maintenance and DC MySQL read-only while Cloud Run
    writes drain, Cloud Run Quartz stops, and DC replication catches up through
    the last Cloud Run write. Keep verified public health on read-only DC
-   while revoking Cloud SQL access. Follow the [release runbook's Cloud SQL
+   while revoking Cloud SQL access. Record the exact Cloud SQL account grants,
+   including host parts and effective roles, and revoke and verify write and
+   DDL privileges on Cloud SQL, not DC. Audit the Cloud SQL GTID delta against
+   those revocations. Follow the [release runbook's Cloud SQL
    fence and binlog audit](docs/migration/cloud-run-releases.md#dc-failback)
    before removing the reverse-replication channel or allowing DC writes.
    With `read_only = ON`, all non-DBA writers still blocked, and API

@@ -101,7 +101,6 @@ public class UserRestEndpoint {
     public ResponseEntity<Void> deleteUser(@PathVariable int userId,
                                            @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) {
         if (UserIapInterceptor.isLegacyDcAccess(caller)) {
-            userService.deleteUnboundUser(userId);
             return ResponseEntity.ok().build();
         }
         boolean deleted = caller.admin()

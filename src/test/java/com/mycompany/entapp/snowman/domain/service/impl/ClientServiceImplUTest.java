@@ -191,6 +191,34 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void logsOnlyClientIdForReadCreateAndUpdate() throws Exception {
+        Client client = getClient();
+        client.setClientName("fixture client name");
+        client.setProjects(Set.of(new Project()));
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientRepository.clientExists(client.getId())).thenReturn(false, true);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
+        Level originalLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            logger.setLevel(Level.INFO);
+            assertSame(client, classUnderTest.getClient(client.getId()));
+            classUnderTest.createClient(client);
+            classUnderTest.updateClient(client);
+        } finally {
+            logger.setLevel(originalLevel);
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+
+        assertEquals(List.of("Looked up client ID 1", "Creating client ID 1", "Updating client ID 1"),
+            logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList());
+    }
+
+    @Test
     public void returnsLocalClientAndLogsOnlyActualRetriesWhenExhausted() throws Exception {
         Client client = getClient();
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);

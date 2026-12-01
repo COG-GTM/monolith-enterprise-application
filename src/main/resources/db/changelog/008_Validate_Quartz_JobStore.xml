@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary keys, column types, widths and nullability against changeset 006"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary keys, column types, widths, nullability and required extra columns against changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -129,10 +129,10 @@
                         ('QRTZ_BLOB_TRIGGERS', 'BLOB_DATA'), ('QRTZ_CALENDARS', 'CALENDAR')
                     )
             </sqlCheck>
-            <sqlCheck expectedResult="79">
-                SELECT COUNT(*) FROM information_schema.COLUMNS
-                WHERE TABLE_SCHEMA = DATABASE() AND (
-                    (IS_NULLABLE = 'YES' AND (
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (
+                    SELECT IS_NULLABLE, COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION,
+                    CASE WHEN (
                         (TABLE_NAME = 'QRTZ_JOB_DETAILS' AND COLUMN_NAME IN ('DESCRIPTION', 'JOB_DATA'))
                         OR (TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME IN ('DESCRIPTION', 'NEXT_FIRE_TIME',
                             'PREV_FIRE_TIME', 'PRIORITY', 'END_TIME', 'CALENDAR_NAME', 'MISFIRE_INSTR', 'JOB_DATA'))
@@ -143,12 +143,9 @@
                         OR (TABLE_NAME = 'QRTZ_BLOB_TRIGGERS' AND COLUMN_NAME = 'BLOB_DATA')
                         OR (TABLE_NAME = 'QRTZ_FIRED_TRIGGERS' AND COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP',
                             'IS_NONCONCURRENT', 'REQUESTS_RECOVERY'))
-                    ))
-                    OR (IS_NULLABLE = 'NO' AND (
-                        (COLUMN_NAME = 'SCHED_NAME' AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS',
-                            'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS',
-                            'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS', 'QRTZ_PAUSED_TRIGGER_GRPS',
-                            'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS'))
+                    ) THEN 'YES'
+                    WHEN (
+                        COLUMN_NAME = 'SCHED_NAME'
                         OR (COLUMN_NAME IN ('TRIGGER_NAME', 'TRIGGER_GROUP') AND TABLE_NAME IN (
                             'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS',
                             'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_FIRED_TRIGGERS'))
@@ -166,8 +163,17 @@
                         OR (TABLE_NAME = 'QRTZ_SCHEDULER_STATE' AND COLUMN_NAME IN ('INSTANCE_NAME',
                             'LAST_CHECKIN_TIME', 'CHECKIN_INTERVAL'))
                         OR (TABLE_NAME = 'QRTZ_LOCKS' AND COLUMN_NAME = 'LOCK_NAME')
-                    ))
-                )
+                    ) THEN 'NO'
+                    END AS expected_nullability
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS',
+                        'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS',
+                        'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS', 'QRTZ_PAUSED_TRIGGER_GRPS',
+                        'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
+                ) AS quartz_columns
+                WHERE NOT (IS_NULLABLE = expected_nullability)
+                    OR (expected_nullability IS NULL AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL
+                        AND EXTRA NOT LIKE '%auto_increment%' AND GENERATION_EXPRESSION = '')
             </sqlCheck>
             <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM (

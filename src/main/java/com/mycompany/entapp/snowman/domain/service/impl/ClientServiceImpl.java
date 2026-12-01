@@ -138,7 +138,7 @@ public class ClientServiceImpl implements ClientService {
     Client getClient(int clientId, long deadline) {
         Client client = lookupClient(clientId, deadline);
 
-        LOG.info("Retrieved client: {}", client);
+        LOG.info("Looked up client ID {}", clientId);
 
         if (client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
             if (deadline - System.nanoTime() > 0) {
@@ -495,7 +495,7 @@ public class ClientServiceImpl implements ClientService {
     @Transactional
     public void createClient(Client client) throws SnowmanException {
 
-        LOG.info("Creating client {}", client);
+        LOG.info("Creating client ID {}", client.getId());
 
         if (clientRepository.clientExists(client.getId())) {
             throw new SnowmanException("Client already exists");
@@ -508,7 +508,7 @@ public class ClientServiceImpl implements ClientService {
     @Transactional
     public void updateClient(Client client) throws SnowmanException {
 
-        LOG.info("Updating client {}", client);
+        LOG.info("Updating client ID {}", client.getId());
 
         if (!clientRepository.clientExists(client.getId())) {
             throw new SnowmanException("Client doesn't exists");
