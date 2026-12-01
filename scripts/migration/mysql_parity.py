@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import struct
@@ -10,10 +11,23 @@ import mysql.connector
 from mysql.connector import Error, errorcode
 
 
+def is_loopback(host):
+    if host.lower() in ("localhost", "localhost."):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def connect(prefix):
+    host = os.environ.get(f"{prefix}_HOST", "127.0.0.1")
     ca = os.environ.get(f"{prefix}_SSL_CA")
+    if not ca and not is_loopback(host) and os.environ.get(f"{prefix}_ALLOW_INSECURE") != "1":
+        raise ValueError(f"{prefix}_SSL_CA is required for a non-loopback host "
+                         f"unless {prefix}_ALLOW_INSECURE=1")
     return mysql.connector.connect(
-        host=os.environ.get(f"{prefix}_HOST", "127.0.0.1"),
+        host=host,
         port=int(os.environ.get(f"{prefix}_PORT", "3306")),
         database=os.environ.get(f"{prefix}_DATABASE", "snowman"),
         user=os.environ[f"{prefix}_USER"],
