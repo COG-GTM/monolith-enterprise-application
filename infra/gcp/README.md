@@ -122,17 +122,20 @@ or test real service behavior.
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
-  domain-restricted sharing policy:
+  policies for both domain-restricted sharing constraints:
 
   ```sh
   gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains \
     --project=PROJECT_ID --effective
+  gcloud org-policies describe iam.managed.allowedPolicyMembers \
+    --project=PROJECT_ID --effective
   ```
 
-  The effective policy for `constraints/iam.allowedPolicyMemberDomains` must
-  permit `allUsers` or the invoker grant will fail. If sharing is restricted to
-  specific domains, obtain an approved organization-policy exception or a
-  project-level override before applying. Keep ingress restricted to internal and
+  Neither the legacy constraint `iam.allowedPolicyMemberDomains` nor the managed
+  constraint `iam.managed.allowedPolicyMembers` can block `allUsers` without
+  causing the invoker grant to fail. If either blocks it, obtain an approved
+  organization-policy exception or project-level override before applying.
+  Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the configured hostname bypasses
   IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
