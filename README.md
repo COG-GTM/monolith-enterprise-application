@@ -135,6 +135,11 @@ Running update patches:
 mvn liquibase:update
 ```
 
+The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
+`JDBC_PASSWORD` when set. Unset values use the local defaults in
+`src/main/resources/db/liquibase.properties`. Explicit `-Dliquibase.*`
+connection settings still take precedence.
+
 And to rollback those particular patches:
 
 ```xml
