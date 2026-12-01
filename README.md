@@ -171,7 +171,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
+executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/9d08a4742b664bb8646a5927d639d6f03184a451/.github/workflows/cloud-run-deploy.yml) are merged.
 
 For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L520-L645),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
@@ -224,16 +224,22 @@ logins before enabling the fixed Liquibase jobs on the promoted instance.
 The scoped operator runs `snowman-liquibase-status` before production
 publication is approved. [Verify the retained manifest’s SHA-256 and compare
 its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L847-L870).
-Keep writes frozen and do not proceed if either check fails. After status
-and both manifest checks pass, set the protected production
-`APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
+Keep writes frozen and do not proceed if either check fails. Production uses
+the exact smoke-tested image archive attested by the successful same-commit
+staging resume and checks both the app and Liquibase digests against that
+attestation. For first cutover, CI verifies the live priority-10 denies on
+both the primary backend and the dedicated pre-DNS backend, whose deny is
+permanent. After status and both manifest checks pass, set the protected
+production `APPROVED_LIQUIBASE_DIGEST` to the tested digest from the same-commit staging
 resume summary (`sha256:` plus 64 lowercase hex digits), then approve.
 Once publication succeeds, the named operator
 runs the guarded `snowman-liquibase` update and verifies that only the
-already-recorded repeatable 008 reran. Record the publication run ID and
-attempt. For the pinned workflow, pass only the numeric run ID as
-`liquibase_publication_run` and the full update execution resource name
-as `liquibase_execution` to stage the app without shifting traffic.
+already-recorded repeatable 008 reran. Pass the successful publication as
+`run-ID/attempt` (for example, `12345/2`) in `liquibase_publication_run`
+and the full update execution resource name in `liquibase_execution` to
+stage the app without shifting traffic. Resume rejects execution volumes,
+mounts, environment, and other non-image container settings that differ
+from the reviewed Liquibase job.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
