@@ -100,6 +100,35 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void dispatcherServletRegistersTheMessagingProviderInitializer() throws Exception {
+        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        org.w3c.dom.Document webXml;
+        try (java.io.InputStream in = getClass().getResourceAsStream("/webapp/WEB-INF/web.xml")) {
+            webXml = factory.newDocumentBuilder().parse(in);
+        }
+        org.w3c.dom.NodeList servlets = webXml.getElementsByTagName("servlet");
+        String initializers = null;
+        for (int i = 0; i < servlets.getLength(); i++) {
+            org.w3c.dom.Element servlet = (org.w3c.dom.Element) servlets.item(i);
+            if (!"org.springframework.web.servlet.DispatcherServlet".equals(
+                    servlet.getElementsByTagName("servlet-class").item(0).getTextContent().trim())) {
+                continue;
+            }
+            org.w3c.dom.NodeList params = servlet.getElementsByTagName("init-param");
+            for (int j = 0; j < params.getLength(); j++) {
+                org.w3c.dom.Element param = (org.w3c.dom.Element) params.item(j);
+                if ("contextInitializerClasses".equals(
+                        param.getElementsByTagName("param-name").item(0).getTextContent().trim())) {
+                    initializers = param.getElementsByTagName("param-value").item(0).getTextContent();
+                }
+            }
+        }
+        assertTrue("DispatcherServlet must register MessagingProviderInitializer, got " + initializers,
+            initializers != null && List.of(initializers.split("[,;\\s]+")).contains(MessagingProviderInitializer.class.getName()));
+    }
+
+    @Test
     public void rejectsSpringProfileNamingTheOtherTransport() {
         GenericXmlApplicationContext context = new GenericXmlApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
