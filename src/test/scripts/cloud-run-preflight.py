@@ -92,11 +92,17 @@ class CloudRunPreflightTest(unittest.TestCase):
         script = self.workflow_script("Audit release approval variable scopes")
         mock = """
         gh() {
+          if [[ "$1" == api && "$2" == "repos/test/snowman/environments/$TARGET/variables/"* ]]; then
+            printf '%s\\n' "$2" >> "$CALLS"
+            echo 'gh: HTTP 404' >&2
+            return 1
+          fi
           [[ "$1 $2 $3" == "api --paginate --slurp" ]] || return 1
           printf '%s\\n' "$4" >> "$CALLS"
           case "$4" in
             "repos/test/snowman/actions/variables?per_page=30") response=$REPO_VARIABLES ;;
             "repos/test/snowman/actions/organization-variables?per_page=30") response=$ORG_VARIABLES ;;
+            "repos/test/snowman/environments/$TARGET/variables?per_page=30") response=$ENV_VARIABLES ;;
             *) return 1 ;;
           esac
           if [[ "$response" == 404 || "$response" == 403 ]]; then
@@ -133,18 +139,80 @@ class CloudRunPreflightTest(unittest.TestCase):
             for target in ("staging", "production"):
                 with self.subTest(target=target, error=error), tempfile.TemporaryDirectory() as temp:
                     call_log = Path(temp) / "calls"
+                    output = Path(temp) / "environment"
                     result = subprocess.run(
                         ["bash", "-eo", "pipefail", "-c", mock + script],
                         env={**os.environ, "TARGET": target, "GH_TOKEN": token, "GITHUB_REPOSITORY": "test/snowman",
-                             "REPO_VARIABLES": json.dumps(repo), "ORG_VARIABLES": json.dumps(org), "CALLS": str(call_log)},
+                             "REPO_VARIABLES": json.dumps(repo), "ORG_VARIABLES": json.dumps(org), "CALLS": str(call_log),
+                             "ENV_VARIABLES": json.dumps(empty), "GITHUB_ENV": str(output),
+                             "FIRST_CUTOVER": "false", "PREPARE_DC_RETURN": "false"},
                         capture_output=True, text=True,
                     )
-                    self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
-                    self.assertIn(error, result.stdout)
+                    expected_error = error
+                    expected_calls = calls
+                    if not error:
+                        endpoint = f"repos/test/snowman/environments/{target}/variables"
+                        expected_calls = [*calls, endpoint + "?per_page=30"]
+                        if target == "production":
+                            # Missing required production approval fails even with empty inventory.
+                            expected_calls.append(endpoint + "/APPROVED_LIQUIBASE_DIGEST")
+                            expected_error = "Cannot read APPROVED_LIQUIBASE_DIGEST"
+                    self.assertEqual(result.returncode, int(bool(expected_error)), result.stdout + result.stderr)
+                    self.assertIn(expected_error, result.stdout)
                     if not token:
                         self.assertIn(f"protected {target} environment", result.stdout)
                     self.assertNotIn("do-not-log", result.stdout + result.stderr)
-                    self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], calls)
+                    self.assertEqual(call_log.read_text().splitlines() if call_log.exists() else [], expected_calls)
+
+    def test_approval_values_come_from_the_environment_api(self):
+        script = self.workflow_script("Audit release approval variable scopes")
+        mock = """
+        gh() {
+          case "$*" in
+            "api --paginate --slurp repos/test/snowman/actions/"*) echo '[{"total_count":0,"variables":[]}]' ;;
+            "api --paginate --slurp repos/test/snowman/environments/production/variables?per_page=30")
+              jq -c '[{total_count:length, variables:keys | map({name:.})}]' <<< "$ENV_VALUES" ;;
+            "api repos/test/snowman/environments/production/variables/"*)
+              printf '%s\\n' "${2##*/}" >> "$CALLS"
+              jq -ec --arg name "${2##*/}" 'select(has($name)) | {name:$name, value:.[$name]}' <<< "$ENV_VALUES" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        digest, complete, drain, iam, predns = (
+            "APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
+            "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
+            "PREDNS_BACKEND_IAP_AUDIENCE",
+        )
+        audience = "/projects/1/global/backendServices/3"
+        for first, returning, values, error in (
+            (True, False, {digest: APP_DIGEST, drain: "maintenance-pin", predns: audience}, ""),
+            (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
+            (False, True, {complete: "true", iam: "project/region/service"}, ""),
+            (True, False, {digest: APP_DIGEST}, drain),
+            (False, False, {digest: APP_DIGEST}, complete),
+            (False, True, {complete: "true"}, iam),
+            (False, False, {complete: "true"}, digest),
+            (False, False, {digest: APP_DIGEST, complete: "true", predns: "bad\nFORGED=1"}, predns),
+            (False, False, {digest: "", complete: "true"}, digest),
+        ):
+            with self.subTest(first=first, returning=returning, error=error), tempfile.TemporaryDirectory() as temp:
+                output, calls = Path(temp) / "environment", Path(temp) / "calls"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam, predns), "stale-queued-value"),
+                         "TARGET": "production", "GH_TOKEN": "mock-token", "GITHUB_REPOSITORY": "test/snowman",
+                         "GITHUB_ENV": str(output), "CALLS": str(calls), "ENV_VALUES": json.dumps(values),
+                         "FIRST_CUTOVER": str(first).lower(), "PREPARE_DC_RETURN": str(returning).lower()},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
+                if error:
+                    self.assertIn(f"Cannot read {error}", result.stdout)
+                else:
+                    self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
+                                     {name: values.get(name, "") for name in (digest, complete, drain, iam, predns)})
+                    self.assertEqual(set(calls.read_text().splitlines()), set(values))
 
     def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
                       iap_enabled=True, project="snowman-test", maintenance=None, project_number="1",

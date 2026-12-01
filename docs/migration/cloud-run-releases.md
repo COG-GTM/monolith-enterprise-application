@@ -36,10 +36,12 @@ Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `PREDNS_BACKEND_IAP_AUDIENCE` for
 environment scope. In each protected GitHub environment (`staging` and
 `production`), set `VARIABLE_SCOPE_AUDIT_TOKEN` to an expiring fine-grained
-token restricted to this repository with **Variables: read**. Do not set a
+token restricted to this repository with **Variables: read** and
+**Environments: read**. Do not set a
 repository or organization secret by that name. Have a designated owner
 rotate each environment's secret before expiry and revoke the old token.
 The standard workflow token cannot request the Variables permission.
+Update existing audit tokens to include Environments read before releasing.
 
 Before authenticating to GCP, both environments list all pages of the repository
 variables and [organization variables available to this repository](https://docs.github.com/en/rest/actions/variables#list-repository-organization-variables).
@@ -50,6 +52,12 @@ names means they are absent at that scope. A collision, missing token, or
 incomplete response blocks the deployment. Neither list documents HTTP 404 as
 an empty scope, and GitHub can return 404 when a token lacks access, so
 an HTTP 404 also blocks the deployment. The audit
+then lists the target environment's variables and fetches protected values
+individually from that environment's API, rather than using queued
+workflow values. Missing required values, or unreadable values listed
+in the environment, block deployment. Optional values can be absent
+only when the environment inventory succeeds.
+The scope audit
 does not see organization variables that are not shared with this repository,
 lock variable settings after the check, or enforce an org-wide policy.
 Operators must keep the reserved names out of broader scopes, restrict who
@@ -341,11 +349,12 @@ all Cloud Run services. Do not grant organization policy access to CI.
    on a serving Snowman revision with the exact main and pre-DNS audiences
    for its environment and no DC audiences. If production still runs the
    placeholder, rehearse this on the first Snowman staging bootstrap
-   revision with both staging IAP backends configured. Send authenticated
+   deployment with both staging IAP backends configured. Send authenticated
    `GET /user/{id}` as an approved owner through each backend, require HTTP
    200 for that owner's row, and verify both responses reached the intended
    revision. Use a database where that disposable fixture is available and
-   temporarily take the staging revision out of maintenance for the check.
+   roll out a staging revision with maintenance off through Terraform for
+   the check, as in the transition to regular staging traffic.
    If a Snowman revision already serves production, perform the same
    proof there before freezing. If production was still on the placeholder,
    repeat the proof on its first serving Snowman API revision before writer

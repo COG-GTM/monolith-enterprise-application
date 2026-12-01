@@ -132,7 +132,7 @@ and is never uploaded as a release artifact.
 Before enabling deployment, add the `VARIABLE_SCOPE_AUDIT_TOKEN` secret
 to each protected GitHub environment, `staging` and `production`, including
 before the first staging bootstrap. Follow the [release setup and token
-permissions](docs/migration/cloud-run-releases.md#github-environment-configuration).
+permissions](docs/migration/cloud-run-releases.md#github-and-gcp-configuration).
 
 Before approving a normal production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment

@@ -50,16 +50,12 @@ jobs:
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
       RETURN_VERIFICATION_JOB: snowman-return-verification
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
-      PREDNS_BACKEND_IAP_AUDIENCE: ${{ vars.PREDNS_BACKEND_IAP_AUDIENCE }}
       TARGET: ${{ inputs.target }}
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
       VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
       STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
       BOOTSTRAP_IMAGE: us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
-      CLOUD_RUN_CUTOVER_COMPLETE: ${{ vars.CLOUD_RUN_CUTOVER_COMPLETE }}
-      CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
-      CLOUD_RUN_RETURN_IAM_VERIFIED: ${{ vars.CLOUD_RUN_RETURN_IAM_VERIFIED }}
     steps:
       - name: Audit release approval variable scopes
         shell: bash
@@ -70,22 +66,28 @@ jobs:
             echo "::error::Set VARIABLE_SCOPE_AUDIT_TOKEN in the protected $TARGET environment."
             exit 1
           fi
-          for endpoint in variables organization-variables; do
-            if ! conflicts=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/$endpoint?per_page=30" |
-              jq -er '
+          protected=(
+            APPROVED_LIQUIBASE_DIGEST
+            CLOUD_RUN_CUTOVER_COMPLETE
+            CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
+            CLOUD_RUN_RETURN_IAM_VERIFIED
+            PREDNS_BACKEND_IAP_AUDIENCE
+          )
+          protected_json=$(printf '%s\n' "${protected[@]}" | jq -R . | jq -s .)
+          variable_names() {
+            gh api --paginate --slurp "$1?per_page=30" |
+              jq -ec '
                 if length > 0 and all(.[]; (.total_count | type == "number") and
                   (.variables | type == "array" and all(.[]; (.name | type == "string")))) and
                   ((map(.variables | length) | add) as $count | all(.[]; .total_count == $count))
-                then [.[].variables[].name | ascii_upcase | select(IN(
-                  "APPROVED_LIQUIBASE_DIGEST",
-                  "CLOUD_RUN_CUTOVER_COMPLETE",
-                  "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED",
-                  "CLOUD_RUN_RETURN_IAM_VERIFIED",
-                  "PREDNS_BACKEND_IAP_AUDIENCE"
-                ))] | unique | join(", ")
+                then [.[].variables[].name | ascii_upcase] | unique
                 else error("incomplete or malformed variable inventory")
                 end
-              '); then
+              '
+          }
+          for endpoint in variables organization-variables; do
+            if ! conflicts=$(variable_names "repos/$GITHUB_REPOSITORY/actions/$endpoint" |
+              jq -er --argjson reserved "$protected_json" 'map(select(. as $name | $reserved | index($name))) | join(", ")'); then
               echo "::error::Cannot audit $endpoint for $TARGET approval variables. Check the audit token and its repository Variables read permission."
               exit 1
             fi
@@ -93,6 +95,37 @@ jobs:
               echo "::error::Remove $conflicts from $endpoint scope; these names are reserved for protected environments."
               exit 1
             fi
+          done
+          [[ "$TARGET" == staging || "$TARGET" == production ]] || exit 1
+          environment_endpoint="repos/$GITHUB_REPOSITORY/environments/$TARGET/variables"
+          if ! names=$(variable_names "$environment_endpoint"); then
+            echo "::error::Cannot list variables in the protected $TARGET environment. Check the audit token's repository Environments read permission."
+            exit 1
+          fi
+          for name in "${protected[@]}"; do
+            required=false
+            case "$name" in
+              APPROVED_LIQUIBASE_DIGEST)
+                if [[ "$TARGET" == production && "$PREPARE_DC_RETURN" != true ]]; then required=true; fi ;;
+              CLOUD_RUN_CUTOVER_COMPLETE)
+                if [[ "$TARGET" == production && "$FIRST_CUTOVER" != true ]]; then required=true; fi ;;
+              CLOUD_RUN_CUTOVER_DRAIN_VERIFIED)
+                if [[ "$TARGET" == production && "$FIRST_CUTOVER" == true ]]; then required=true; fi ;;
+              CLOUD_RUN_RETURN_IAM_VERIFIED)
+                if [[ "$PREPARE_DC_RETURN" == true ]]; then required=true; fi ;;
+            esac
+            value=
+            if [[ "$required" == true ]] || jq -e --arg name "$name" 'index($name) != null' <<< "$names" > /dev/null; then
+              if ! value=$(gh api "$environment_endpoint/$name" |
+                jq -er --arg name "$name" '
+                  select(.name == $name) | .value |
+                  select(type == "string" and length > 0 and (test("[[:cntrl:]]") | not))
+                '); then
+                echo "::error::Cannot read $name from the protected $TARGET environment or its value is empty or malformed."
+                exit 1
+              fi
+            fi
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done
       - name: Reject stale releases
         env:
@@ -462,7 +495,6 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          APPROVED_LIQUIBASE_DIGEST: ${{ vars.APPROVED_LIQUIBASE_DIGEST }}
           LIQUIBASE_IMAGE: ${{ steps.publish.outputs.liquibase }}
         run: |
           if [[ "$TARGET" == production ]]; then
