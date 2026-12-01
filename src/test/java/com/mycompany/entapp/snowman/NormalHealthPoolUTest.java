@@ -8,6 +8,8 @@ import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import org.quartz.Scheduler;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.web.context.support.XmlWebApplicationContext;
@@ -17,9 +19,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -28,8 +33,58 @@ import static org.mockito.Mockito.when;
 
 public class NormalHealthPoolUTest {
 
+    @Rule
+    public TemporaryFolder files = new TemporaryFolder();
+
     @Test
     public void healthChecksTheDatabaseWhileTheOnlyApiConnectionIsHeld() throws Exception {
+        runNormalHealthProbe("snowman", null, null);
+    }
+
+    @Test
+    public void normalHealthReportsRevisionOnSuccessAndFailure() throws Exception {
+        runNormalHealthProbe("snowman", "snowman-00042-normal", "snowman-00042-normal");
+    }
+
+    @Test
+    public void normalHealthOmitsRevisionWithoutANonblankService() throws Exception {
+        runNormalHealthProbe(null, "snowman-00042-normal", null);
+        runNormalHealthProbe(" ", "snowman-00042-normal", null);
+    }
+
+    private void runNormalHealthProbe(String service, String revision, String expectedRevision) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Path output = files.newFile().toPath();
+        var command = new ProcessBuilder(java, "-cp", classpath, NormalHealthProbe.class.getName(),
+            expectedRevision == null ? "" : expectedRevision)
+            .redirectErrorStream(true).redirectOutput(output.toFile());
+        var env = command.environment();
+        env.remove("K_SERVICE");
+        if (service != null) {
+            env.put("K_SERVICE", service);
+        }
+        env.put("MAINTENANCE_MODE", "false");
+        env.remove("K_REVISION");
+        if (revision != null) {
+            env.put("K_REVISION", revision);
+        }
+        var process = command.start();
+        try {
+            assertTrue("Normal health probe timed out", process.waitFor(35, TimeUnit.SECONDS));
+            assertEquals(Files.readString(output), 0, process.exitValue());
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    public static class NormalHealthProbe {
+        public static void main(String[] args) throws Exception {
+            checkNormalHealthPool(args[0].isEmpty() ? null : args[0]);
+        }
+    }
+
+    private static void checkNormalHealthPool(String revision) throws Exception {
         String url = "jdbc:h2:mem:normal_health_pool;MODE=MySQL;NON_KEYWORDS=USER";
         try (var db = DriverManager.getConnection(url, "sa", "fixture");
                 var statement = db.createStatement();
@@ -75,12 +130,12 @@ public class NormalHealthPoolUTest {
                 try {
                     assertEquals(1, mainPool.getHikariPoolMXBean().getActiveConnections());
                     assertEquals(0, mainPool.getHikariPoolMXBean().getIdleConnections());
-                    assertHealth(client, request, 200, "{\"status\":\"UP\"}");
+                    assertHealth(client, request, 200, "UP", revision);
 
                     statement.execute("SHUTDOWN");
                     Thread.sleep(1100);
                     assertEquals(1, mainPool.getHikariPoolMXBean().getActiveConnections());
-                    assertHealth(client, request, 503, "{\"status\":\"DOWN\"}");
+                    assertHealth(client, request, 503, "DOWN", revision);
                 } finally {
                     mainPool.evictConnection(held);
                 }
@@ -90,9 +145,11 @@ public class NormalHealthPoolUTest {
         }
     }
 
-    private static void assertHealth(HttpClient client, HttpRequest request, int status, String body) throws Exception {
+    private static void assertHealth(HttpClient client, HttpRequest request, int status, String health,
+            String revision) throws Exception {
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(response.body(), status, response.statusCode());
+        String body = "{\"status\":\"" + health + "\"" + (revision == null ? "" : ",\"revision\":\"" + revision + "\"") + "}";
         assertEquals(body, response.body());
     }
 }

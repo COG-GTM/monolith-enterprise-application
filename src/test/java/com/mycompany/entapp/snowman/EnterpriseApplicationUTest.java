@@ -199,11 +199,17 @@ public class EnterpriseApplicationUTest {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var connector = Pattern.compile("Started ServerConnector[^\n]*\\{[^{}]*:(\\d+)\\}");
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table", "blank-revision"}) {
+        for (String scenario : new String[]{"quartz-off", "quartz-on", "missing-probe-table", "blank-revision",
+                "revision-only", "blank-service"}) {
             boolean healthy = !"missing-probe-table".equals(scenario);
             boolean testAudiences = "quartz-off".equals(scenario);
+            String service = switch (scenario) {
+                case "revision-only" -> null;
+                case "blank-service" -> " ";
+                default -> "snowman";
+            };
             String revision = switch (scenario) {
-                case "quartz-off", "missing-probe-table" -> "snowman-00042-test";
+                case "quartz-off", "missing-probe-table", "revision-only", "blank-service" -> "snowman-00042-test";
                 case "blank-revision" -> " ";
                 default -> null;
             };
@@ -220,7 +226,10 @@ public class EnterpriseApplicationUTest {
                 env.put("IAP_AUDIENCE", "primary, pre-dns");
                 env.put("TEST_IAP_JWKS", new JWKSet(signingKey.toPublicJWK()).toString());
             }
-            env.put("K_SERVICE", "snowman");
+            env.remove("K_SERVICE");
+            if (service != null) {
+                env.put("K_SERVICE", service);
+            }
             env.remove("K_REVISION");
             if (revision != null) {
                 env.put("K_REVISION", revision);
@@ -248,14 +257,17 @@ public class EnterpriseApplicationUTest {
                 }
                 assertTrue(Files.readString(output), port > 0);
                 String expectedHealth = "{\"status\":\"" + (healthy ? "UP" : "DOWN") + "\""
-                    + (revision == null || revision.isBlank() ? "" : ",\"revision\":\"" + revision + "\"") + "}";
+                    + (service == null || service.isBlank() || revision == null || revision.isBlank()
+                        ? "" : ",\"revision\":\"" + revision + "\"") + "}";
                 for (String path : new String[]{"/health", "/health/"}) {
                     assertMaintenanceResponse(client, port, "GET", path, healthy ? 200 : 503, expectedHealth);
                 }
-                assertMaintenanceResponse(client, port, "POST", "/user/update", 401, "");
-                assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 401, "");
-                assertMaintenanceResponse(client, port, "DELETE", "/client/1", 401, "");
-                assertMaintenanceResponse(client, port, "GET", "/client/1", 401, "");
+                if (service != null) {
+                    assertMaintenanceResponse(client, port, "POST", "/user/update", 401, "");
+                    assertMaintenanceResponse(client, port, "DELETE", "/project/1/delete", 401, "");
+                    assertMaintenanceResponse(client, port, "DELETE", "/client/1", 401, "");
+                    assertMaintenanceResponse(client, port, "GET", "/client/1", 401, "");
+                }
                 assertMaintenanceResponse(client, port, "GET", "/app/info", 503, "{\"status\":\"DRAINED\"}");
                 if (testAudiences) {
                     for (String audience : new String[]{"primary", "pre-dns", "wrong"}) {

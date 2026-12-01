@@ -1575,10 +1575,11 @@ These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
 accepts a string or null `version`.
-The fixed job sends one `/app/info` read with no IAP assertion. With the
-#89 `f301969` application behavior, it uses one slot from the shared `API_UNSIGNED_MAX_CONCURRENT_READS` limit
-(default four, shared with unsigned `/project` reads); `/health` and
-signed reads do not use a slot. Run only one verifier execution at a time.
+The fixed job sends one `/app/info` read with no IAP assertion. That is
+within the default four-request unsigned-read budget shared by
+`/app/info` and `/project` in DC mode; the tagged Cloud Run
+`/app/info` endpoint, signed reads and `/health` are exempt from that
+DC budget in #89 `f301969`. Run only one verifier execution at a time.
 HTTP 503 fails the execution; the pinned verifier does not retry the
 request. If logs confirm a 503, leave the tag, public routes and write
 fences unchanged, confirm the execution has finished, and let competing

@@ -120,12 +120,12 @@ public class ClientRestEndpointUTest {
     @Test
     public void unrelatedSqlFailureIsNotMappedTo503() {
         var failure = new IllegalStateException(new SQLException("Missing table", "42S02", 1146));
-        when(service.getLocalClient(1)).thenThrow(failure);
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> endpoint.getClientInfo(1, null)));
+        when(service.getClient(1)).thenThrow(failure);
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> endpoint.getClientInfo(1)));
     }
 
     private void expect503(SQLException failure) throws Exception {
-        when(service.getLocalClient(1)).thenThrow(new IllegalStateException(failure));
+        when(service.getClient(1)).thenThrow(new IllegalStateException(failure));
         MockMvcBuilders.standaloneSetup(endpoint).build().perform(get("/client/1"))
             .andExpect(status().isServiceUnavailable());
     }

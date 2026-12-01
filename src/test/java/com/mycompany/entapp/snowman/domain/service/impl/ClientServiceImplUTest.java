@@ -16,8 +16,6 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -145,7 +143,7 @@ public class ClientServiceImplUTest {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("client-system-test", settings));
         context.registerBean(HttpClient.class, () -> clientSystemHttpClient);
         context.registerBean(ClientRepository.class, () -> clientRepository);
-        context.registerBean(ClientServiceImpl.class);
+        context.register(ClientServiceImpl.class);
         return context;
     }
 
@@ -378,7 +376,8 @@ public class ClientServiceImplUTest {
         Mockito.when(clientRepository.getClient(2)).thenReturn(client);
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+            .build();
         var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
         var callers = Executors.newFixedThreadPool(5);
         try {
@@ -413,6 +412,7 @@ public class ClientServiceImplUTest {
         }
     }
 
+
     @Test
     public void rejectsExcessProjectEnrichmentsImmediatelyWhileAdmittedRequestsComplete() throws Exception {
         assertProjectEnrichmentLimit(4);
@@ -443,7 +443,6 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
-            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
             .build();
         var callers = Executors.newFixedThreadPool(limit);
         try {
@@ -561,7 +560,6 @@ public class ClientServiceImplUTest {
         var endpoint = new ClientRestEndpoint();
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
-            .defaultRequest(get("/").requestAttr(UserIapInterceptor.CALLER_ATTRIBUTE, new IapIdentity.Caller("fixture", false)))
             .build();
         var callers = Executors.newFixedThreadPool(limit + 1);
         try {

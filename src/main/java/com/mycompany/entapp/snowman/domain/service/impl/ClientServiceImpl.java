@@ -13,6 +13,7 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.db.ClientLookupDeadline;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
@@ -67,7 +68,6 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
-    private static final int MAX_DB_LOOKUP_WORKERS = 16;
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
     private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
     static final int MAX_WAITERS_PER_PROJECT_FLIGHT = 8;
@@ -106,7 +106,7 @@ public class ClientServiceImpl implements ClientService {
 
     @Value("${jdbc.maximumPoolSize:10}")
     void setLookupWorkers(int maximumPoolSize) {
-        int workers = Math.min(maximumPoolSize, MAX_DB_LOOKUP_WORKERS);
+        int workers = Math.min(maximumPoolSize, UnsignedApiReadBudget.MAX_LOOKUP_WORKERS);
         if (workers < clientLookups.getCorePoolSize()) {
             clientLookups.setCorePoolSize(workers);
         }
@@ -175,11 +175,6 @@ public class ClientServiceImpl implements ClientService {
     @Override
     public Client getClient(int clientId) {
         return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
-    }
-
-    @Override
-    public Client getLocalClient(int clientId) {
-        return lookupClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
     }
 
     Client getClient(int clientId, long deadline) {

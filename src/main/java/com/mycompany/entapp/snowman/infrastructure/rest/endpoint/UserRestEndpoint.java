@@ -87,6 +87,9 @@ public class UserRestEndpoint {
     @RequestMapping(value = "/update", method = RequestMethod.POST, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Void> updateExistingUser(@Valid @RequestBody UserResource userResource,
                                                     @RequestAttribute(UserIapInterceptor.CALLER_ATTRIBUTE) IapIdentity.Caller caller) {
+        if (UserIapInterceptor.isLegacyDcAccess(caller)) {
+            return ResponseEntity.internalServerError().build();
+        }
         User existing = findAuthorizedUser(userResource.getUserId(), caller);
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         user.setIapSubject(existing.getIapSubject());

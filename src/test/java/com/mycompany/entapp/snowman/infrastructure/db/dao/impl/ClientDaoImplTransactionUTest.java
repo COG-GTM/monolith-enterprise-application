@@ -277,10 +277,6 @@ public class ClientDaoImplTransactionUTest {
                 return CompletableFuture.completedFuture(response);
             });
 
-        var localClient = clientService.getLocalClient(client.getId());
-        assertEquals(client.getId(), localClient.getId());
-        assertTrue(localClient.getProjects().isEmpty());
-        verifyNoInteractions(httpClient);
         assertEquals("Remote project", clientService.getClient(client.getId()).getProjects().iterator().next().getProjectTitle());
         verify(httpClient).sendAsync(any(HttpRequest.class), any());
     }

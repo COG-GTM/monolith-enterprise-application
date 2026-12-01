@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
 import re
+from select import select
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
@@ -51,7 +52,7 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def expect(method, path, expected, *, retry_after=None, **kwargs):
+def expect(method, path, expected, *, retry_after=None, cache_control=None, **kwargs):
     status, body, headers = request(method, path, **kwargs)
     if path.startswith("/user/"):
         check(not re.search(rb'"password"\s*:', body) and USER_PASSWORD_FIXTURE.encode() not in body,
@@ -59,6 +60,8 @@ def expect(method, path, expected, *, retry_after=None, **kwargs):
     check(status == expected, f"{method} {path}: expected {expected}, got {status}: {body[:500]!r}")
     if retry_after is not None:
         check(headers.get("Retry-After") == retry_after, f"{method} {path}: expected Retry-After: {retry_after}")
+    if cache_control is not None:
+        check(headers.get("Cache-Control") == cache_control, f"{method} {path}: expected Cache-Control: {cache_control}")
     print(f"{method} {path} -> {status}", flush=True)
     return body
 
@@ -85,17 +88,16 @@ def expected_health(expected_revision):
 
 
 def wait_for_snowman(expected_revision=None):
-    expected = expected_health(expected_revision)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
             status, body, _ = request("GET", "/health")
-            if status == 200 and json.loads(body) == expected:
+            if status == 200 and json.loads(body) == expected_health(expected_revision):
                 return
         except (URLError, TimeoutError, ConnectionResetError):
             pass
         time.sleep(2)
-    raise SystemExit(f"Snowman did not report health {expected!r} within 120 seconds")
+    raise SystemExit("Snowman did not report database health UP within 120 seconds")
 
 
 def sql(statement):
@@ -141,23 +143,64 @@ def control_gates(script, client_ids):
     ).stdout
 
 
-def check_client_read_without_verified_iap(assertion, wrong_audience):
-    control_gates('mkdir "$1"', [6])
-    try:
-        control_gates('touch "$1/release"', [6])
-        client = json.loads(expect("GET", "/client/1", 200))
-        check(client["clientId"] == 1 and [project["title"] for project in client["projects"]] == ["project 1"],
-              f"Unsigned client read did not return only its seeded project: {client['projects']!r}")
-        client = json.loads(expect("GET", "/client/6", 200))
-        check(client["clientId"] == 6 and client["projects"] == [],
-              f"Unsigned client read returned unexpected projects: {client['projects']!r}")
-        expect("GET", "/client/6", 401, assertion=with_invalid_signature(assertion))
-        expect("GET", "/client/6", 401, assertion=wrong_audience)
-        control_gates('for arrival in "$1"/arrival-*; do if [ -f "$arrival" ]; then '
-                      'echo "Client read without verified IAP reached the stub" >&2; exit 1; fi; done', [6])
-    finally:
-        control_gates('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"', [6])
-    print("Unsigned client read returned only local projects without calling client-system", flush=True)
+def check_client_read_iap(assertion, wrong_audience):
+    unknown_id = 2_147_483_647
+    check(sql(f"SELECT COUNT(*) FROM client WHERE id = {unknown_id}") == "0",
+          f"Client {unknown_id} is not an unknown ID")
+    invalid_signature = with_invalid_signature(assertion)
+    for client_id in (1, 6, unknown_id):
+        path = f"/client/{client_id}"
+        for token in (None, invalid_signature, wrong_audience):
+            expect("GET", path, 401, assertion=token, cache_control="no-store")
+    expect("GET", f"/client/{unknown_id}", 404, assertion=assertion, cache_control="no-store")
+    client = json.loads(expect("GET", "/client/1", 200, assertion=assertion, cache_control="no-store"))
+    check(client["clientId"] == 1 and [project["title"] for project in client["projects"]] == ["project 1"],
+          "Client 1 did not include its seeded project")
+
+
+@contextmanager
+def hold_project_reads():
+    with subprocess.Popen([
+        "docker", "compose", "exec", "-T", "mysql", "sh", "-ec",
+        'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N --unbuffered -u"$MYSQL_USER" "$MYSQL_DATABASE"',
+    ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as locker:
+        try:
+            locker.stdin.write("LOCK TABLES project WRITE; SELECT 'locked';\n")
+            locker.stdin.flush()
+            check(bool(select([locker.stdout], [], [], 5)[0]) and locker.stdout.readline().strip() == "locked",
+                  "Could not acquire the project table lock")
+            yield
+        finally:
+            locker.stdin.close()
+            try:
+                locker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                locker.terminate()
+                raise
+
+
+def check_unsigned_read_budget(assertion):
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        with hold_project_reads():
+            held = [executor.submit(expect, "GET", "/project/1", 200) for _ in range(4)]
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                waiting = sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST "
+                              "WHERE STATE = 'Waiting for table metadata lock' AND LOWER(INFO) LIKE '%project%'")
+                if waiting == "4":
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Four unsigned project reads did not reach the MySQL lock")
+            expect("GET", "/app/info", 503, retry_after="1", cache_control="no-store", timeout=2)
+            expect("GET", "/app/info", 200, assertion=assertion, timeout=2)
+            check_health()
+            check(not any(response.done() for response in held), "A held project read finished before lock release")
+        for response in held:
+            response.result()
+    expect("GET", "/app/info", 200)
+    print("Shared unsigned read limit rejected app-info while four project reads were held; "
+          "signed app-info and health stayed available, and unsigned reads recovered", flush=True)
 
 
 def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
@@ -276,7 +319,12 @@ def check_legacy_user_access():
         expect("DELETE", f"{path}/delete", 403, assertion=non_owner)
         expect("POST", "/user/update", 500, assertion=owner, form=update)
         expect("POST", "/user/create", 500, payload=update)
-        expect("POST", "/user/update", 500, payload=update)
+        existing_update = expect("POST", "/user/update", 500, payload=update)
+        missing_id = 2_147_483_647
+        check(sql(f"SELECT COUNT(*) FROM user WHERE id = {missing_id}") == "0", f"User {missing_id} exists")
+        missing_update = expect("POST", "/user/update", 500, payload={**update, "userId": missing_id})
+        check(existing_update == missing_update == b"", "Unsigned legacy user updates did not return empty bodies")
+        check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned legacy update changed the user")
         expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
         expect("DELETE", f"{path}/delete", 200)
@@ -292,6 +340,9 @@ def check_legacy_user_access():
 
 def check_user_ownership():
     wait_for_snowman()
+    writer = sign_iap_assertion("smoke-writer")
+    wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
+    check_client_read_iap(writer, wrong_audience)
     user = {"userId": 1, "username": "smoke-user", "email": "smoke@example.test"}
     expect("GET", "/user/1", 401)
     expect("POST", "/user/create", 401, payload=user)
@@ -387,8 +438,9 @@ def main():
 
     writer = sign_iap_assertion("smoke-writer")
     wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
+    check_unsigned_read_budget(writer)
     check_database_lookup_timeout(writer)
-    check_client_read_without_verified_iap(writer, wrong_audience)
+    check_client_read_iap(writer, wrong_audience)
     client = json.loads(expect("GET", "/client/6", 200, assertion=writer))
     expect_stub_project(client, 6)
 
@@ -415,11 +467,11 @@ def main():
                                               {"clientId": client_id, "clientName": updated_name})
         expect("POST", "/client/update", 413, payload={**update, "clientName": oversized_name},
                payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES + 1, assertion=writer)
-        client = json.loads(expect("GET", client_path, 200))
+        client = json.loads(expect("GET", client_path, 200, assertion=writer))
         check(client["clientName"] == client_name, f"Oversized update changed client {client_id} name")
         expect("POST", "/client/update", 200, payload={**update, "clientName": at_limit_name},
                payload_size=DEFAULT_REQUEST_BODY_MAX_BYTES, assertion=writer)
-        client = json.loads(expect("GET", client_path, 200))
+        client = json.loads(expect("GET", client_path, 200, assertion=writer))
         check(client["clientName"] == at_limit_name, f"At-limit update did not change client {client_id} name")
         expect("POST", "/client/update", 200, payload=update, assertion=writer)
         updated_client = json.loads(expect("GET", client_path, 200, assertion=writer))
@@ -440,13 +492,11 @@ def main():
     expect("GET", "/employee/1", 401)
     expect("HEAD", "/employee/1", 401)
     expect("GET", "/employee/1", 401, assertion=wrong_audience)
-    writer = sign_iap_assertion("smoke-writer")
     employee = json.loads(expect("GET", "/employee/1", 200, assertion=writer))
     check(employee["employeeId"] == 1, "Expected employee 1")
     employee_id = int(sql("INSERT INTO employee (firstname, surname, employee_role_id) "
                           "VALUES ('Smoke', 'Employee', 3); SELECT LAST_INSERT_ID()"))
     with clean_up_row("employee", f"id = {employee_id}"):
-        writer = sign_iap_assertion("smoke-writer")
         employee_form = {"firstName": "Smoke", "secondName": "Employee", "role": "Software Developer"}
         update_form = {**employee_form, "employeeId": employee_id}
         employee_path = f"/employee/{employee_id}"
@@ -483,7 +533,7 @@ def main():
 
     expect_incomplete_body("GET", "/project/1", b"x", 400, timeout=2)
     expect_incomplete_body("POST", "/project/update", b"title=Smoke", 408, timeout=20,
-                           content_type="application/x-www-form-urlencoded", assertion=sign_iap_assertion("smoke-writer"))
+                           content_type="application/x-www-form-urlencoded", assertion=writer)
     check_legacy_user_access()
     print("Simulated DC smoke test passed (19 endpoints)")
 

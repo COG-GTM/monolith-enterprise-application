@@ -10,15 +10,12 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ClientResourceMa
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
-import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -41,16 +38,18 @@ public class ClientRestEndpoint {
     private ClientService clientService;
 
     @RequestMapping(value = "/{clientId}", method = RequestMethod.GET)
-    public ResponseEntity<ClientResource> getClientInfo(@PathVariable("clientId") Integer clientId,
-            @RequestAttribute(name = UserIapInterceptor.CALLER_ATTRIBUTE, required = false) IapIdentity.Caller caller) {
+    public ResponseEntity<ClientResource> getClientInfo(@PathVariable("clientId") Integer clientId) {
         Client client;
         try {
-            client = caller == null ? clientService.getLocalClient(clientId) : clientService.getClient(clientId);
+            client = clientService.getClient(clientId);
         } catch (RuntimeException e) {
             if (isLookupTimeout(e)) {
                 return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
             }
             throw e;
+        }
+        if (client == null) {
+            return ResponseEntity.notFound().build();
         }
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
         return ResponseEntity.ok(clientResource);

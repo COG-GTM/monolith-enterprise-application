@@ -27,6 +27,7 @@
         <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter$RejectUnexpectedBody"/>
         <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor" factory-method="fromEnvironment">
             <constructor-arg ref="iapIdentity"/>
+            <constructor-arg ref="unsignedApiReadBudget"/>
         </bean>
         <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter$Enforce"/>
     </mvc:interceptors>

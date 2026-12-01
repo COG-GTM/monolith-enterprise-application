@@ -10,7 +10,7 @@ schema=${2:?Pass the disposable schema name}
 [[ "$schema" =~ ^[a-zA-Z0-9_]+$ && "$JDBC_USERNAME" =~ ^[a-zA-Z0-9_]+$ ]]
 binding=$(docker port "$fixture" 3306)
 [[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
-export JDBC_URL="jdbc:mysql://$binding/$schema" JDBC_MAXIMUM_POOL_SIZE=1
+export JDBC_URL="jdbc:mysql://$binding/$schema" JDBC_MAXIMUM_POOL_SIZE=2
 export PORT=${PORT:-18114}
 base="http://127.0.0.1:$PORT"
 log=${APP_LOG:-$HOME/snowman-app-info-recovery.log}
@@ -51,6 +51,13 @@ status=$(health)
 printf '%s\n' "$status"
 [[ "$status" == $'{"status":"UP"}\nHTTP 200' ]]
 sleep 1.1
+initial_ids=()
+for i in $(seq 1 20); do
+    mapfile -t initial_ids < <(api_sessions)
+    if (( ${#initial_ids[@]} == JDBC_MAXIMUM_POOL_SIZE )); then break; fi
+    sleep .1
+done
+(( ${#initial_ids[@]} == JDBC_MAXIMUM_POOL_SIZE ))
 
 mysql <<< "LOCK TABLES app_info WRITE; SELECT 'lock-ready'; DO SLEEP(10); UNLOCK TABLES;" > "$log.lock" &
 locker=$!
@@ -69,6 +76,7 @@ for i in $(seq 1 12); do
     sleep .07
 done
 [[ "$broken_id" =~ ^[0-9]+$ ]]
+[[ " ${initial_ids[*]} " == *" $broken_id "* ]]
 printf 'API MySQL connection in flight: %s\n' "$broken_id"
 docker pause "$fixture" >/dev/null
 paused=1
@@ -93,7 +101,17 @@ echo '$ curl /health (MySQL resumed)'
 status=$(health)
 printf '%s\n' "$status"
 [[ "$status" == $'{"status":"UP"}\nHTTP 200' ]]
-replacement_id=$(api_sessions)
+replacement_id=''
+for i in $(seq 1 20); do
+    mapfile -t recovered_ids < <(api_sessions)
+    if (( ${#recovered_ids[@]} == JDBC_MAXIMUM_POOL_SIZE )) && [[ " ${recovered_ids[*]} " != *" $broken_id "* ]]; then
+        for id in "${recovered_ids[@]}"; do
+            if [[ " ${initial_ids[*]} " != *" $id "* ]]; then replacement_id=$id; break; fi
+        done
+        if [[ -n "$replacement_id" ]]; then break; fi
+    fi
+    sleep .1
+done
 [[ "$replacement_id" =~ ^[0-9]+$ && "$replacement_id" != "$broken_id" ]]
 printf 'Replacement API MySQL connection: %s\n' "$replacement_id"
 

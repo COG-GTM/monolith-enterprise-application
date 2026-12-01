@@ -7,16 +7,20 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
+import com.mycompany.entapp.snowman.domain.model.AppInfo;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
+import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.AppInfoRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.EmployeeRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
@@ -47,6 +51,9 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static org.junit.Assert.assertEquals;
@@ -65,6 +72,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class UserHttpUTest {
@@ -112,19 +120,28 @@ public class UserHttpUTest {
     }
 
     private MockMvc resourceMvc(boolean enforced, boolean cloudRun) {
+        return resourceMvc(enforced, cloudRun, new UnsignedApiReadBudget(4, 10), null);
+    }
+
+    private MockMvc resourceMvc(boolean enforced, boolean cloudRun, UnsignedApiReadBudget budget,
+            ApplicationInfoService appInfoService) {
         var identity = new IapIdentity(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         var clientEndpoint = new ClientRestEndpoint();
         var employeeEndpoint = new EmployeeRestEndpoint();
         var projectEndpoint = new ProjectRestEndpoint();
+        var appInfoEndpoint = new AppInfoRestEndpoint();
+        ReflectionTestUtils.setField(appInfoEndpoint, "applicationInfoService", appInfoService);
         ReflectionTestUtils.setField(clientEndpoint, "clientService", clientService);
         ReflectionTestUtils.setField(employeeEndpoint, "employeeService", employeeService);
         ReflectionTestUtils.setField(projectEndpoint, "projectService", projectService);
-        var builder = MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint);
+        var builder = appInfoService == null
+            ? MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint)
+            : MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint, appInfoEndpoint);
         builder.addFilters(cloudRun ? new CloudRunIapFilter(identity) : new CloudRunIapFilter());
         return builder.addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
-                new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
+                new UserIapInterceptor(identity, enforced, budget, cloudRun), new RequestBodyLimitFilter.Enforce()).build();
     }
 
     private static List<Supplier<MockHttpServletRequestBuilder>> resourceWrites() {
@@ -184,11 +201,13 @@ public class UserHttpUTest {
             for (var write : resourceWrites()) {
                 for (String site : List.of("cross-site", "same-site")) {
                     app.perform(write.get().header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", site))
-                        .andExpect(status().isForbidden());
+                        .andExpect(status().isForbidden()).andExpect(header().string("Cache-Control", "no-store"))
+                        .andExpect(header().string("Vary", ASSERTION_HEADER));
                 }
             }
             app.perform(delete("/client/1").header("Sec-Fetch-Site", "cross-site"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Vary", ASSERTION_HEADER));
         }
         verifyNoInteractions(clientService, projectService, employeeService);
         var app = resourceMvc(true, true);
@@ -203,25 +222,23 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void dcClientAndProjectReadsDoNotRequireAnIapAssertion() throws Exception {
+    public void dcProjectReadsDoNotRequireAnIapAssertion() throws Exception {
         var app = resourceMvc(true, false);
-        var client = new Client();
-        client.setProjects(Set.of());
-        when(clientService.getLocalClient(1)).thenReturn(client);
         when(projectService.getProject(1)).thenReturn(new Project());
-        for (String path : List.of("/client/1", "/project/1")) {
-            app.perform(get(path)).andExpect(status().isOk());
-            app.perform(head(path)).andExpect(status().isOk());
-        }
+        app.perform(get("/project/1")).andExpect(status().isOk());
+        app.perform(head("/project/1")).andExpect(status().isOk());
         app.perform(get("/project/1").header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
     }
 
     @Test
-    public void dcClientReadsOnlyEnrichForVerifiedCallers() throws Exception {
-        var local = new Client();
-        local.setId(1);
-        local.setClientName("Fixture");
-        local.setProjects(Set.of());
+    public void dcClientReadsRequireValidIapRegardlessOfOwnershipMode() throws Exception {
+        var localWithProject = new Client();
+        localWithProject.setId(2);
+        localWithProject.setClientName("Local");
+        var localProject = new Project();
+        localProject.setId(2);
+        localProject.setProjectTitle("Local project");
+        localWithProject.setProjects(Set.of(localProject));
         var enriched = new Client();
         enriched.setId(1);
         enriched.setClientName("Fixture");
@@ -229,29 +246,83 @@ public class UserHttpUTest {
         upstream.setId(42);
         upstream.setProjectTitle("Upstream");
         enriched.setProjects(Set.of(upstream));
-        when(clientService.getLocalClient(1)).thenReturn(local);
         when(clientService.getClient(1)).thenReturn(enriched);
+        when(clientService.getClient(2)).thenReturn(localWithProject);
         String path = "/client/1";
-        var app = resourceMvc(true, false);
         var mapper = new ObjectMapper();
-        var unsigned = app.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
-        assertEquals(mapper.readTree("{\"clientId\":1,\"clientName\":\"Fixture\",\"projects\":[]}"),
-            mapper.readTree(unsigned.getContentAsString()));
-        verify(clientService).getLocalClient(1);
-        verify(clientService, never()).getClient(1);
-
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
-        app.perform(get(path).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
-        app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
-        app.perform(head(path).header(ASSERTION_HEADER, "")).andExpect(status().isUnauthorized());
-        verify(clientService).getLocalClient(1);
-        verify(clientService, never()).getClient(1);
+        var apps = List.of(resourceMvc(true, false), resourceMvc(false, false));
+        for (var app : apps) {
+            for (String clientPath : List.of(path, "/client/2", "/client/999999")) {
+                var unsigned = app.perform(get(clientPath)).andExpect(status().isUnauthorized())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().string("Vary", ASSERTION_HEADER)).andReturn().getResponse();
+                assertEquals("", unsigned.getContentAsString());
+                app.perform(head(clientPath)).andExpect(status().isUnauthorized());
+                app.perform(get(clientPath).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
+                app.perform(get(clientPath).header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
+            }
+            app.perform(head(path).header(ASSERTION_HEADER, "")).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(clientService);
 
         String token = assertion(OTHER_SUBJECT, OWNER, DC_VERIFICATION_AUDIENCE, ISSUER, Instant.now(), signingKey);
-        var signed = app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
-            .andReturn().getResponse();
-        assertEquals("Upstream", mapper.readTree(signed.getContentAsString()).at("/projects/0/title").asText());
-        verify(clientService).getClient(1);
+        for (var app : apps) {
+            var signed = app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Vary", ASSERTION_HEADER))
+                .andReturn().getResponse();
+            assertEquals("Upstream", mapper.readTree(signed.getContentAsString()).at("/projects/0/title").asText());
+            var localResponse = app.perform(get("/client/2").header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+                .andReturn().getResponse();
+            assertEquals("Local project", mapper.readTree(localResponse.getContentAsString()).at("/projects/0/title").asText());
+            app.perform(head(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            app.perform(get("/client/999999").header(ASSERTION_HEADER, token)).andExpect(status().isNotFound());
+        }
+    }
+
+    @Test
+    public void unsignedDcProjectReadSharesTheAppInfoBudget() throws Exception {
+        var budget = new UnsignedApiReadBudget(1, 10);
+        var appInfo = mock(ApplicationInfoService.class);
+        var app = resourceMvc(true, false, budget, appInfo);
+        var project = new Project();
+        var client = new Client();
+        client.setProjects(Set.of(project));
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(projectService.getProject(1)).thenAnswer(invocation -> {
+            held.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return project;
+        });
+        when(projectService.getProject(2)).thenReturn(project);
+        when(clientService.getClient(1)).thenReturn(client);
+        var calls = Executors.newSingleThreadExecutor();
+        try {
+            var first = calls.submit(() -> app.perform(get("/project/1")).andExpect(status().isOk()));
+            assertTrue(held.await(2, TimeUnit.SECONDS));
+            for (String path : List.of("/project/2", "/app/info")) {
+                app.perform(get(path)).andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "1"));
+            }
+            app.perform(get("/client/1")).andExpect(status().isUnauthorized());
+            verifyNoInteractions(clientService, appInfo);
+            verify(projectService, never()).getProject(2);
+            String token = assertion(OWNER);
+            app.perform(get("/project/2").header(ASSERTION_HEADER, "invalid"))
+                .andExpect(status().isServiceUnavailable());
+            app.perform(get("/project/2").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            app.perform(get("/client/1").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            when(appInfo.getAppInfo()).thenReturn(new AppInfo());
+            app.perform(get("/app/info").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            release.countDown();
+            first.get(2, TimeUnit.SECONDS);
+            app.perform(get("/app/info")).andExpect(status().isOk());
+        } finally {
+            release.countDown();
+            calls.shutdownNow();
+        }
     }
 
     @Test
@@ -266,7 +337,9 @@ public class UserHttpUTest {
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
         String path = "/employee/1";
         for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
-            app.perform(get(path)).andExpect(status().isUnauthorized());
+            app.perform(get(path)).andExpect(status().isUnauthorized())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Vary", ASSERTION_HEADER));
             app.perform(head(path)).andExpect(status().isUnauthorized());
             app.perform(get(path).header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
         }
@@ -275,7 +348,9 @@ public class UserHttpUTest {
         for (var app : List.of(resourceMvc(true, false), resourceMvc(false, false), resourceMvc(true, true))) {
             for (String audience : List.of(AUDIENCE, DC_VERIFICATION_AUDIENCE)) {
                 String token = assertion(OTHER_SUBJECT, OWNER, audience, ISSUER, Instant.now(), signingKey);
-                app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+                app.perform(get(path).header(ASSERTION_HEADER, token)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().string("Vary", ASSERTION_HEADER));
             }
         }
         verify(employeeService, times(6)).getEmployee(1);
@@ -314,7 +389,7 @@ public class UserHttpUTest {
     }
 
     @Test
-    public void legacyDcAllowsDirectWritesButRequiresVerifiedOwnershipForReads() throws Exception {
+    public void legacyDcAllowsDirectDeletesButRequiresVerifiedOwnershipForReads() throws Exception {
         var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
         dc.perform(get("/user/1")).andExpect(status().isUnauthorized());
         dc.perform(head("/user/1")).andExpect(status().isUnauthorized());
@@ -326,15 +401,28 @@ public class UserHttpUTest {
             .andReturn().getResponse().getContentAsString();
         assertFalse(body.contains("password"));
         assertFalse(body.contains("never-serialize-this"));
-        dc.perform(post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .content("userId=1&firstName=Direct&password=body-only"))
-            .andExpect(status().isOk());
-        verify(service).updateUser(org.mockito.ArgumentMatchers.argThat(user ->
-            OWNER_SUBJECT.equals(user.getIapSubject()) && "body-only".equals(user.getPassword())));
         when(service.deleteUser(1)).thenReturn(true);
         dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
         dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
         dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    public void legacyDcUnsignedUpdatesMatchMasterWithoutCheckingWhetherTheIdExists() throws Exception {
+        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
+        for (int id : List.of(1, 999999)) {
+            for (var request : List.of(
+                    post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .content("userId=" + id + "&firstName=Direct"),
+                    post("/user/update").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + id + ",\"firstName\":\"Direct\"}"))) {
+                var response = dc.perform(request).andExpect(status().isInternalServerError())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andReturn().getResponse();
+                assertEquals("", response.getContentAsString());
+            }
+        }
+        verifyNoInteractions(service);
     }
 
     @Test
@@ -377,7 +465,8 @@ public class UserHttpUTest {
                 if (enforced || i == 0) {
                     request.header(ASSERTION_HEADER, owner);
                 }
-                String body = routes.perform(request).andExpect(status().isOk())
+                int expectedStatus = !enforced && (i == 2 || i == 3) ? 500 : 200;
+                String body = routes.perform(request).andExpect(status().is(expectedStatus))
                     .andReturn().getResponse().getContentAsString();
                 if (i == 0) {
                     var json = new ObjectMapper().readTree(body);
@@ -420,7 +509,8 @@ public class UserHttpUTest {
     @Test
     public void ownerCanReadWithoutExposingPasswordInJsonOrLogs() throws Exception {
         String result = mvc.perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
-            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("Vary", ASSERTION_HEADER)).andReturn().getResponse().getContentAsString();
         JsonNode json = new ObjectMapper().readTree(result);
         assertEquals(1, json.path("userId").asInt());
         assertEquals(OWNER, json.path("email").asText());

@@ -100,12 +100,14 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline. Reads and writes on `/employee` and writes
-on `/client` and `/project` require a verified IAP assertion even with user
-ownership enforcement off. Compose runs in DC mode, so `/client` and
-`/project` reads do not require an assertion as they do on Cloud Run.
-Unsigned DC client reads return local data only; the smoke signs every
-read that expects client-system enrichment. Compose health has no revision.
+current HTTP endpoint baseline. Reads and writes on `/employee` and
+`/client`, and writes on `/project`, require a verified IAP assertion
+even with user ownership enforcement off. Smoke signs successful client
+reads and checks HTTP 401 for unsigned, invalid, and wrong-audience reads.
+In Compose's DC mode, a fifth concurrent unsigned `/project` or
+`/app/info` read gets HTTP 503 with `Retry-After: 1` under default
+settings. Signed `/app/info` and `/health` remain available. Compose health
+has no revision.
 The default mode also tests legacy direct `/user` writes;
 it does not model hardened DC, which requires `USER_OWNERSHIP_ENFORCED=true`.
 Only Compose uses the test app target: the certs service generates an ES256
@@ -412,6 +414,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
+| `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared unsigned read limit for DC `/project` and `/app/info`, capped at one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before route and method matching; DC matches first. For matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion. Missing or invalid assertions return 401 even for form or plain-text bodies; a valid assertion with an unsupported media type returns 415 for an otherwise in-limit request. |
@@ -488,11 +491,12 @@ local client result unchanged.
 On IAP-protected API hostnames, the approved IAP group is the access
 gate for `/client`, `/project` and `/employee` in this rollout. In both
 deployment modes, `/employee` reads require a verified assertion for a
-configured audience, but no admin or additional role. In DC mode, unsigned
-`GET /client/{id}` returns only local data and never calls client-system.
-An invalid or wrong-audience assertion gets HTTP 401. Only verified IAP
-callers can receive enrichment, which may include projects that the local
-`GET /project/{id}` cannot return.
+configured audience, but no admin or additional role. `GET /client/{id}`
+also requires a verified assertion in both modes. Missing, invalid, and
+wrong-audience assertions get HTTP 401 before lookup, even for an unknown
+ID. Verified callers get HTTP 200 for known IDs (with enrichment where
+applicable) or HTTP 404 for unknown IDs. Protected reads and IAP denials
+carry `Cache-Control: no-store`.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 if `Sec-Fetch-Site` is `cross-site` or `same-site`.
@@ -566,13 +570,16 @@ directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers o
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively, through IAP. Hardened
-`/employee` reads and writes and `/client` and `/project` writes require a
+`/employee` and `/client` reads and writes, and `/project` writes require a
 verified IAP JWT for a configured audience in every mode; missing, invalid,
 or wrong-audience assertions return HTTP 401. A valid non-admin assertion
 is sufficient. Legacy unauthenticated `/employee` readers will receive
-HTTP 401 after the hardened DC switch. Move them to verified IAP-backed
-access or drain them before switching. `/project` reads are unchanged in
-DC mode; unsigned `/client` reads are local-only. On Cloud Run, every path except
+HTTP 401 after the hardened DC switch, as will legacy unsigned client
+readers. Move them to verified IAP-backed access or drain them before
+switching. Unsigned `/project` and `/app/info` reads share a bounded
+budget in DC mode. An unsigned `POST /user/update` returns an empty
+HTTP 500 before lookup only with ownership enforcement off; hardened DC
+returns HTTP 401. On Cloud Run, every path except
 exact `/health`, `/health/`, and `/app/info` requires a verified assertion,
 including reads and requests to unmapped paths. Follow the [parallel DC rollout in
 #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/65d49164d7bee296b57f71ca6362d4724c4d420e/README.md):
