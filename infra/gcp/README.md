@@ -197,6 +197,17 @@ or test real service behavior.
   Terraform root registers the pre-created ID on the main API backend and
   does not take or store the client secret. Update the migration plan's
   provisioning checklist to include this out-of-band creation step.
+  **Terraform owns all IAP settings on the main API backend when this client
+  is configured.** The Google provider does not send an update mask, so
+  omitted backend settings can be reset. Before setting
+  `manage_app_iap_settings = true`, inspect the backend's existing settings
+  and declare any non-default settings that must survive in
+  `google_iap_settings.app_programmatic_access` in `edge.tf`. Do not change
+  these settings in the console or in other automation. Without a client ID,
+  a fresh plan does not manage the backend's settings. Once managed,
+  `prevent_destroy` blocks an accidental settings reset when removing the
+  client or replacing the backend; review any intentional removal or
+  replacement separately before lifting that guard.
   Add each authorized caller as `serviceAccount:EMAIL` in `iap_access_members`.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the

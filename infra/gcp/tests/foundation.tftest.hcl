@@ -89,6 +89,7 @@ run "allow_programmatic_iap_on_the_api_backend" {
   command = plan
 
   variables {
+    manage_app_iap_settings    = true
     iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
     iap_access_members = [
       "group:snowman@example.org",
@@ -108,10 +109,21 @@ run "allow_programmatic_iap_on_the_api_backend" {
   }
 }
 
+run "reject_programmatic_iap_without_settings_ownership" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
+}
+
 run "reject_invalid_iap_programmatic_client_id" {
   command = plan
 
   variables {
+    manage_app_iap_settings    = true
     iap_programmatic_client_id = "/projects/123456789012/global/backendServices/987654321"
   }
 

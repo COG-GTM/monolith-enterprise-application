@@ -252,6 +252,13 @@ variable "iap_access_members" {
   }
 }
 
+variable "manage_app_iap_settings" {
+  description = "Explicitly take full ownership of the main API backend's IAP settings when a programmatic OAuth client is configured."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "iap_programmatic_client_id" {
   description = "Pre-created Google OAuth client ID for programmatic IAP access to the main API backend."
   type        = string
@@ -260,6 +267,11 @@ variable "iap_programmatic_client_id" {
   validation {
     condition     = var.iap_programmatic_client_id == null || can(regex("^[a-z0-9-]+\\.apps\\.googleusercontent\\.com$", var.iap_programmatic_client_id))
     error_message = "The IAP programmatic client ID must be a Google OAuth client ID ending in .apps.googleusercontent.com."
+  }
+
+  validation {
+    condition     = var.iap_programmatic_client_id == null || var.manage_app_iap_settings
+    error_message = "Set manage_app_iap_settings to true only after reviewing the existing backend settings and accepting full Terraform ownership."
   }
 }
 

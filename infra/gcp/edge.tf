@@ -143,6 +143,10 @@ resource "google_iap_settings" "app_programmatic_access" {
   count = var.iap_programmatic_client_id == null ? 0 : 1
   name  = "projects/${data.google_project.iap_programmatic_access[0].number}/iap_web/compute/services/${google_compute_backend_service.app.generated_id}"
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   access_settings {
     oauth_settings {
       programmatic_clients = [var.iap_programmatic_client_id]
