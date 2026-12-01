@@ -230,6 +230,10 @@ If Cloud SQL is unreachable during forced failback, keep DC read-only,
 the API off DC, and any active write fences in place. Recover in GCP
 with Cloud SQL HA failover or PITR. Unaudited DC promotion requires an
 explicit owner decision and is outside the runbook.
+Before production cutover, demonstrate the one-hour PITR RTO with a
+restore point behind DC's applied transactions. Keep DC fenced and
+read-only, and measure from the simulated outage until Cloud Run again
+serves normal traffic.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.

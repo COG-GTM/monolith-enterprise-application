@@ -450,6 +450,12 @@ DNS/TLS, app, database and Slack destination are ready:
    DC, and any active fences in place. Recover in GCP with Cloud SQL HA
    failover or PITR. Unaudited DC promotion requires an explicit owner
    decision and has no runbook procedure.
+   Before production cutover, time the PITR rehearsal described in the
+   [outage-forced failback procedure](#outage-forced-failback-fence).
+   Start at the simulated outage with a restore point behind DC's applied
+   transactions and DC fenced and read-only. Record the restore point,
+   evidence that DC was ahead, start and end times, and proof Cloud Run
+   serves normal traffic again. More than one hour blocks cutover.
    Rehearse restoring the workload grants under the applicable API fence without
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
@@ -2898,6 +2904,16 @@ check-ins newer than 22.5 seconds. Only then set
 `cutover_reverse_replication_instance_name` equal to the restored
 `cloud_sql_instance_name`. Do not start a DC failback or route API traffic
 to DC before this fresh attestation. Keep fences in place if any check fails.
+
+Before production cutover, demonstrate the one-hour recovery time objective
+(RTO) with a timed staging rehearsal of this PITR path. Use a restore point
+behind the DC replica's already-applied transactions and keep DC MySQL
+read-only and fenced. Start timing at the simulated outage. Include the
+restore, adoption, verification, and reverse-replication reconciliation in
+the elapsed time. Stop only when Cloud Run serves normal traffic again, not
+when the restore or maintenance checks finish. Record the restore point,
+evidence that DC was ahead, the start and end times, and the normal-traffic
+checks. More than one hour fails the RTO and blocks production cutover.
 
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
