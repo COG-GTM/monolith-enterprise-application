@@ -491,13 +491,9 @@ public class ClientServiceImplUTest {
         int count = 5;
         classUnderTest.setMaxConcurrentEnrichments(2);
         var upstreamEntered = new CountDownLatch(1);
-        var sameClientReads = new CountDownLatch(count);
         var blockedUpstream = new CompletableFuture<HttpResponse<String>>();
         var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}");
-        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> {
-            sameClientReads.countDown();
-            return getClient();
-        });
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> getClient());
         Mockito.when(clientRepository.getClient(2)).thenReturn(getClient());
         Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
             .thenAnswer(invocation -> {
@@ -515,7 +511,7 @@ public class ClientServiceImplUTest {
                 sameClient.add(callers.submit(() -> classUnderTest.getClient(1)));
             }
             assertTrue(upstreamEntered.await(2, TimeUnit.SECONDS));
-            assertTrue(sameClientReads.await(2, TimeUnit.SECONDS));
+            awaitProjectWaiters(1, count);
             assertEquals(1, callers.submit(() -> classUnderTest.getClient(2)).get(2, TimeUnit.SECONDS).getProjects().size());
             blockedUpstream.complete(expected.join());
             for (var call : sameClient) {
