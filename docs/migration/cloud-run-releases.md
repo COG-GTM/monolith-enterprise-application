@@ -204,7 +204,12 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
-   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/8d09b8c1887e1a839dc6abbde81028f78c38f2c9/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   deploy the hardened pre-cutover DC build with `IAP_AUDIENCE` set to the
+   exact production foundation output `terraform output -raw dc_app_iap_audience`.
+   Before retiring direct readers, require a signed-in `GET /user/{id}`
+   through the DC verification hostname as the owner or an allowed admin,
+   returning HTTP 200 and the expected record without a `password` field.
    verify that every production `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
    require one successful read per caller through production main IAP before switching DNS.
@@ -340,4 +345,9 @@ Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
 DC verification, and DC API audiences, comma-separated in that order. Record
 that value in `dc_failback.configured_iap_audience` and leave Cloud Run's
-`iap_audience` unchanged.
+`iap_audience` unchanged. CI's live-main-backend audience check describes
+only the Cloud Run service; it does not check the DC app. #86's Terraform
+check compares the recorded DC value with the three backend-specific
+audiences in order. It warns on a mismatch but does not read the running DC
+app; verify the deployed value and refresh both values after any backend
+replacement.

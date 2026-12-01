@@ -415,16 +415,20 @@ DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
 incompatible Quartz tables and backfill `user.iap_subject` for verified owner
 mappings as described below. Notify callers that relied on `password` in
 `/user` responses before the hardened DC deploy; responses never include it,
-even when ownership enforcement is off. Move callers that read `/user`
-directly on DC Jetty to an IAP-protected endpoint and verify each caller is
-the owner or an allowed admin. Migrate legacy GET callers of
+even when ownership enforcement is off. Identify callers that read `/user`
+directly on DC Jetty before moving them behind IAP. Migrate legacy GET callers of
 project create, update, and delete before that deploy. Those GET requests now
 return HTTP 405. Use `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively. Explicitly set
 `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
 callers can still send `/user` writes directly to DC Jetty. Reads still
 require a verified IAP assertion and the owner-or-admin check; unsigned
-reads return HTTP 401.
+reads return HTTP 401. Set the hardened DC build's `IAP_AUDIENCE` at deployment
+to the exact `terraform output -raw dc_app_iap_audience` from the production
+foundation state. Before retiring direct readers, sign in through the DC
+verification hostname and require `GET /user/{id}` as the owner or an allowed
+admin to return HTTP 200 and the expected record without a `password` field.
+If it fails, do not retire direct readers.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
