@@ -99,7 +99,7 @@ public class UserRestEndpoint {
         boolean deleted = caller.admin()
             ? userService.deleteUser(userId)
             : userService.deleteUser(userId, caller.subject());
-        if (!deleted) {
+        if (!deleted && !UserIapInterceptor.isLegacyDcAccess(caller)) {
             throw new ResponseStatusException(caller.admin() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN);
         }
         return ResponseEntity.ok().build();

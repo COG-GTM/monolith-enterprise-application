@@ -355,6 +355,17 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void legacyDeleteIsIdempotentButEnforcedAdminStillGetsNotFound() throws Exception {
+        var dc = userMvc(AUDIENCE, UserOwnership.resolve("false", null));
+        when(service.deleteUser(1)).thenReturn(true, false);
+        dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+        dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+
+        mvc.perform(delete("/user/1/delete").header(ASSERTION_HEADER,
+            assertion(ADMIN_SUBJECT, "admin@example.test"))).andExpect(status().isNotFound());
+    }
+
+    @Test
     public void deletesOnlyForTheCurrentSubjectAndDoesNotLookUpOwnershipSeparately() throws Exception {
         String owner = assertion(OWNER);
         when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true, false);

@@ -29,6 +29,10 @@ public class UserIapInterceptor implements HandlerInterceptor {
         return new UserIapInterceptor(identity, UserOwnership.fromEnvironment());
     }
 
+    public static boolean isLegacyDcAccess(IapIdentity.Caller caller) {
+        return caller == LEGACY_DC_ACCESS;
+    }
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (handler instanceof HandlerMethod method && UserRestEndpoint.class.isAssignableFrom(method.getBeanType())) {
