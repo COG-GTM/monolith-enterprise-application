@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class HealthCheckRestEndpoint {
 
+    private final String revision = System.getenv("K_SERVICE") == null ? null : System.getenv("K_REVISION");
+
     @Autowired
     private HealthCheck healthCheck;
 
@@ -27,6 +29,9 @@ public class HealthCheckRestEndpoint {
 
         StatusResource statusResource = new StatusResource();
         statusResource.setStatus(healthStatus.getStatusString());
+        if (revision != null && !revision.isBlank()) {
+            statusResource.setRevision(revision);
+        }
 
         HttpStatus httpStatus = healthStatus == HealthStatus.UP ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(httpStatus).body(statusResource);

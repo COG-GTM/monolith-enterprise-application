@@ -303,9 +303,12 @@ only a health pool. At most one probe runs per instance, and its result is
 shared for one second.
 `/health` requests arriving during an active probe return the last result
 without waiting, or HTTP 503 if no probe has finished yet.
-`GET /health` returns HTTP 200 with `{"status":"UP"}` when the probe succeeds and
-HTTP 503 with `{"status":"DOWN"}` when it fails. The server drains in-flight HTTP
-requests on SIGTERM, then closes the application context, scheduler and connection
+`GET /health` and `GET /health/` return HTTP 200 with `"status":"UP"` when the
+probe succeeds and HTTP 503 with `"status":"DOWN"` when it fails. On Cloud Run,
+both responses also include `"revision"` set to the exact nonblank `K_REVISION`
+value of the serving instance, in normal and maintenance modes. The field is
+omitted off Cloud Run or if `K_REVISION` is unset or blank. The server drains
+in-flight HTTP requests on SIGTERM, then closes the application context, scheduler and connection
 pools. Quartz does not wait for running jobs. If cleanup stalls, for example
 on an unresponsive database, the JVM exits with status 1 after 8.5 seconds to
 stay within Cloud Run's 10-second shutdown window.
