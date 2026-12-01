@@ -10,6 +10,7 @@ mock_provider "google" {
   }
 }
 mock_provider "google-beta" {}
+mock_provider "time" {}
 
 override_resource {
   target          = google_compute_backend_service.dc_api
@@ -110,9 +111,10 @@ run "programmatic_iap_is_opt_in" {
       length(google_artifact_registry_repository.iap_probe) == 0 &&
       length(google_artifact_registry_repository_iam_member.iap_probe_build) == 0 &&
       length(google_storage_bucket_iam_member.iap_probe_build) == 0 &&
-      length(google_project_iam_member.iap_probe_staged_source) == 0
+      length(google_project_iam_member.iap_probe_staged_source) == 0 &&
+      length(time_sleep.iap_probe_build_iam) == 0
     )
-    error_message = "Do not create the custom build role, its ID suffix, or the probe build grants when the probe is disabled."
+    error_message = "Do not create the custom build role, its ID suffix, probe build grants, or IAM propagation wait when the probe is disabled."
   }
 
   assert {
@@ -293,6 +295,14 @@ run "monitor_signed_in_iap_read" {
       one(google_project_iam_member.iap_probe_staged_source["read"].condition).expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/gcf-v2-sources-123456789012-us-central1/objects/snowman-iap-probe/')"
     )
     error_message = "Grant object reads on the probe source bucket and limit reads on the managed staging bucket to this function's objects."
+  }
+
+  assert {
+    condition = (
+      time_sleep.iap_probe_build_iam["read"].create_duration == "120s" &&
+      toset(keys(time_sleep.iap_probe_build_iam["read"].triggers)) == toset(["logs", "images", "source", "staged_source"])
+    )
+    error_message = "Wait for all four categories of build grants before deploying the probe functions."
   }
 
   assert {

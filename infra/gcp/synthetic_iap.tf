@@ -119,6 +119,18 @@ resource "google_storage_bucket_object" "iap_probe" {
   source   = data.archive_file.iap_probe[each.key].output_path
 }
 
+resource "time_sleep" "iap_probe_build_iam" {
+  for_each        = local.iap_probe
+  create_duration = "120s"
+
+  triggers = {
+    logs          = google_project_iam_member.iap_probe_build[each.key].id
+    images        = google_artifact_registry_repository_iam_member.iap_probe_build[each.key].id
+    source        = google_storage_bucket_iam_member.iap_probe_build[each.key].id
+    staged_source = jsonencode([for grant in google_project_iam_member.iap_probe_staged_source : grant.id])
+  }
+}
+
 resource "google_cloudfunctions2_function" "iap_probe" {
   for_each = local.iap_probe_hosts
   name     = local.iap_probe_names[each.key]
@@ -153,10 +165,7 @@ resource "google_cloudfunctions2_function" "iap_probe" {
     google_project_service.iap_probe,
     google_project_service.foundation["artifactregistry.googleapis.com"],
     google_project_service.foundation["run.googleapis.com"],
-    google_project_iam_member.iap_probe_build,
-    google_artifact_registry_repository_iam_member.iap_probe_build,
-    google_storage_bucket_iam_member.iap_probe_build,
-    google_project_iam_member.iap_probe_staged_source,
+    time_sleep.iap_probe_build_iam,
   ]
 }
 
