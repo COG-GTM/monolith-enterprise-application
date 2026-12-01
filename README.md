@@ -206,7 +206,7 @@ environment variables with these local development defaults:
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
-| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins, without paths, for approved browser callers such as the primary and pre-DNS hostnames |
+| `ALLOWED_WRITE_ORIGINS` | Unset; optional comma-separated exact HTTPS origins without paths, consulted only when `Sec-Fetch-Site` is absent |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before Spring MVC route and method matching (including 405); DC matches first. On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
@@ -309,9 +309,12 @@ for the public origin, not `X-Forwarded-Host`. On DC, Jetty accepts the
 forwarded HTTPS scheme and host only if bound to loopback and the immediate
 peer is loopback. The TLS listener must overwrite both headers with the
 validated public authority and HTTPS scheme; it must not relay client values.
-If the public authority is rewritten or an approved browser uses a separate
-origin, set `ALLOWED_WRITE_ORIGINS` explicitly (for example,
-`https://api.example.com,https://predns.example.com`).
+For older or programmatic clients that send `Origin` or `Referer` without
+`Sec-Fetch-Site`, `ALLOWED_WRITE_ORIGINS` can list additional trusted origins
+(for example, `https://api.example.com,https://predns.example.com`).
+Separate-origin browser writes are unsupported: `Sec-Fetch-Site: same-site`
+or `cross-site` always returns 403 for IAP-asserted writes, even for an
+allowlisted origin.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
@@ -542,17 +545,19 @@ id=008-validate-quartz-jobstore
 author=snowman
 filename=src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml
 printf '%s\t%s\t%s\n' "$id" "$author" "$filename" | diff -u "$work/repeatable.tsv" -
-release_liquibase "$STAGING_JDBC_URL" calculate-checksum \
-  --changeset-identifier="$filename::$id::$author" > "$work/checksum.log" 2>&1 \
-  || { cat "$work/checksum.log" >&2; exit 1; }
-expected_md5=$(grep -Ei '^[[:space:]]*[0-9]+:[0-9a-f]{32}[[:space:]]*$' "$work/checksum.log" | tr -d '[:space:]')
-[[ "$expected_md5" =~ ^[0-9]+:[0-9a-fA-F]{32}$ ]]
 identity="ID='$id' AND AUTHOR='$author' AND FILENAME='$filename'"
 previous=$(staging_sql "SELECT COALESCE(DEPLOYMENT_ID, 'none') FROM DATABASECHANGELOG WHERE $identity")
 [[ "$previous" =~ ^([0-9]+|none)$ ]]
 started=$(staging_sql 'SELECT CURRENT_TIMESTAMP()')
 [[ "$started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]
 release_liquibase "$STAGING_JDBC_URL" update
+# Calculate after update so Liquibase uses the rehearsal row's new checksum
+# version rather than the restored snapshot's old version.
+release_liquibase "$STAGING_JDBC_URL" calculate-checksum \
+  --changeset-identifier="$filename::$id::$author" > "$work/checksum.log" 2>&1 \
+  || { cat "$work/checksum.log" >&2; exit 1; }
+expected_md5=$(grep -Ei '^[[:space:]]*[0-9]+:[0-9a-f]{32}[[:space:]]*$' "$work/checksum.log" | tr -d '[:space:]')
+[[ "$expected_md5" =~ ^[0-9]+:[0-9a-fA-F]{32}$ ]]
 execution=$(staging_sql "SELECT DEPLOYMENT_ID FROM DATABASECHANGELOG WHERE $identity
   AND DATEEXECUTED >= '$started' AND EXECTYPE IN ('EXECUTED', 'RERAN')
   AND (MD5SUM IS NULL OR MD5SUM = '$expected_md5')")

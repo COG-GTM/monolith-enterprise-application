@@ -282,6 +282,11 @@ public class UserHttpUTest {
         }
         cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
             .header("Origin", "https://predns.example.test")).andExpect(status().isOk());
+        for (String site : List.of("same-site", "cross-site")) {
+            cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)
+                .header("Origin", "https://predns.example.test").header("Sec-Fetch-Site", site))
+                .andExpect(status().isForbidden());
+        }
         cloud.perform(delete("/client/1").header(ASSERTION_HEADER, jwt).header("X-Forwarded-Proto", "https")
             .header("X-Forwarded-Host", host).header("Origin", origin)).andExpect(status().isForbidden());
         for (var entry : List.of(Map.entry(dc, "192.0.2.8"), Map.entry(directDc, "127.0.0.1"))) {
