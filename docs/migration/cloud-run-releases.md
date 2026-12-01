@@ -320,11 +320,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    legacy writes before allowing writes on the hardened app sharing its
    database. Do not reopen the legacy listener as a fallback.
    <a id="liquibase-status-pre-freeze"></a>
-   Before freezing writes, verify the live jobs defined by [#86 at `1f9dfcf9`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/run.tf).
+   Before freezing writes, verify the live staging jobs defined by [#86 at `1ea109fb`](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/run.tf).
    The fixed status job uses the update job's runtime identity, database
    settings and VPC network. As an authorized job reader, run this
    read-only check from the repository root, with `PROJECT_ID` and
-   `REGION` set to the production target:
+   `REGION` set to the staging target (repeat against production after promotion):
 
    ```bash
    (
@@ -348,15 +348,15 @@ all Cloud Run services. Do not grant organization policy access to CI.
    update job and no edits to either. Remove all effective
    `run.jobs.runWithOverrides` access on either job for the operator and
    CI. Stop before freezing if either live job is missing, its
-   configuration differs or effective IAM cannot be verified. Do not
-   enable or run Liquibase against an unpromoted DMS destination to clear
-   this gate. #86's current DMS sequence enables both jobs after promotion;
-   if that leaves production without the jobs before the freeze, stop
-   and resolve the sequencing with the foundation owner first.
-   Before freezing writes, run `liquibase status --verbose` from the exact
-   staging-published Liquibase digest for this dispatch against a staging or
-   DC-snapshot copy containing DC's
-   applied changelog. Require no pending changesets other than repeatable 008,
+   configuration differs or effective IAM cannot be verified in staging.
+   Pin staging's `liquibase_image` to the exact approved staging digest;
+   check the live status image and staging database target. As the named
+   cutover operator, run `gcloud run jobs execute snowman-liquibase-status --project="$PROJECT_ID" --region="$REGION" --wait`
+   without overrides and read that execution's logs. Record the operator,
+   digest, execution and result against the staging changelog manifest.
+   Stop before freezing if execution, monitoring or log access fails, or
+   if the digest changes. Do not run either job against an unpromoted DMS destination.
+   Compare against DC's applied changelog. Require no pending changesets other than repeatable 008,
    and confirm 008 is already recorded as `EXECUTED` or `RERAN`. The image
    must pin `LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml`
    (no leading slash) and `LIQUIBASE_SEARCH_PATH=/liquibase/changelog`, and
@@ -910,6 +910,11 @@ comparison does not lift a separate cutover or failback pause.
 
 ## DC failback
 
+[#86's default log-sink exclusion](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/project.tf)
+filters load-balancer and Cloud Run request logs with a nonempty password
+query value in `httpRequest.requestUrl` or `httpRequest.referer`, regardless
+of response status. This does not replace the app's password-query rejection.
+
 Follow [#95's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic),
 including the freeze snooze and paging-probe checks before the freeze, after
 cutover, and after rollback. Use [#86's Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
@@ -1101,7 +1106,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1131,6 +1136,19 @@ mismatch, or an unavailable target image blocks the freeze. Production
 CI compares the requested digest with that recorded digest but cannot
 query the separate staging project with its scoped identity. The staging
 record does not replace the in-VPC production tag check.
+
+Before freezing writes, verify the **live** Cloud Run service template
+uses the full approved target-registry image reference by digest. Seeing
+the digest only on a serving revision is not sufficient. Terraform ignores
+`app_image` changes on an existing service. If it differs, pause CI and
+have the authorized release operator [stage the approved image](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/README.md#return-traffic-to-cloud-run)
+with no traffic or tags, maintenance on and Quartz off. Verify the new
+revision is Ready at the approved resolved digest, traffic stays pinned
+by name, and both DC routes and the write fence remain unchanged.
+Inspect the image in a refreshed saved Terraform plan, even if no staging
+update was needed. Record the live template digest and passing plan check
+with the approval. The plan is evidence only; keep it secure and do not
+apply it. Stop if either digest differs or cannot be checked.
 
 Pause routine writers and Liquibase and block direct DC writers. Switch the
 existing DC listener to a verified read-only, Quartz-disabled app, then drain
@@ -1275,7 +1293,9 @@ After the rebuilt channel passes those checks and the pre-start Quartz
 checks pass, set `cutover_reverse_replication_verified = true` again for
 the promoted return instance. In the same interactive Terraform apply set
 `maintenance_mode = false`, `quartz_enabled = true` and
-`return_tag_access = "private"` without changing traffic. This tagged
+`return_tag_access = "private"` without changing traffic. Check the image
+again in a refreshed saved plan with those inputs, then use a fresh
+interactive apply, not the saved plan. This tagged
 return requires `reverse_replica_retired = false`. Retirement permits
 normal Cloud Run operation only; it cannot substitute for the live
 channel checks in this procedure. The tag URL will
@@ -1286,8 +1306,8 @@ minimum is one instance. Do not route a load-balancer hostname to the tag;
 in staging, verify direct service and tag invocations cannot succeed from
 outside the VPC.
 
-If the Terraform revision already has the intended digest, use #86's operator
-tag and job procedure. Otherwise dispatch **Cloud Run CI/CD** from `master`
+The live template must still have the approved digest. Use #86's operator
+tag and job procedure, or dispatch **Cloud Run CI/CD** from `master`
 with `prepare_dc_return` selected and `prepare_dc_return_digest` set to
 the rehearsed `sha256:…`; leave `promote_to_production` off for a
 staging rehearsal or select it for a protected production run. Production

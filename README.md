@@ -160,8 +160,10 @@ image for the cutover checks. If registries are isolated, follow the
 before running the separate production status job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. [#86 defines the fixed `snowman-liquibase-status` job](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/run.tf).
-Before freezing writes, pass the [live job and IAM gate](docs/migration/cloud-run-releases.md#liquibase-status-pre-freeze).
+listed. [#86 defines the fixed `snowman-liquibase-status` job](https://github.com/COG-GTM/monolith-enterprise-application/blob/1ea109fbf9647e1b5368d3a1f49c54a826f23f86/infra/gcp/run.tf).
+Before freezing writes, pass the [live staging job and IAM gate](docs/migration/cloud-run-releases.md#liquibase-status-pre-freeze):
+the cutover operator runs the staging status job at the approved digest
+and reads its execution logs. Repeat against the promoted production instance.
 The approved operator runs only the status job with job-scoped
 `run.jobs.run`, without overrides. The approved production CI job alone
 runs `update`.
@@ -247,7 +249,10 @@ dispatch with the protected `APPROVED_LIQUIBASE_DIGEST`. CI runs the
 fixed update on the promoted instance with the maintenance pin, Quartz
 off and the live return write block in place. Confirm changeset 008
 passed before continuing; the later dispatches do not rerun it.
-If a new digest is needed, set `prepare_dc_return_digest` to the
+Before the freeze, verify the approved digest in the live Cloud Run
+template and in a refreshed Terraform plan (evidence only). If needed,
+stage it without traffic and with Quartz off; Terraform ignores changes
+to the existing service image. Set `prepare_dc_return_digest` to the
 already-rehearsed digest recorded in the protected target environment as
 `APPROVED_RETURN_APP_DIGEST`. `prepare_dc_return` deploys that existing
 registry image without rebuilding or shifting traffic. Configure the verifier

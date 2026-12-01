@@ -395,8 +395,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
             (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST}, ""),
             (False, True, {complete: "true", iam: "project/region/service"}, app),
-            (False, True, {complete: "true", iam: "project/region/service", verifier: VERIFIER_DIGEST}, ""),
-            (False, True, {complete: "true", iam: "project/region/service"}, verifier),
+            (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST, verifier: VERIFIER_DIGEST}, ""),
+            (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST}, verifier),
             (True, False, {digest: APP_DIGEST}, drain),
             (False, False, {digest: APP_DIGEST}, complete),
             (False, True, {complete: "true", app: APP_DIGEST}, iam),
@@ -730,6 +730,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     ["bash", "-eo", "pipefail", "-c", script],
                     env={**os.environ, "FIRST_CUTOVER": "false", "STAGING_BOOTSTRAP": "false",
                          "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST,
+                         "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                          "GITHUB_EVENT_NAME": "workflow_dispatch", "TARGET": "staging",
                          "GCP_PROJECT_ID": project, "GCP_REGION": region, "CLOUD_RUN_SERVICE": "snowman",
                          "LIQUIBASE_JOB": "liquibase", "HEALTH_HOST": "release.example.test",
@@ -1283,6 +1284,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("other/us-central1/snowman", False, True, False, [], "direct and inherited invocation access"),
             (target, False, True, True, granted, "approved app digest"),
             (target, False, True, False, [], "approved app digest"),
+            (target, False, True, True, granted, "The live Cloud Run template"),
+            (target, False, True, False, [], "The live Cloud Run template"),
         ):
             error = expected or ""
             app_query = "" if error.startswith("app connector and") else SQL_IAM_QUERY
@@ -1300,6 +1303,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "PREPARE_DC_RETURN": str(return_mode).lower(),
                          "MOCK_CAN_LIST_EXECUTIONS": str(expected != "Missing run.executions.list").lower(),
                          "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "LIQUIBASE_JOB": "snowman-liquibase",
+                         "APPROVED_RETURN_APP_DIGEST": APP_DIGEST,
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "PREPARE_DC_RETURN_DIGEST": APP_DIGEST if return_mode and not verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
@@ -1307,7 +1311,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                                                      else "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
                                                      "defaultUriDisabled": disabled,
                                                      "template": {"serviceAccount": "app@example.test", "containers": [
-                                                         {"env": database_env("old-instance" if expected == "app connector"
+                                                         {"image": "old-image" if error == "The live Cloud Run template" else
+                                                          f"us-central1-docker.pkg.dev/snowman-test/snowman/snowman@{APP_DIGEST}",
+                                                          "env": database_env("old-instance" if expected == "app connector"
                                                                               else SQL_INSTANCE,
                                                                               query=app_query, password="")}]}}),
                          "MOCK_JOB": json.dumps({"template": {"template": {"containers": [

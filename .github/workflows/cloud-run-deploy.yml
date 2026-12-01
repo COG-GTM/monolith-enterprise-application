@@ -128,7 +128,7 @@ jobs:
               APPROVED_LIQUIBASE_DIGEST)
                 if [[ "${UPDATE_DC_RETURN:-}" == true || ( "$TARGET" == production && "$PREPARE_DC_RETURN" != true ) ]]; then required=true; fi ;;
               APPROVED_RETURN_APP_DIGEST)
-                if [[ "$PREPARE_DC_RETURN" == true && -z "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
+                if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then required=true; fi ;;
               APPROVED_RETURN_VERIFIER_DIGEST)
                 if [[ -n "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
               CLOUD_RUN_CUTOVER_COMPLETE)
@@ -179,8 +179,9 @@ jobs:
             exit 1
           fi
           if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERIFY_DC_RETURN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ||
-              { echo "::error::Return verification requires a manual dispatch and an approved sha256 digest."; exit 1; }
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERIFY_DC_RETURN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$VERIFY_DC_RETURN_DIGEST" == "${APPROVED_RETURN_APP_DIGEST:-}" ]] ||
+              { echo "::error::Return verification requires a manual dispatch and a digest matching APPROVED_RETURN_APP_DIGEST."; exit 1; }
           fi
           if [[ "$PREPARE_DC_RETURN" == true && -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${PREPARE_DC_RETURN_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ &&
@@ -250,6 +251,13 @@ jobs:
           service=$(google_api "$service_url")
           jq -e '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null ||
             { echo "::error::Cloud Run ingress must be internal-and-cloud-load-balancing before deployment."; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            [[ "${APPROVED_RETURN_APP_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+              jq -e --arg image "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$APPROVED_RETURN_APP_DIGEST" '
+                [.template.containers[0].image] == [$image]
+              ' <<< "$service" > /dev/null ||
+              { echo "::error::The live Cloud Run template must already use the approved return digest. Stage it without traffic and with Quartz off, and check the refreshed Terraform plan before proceeding."; exit 1; }
+          fi
           [[ "${CLOUD_SQL_INSTANCE_NAME:-}" =~ ^[a-z][a-z0-9-]{0,97}$ ]] ||
             { echo "::error::Set CLOUD_SQL_INSTANCE_NAME from the Terraform output."; exit 1; }
           connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
