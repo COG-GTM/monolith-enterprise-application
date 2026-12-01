@@ -89,8 +89,9 @@ Before pushing images, the read-only preflight checks those service grants,
 checks `run.jobs.update` and `run.jobs.run` on the Liquibase job, and verifies
 `iam.serviceAccounts.actAs` on the runtime account configured on each workload.
 
-#86's Terraform also owns `roles/artifactregistry.writer` on the image
-repository, not at the project level. The preflight checks
+#86's `google_artifact_registry_repository_iam_member.ci_writer` grants
+`roles/artifactregistry.writer` to `ci_deploy_service_account_email` on the
+Snowman image repository, not at the project level. The preflight checks
 `artifactregistry.repositories.uploadArtifacts` on that repository before CI
 pushes either release image.
 Do not issue service-account keys or grant the deployer permission
@@ -147,18 +148,19 @@ required ingress through GCP policy.
 
 ## DC failback
 
-Use [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
-once its health-routing sequence matches the migration plan below.
+Follow [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 Pause CI deployments and ensure queued or in-flight deploy jobs cannot make
 changes before starting failback. The ordinary release workflow does not
 detect active failback: it can run migrations, update the service and change
 revision routing before its health probe.
 
-Use Terraform's `quartz_enabled = false` to deploy the Cloud Run failback
-revision with `QUARTZ_ENABLED=false`. Send all Cloud Run traffic to it and
-wait until no older Cloud Run instance or in-flight Quartz run remains before
-starting the DC app. Keep public `/health` on Cloud Run until the DC app passes
-its own health check. Only then move public `/health` to the DC backend.
+Use a Snowman image built from #89 commit `b3b6c95` or a later commit that
+retains the Quartz switch. Use Terraform's `quartz_enabled = false` to deploy
+the Cloud Run failback revision with `QUARTZ_ENABLED=false`. Send all Cloud Run
+traffic to it and wait until no older instance or in-flight Quartz run remains before
+starting the DC app. Keep public `/health` on Cloud Run until the DC app
+passes its direct health check, canary write, and IAP checks. Only then move
+public `/health` to the DC backend.
 Normal CI releases neither set nor clear `QUARTZ_ENABLED`. Resume them only
 after the failback runbook's return-to-Cloud-Run checks pass.
 

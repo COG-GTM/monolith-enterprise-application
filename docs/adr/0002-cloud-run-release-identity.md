@@ -81,8 +81,9 @@ Account User on the app runtime account (`google_service_account_iam_member.app_
 When enabled, the Liquibase job and its runtime account get the corresponding
 bindings `google_cloud_run_v2_job_iam_member.liquibase_ci` and
 `google_service_account_iam_member.liquibase_ci`.
-Terraform owns the deployer's `roles/artifactregistry.writer` grant on the
-image repository. CI checks `artifactregistry.repositories.uploadArtifacts`
+#86's `google_artifact_registry_repository_iam_member.ci_writer` grants
+`roles/artifactregistry.writer` on the Snowman image repository to the same
+deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
@@ -121,10 +122,11 @@ for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
-pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`,
+pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`
+using an image from #89 commit `b3b6c95` or later that retains the Quartz switch,
 and wait for older instances and in-flight Quartz runs to drain before starting
-the DC app. Keep public `/health` on Cloud Run until the DC app passes its
-health check.
+the DC app. Keep public `/health` on Cloud Run until the DC app passes its direct
+health check, canary write, and IAP checks.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,
