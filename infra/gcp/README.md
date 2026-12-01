@@ -237,12 +237,17 @@ DNS/TLS, app, database and Slack destination are ready:
    `iap_synthetic_probe_service_account_email` are set, confirm the build can
    fetch its staged source and publish to the dedicated repository. Follow the
    [staging cutover gates](#reverse-replication-to-dc) before leaving maintenance
-   and starting Quartz. Then require the first passing **Snowman signed-in
-   IAP read** result in Cloud Monitoring, timestamped after the normal-mode
-   revision takes traffic, to verify that the
-   deployed function can mint the token and read `GET /app/info` through IAP.
-   If no result arrives, investigate before running the drill; missing-data
-   paging cannot detect a check that has never reported. In staging, run the
+   and starting Quartz. After deploying the probe functions with
+   `ALLOW_INTERNAL_AND_GCLB` ingress, require fresh passing results in
+   Cloud Monitoring from **Snowman signed-in IAP read** and, when DC
+   verification is configured, **Snowman signed-in IAP read (DC verification)**.
+   Require timestamps after the ingress rollout and, for the main monitor,
+   after the normal-mode revision takes traffic. These results verify that
+   Cloud Monitoring can invoke each function through its default `run.app`
+   URL and that each function can mint a token and read `GET /app/info`
+   through IAP. If either required result is missing or failing, investigate
+   before running the drill; missing-data paging cannot detect a check that
+   has never reported. In staging, run the
    paging drill with the alert unsnoozed. With `dc_failback.route_api = false`,
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
    grant on the **main Cloud Run API backend**. Confirm failure and
