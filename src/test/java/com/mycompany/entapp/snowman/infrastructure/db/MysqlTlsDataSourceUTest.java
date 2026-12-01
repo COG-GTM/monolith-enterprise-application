@@ -35,7 +35,6 @@ public class MysqlTlsDataSourceUTest {
         try (var dataSource = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
             for (String jdbcUrl : new String[]{
                 "jdbc:mysql://localhost/snowman?socketTimeout=1200",
-                "jdbc:mysql://address=(host=localhost)(socketTimeout=1200)/snowman",
                 "jdbc:mysql:///snowman?socketFactory=com.google.cloud.sql.mysql.SocketFactory"
                     + "&cloudSqlInstance=project:region:demo&socketTimeout=1200"
             }) {
@@ -46,6 +45,17 @@ public class MysqlTlsDataSourceUTest {
             }
             dataSource.setJdbcUrl("jdbc:mysql://localhost/snowman");
             assertEquals("30000", dataSource.getDataSourceProperties().getProperty("socketTimeout"));
+        }
+    }
+
+    @Test
+    public void appliesDefaultOnlyToHostsWithoutTheirOwnTimeout() {
+        String jdbcUrl = "jdbc:mysql://address=(host=localhost)(socketTimeout=1200),127.0.0.1/snowman";
+        try (var dataSource = new MysqlTlsDataSource(jdbcUrl)) {
+            var hosts = ConnectionUrl.getConnectionUrlInstance(jdbcUrl, dataSource.getDataSourceProperties())
+                .getHostsList();
+            assertEquals("1200", hosts.get(0).getProperty("socketTimeout"));
+            assertEquals("30000", hosts.get(1).getProperty("socketTimeout"));
         }
     }
 
