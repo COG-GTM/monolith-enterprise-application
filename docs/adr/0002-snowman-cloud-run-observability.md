@@ -16,9 +16,10 @@ there is no apply or merge before ARB approval.
 
 ## Decision
 
-We will use the foundation's existing HTTPS probe and native Cloud Run metrics
-for request SLOs and alerting, route incidents to existing approved notification
-channels, and use log-based counters and a Cloud Monitoring dashboard to assist
+We will use the foundation's existing HTTPS probe and the HTTPS load balancer's
+Cloud Run API backend metrics for request SLOs and burn alerts. We will route
+incidents to existing approved notification channels and use log-based
+counters and a Cloud Monitoring dashboard to assist
 triage. No application or load balancer access policy changes are needed for the
 Terraform configuration.
 
@@ -43,7 +44,8 @@ C4Container
   }
   Rel(metrics, edge, "Probes GET /health", "HTTPS, no caller credentials")
   Rel(edge, app, "Proxies app/health traffic", "Serverless NEG; IAP on non-health paths")
-  Rel(app, metrics, "Publishes request metrics", "GCP managed telemetry")
+  Rel(edge, metrics, "Publishes API backend request counts and latency", "GCP managed telemetry")
+  Rel(app, metrics, "Publishes container request metrics for triage", "GCP managed telemetry")
   Rel(app, logging, "Emits structured logs", "Cloud Run stdout")
   Rel(logging, metrics, "Publishes count metrics", "GCP managed telemetry")
   Rel(metrics, slack, "Delivers incident notifications", "HTTPS, existing authorized Slack integration")
@@ -51,14 +53,15 @@ C4Container
 
 ## Non-functional requirements
 
-- **Availability:** 99.5% non-5xx among requests reaching Cloud Run over 30 days.
-  The external readiness probe covers failures not seen by the container.
-- **Latency:** Provisional 95% within 1,000 ms at the container over 30 days;
+- **Availability:** 99.5% non-5xx among requests served by the Cloud Run API
+  backend over 30 days. The external readiness probe measures `/health` separately.
+- **Latency:** Provisional 95% within 1,000 ms from the proxy's dispatch to the
+  last response byte from the Cloud Run API backend over 30 days;
   confirm the threshold with the service owner before ARB.
-- **Scope limitation:** Cloud Run request metrics have no request-path label.
-  Unauthenticated `/health` probes reaching Cloud Run count toward both SLOs
-  and their burn-rate alerts; successful probes can mask API errors or slow
-  requests when API traffic is low.
+- **Scope:** Both SLOs and their burn alerts filter on the Cloud Run API
+  backend service in the load balancer metrics, not the `/health` backend.
+  Rejections before backend dispatch are outside the SLOs. Cloud Run
+  container p95 and per-revision charts remain separate diagnostic signals.
 - **Burn rate:** A PromQL condition per objective and tier evaluates both
   lookback windows together. Availability compares the 5xx fraction to the
   allowed error fraction multiplied by the burn threshold. Latency uses the

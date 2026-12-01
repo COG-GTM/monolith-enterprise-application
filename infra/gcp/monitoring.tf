@@ -22,6 +22,22 @@ locals {
   server_error_rate  = "sum(rate({\"run.googleapis.com/request_count\", ${local.run_promql_scope}, response_code_class=\"5xx\"}[%s]))"
   server_error_ratio = "(${local.server_error_rate} or 0 * ${local.request_rate}) / (${local.request_rate} > 0)"
 
+  api_backend_scope = join(" AND ", [
+    "resource.type = \"https_lb_rule\"",
+    "resource.label.project_id = \"${var.project_id}\"",
+    "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+  ])
+  api_request_count_metric = "loadbalancing.googleapis.com/https/backend_request_count"
+  api_latency_metric       = "loadbalancing.googleapis.com/https/backend_latencies"
+  api_requests             = "metric.type = \"${local.api_request_count_metric}\" AND ${local.api_backend_scope}"
+  api_latencies            = "metric.type = \"${local.api_latency_metric}\" AND ${local.api_backend_scope}"
+
+  api_promql_scope     = "monitored_resource=\"https_lb_rule\", project_id=\"${var.project_id}\", backend_target_name=\"${google_compute_backend_service.app.name}\""
+  api_ingestion_offset = "4m"
+  api_request_rate     = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}}[%s] offset ${local.api_ingestion_offset}))"
+  api_error_rate       = "sum(rate({\"${local.api_request_count_metric}\", ${local.api_promql_scope}, response_code_class=\"500\"}[%s] offset ${local.api_ingestion_offset}))"
+  api_error_ratio      = "(${local.api_error_rate} or 0 * ${local.api_request_rate}) / (${local.api_request_rate} > 0)"
+
   latency_aggregation = {
     alignment_period     = "300s"
     per_series_aligner   = "ALIGN_SUM"
@@ -74,7 +90,7 @@ resource "google_monitoring_uptime_check_config" "health" {
 
 resource "google_monitoring_custom_service" "snowman" {
   service_id   = "${google_cloud_run_v2_service.app.name}-${google_cloud_run_v2_service.app.location}-slo"
-  display_name = "Snowman Cloud Run (${google_cloud_run_v2_service.app.location})"
+  display_name = "Snowman Cloud Run API backend (${google_cloud_run_v2_service.app.location})"
 
   depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
 }
@@ -82,14 +98,14 @@ resource "google_monitoring_custom_service" "snowman" {
 resource "google_monitoring_slo" "availability" {
   service             = google_monitoring_custom_service.snowman.service_id
   slo_id              = "availability"
-  display_name        = "Snowman request availability (99.5%)"
+  display_name        = "Snowman API backend availability (99.5%)"
   goal                = 0.995
   rolling_period_days = 30
 
   request_based_sli {
     good_total_ratio {
-      good_service_filter  = "${local.requests} AND metric.labels.response_code_class != \"5xx\""
-      total_service_filter = local.requests
+      good_service_filter  = "${local.api_requests} AND metric.label.response_code_class != \"500\""
+      total_service_filter = local.api_requests
     }
   }
 }
@@ -97,13 +113,13 @@ resource "google_monitoring_slo" "availability" {
 resource "google_monitoring_slo" "latency" {
   service             = google_monitoring_custom_service.snowman.service_id
   slo_id              = "latency"
-  display_name        = "Snowman request latency (95% within ${var.request_latency_threshold_ms} ms)"
+  display_name        = "Snowman API backend latency (95% within ${var.request_latency_threshold_ms} ms)"
   goal                = 0.95
   rolling_period_days = 30
 
   request_based_sli {
     distribution_cut {
-      distribution_filter = local.request_latencies
+      distribution_filter = local.api_latencies
       range {
         max = var.request_latency_threshold_ms
       }
@@ -115,11 +131,11 @@ locals {
   burn_objectives = {
     availability = {
       goal  = google_monitoring_slo.availability.goal
-      steps = "Look for Cloud Run 5xx responses, recent revisions and Cloud SQL connectivity failures. Check the HTTPS uptime signal to distinguish an edge or database failure."
+      steps = "Inspect 5xx responses on the load balancer's Cloud Run API backend. Check Cloud Run revisions and Cloud SQL connectivity, and compare the separate HTTPS uptime signal."
     }
     latency = {
       goal  = google_monitoring_slo.latency.goal
-      steps = "Compare p95 by revision and inspect Cloud SQL and client-system timings. Check for REST retries, JMS transport interruptions, and recent rollouts."
+      steps = "Compare API backend latency with Cloud Run p95 by revision to help localize the slowdown. Inspect Cloud SQL and client-system timings, REST retries, JMS transport interruptions, and recent rollouts."
     }
   }
   burn_windows = {
@@ -159,13 +175,15 @@ resource "google_monitoring_alert_policy" "slo_burn" {
         for window in [each.value.windows.long, each.value.windows.short] :
         each.value.objective == "availability" ? format(
           "(%s) > %.8f",
-          format(local.server_error_ratio, window, window, window),
+          format(local.api_error_ratio, window, window, window),
           (1 - each.value.goal) * each.value.windows.threshold,
           ) : format(
-          "histogram_quantile(%.8f, sum by (le) (rate({\"run.googleapis.com/request_latencies_bucket\", %s}[%s]))) > %g",
+          "histogram_quantile(%.8f, sum by (le) (rate({\"%s_bucket\", %s}[%s] offset %s))) > %g",
           1 - (1 - each.value.goal) * each.value.windows.threshold,
-          local.run_promql_scope,
+          local.api_latency_metric,
+          local.api_promql_scope,
           window,
+          local.api_ingestion_offset,
           var.request_latency_threshold_ms,
         )
       ])
@@ -176,7 +194,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Snowman's 30-day ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
+    content   = "Snowman's 30-day API backend ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
   }
 }
 

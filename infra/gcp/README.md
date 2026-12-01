@@ -33,21 +33,22 @@ independent load-balancer 5xx alert scoped to the Cloud Run API backend uses
 the same notification channels. It requires API traffic and defaults to a 5xx
 rate above 5% for five minutes; both the threshold and duration are configurable.
 
-Cloud Run request metrics cover requests reaching the Snowman container across
-revisions in the configured region, not failures at the load balancer or IAP. The
-metrics have no request-path label, so they include unauthenticated `/health`
-probes whenever those probes reach Cloud Run. At low API traffic, successful
-probes can dilute the API's error and slow-request fractions in the SLOs and
-burn-rate alerts. The load balancer's API backend 5xx alert excludes those
-probes.
-
-The 30-day rolling availability SLO is 99.5% non-5xx, and the 30-day rolling latency SLO
-is 95% of requests within `request_latency_threshold_ms` (provisional default 1,000 ms;
-confirm with the service owner). Each SLO has two burn alerts: fast when both the
+The SLOs and their burn-rate alerts use the HTTPS load balancer's backend request
+count and latency metrics, scoped to the Cloud Run API backend service. The
+separate `/health` backend and requests rejected before reaching a backend
+are not counted. The 30-day rolling availability SLO is 99.5% non-5xx, and the
+30-day rolling latency SLO is 95% of requests within
+`request_latency_threshold_ms` (provisional default 1,000 ms; confirm with the
+service owner). Backend latency runs from the proxy sending the request until
+it receives the final response byte. Each SLO has two burn alerts: fast when both the
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
 rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the
-two windows don't open separate incidents.
-A separate alert covers p95 over the latency target for five minutes.
+two windows don't open separate incidents. The burn queries look back from
+four minutes ago to allow for load balancer metric ingestion.
+A separate Cloud Run container alert covers p95 over the same latency target
+for five minutes. Its input and the Cloud Run request charts cover traffic
+reaching the container across revisions, including `/health` when served by
+Cloud Run. They are diagnostic signals, not the SLO measurements.
 The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
 the client-system retry and JMS transport event counts.
@@ -94,8 +95,9 @@ DNS/TLS, app, database and Slack destination are ready:
    [cloud-ready build](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
    before the outage drill: it returns HTTP 503 when MySQL is down. Verify
    external `GET /health` returns 200 with `UP` when healthy and that protected routes still require IAP.
-   Confirm the uptime signal, both SLOs and the dashboard use the intended project,
-   region and service and populate under representative traffic.
+   Confirm the uptime signal, both SLOs and the dashboard populate under
+   representative traffic in the intended project. Check that both SLOs
+   measure the Cloud Run API backend and exclude requests to `/health`.
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
@@ -106,16 +108,18 @@ DNS/TLS, app, database and Slack destination are ready:
    The API backend alert requires the load balancer's 5xx fraction to exceed
    `app_backend_5xx_ratio_threshold` (default 5%) for
    `app_backend_5xx_duration_seconds` (default five minutes). The fast
-   availability burn alert separately requires more than 7.2% Cloud Run 5xx
-   over both the last 5 minutes and the last hour. Keep sending failing requests
-   until both windows exceed that threshold; earlier healthy traffic can dilute
+   availability burn alert separately requires more than 7.2% 5xx in the
+   Cloud Run API backend request count over both the 5-minute and 1-hour
+   windows. Keep sending failing requests until both windows exceed that
+   threshold; earlier healthy traffic can dilute
    the hour-long window. An edge-only failure doesn't count toward the SLO.
    Verify both incidents and Slack delivery after metric ingestion.
 4. Generate slow authenticated requests separately. The p95 latency alert
    requires Cloud Run container request p95 to exceed
    `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
-   The fast latency burn alert separately requires more than 72% of Cloud Run
-   requests to exceed that threshold in both the 5-minute and 1-hour windows.
+   The fast latency burn alert separately requires more than 72% of requests
+   to the Cloud Run API backend to exceed that threshold in both the 5-minute
+   and 1-hour windows, based on load balancer backend latency.
    Make the slow requests take at least twice the threshold and long enough
    to exceed the next latency histogram bucket boundary above it. The fast
    burn query interpolates within buckets, so requests just above the threshold

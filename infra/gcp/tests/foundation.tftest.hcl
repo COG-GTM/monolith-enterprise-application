@@ -598,15 +598,15 @@ run "cloud_run_observability" {
       google_monitoring_slo.availability.goal == 0.995 &&
       google_monitoring_slo.availability.rolling_period_days == 30 &&
       google_monitoring_slo.availability.service == google_monitoring_custom_service.snowman.service_id &&
-      strcontains(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter, "metric.type = \"run.googleapis.com/request_count\" AND resource.type = \"cloud_run_revision\" AND resource.labels.project_id = \"snowman-test\" AND resource.labels.location = \"us-central1\" AND resource.labels.service_name = \"snowman\"") &&
-      endswith(one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).good_service_filter, "metric.labels.response_code_class != \"5xx\"") &&
+      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter == "metric.type = \"loadbalancing.googleapis.com/https/backend_request_count\" AND resource.type = \"https_lb_rule\" AND resource.label.project_id = \"snowman-test\" AND resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"" &&
+      one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).good_service_filter == "${one(one(google_monitoring_slo.availability.request_based_sli).good_total_ratio).total_service_filter} AND metric.label.response_code_class != \"500\"" &&
       google_monitoring_slo.latency.goal == 0.95 &&
       google_monitoring_slo.latency.rolling_period_days == 30 &&
       google_monitoring_slo.latency.service == google_monitoring_custom_service.snowman.service_id &&
-      startswith(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter, "metric.type = \"run.googleapis.com/request_latencies\"") &&
+      one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).distribution_filter == "metric.type = \"loadbalancing.googleapis.com/https/backend_latencies\" AND resource.type = \"https_lb_rule\" AND resource.label.project_id = \"snowman-test\" AND resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"" &&
       one(one(one(google_monitoring_slo.latency.request_based_sli).distribution_cut).range).max == 800
     )
-    error_message = "The service needs rolling request-based availability and latency objectives scoped to the Snowman Cloud Run service."
+    error_message = "Both rolling SLOs must use HTTPS load balancer metrics for the Cloud Run API backend only."
   }
 
   assert {
@@ -614,14 +614,15 @@ run "cloud_run_observability" {
       length(google_monitoring_alert_policy.slo_burn) == 4 &&
       alltrue(flatten([
         for key, expected in {
-          availability-fast = { windows = ["1h", "5m"], metric = "response_code_class=\"5xx\"", threshold = " > 0.07200000" }
-          availability-slow = { windows = ["6h", "30m"], metric = "response_code_class=\"5xx\"", threshold = " > 0.03000000" }
-          latency-fast      = { windows = ["1h", "5m"], metric = "histogram_quantile(0.28000000,", threshold = " > 800" }
-          latency-slow      = { windows = ["6h", "30m"], metric = "histogram_quantile(0.70000000,", threshold = " > 800" }
+          availability-fast = { windows = ["1h", "5m"], metric = "backend_request_count", signal = "response_code_class=\"500\"", threshold = " > 0.07200000" }
+          availability-slow = { windows = ["6h", "30m"], metric = "backend_request_count", signal = "response_code_class=\"500\"", threshold = " > 0.03000000" }
+          latency-fast      = { windows = ["1h", "5m"], metric = "backend_latencies_bucket", signal = "histogram_quantile(0.28000000,", threshold = " > 800" }
+          latency-slow      = { windows = ["6h", "30m"], metric = "backend_latencies_bucket", signal = "histogram_quantile(0.70000000,", threshold = " > 800" }
           } : [
           for index, window in expected.windows :
-          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "[${window}]") &&
-          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.metric) &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "[${window}] offset 4m") &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], "\"loadbalancing.googleapis.com/https/${expected.metric}\", monitored_resource=\"https_lb_rule\", project_id=\"snowman-test\", backend_target_name=\"${google_compute_backend_service.app.name}\"") &&
+          strcontains(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.signal) &&
           endswith(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)[index], expected.threshold) &&
           length(split("\nand\n", one(one(google_monitoring_alert_policy.slo_burn[key].conditions).condition_prometheus_query_language).query)) == 2
         ]
@@ -638,7 +639,7 @@ run "cloud_run_observability" {
         length(one(policy.documentation).content) > 0
       ])
     )
-    error_message = "Both objectives need one condition per tier joining the correct fast and slow windows; policies must route to the existing channel and include triage documentation."
+    error_message = "Both objectives need one API-backend-scoped condition per tier joining the correct windows; policies must route to the existing channel and include triage documentation."
   }
 
   assert {

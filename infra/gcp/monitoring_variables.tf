@@ -1,5 +1,5 @@
 variable "request_latency_threshold_ms" {
-  description = "Provisional Cloud Run container latency target in milliseconds, shared by the 95% latency SLO and p95 alert."
+  description = "Provisional latency target in milliseconds for the API backend latency SLO and the separate Cloud Run container p95 alert."
   type        = number
   default     = 1000
 
