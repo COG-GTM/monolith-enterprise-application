@@ -744,12 +744,19 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b4d14ffb670d02e4984f0463b734dc1f90975938/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
 return in staging before production. Freeze DC writes and reconcile the
 databases. Verify the Cloud Run maintenance revision targets the intended
 database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
 Keep both routes on the live, read-only DC app through verification and until
 the routes switch. Keep client writes and normal releases paused.
+Have the DBA restore the recorded workload MySQL grants and verify them
+with `SHOW GRANTS`. Clear both `cloud_sql_failback_fence` and
+`forced_failback_fence` for the interactive
+`terraform apply -target=google_project_iam_member.cloud_sql`. Verify the
+plan restores only the four workload IAM grants and leaves the routes and
+any edge deny in place. After IAM propagates, confirm the maintenance
+revision can reach the intended Cloud SQL database before proceeding.
 Set `return_api_read_only = true` in an interactive Terraform apply and verify
 the Cloud Run API's live priority-10 `deny(502)` for non-GET/HEAD requests.
 Keep it active through all post-switch checks.
