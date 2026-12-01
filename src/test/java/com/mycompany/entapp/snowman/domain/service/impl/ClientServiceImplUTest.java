@@ -119,6 +119,18 @@ public class ClientServiceImplUTest {
         assertTrue(attempts.stream().allMatch(CompletableFuture::isCancelled));
     }
 
+    @Test
+    public void skipsNullProjectsWithoutDroppingValidProjects() {
+        Client client = getClient();
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> response(200, "{\"project\":[null,{\"projectId\":42,\"title\":\"Valid\"},null]}"));
+
+        Client enriched = classUnderTest.getClient(client.getId());
+        assertEquals(1, enriched.getProjects().size());
+        assertEquals(42, enriched.getProjects().iterator().next().getId());
+    }
+
     @SuppressWarnings("unchecked")
     private static CompletableFuture<HttpResponse<String>> response(int status, String body) {
         HttpResponse<String> response = mock(HttpResponse.class);

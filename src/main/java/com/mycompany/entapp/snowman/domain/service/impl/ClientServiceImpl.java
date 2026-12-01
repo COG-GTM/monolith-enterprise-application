@@ -151,6 +151,9 @@ public class ClientServiceImpl implements ClientService {
                 Iterable<JsonNode> entries = projectData.isObject()
                     ? Collections.singleton(projectData) : projectData;
                 for (JsonNode entry : entries) {
+                    if (entry.isNull()) {
+                        continue;
+                    }
                     ProjectResource resource = OBJECT_MAPPER.treeToValue(entry, ProjectResource.class);
                     projects.add(ProjectResourceMapper.mapToProject(resource));
                 }
