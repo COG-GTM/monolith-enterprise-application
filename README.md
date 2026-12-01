@@ -144,6 +144,9 @@ deploy account, its WIF binding, and `resourcemanager.projects.get`.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 Before production failback, pass the staging rehearsal in
 [#86's failback runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
+Before moving public `/health` to DC, require the synthetic probe's
+authenticated `GET /app/info` to return HTTP 200 and app-info JSON on both
+the main API and DC verification hosts.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -385,6 +388,11 @@ The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true` and the Cloud SQL socket factory,
 omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
+[#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
+registers the app and Liquibase accounts with `google_sql_user.runtime`
+during staging bootstrap and only after promotion on the DMS path. A DB
+administrator applies and verifies both users' MySQL grants before any
+Liquibase run.
 
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
 Java connector. Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and

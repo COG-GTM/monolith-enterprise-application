@@ -90,6 +90,12 @@ bindings and the permissions used by the read-only preflight and release.
 Database and broker secrets stay with the runtime, not CI. Release evidence is in GitHub
 Actions run histories and GCP administrative activity in Cloud Audit Logs.
 Data residency remains subject to the migration's project and region approval.
+As described in the [release runbook](../migration/cloud-run-releases.md#first-rollout-and-ongoing-releases),
+#86's `google_sql_user.runtime` registers the app and Liquibase service accounts
+as Cloud SQL IAM database users during staging bootstrap and only after
+promotion on the DMS path. A DB administrator applies and verifies both users'
+MySQL grants before Liquibase runs; IAM database login does not require a
+password.
 
 ## Cost
 
@@ -126,7 +132,9 @@ pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`
 using an image from #89 commit `b3b6c95` or later that retains the Quartz switch,
 and wait for older instances and in-flight Quartz runs to drain before starting
 the DC app. Keep public `/health` on Cloud Run until the DC app passes its direct
-health check, canary write, and IAP checks.
+health check, canary write, and IAP checks, and the authenticated synthetic
+probe's `GET /app/info` returns HTTP 200 and app-info JSON on both the main API
+and DC verification hosts.
 If a post-switch check fails, restore public `/health` to Cloud Run immediately.
 On return, restore and verify public `/health` and any moved API routes on
 Cloud Run before stopping the DC app. A staging rehearsal must pass before

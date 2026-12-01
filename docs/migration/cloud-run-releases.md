@@ -55,6 +55,13 @@ either URL. Use `JDBC_USERNAME` and `JDBC_PASSWORD` for the app, and
 `LIQUIBASE_COMMAND_USERNAME` and `LIQUIBASE_COMMAND_PASSWORD` for the job.
 With Cloud SQL IAM authentication, Terraform sets the app password to an empty
 string and leaves the Liquibase job password unset.
+With `register_iam_db_users = true`, #86's `google_sql_user.runtime["app"]`
+and `google_sql_user.runtime["liquibase"]` register both runtime accounts as
+Cloud SQL IAM database users. Terraform registers them during staging bootstrap;
+on the [DMS path](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion),
+keep registration disabled until after promotion. A DB administrator must
+apply and verify the app's runtime DML and the job's Liquibase grants on the
+target database before any Liquibase run.
 The connector URL is exempt from the direct MySQL TLS startup rule because
 the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
@@ -103,10 +110,12 @@ required ingress through GCP policy.
 ## First rollout and ongoing releases
 
 1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
-   Use a staging database separate from the empty DMS destination. After
-   provisioning the staging database and workload access, enable the Liquibase
-   job and leave `app_image` and `liquibase_image` unset when applying Terraform
-   to create the service and job with #86's placeholder image. Do not execute
+   Use a staging database separate from the empty DMS destination. Set
+   `enable_liquibase_job = true` and follow #86's targeted bootstrap to
+   register both IAM database users before creating the job. A DB administrator
+   creates the staging database and applies and verifies their MySQL grants
+   before the full apply creates the service and job with #86's placeholder
+   image. Leave `app_image` and `liquibase_image` unset. Do not execute
    the placeholder job or send application traffic to the placeholder service.
    Finish configuring the service and its real IAP audience, and make the
    load balancer reachable at `HEALTH_HOST` for the release probe. The first CI
@@ -169,10 +178,12 @@ retains the Quartz switch. Use Terraform's `quartz_enabled = false` to deploy
 the Cloud Run failback revision with `QUARTZ_ENABLED=false`. Verify it is the
 latest ready revision, send 100% of traffic to the latest revision, and wait
 until no older instance or in-flight Quartz run remains before starting the DC app.
-Keep public `/health` on Cloud Run until the DC app
-passes its direct health check, canary write, and IAP checks. Only then move
-public `/health` to the DC backend. If any post-switch check fails, immediately
-restore public `/health` to Cloud Run and stop the cutover.
+Keep public `/health` on Cloud Run until the DC app passes its direct health
+check, canary write, and IAP checks, and the authenticated synthetic probe's
+`GET /app/info` returns HTTP 200 and app-info JSON without redirects on both
+the main API and DC verification hosts. Only then move public `/health` to the
+DC backend. If any post-switch check fails, immediately restore public
+`/health` to Cloud Run and stop the cutover.
 
 On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#return-traffic-to-cloud-run),
 freeze DC writes, reconcile the two databases, and verify Cloud Run is
