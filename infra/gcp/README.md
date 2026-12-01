@@ -2428,11 +2428,20 @@ access, and move public health to Cloud Run. Do not switch the API to DC.
    IAM restore. Workload IAM was already restored under the forced deny.
 3. Install and verify the priority-10 write deny in
    [API fence handoff](#hand-off-the-cloud-run-api-fence) step 2 with
-   priority 0 still live. Stage the approved normal-mode revision with
-   `gcloud run services update --no-traffic` as in the
-   [return candidate rollout](#return-traffic-to-cloud-run), but without
-   a tag. Pin it by name as in step 5 of post-retirement PITR, retaining
-   priority 0. Leave Terraform in maintenance with Quartz off until
+   priority 0 still live. Set `APPROVED_RETURN_IMAGE` to the full image
+   reference pinned to the approved app digest. Stage the normal-mode
+   recovery revision without a tag or traffic shift:
+
+   ```sh
+   gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
+     --update-env-vars=MAINTENANCE_MODE=false,QUARTZ_ENABLED=true \
+     --project="$PROJECT_ID" --region="$REGION"
+   ```
+
+   Inspect the new Ready revision's resolved digest, exact restored
+   connector target and runtime configuration. Pin it by name as in
+   step 5 of post-retirement PITR, retaining priority 0.
+   Leave Terraform in maintenance with Quartz off until
    removing the forced deny, as required by IAM restoration mode.
    Verify the exact serving revision, Cloud SQL target, public health and
    Quartz check-ins. Only then remove priority 0 in the separate handoff
