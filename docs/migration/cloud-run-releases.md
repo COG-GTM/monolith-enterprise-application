@@ -1096,7 +1096,7 @@ uses its own write block.
 ### PITR during the rollback window
 
 HA failover preserves the instance and connection name. For PITR, follow
-[#86's recovery procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/3646ed73486334fca161cafe2d97e3f62cd846fa/infra/gcp/README.md#outage-forced-failback-fence).
+[#86's recovery procedure at `ba245d1`](https://github.com/COG-GTM/monolith-enterprise-application/blob/ba245d1980385fe865db13da98e6e8dd62ab031e/infra/gcp/README.md#outage-forced-failback-fence).
 Before adopting the fresh restore, set
 `cutover_reverse_replication_verified = false` and
 `cutover_reverse_replication_instance_name = null`. Keep writers paused,
@@ -1111,14 +1111,48 @@ Verify and pin a maintenance revision with Quartz off
 before serving from the restored instance; do not run the DMS promotion
 or DC routing steps.
 
-Before leaving maintenance or enabling Quartz, reconcile DC to a consistent
-seed and fresh GTID boundary from the restored instance, not the old channel.
+Before any reseed or channel reset, capture the executed GTID sets on
+fenced DC and restored Cloud SQL. Record
+`GTID_SUBTRACT('<DC_EXECUTED_GTID_SET>', '<RESTORED_GTID_SET>')` and verify a
+backup preserving the DC data and available binlogs for that difference.
+With the DBA and data owner, reconcile or reapply the newer DC commits
+to restored Cloud SQL while writers remain fenced, and verify the data
+against the preserved copy. Never mark unapplied GTIDs as executed. An
+unaccounted difference stops recovery with DC untouched; discarding later
+transactions is an owner decision outside this runbook.
+
+Before leaving maintenance or enabling Quartz, rebuild DC replication
+from a consistent seed and fresh GTID boundary on reconciled Cloud SQL,
+not the old channel.
 Require both replication threads healthy, the new boundary applied, zero lag,
 the DC scheduler stopped, and no Quartz check-ins on the restored instance
-newer than 22.5 seconds. Only then set
+newer than 22.5 seconds. With routine writes fenced, run the
+[insert and delete marker check](#verify-live-reverse-replication) from the
+restored instance and require both GTIDs and their row changes on DC.
+Only then set
 `cutover_reverse_replication_verified = true` and name the restored instance
 in `cutover_reverse_replication_instance_name`. Do not start DC failback
 before that fresh attestation; keep fences in place if any check fails.
+
+After re-attesting, keep routine writers and CI paused and leave
+`dc_failback.route_api = false`. Verify restored workload IAM and MySQL
+grants and apply and verify the live `return_api_read_only` deny before
+clearing any unconditional forced deny; do not open writes in that apply.
+Keep public health on the verified read-only DC listener during private
+tag verification. Adapt the [tagged return checks](#verify-the-private-return-tag)
+to the restored target: stage the approved digest with no traffic,
+maintenance off, and Quartz enabled; verify the exact revision, database
+target, and Quartz startup through the private tag and pinned verifier.
+Pin 100% of Cloud Run traffic to the verified recovery revision by name,
+remove the temporary tag and verifier access, and restore public health
+to Cloud Run. Do not route API traffic to DC. With the write deny still
+live, require public health UP for the pinned revision, successful signed
+reads with the expected data, and fresh Quartz check-ins only from that
+revision. Then remove the write deny in a reviewed apply, verify that
+writes are permitted, and run the signed disposable writer canaries and
+cleanup from the cutover checklist. Resume routine writers and CI only if
+all checks pass. On failure, restore the write deny and verified
+maintenance pin; keep routine writers paused and DC fenced.
 
 Before production cutover, rehearse this in staging using a restore point
 behind transactions already applied on DC. Time from the simulated outage
@@ -1480,6 +1514,8 @@ tag URL, and resolved image digest. Preparation and verification do not
 run Liquibase, change Terraform settings, or move traffic. Use only a
 schema-compatible image.
 
+### Verify the private return tag
+
 With the live tag mapped at zero traffic to the approved revision, set
 `return_verification_target` (exact tag URL, corresponding untagged service
 URL, expected revision, and approved invoker) and the digest-pinned
@@ -1623,6 +1659,9 @@ has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is
 absent with zero running instances. Within the rollback window, before
 clearing the deny, prove that the rebuilt channel applies new writes.
+
+#### Verify live reverse replication
+
 On `snowman_replication_probe.markers`, confirm from live channel status
 that the probe table is not filtered and that a run-specific marker is absent
 on both databases. Insert it on Cloud SQL in one committed transaction
