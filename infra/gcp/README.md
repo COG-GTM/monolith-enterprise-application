@@ -1984,7 +1984,12 @@ image digests before resuming CI.
    unauthenticated `GET /health`, require HTTP 200 and
    `{"status":"UP"}`, and match a unique non-secret User-Agent, Host, and
    exact path in a fresh DC listener access log. Stop before fencing if
-   verification fails. Keep verified health on DC for the remainder of
+   verification fails. On the planned path, while Cloud Run is still
+   healthy, revert only `dc_failback.route_health` to `false` in a separate
+   interactive apply. Verify unauthenticated `GET /health` returns HTTP 200
+   with `{"status":"UP"}` from Cloud Run on the primary and any configured
+   pre-DNS hostname. Do not enter maintenance, pause writers, or change the
+   database or API routing. Keep verified health on DC for the remainder of
    failback; fenced Cloud Run cannot reliably serve database-backed health.
 
    Immediately before entering maintenance or applying the outage fence,
