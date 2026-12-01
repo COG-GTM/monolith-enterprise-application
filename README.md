@@ -472,7 +472,8 @@ comma-separated backend service resource paths
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`), not OAuth
 client IDs. Whitespace around entries is trimmed; empty list entries are rejected
 at startup. Each assertion must match a configured audience exactly. Use only the
-Cloud Run API audience on Cloud Run. For failback, set the DC app's
+Cloud Run API audience on Cloud Run. CI accepts duplicate copies of that
+audience but rejects any other entry. For failback, set the DC app's
 `IAP_AUDIENCE` to Terraform's `dc_app_iap_audience` output, which lists the
 Cloud Run API, DC verification, and DC API audiences in that order. Follow the
 [release runbook's failback guidance](docs/migration/cloud-run-releases.md#dc-failback)

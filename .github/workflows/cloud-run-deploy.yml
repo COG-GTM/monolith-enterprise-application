@@ -188,12 +188,11 @@ jobs:
             { echo "::error::The Cloud Run service metadata.namespace must contain the deployment project's nonzero numeric project number." >&2; exit 1; }
           [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] &&
             jq --exit-status --arg audience "/projects/$project_number/global/backendServices/$backend_id" '
-              any(.spec.template.spec.containers[0].env[]?;
-                .name == "IAP_AUDIENCE" and
-                ((.value // "") | split(",") |
-                  any(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)))
+              [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
+                (.value // "") | split(",")[]] |
+              length > 0 and all(.[]; gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") == $audience)
             ' <<< "$service" > /dev/null ||
-            { echo "::error::Set Terraform iap_audience to include the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
+            { echo "::error::Set Terraform iap_audience to only the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
       - name: Push the release images to Artifact Registry
         id: publish
         shell: bash

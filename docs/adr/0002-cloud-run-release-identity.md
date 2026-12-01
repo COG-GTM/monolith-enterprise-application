@@ -101,9 +101,9 @@ before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
 #86's `google_compute_backend_service_iam_member.app_ci` grants
-`compute.backendServices.get` so CI can compare the service's IAP audience
+`compute.backendServices.get` so CI can compare each of the service's IAP audience entries
 with the project number from the Cloud Run service's `metadata.namespace`
-and the live global Snowman backend ID.
+and the live global Snowman backend ID. Only that audience is allowed on Cloud Run.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run with no opt-out;
 CI verifies it without changing it. Only the pre-cutover

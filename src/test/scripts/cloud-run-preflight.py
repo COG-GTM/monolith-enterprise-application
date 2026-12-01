@@ -75,6 +75,15 @@ class CloudRunPreflightTest(unittest.TestCase):
         wrong_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2")
         self.assertEqual(wrong_project.returncode, 1)
         self.assertIn("current Snowman IAP project number and backend ID", wrong_project.stderr)
+        live_audience = "/projects/1/global/backendServices/2"
+        other_audience = "/projects/1/global/backendServices/3"
+        for audiences in (f"{live_audience},{other_audience}", f"{other_audience},{live_audience}"):
+            with self.subTest(audiences=audiences):
+                mixed = self.run_preflight(url, audience=audiences)
+                self.assertEqual(mixed.returncode, 1)
+                self.assertIn("only the current Snowman IAP project number and backend ID", mixed.stderr)
+        duplicates = self.run_preflight(url, audience=f"{live_audience}, {live_audience}")
+        self.assertEqual(duplicates.returncode, 0, duplicates.stderr)
         other_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2", project_number="9")
         self.assertEqual(other_project.returncode, 0, other_project.stderr)
         for number in (None, "", "0", "snowman-test"):

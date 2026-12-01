@@ -46,9 +46,10 @@ For Cloud Run, Terraform sets `IAP_AUDIENCE` from the required `iap_audience`
 input. Set it to the single Cloud Run API backend path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
 nonzero numeric IDs. The workflow checks this setting without changing it
-before pushing images or running migrations. It compares the full audience
-path with the project number from the Cloud Run service's `metadata.namespace`
-and the live global `snowman` backend ID, and verifies
+before pushing images or running migrations. Every entry must match the same
+path, built from the Cloud Run service's `metadata.namespace` project number
+and the live global `snowman` backend ID. Duplicates pass; any other audience
+blocks the release. The workflow also verifies
 IAP is enabled on that backend. Update the Terraform input if the backend
 ID changes. The read-only backend lookup requires
 `compute.backendServices.get` on the main backend. #86 grants it through
