@@ -135,13 +135,20 @@ disposable database only. First confirm that
 mvn liquibase:update
 ```
 
-With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#database-migration),
+With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#database-migration),
 set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
 `JDBC_PASSWORD` before running local Maven Liquibase. Do not set
 `liquibase.password`, which Maven can log with `-X`. The Maven Liquibase
-driver reads `JDBC_PASSWORD` literally, and the packaged app reads
+driver uses the credential-free `jdbc:mysql://liquibase-env.invalid/snowman`
+placeholder in the POM so Maven `-X` does not log the real JDBC URL. It reads
+`JDBC_URL` and `JDBC_PASSWORD` directly at connect time. The packaged app reads
 `JDBC_PASSWORD` and `JMS_PASSWORD` literally; values such as `${x}` are not
 expanded as Spring placeholders.
+
+On #89, Maven test forks exclude deployment JDBC and JMS variables. For the
+disposable Liquibase password smoke, supply only synthetic values through
+`FIXTURE_JDBC_URL`, `FIXTURE_JDBC_USERNAME`, and `FIXTURE_JDBC_PASSWORD`;
+do not reuse deployed credentials.
 
 The commands below require #89’s hardened POM. Do not use them on the
 legacy POM: its `process-resources` phase runs Liquibase `update` using
@@ -155,7 +162,7 @@ mvn compile liquibase:update
 ```
 
 On a local or disposable database only, follow the
-[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#roll-back-changeset-007).
+[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#roll-back-changeset-007).
 Confirm that 008 and 007 are the two most recently applied changesets
 before rolling back through 007:
 
@@ -173,7 +180,7 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/4ed361653ed2ce8ff60ceae4884fe24104b4ee8c/.github/workflows/cloud-run-deploy.yml) are merged.
 
-For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L520-L645),
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L527-L652),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL MySQL socket-factory URL, even with a MySQL password,
 bind-mount only `LIQUIBASE_ADC_FILE` read-only and point
@@ -219,7 +226,7 @@ app deployer roll out the app. The operator's Liquibase timeout does not count
 against CI's rollout budget.
 
 At the write freeze and before promotion, [export the frozen DC changeset
-identities](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L801-L823) (`ID`, `AUTHOR`, `FILENAME`) from `DATABASECHANGELOG`.
+identities](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L821-L843) (`ID`, `AUTHOR`, `FILENAME`) from `DATABASECHANGELOG`.
 Record the retained manifest path and SHA-256 alongside the DMS boundary
 in a record restricted to authorized operators.
 
@@ -230,7 +237,7 @@ The scoped operator runs `snowman-liquibase-status` before production
 publication is approved. Require repeatable 008 to be the only pending
 changeset in the status output and confirm it is already recorded as
 `EXECUTED` or `RERAN`. [Verify the retained manifest’s SHA-256 and compare
-its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L847-L870).
+its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L867-L891).
 If any status or manifest check fails, keep writes frozen; do not approve
 publication or run the update. Production uses
 the exact smoke-tested image archive attested by the successful same-commit
@@ -314,7 +321,10 @@ The read-only staging failback rehearsal branches off before the Cloud SQL
 database fence. Keep DC reverse replication running, both DC MySQL read-only
 settings on, and DC Quartz off. Use a separate read-only API route switch
 with public health on DC and the live DC API write deny verified. Do not
-run the write canary. On success or abort, restore and verify the
+run the write canary. While the staging DC API route is active, verify and
+record that its 5xx alert policy is active. On success or abort, restore
+Cloud Run and the original staging routes in separate Terraform applies,
+then verify the
 staging routes, normal Cloud Run traffic, and monitoring before resuming CI
 or writers. The database fence and later write steps are only for actual
 failback, including a write-capable rehearsal.
