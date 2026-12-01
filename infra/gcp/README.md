@@ -166,13 +166,12 @@ pausing writers.
 ## Production paging preflight
 
 Use `deployment_environment = "production"` (the default) in production.
-Before the production write freeze, configure a non-empty
-`notification_channels` list with the on-call Cloud Monitoring channel
-resource names. Verify the live Snowman HTTPS health uptime policy is
-enabled, lists those channels, and can page the on-call team. Do not
-freeze writes if this check fails. Terraform rejects cutover attestation,
-cutover, failback or return fences, and API routing to DC in production
-without channels. Staging and local plans may leave the list empty if
+Terraform requires a non-empty `notification_channels` list with the on-call
+Cloud Monitoring channel resource names in production, even after retiring
+reverse replication with all fences off. Before the production write freeze,
+verify the live Snowman HTTPS health uptime policy is enabled, lists those
+channels, and can page the on-call team. Do not freeze writes if this check
+fails. Staging and local plans may leave the list empty if
 their tfvars set `deployment_environment` to `"staging"` or `"local"`,
 respectively; never use those values to bypass the production gate.
 
@@ -274,8 +273,9 @@ respectively; never use those values to bypass the production gate.
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
   Use exactly one literal `{clientId}` placeholder in the path or query,
-  with no other braces. HTTP is permitted only on loopback and is not
-  supported for the DC rollout.
+  with no other braces. Percent-encode whitespace (for example, `%20`
+  for a space); every percent escape must have two hexadecimal digits.
+  HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification and,
@@ -2592,7 +2592,8 @@ backend and stop if anyone other than the canary principal has access.
    notification delivery. Review incidents in Cloud Monitoring. Before cutover, set
    `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
-   and apply the configuration; the default empty list sends no notifications.
+   and apply the configuration; an empty list is allowed only outside production
+   and sends no notifications.
    In staging, generate a sustained 5xx rate above the threshold and measure
    time to notification before relying on this alert during failback.
    Once the switch has propagated, require passing public uptime and DC
