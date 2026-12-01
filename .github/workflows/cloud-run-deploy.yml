@@ -295,7 +295,7 @@ jobs:
             { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
           backend=$(gcloud compute backend-services describe snowman --global \
             --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
-            { echo "::error::Cannot read the Snowman IAP backend; the deploy identity needs compute.backendServices.get." >&2; exit 1; }
+            { echo "::error::Cannot read the Snowman IAP backend; grant snowmanCiBackendReader (compute.backendServices.get only) on the main snowman backend to the CI deploy identity." >&2; exit 1; }
           jq --exit-status '.iap.enabled == true' <<< "$backend" > /dev/null ||
             { echo "::error::Enable IAP on the public Snowman API backend before releasing." >&2; exit 1; }
           backend_id=$(jq --raw-output '.id' <<< "$backend")

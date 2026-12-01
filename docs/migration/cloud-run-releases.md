@@ -55,10 +55,9 @@ path, built from the Cloud Run service's `metadata.namespace` project number
 and the live global `snowman` backend ID. Duplicates pass; any other audience
 blocks the release. The workflow also verifies
 IAP is enabled on that backend. Update the Terraform input if the backend
-ID changes. The read-only backend lookup requires
-`compute.backendServices.get` on the main backend. #86 grants it through
-`google_compute_backend_service_iam_member.app_ci` using the custom role
-`google_project_iam_custom_role.ci_backend_reader`.
+ID changes. The live IAP check only describes the main global `snowman`
+backend. [#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
+grants CI only `compute.backendServices.get` on that backend.
 
 Set `USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC app only.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
@@ -421,7 +420,11 @@ required ingress through GCP policy.
    Before closing the hardened DC writer port, inventory every caller and
    every route it uses on that listener. Require each caller to verify a
    successful authorized Cloud Run IAP API call for each such route. An
-   unverified caller blocks port closure and cutover sign-off. An owner-only
+   unverified caller blocks port closure and cutover sign-off. Exempt a
+   route only with source evidence for both builds or equivalent staging
+   evidence showing that neither supports the route. Record the limitation
+   and who was notified and when. A failed or missing required check still
+   blocks closure. An owner-only
    delete writer satisfies that route's gate with a signed-in `GET /user/{id}`
    of its own row; never delete that row or grant admin solely for this check.
    Before changing DNS or resuming routine writes, inventory every production

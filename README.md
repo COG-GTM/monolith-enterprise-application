@@ -169,8 +169,9 @@ account so CI can push both release images.
 Set `LIQUIBASE_JOB` from #86's `liquibase_job` output. Ticket 0 still owns the
 deploy account and its WIF binding. The preflight reads the live project
 number from the Cloud Run service's `metadata.namespace`.
-#86's `google_compute_backend_service_iam_member.app_ci` grants
-`compute.backendServices.get` on the main backend for the live IAP backend ID check.
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
+grants CI only `compute.backendServices.get` on the main `snowman` backend
+for the live IAP backend ID check.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
 sets `USER_OWNERSHIP_ENFORCED=true` on Cloud Run in normal and maintenance
 modes, with no opt-out. CI checks the setting without writing it. The
@@ -569,6 +570,10 @@ has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not close the hardened DC writer port until each caller has verified an
 authorized Cloud Run IAP API call for every route it uses on that listener.
+Exempt a route only with source evidence from both builds, or equivalent
+staging evidence, showing that neither build supports it. Record the
+limitation and who was notified and when. A failed or missing required
+check still blocks port closure.
 For an owner-only delete writer, a signed-in GET of its own row satisfies
 the delete-route gate. Do not delete that row or grant admin for this check.
 Use gated saved plans only for targeted reverse-replication database work

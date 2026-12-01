@@ -123,6 +123,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         unreadable = self.run_preflight(url, backend_id="")
         self.assertEqual(unreadable.returncode, 1)
         self.assertIn("compute.backendServices.get", unreadable.stderr)
+        self.assertIn("snowmanCiBackendReader", unreadable.stderr)
         wrong_target = self.run_preflight(url, project="other-project")
         self.assertEqual(wrong_target.returncode, 1)
         self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)

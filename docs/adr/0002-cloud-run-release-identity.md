@@ -135,8 +135,9 @@ deploy account. CI checks `artifactregistry.repositories.uploadArtifacts`
 before pushing either image.
 The [release runbook](../migration/cloud-run-releases.md) lists the Terraform
 bindings and the permissions used by the read-only preflight and release.
-#86's `google_compute_backend_service_iam_member.app_ci` grants
-`compute.backendServices.get` so CI can compare each of the service's IAP audience entries
+[#86's `snowmanCiBackendReader`](https://github.com/COG-GTM/monolith-enterprise-application/blob/dcde02c5822d4c3b3103f1d57c25aba5d77695cf/infra/gcp/identity.tf#L65-L82)
+grants CI only `compute.backendServices.get` on the main `snowman` backend
+so CI can compare each of the service's IAP audience entries
 with the project number from the Cloud Run service's `metadata.namespace`
 and the live global Snowman backend ID. Only that audience is allowed on Cloud Run.
 [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/adbf46f/infra/gcp/run.tf)
