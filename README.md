@@ -182,9 +182,11 @@ Before approving a normal production release, the approver must set
 to the `sha256:…` value from the verified staging release summary for the
 same commit. Use the same first-cutover, bootstrap or return mode at resume.
 For the first cutover, select `first_cutover` with `promote_to_production`
-and start that dispatch before freezing writes,
-leave the production job awaiting approval, and use its staging Liquibase
-image for the cutover checks. If registries are isolated, follow the
+in a new production publication dispatch before freezing writes. Set
+`staging_release_run` to the successful staging resume for the same commit;
+the staging run is evidence, not the dispatch to approve. Leave the
+production job awaiting approval and use the verified staging Liquibase
+digest for the cutover checks. If registries are isolated, follow the
 [preapproval digest copy](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
 before running the separate production status job. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending

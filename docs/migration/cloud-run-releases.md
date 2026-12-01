@@ -31,7 +31,7 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `LIQUIBASE_GUARD_STAGING_VERIFIED` | Leave unset in both protected environments until the Liquibase drift guard passes in staging. Record `true` only after reviewing the staging evidence. Missing or any other value blocks the Liquibase step. |
-| `LIQUIBASE_REVIEWED_JOB_JSON` | In each protected target environment, store the reviewed full Cloud Run v2 update-job JSON as one compact line. Capture it after a no-drift Terraform plan with deployments paused; the deploy identity must not be able to change it. Re-review after intentional configuration changes; never populate it from a live job during release. |
+| `LIQUIBASE_REVIEWED_JOB_JSON` | In each protected target environment, store the reviewed full Cloud Run v2 update-job JSON as one compact line. Capture it after a no-drift Terraform plan with deployments paused; the deploy identity must not be able to change it. Omit password env entries for IAM authentication; any password entry must be a Secret Manager reference, never a literal. Re-review after intentional configuration changes; never populate it from a live job during release. |
 | `CLOUD_SQL_INSTANCE_NAME` | #86's `cloud_sql_instance_name` output for the active database. Update it when adopting a promoted instance; CI checks the live app and reviewed Liquibase connector targets and workload IAM database usernames. The executor checks the live job against that reviewed baseline. |
 | `APPROVED_LIQUIBASE_DIGEST` | Required in `production` for first cutover and normal releases, and in either target environment for `update_dc_return`. Use the verified staging resume summary for the exact commit for first cutover or a normal release. For return update, use the approved Liquibase digest already in the target registry and checked by the operator's fixed status job. Use `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `APPROVED_RETURN_APP_DIGEST` | Required in either target environment for `update_dc_return`, `prepare_dc_return`, and `verify_dc_return_digest`. The approver records the app digest from passing staging health evidence, not from a new build or the dispatch input. The live service template must already use that digest. |
@@ -244,20 +244,20 @@ guard checks before and after an approved image-only update, and delivery
 of the drift alert. Leave the gate unset if any evidence is missing.
   CI checks the reviewed single-task, no-retry update baseline before
   recording publication and again on resume; it never reads the live job.
+  Resume requires the exact execution's JDBC URL, including its Cloud SQL
+  instance, to match the reviewed baseline.
   Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
-  waits). The 1,080-second default leaves 100 seconds for earlier steps
-  in the 1,500-second job. CI only proceeds when elapsed time plus the
-  configured timeout and reserve total strictly less than 1,500 seconds.
-  The maximum timeout never fits with the 320-second reserve.
-  CI checks the reserve again before updating the service, since a
+  waits). Publication and resume do not charge the Liquibase task timeout
+  to the 1,500-second CI job: Liquibase runs outside CI.
+  CI checks the reserve before updating the service, since a
   no-traffic update can pin the previously serving revision. It also
   rechecks before moving traffic: if the update used up the reserve, CI
   leaves the candidate at zero traffic and operators must check the prior
-  revision's traffic pin. First cutover and Liquibase-only DC return
-  do not run that health probe and keep the 90-second margin. At the
-  1,180-second cap they must reach the Liquibase gate in under 230 seconds.
+  revision's traffic pin. First cutover does not run that health probe
+  and keeps the 90-second rollout margin. The Liquibase-only DC return
+  does not roll out the app.
 Before pushing images, the read-only preflight checks those service grants
 and verifies `iam.serviceAccounts.actAs`
 only on the Snowman app runtime account.
@@ -466,8 +466,11 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    cutover it resolves the operator-verified production app digest instead
    of tagging or pushing the app again. Do not approve an image from a different
    commit or a staging publication not yet verified by staging resume.
-   For the first production cutover, also select `first_cutover`. Start it before
-   freezing writes and leave production awaiting approval during the checks below.
+   For the first cutover, start a separate production publication dispatch
+   with `promote_to_production` and `first_cutover` before freezing writes.
+   Set `staging_release_run` to the successful staging resume for the same
+   commit. Leave the production job, not the staging dispatch, awaiting
+   approval during the checks below.
    Pass the [API rate-limit preflight](#api-rate-limit-preflight).
    Pass the [production paging preflight](#production-paging-preflight).
    Before freezing production writes, identify the DNS64 client networks

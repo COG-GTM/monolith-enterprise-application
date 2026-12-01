@@ -151,6 +151,20 @@ jobs:
                 exit 1
               fi
             fi
+            if [[ "$name" == LIQUIBASE_REVIEWED_JOB_JSON && -n "$value" ]]; then
+              if ! jq -es '
+                length == 1 and (.[0] | type == "object") and
+                all(.[0].template.template.containers[]?.env[]? |
+                    select(.name | test("PASSWORD$"; "i"));
+                  (has("value") | not) and
+                  (.valueSource.secretKeyRef | type == "object" and
+                    (.secret | type == "string" and length > 0) and
+                    (.version | type == "string" and length > 0)))
+              ' <<< "$value" > /dev/null 2>&1; then
+                echo "::error::LIQUIBASE_REVIEWED_JOB_JSON must be one job object with password environment entries omitted or backed by a Secret Manager reference; do not store literal passwords."
+                exit 1
+              fi
+            fi
             if [[ "$name" == CLOUD_RUN_BOOTSTRAP_IMAGE ]]; then
               value=${value:-us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63}
               if [[ ! "$value" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
@@ -898,7 +912,6 @@ jobs:
               { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository." >&2; exit 1; }
           fi
           check_reviewed_job() {
-            local timeout remaining reserve=$ROLLOUT_MARGIN_SECONDS
             printf '%s\n' "$reviewed_job" "$reviewed_job" |
               jq -es --arg job "$LIQUIBASE_JOB" --arg image "" \
                 -f infra/gcp/liquibase-job.jq > /dev/null ||
@@ -909,19 +922,11 @@ jobs:
                 --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
                 -f scripts/cloud-run-check-database.jq > /dev/null ||
               { echo "::error::Require the reviewed Liquibase update against the target database." >&2; return 1; }
-            timeout=$(jq -er '
+            jq -e '
               select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
-              .template.template.timeout | strings | capture("^(?<seconds>[1-9][0-9]{0,5})s$").seconds
-            ' <<< "$reviewed_job") || { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
-            if [[ "$FIRST_CUTOVER" != true && "${UPDATE_DC_RETURN:-}" != true ]]; then
-              reserve=$((reserve + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
-                (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
-            fi
-            remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT) - reserve))
-            if (( timeout >= remaining )); then
-              echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a ${reserve}s rollout reserve. Shorten liquibase_task_timeout_seconds." >&2
-              return 1
-            fi
+              .template.template.timeout | strings | test("^[1-9][0-9]{0,5}s\\z")
+            ' <<< "$reviewed_job" > /dev/null ||
+              { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
           }
           check_reviewed_job
           if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
@@ -961,7 +966,7 @@ jobs:
             seen_pages[$next]=1
           done
           execution=$("${evidence[@]}" verify "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job" \
-            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$executions")
+            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$executions" <<< "$reviewed_job")
           if [[ "$TARGET" == staging && "${UPDATE_DC_RETURN:-}" != true ]]; then
             printf 'Staging Liquibase update execution: `%s`\nImage: `%s`\n' \
               "$execution" "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"

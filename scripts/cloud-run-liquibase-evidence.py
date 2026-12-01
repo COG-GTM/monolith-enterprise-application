@@ -20,7 +20,18 @@ def timestamp(value):
     raise ValueError("Missing or invalid Cloud Run timestamp")
 
 
-def verify_execution(requested, job, numeric_job, image, published, response, executions):
+def jdbc_url(container):
+    urls = [entry for entry in container.get("env", []) if entry.get("name") == "LIQUIBASE_COMMAND_URL"]
+    if len(urls) != 1:
+        return None
+    entry = urls[0]
+    value = entry.get("value")
+    if isinstance(value, str) and value and not any(key in entry for key in ("valueSource", "valueFrom")):
+        return value
+    return None
+
+
+def verify_execution(requested, job, numeric_job, image, published, reviewed_job, response, executions):
     if not job.endswith("/jobs/snowman-liquibase") or not numeric_job.endswith("/jobs/snowman-liquibase"):
         raise ValueError("Resume requires the Liquibase update job")
     requested_id = execution_id(requested, job, numeric_job)
@@ -56,6 +67,9 @@ def verify_execution(requested, job, numeric_job, image, published, response, ex
         raise ValueError("The execution image differs from the published Liquibase digest")
     if containers[0].get("command") != ["/liquibase/docker-entrypoint.sh"] or containers[0].get("args") != ["update"]:
         raise ValueError("The execution did not use the pinned Liquibase update command and arguments")
+    reviewed_url = jdbc_url(reviewed_job["template"]["template"]["containers"][0])
+    if reviewed_url is None or jdbc_url(containers[0]) != reviewed_url:
+        raise ValueError("The execution JDBC URL does not match the reviewed Liquibase database")
     return response["name"]
 
 
@@ -68,7 +82,7 @@ if __name__ == "__main__":
             image, published, execution_file, list_file = args
             with open(execution_file, encoding="utf-8") as execution, open(list_file, encoding="utf-8") as listing:
                 print(verify_execution(requested, job, numeric_job, image, published,
-                                       json.load(execution), (json.loads(line) for line in listing)))
+                                       json.load(sys.stdin), json.load(execution), (json.loads(line) for line in listing)))
         else:
             raise ValueError("Unknown Liquibase evidence operation")
     except (KeyError, OSError, TypeError, ValueError) as error:

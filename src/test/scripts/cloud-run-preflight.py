@@ -520,6 +520,14 @@ class CloudRunPreflightTest(unittest.TestCase):
         )
         verifier = "APPROVED_RETURN_VERIFIER_DIGEST"
         app = "APPROVED_RETURN_APP_DIGEST"
+        reviewed = "LIQUIBASE_REVIEWED_JOB_JSON"
+        fake_password = "test-only-literal-value"
+
+        def reviewed_job(password):
+            return json.dumps({"template": {"template": {"containers": [
+                {"env": [{"name": "LIQUIBASE_COMMAND_PASSWORD", **password}]}
+            ]}}}, separators=(",", ":"))
+
         for first, returning, values, error in (
             (True, False, {digest: APP_DIGEST, drain: "maintenance-pin"}, ""),
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
@@ -533,6 +541,11 @@ class CloudRunPreflightTest(unittest.TestCase):
             (False, False, {complete: "true"}, digest),
             (False, False, {digest: APP_DIGEST, complete: "bad\nFORGED=1"}, complete),
             (False, False, {digest: "", complete: "true"}, digest),
+            (False, False, {digest: APP_DIGEST, complete: "true",
+                            reviewed: reviewed_job({"value": fake_password})}, reviewed),
+            (False, False, {digest: APP_DIGEST, complete: "true",
+                            reviewed: reviewed_job({"valueSource": {"secretKeyRef": {
+                                "secret": "example-secret", "version": "1"}}})}, ""),
         ):
             with self.subTest(first=first, returning=returning, error=error), tempfile.TemporaryDirectory() as temp:
                 output, calls = Path(temp) / "environment", Path(temp) / "calls"
@@ -546,7 +559,11 @@ class CloudRunPreflightTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, int(bool(error)), result.stdout + result.stderr)
-                if error:
+                if error == reviewed:
+                    self.assertIn("must be one job object", result.stdout)
+                    self.assertNotIn(fake_password, result.stdout + result.stderr + output.read_text())
+                    self.assertNotIn(f"{reviewed}=", output.read_text())
+                elif error:
                     self.assertIn(f"Cannot read {error}", result.stdout)
                 else:
                     environment = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -1894,11 +1911,12 @@ class CloudRunPreflightTest(unittest.TestCase):
                 --arg job "${MOCK_EXECUTION_JOB:-$job_name}" \
                 --arg command "${MOCK_EXECUTION_COMMAND:-}" \
                 --arg args "${MOCK_EXECUTION_ARGS:-}" \
+                --argjson env "${MOCK_EXECUTION_ENV:-$MOCK_DEFAULT_ENV}" \
                 --arg image "${MOCK_EXECUTION_IMAGE:-$LIQUIBASE_IMAGE}" \
                 --arg start "${MOCK_EXECUTION_START:-2026-01-01T00:00:01Z}" \
                 --arg success "${MOCK_EXECUTE_SUCCESS:-true}" '
                 {name:$name,job:$job,taskCount:1,succeededCount:(if $success == "true" then 1 else 0 end),
-                  template:{containers:[{image:$image,
+                  template:{containers:[{image:$image,env:$env,
                     command:(if $command == "" then ["/liquibase/docker-entrypoint.sh"] else ($command|fromjson) end),
                     args:(if $args == "" then ["update"] else ($args|fromjson) end)}]},createTime:$start,startTime:$start,
                   completionTime:"2026-01-01T00:05:00Z",
@@ -1984,6 +2002,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for project, region, job, overrides, error in (
             ("snowman-test", "us-central1", "snowman-liquibase", {}, ""),
             ("1234", "us-central1", "snowman-liquibase", {}, ""),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_LIQUIBASE_TIMEOUT": "1180"}, ""),
             ("4321", "us-central1", "snowman-liquibase", {}, "expected Liquibase job"),
             ("other", "us-central1", "snowman-liquibase", {}, "expected Liquibase job"),
             ("1234", "us-east1", "snowman-liquibase", {}, "expected Liquibase job"),
@@ -1992,6 +2011,11 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_IMAGE": "other@" + APP_DIGEST}, "image differs"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ARGS": '["status","--verbose"]'}, "pinned Liquibase update"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_COMMAND": '["other"]'}, "pinned Liquibase update"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                database_env("other-instance", liquibase=True))}, "JDBC URL"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": "[]"}, "JDBC URL"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ENV": json.dumps(
+                database_env(SQL_INSTANCE, liquibase=True) * 2)}, "JDBC URL"),
             ("1234", "us-central1", "snowman-liquibase",
              {"MOCK_EXECUTION_JOB": "projects/1234/locations/us-central1/jobs/snowman-liquibase-status"}, "different execution"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_START": "2026-01-01T00:00:00Z"}, "not start after"),
@@ -2212,16 +2236,17 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   "Invalid Liquibase reviewed baseline", result.stderr)
                     self.assertEqual(result.stdout, "")
 
-    def test_liquibase_requires_the_reviewed_timeout_to_fit_the_rollout_budget(self):
+    def test_liquibase_checks_task_settings_without_charging_timeout_to_publication(self):
         script = self.workflow_script("Publish or verify the Liquibase release")
         mock = self.liquibase_slot_mock() + """
         date() { if [[ "$1" == -u ]]; then command date "$@"; else printf '%s\\n' "$MOCK_NOW"; fi; }
         """
         for timeout, retries, elapsed, error in (
-            ("3600", "0", 0, "Shorten liquibase_task_timeout_seconds"),
-            ("1180", "0", 0, "320s rollout reserve"),
+            ("3600", "0", 0, None),
+            ("1180", "0", 0, None),
             ("1080", "0", 99, None),
-            ("1080", "0", 100, "320s rollout reserve"),
+            ("1080", "0", 100, None),
+            ("invalid", "0", 0, "Terraform-managed timeout"),
             ("300", "", 0, "explicit maxRetries=0"),
             ("300", "3", 0, "explicit maxRetries=0"),
         ):
