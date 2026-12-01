@@ -130,7 +130,7 @@ jobs:
         run: |
           validator_dir=$(mktemp -d)
           trap 'rm -f -- "$validator_dir/CheckReturnClientProjectsUrl.class"; rmdir -- "$validator_dir"' EXIT
-          javac -d "$validator_dir" scripts/CheckReturnClientProjectsUrl.java
+          javac --release 17 -d "$validator_dir" scripts/CheckReturnClientProjectsUrl.java
           validate_return_url() {
             docker run --rm --interactive --pull=never --network none --read-only \
               --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
