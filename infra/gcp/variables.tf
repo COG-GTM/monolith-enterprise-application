@@ -52,17 +52,17 @@ variable "jms_broker_url" {
       length(regexall("[?&]updateURIsURL(?:[=&)]|$)", var.jms_broker_url)) == 0 &&
       alltrue([
         for url in try(
-          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", lower(var.jms_broker_url))[0]),
-          [lower(var.jms_broker_url)]
+          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", var.jms_broker_url)[0]),
+          [var.jms_broker_url]
           ) : try(one([
             for endpoint in [regex(
-              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
+              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
               trimspace(url)
             )] :
             endpoint.scheme == "ssl" || (
               contains(["tcp", "nio", "nio+ssl", "http"], endpoint.scheme) &&
               (
-                contains(["localhost", "localhost."], endpoint.host) ||
+                contains(["localhost", "localhost."], lower(endpoint.host)) ||
                 try(cidrhost("${trim(endpoint.host, "[]")}/128", 0) == "::1", false) ||
                 can(regex("^127\\.", cidrhost("${endpoint.host}/32", 0)))
               )
@@ -70,7 +70,15 @@ variable "jms_broker_url" {
         ]), false)
       ])
     )
-    error_message = "Use ssl:// for each remote broker endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+    error_message = "Use lowercase broker URL schemes and ssl:// for each remote endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+  }
+
+  validation {
+    condition = var.jms_broker_url == null ? true : alltrue([
+      for option in regexall("(?i)[?&](?:nested\\.)?(?:(?:socket|transport)\\.)?verifyHostName=([^&#),]*)", var.jms_broker_url) :
+      option[0] == "true"
+    ])
+    error_message = "Broker TLS hostname verification must stay enabled. Omit verifyHostName, socket.verifyHostName, and transport.verifyHostName options or set them to exactly true, including nested failover options."
   }
 }
 
@@ -147,6 +155,30 @@ variable "notification_channels" {
   description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
   type        = list(string)
   default     = []
+}
+
+variable "app_backend_5xx_ratio_threshold" {
+  description = "Fraction of API backend requests returning 5xx above which the alert can fire (0.05 is 5%)."
+  type        = number
+  default     = 0.05
+  nullable    = false
+
+  validation {
+    condition     = var.app_backend_5xx_ratio_threshold > 0 && var.app_backend_5xx_ratio_threshold < 1
+    error_message = "The API backend 5xx ratio threshold must be greater than 0 and less than 1."
+  }
+}
+
+variable "app_backend_5xx_duration_seconds" {
+  description = "Seconds the API backend 5xx ratio must stay above the threshold before the alert fires."
+  type        = number
+  default     = 300
+  nullable    = false
+
+  validation {
+    condition     = var.app_backend_5xx_duration_seconds >= 60 && var.app_backend_5xx_duration_seconds % 60 == 0
+    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds."
+  }
 }
 
 variable "additional_certificate_domains" {

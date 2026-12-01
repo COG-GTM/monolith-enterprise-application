@@ -94,7 +94,9 @@ channel IDs and review the resulting policy-only plan.
 During health-only failback the public probe reports DC readiness, while the
 IAP-protected API still goes to Cloud Run. A green probe therefore does not prove
 that the API is healthy. The independent Cloud Run API backend 5xx policy routes
-to the same on-call channels and depends on traffic, not on the probe.
+to the same on-call channels. It depends on API traffic, not on the probe, and
+defaults to alerting when the 5xx rate exceeds 5% for five minutes; both values
+are configurable.
 
 ## Policy exceptions requested
 

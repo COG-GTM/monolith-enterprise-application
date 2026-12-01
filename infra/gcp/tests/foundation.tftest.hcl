@@ -45,6 +45,15 @@ run "protected_foundation" {
 
   assert {
     condition = (
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0.05 &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "300s"
+    )
+    error_message = "The API backend alert must default to a 5% error ratio sustained for five minutes."
+  }
+
+  assert {
+    condition = (
       google_sql_database_instance.snowman.region == "us-central1" &&
       google_sql_database_instance.snowman.settings[0].availability_type == "REGIONAL" &&
       !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
@@ -199,6 +208,8 @@ run "bootstrap_dms_without_app_inputs" {
       google_compute_network_peering_routes_config.private_services,
       module.ha_vpn,
       google_sql_database_instance.snowman,
+      google_service_account.run,
+      google_project_iam_member.cloud_sql,
       google_project_iam_audit_config.data_access,
     ]
   }
@@ -219,6 +230,18 @@ run "bootstrap_dms_without_app_inputs" {
     target          = google_service_networking_connection.private_services
     override_during = plan
     values          = { peering = "servicenetworking-googleapis-com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
   }
 
   assert {
@@ -251,13 +274,36 @@ run "bootstrap_dms_without_app_inputs" {
     ])
     error_message = "The targeted DMS bootstrap must configure Cloud SQL and Secret Manager data access audit logging."
   }
+
+  assert {
+    condition = (
+      toset([for account in google_service_account.run : account.account_id]) == toset(["snowman-app", "snowman-liquibase"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      }) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.member }) == tomap({
+        app_connect       = google_service_account.run["app"].member
+        app_login         = google_service_account.run["app"].member
+        liquibase_connect = google_service_account.run["liquibase"].member
+        liquibase_login   = google_service_account.run["liquibase"].member
+      })
+    )
+    error_message = "The targeted DMS bootstrap must grant each workload service account both Cloud SQL IAM roles."
+  }
 }
 
 run "reconcile_dms_backups_without_app_inputs" {
   command = plan
 
   plan_options {
-    target = [google_sql_database_instance.snowman]
+    target = [
+      google_sql_database_instance.snowman,
+      google_service_account.run,
+      google_project_iam_member.cloud_sql,
+    ]
   }
 
   variables {
@@ -268,6 +314,18 @@ run "reconcile_dms_backups_without_app_inputs" {
     client_system_projects_url = null
   }
 
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition = (
       google_sql_database_instance.snowman.settings[0].backup_configuration[0].enabled &&
@@ -275,6 +333,25 @@ run "reconcile_dms_backups_without_app_inputs" {
       google_sql_database_instance.snowman.settings[0].backup_configuration[0].transaction_log_retention_days == 7
     )
     error_message = "The targeted post-DMS plan must enable backups and seven-day PITR without deploying the app."
+  }
+
+  assert {
+    condition = (
+      toset([for account in google_service_account.run : account.account_id]) == toset(["snowman-app", "snowman-liquibase"]) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.role }) == tomap({
+        app_connect       = "roles/cloudsql.client"
+        app_login         = "roles/cloudsql.instanceUser"
+        liquibase_connect = "roles/cloudsql.client"
+        liquibase_login   = "roles/cloudsql.instanceUser"
+      }) &&
+      tomap({ for key, grant in google_project_iam_member.cloud_sql : key => grant.member }) == tomap({
+        app_connect       = google_service_account.run["app"].member
+        app_login         = google_service_account.run["app"].member
+        liquibase_connect = google_service_account.run["liquibase"].member
+        liquibase_login   = google_service_account.run["liquibase"].member
+      })
+    )
+    error_message = "The targeted post-DMS plan must grant each workload service account both Cloud SQL IAM roles."
   }
 }
 
@@ -641,7 +718,9 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
-    notification_channels = ["projects/snowman-test/notificationChannels/123"]
+    notification_channels            = ["projects/snowman-test/notificationChannels/123"]
+    app_backend_5xx_ratio_threshold  = 0.1
+    app_backend_5xx_duration_seconds = 600
     dc_failback = {
       ip_address   = "10.80.2.25"
       port         = 8090
@@ -699,10 +778,27 @@ run "failback_switches_only_the_existing_uptime_route" {
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
         "metric.label.response_code_class = \"500\"",
       ]) &&
+      toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_filter)) == toset([
+        "resource.type = \"https_lb_rule\"",
+        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+      ]) &&
       one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
-      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0.1 &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "600s" &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_INACTIVE" &&
+      alltrue([
+        for aggregation in [
+          one(one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).aggregations),
+          one(one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_aggregations),
+          ] : (
+          aggregation.alignment_period == "60s" &&
+          aggregation.per_series_aligner == "ALIGN_SUM" &&
+          aggregation.cross_series_reducer == "REDUCE_SUM"
+        )
+      ])
     )
-    error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
+    error_message = "Failback must keep the configured sustained 5xx ratio alert enabled on the Cloud Run API backend, not the DC health backend."
   }
 
   assert {
@@ -741,6 +837,7 @@ run "bootstrap_without_broker_secret_versions" {
       google_secret_manager_secret.app,
       google_sql_database_instance.snowman,
       google_service_account.run,
+      google_project_iam_member.cloud_sql,
       google_project_iam_audit_config.data_access,
       google_compute_subnetwork.run,
       google_compute_network_peering_routes_config.private_services,
@@ -758,9 +855,33 @@ run "bootstrap_without_broker_secret_versions" {
     }
   }
 
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition     = length(google_secret_manager_secret.app) == 2
     error_message = "Bootstrap must create both secret containers before their versions exist."
+  }
+
+  assert {
+    condition = toset([
+      for grant in google_project_iam_member.cloud_sql : "${grant.role} ${grant.member}"
+      ]) == toset([
+      "roles/cloudsql.client serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.instanceUser serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.client serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.instanceUser serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com",
+    ])
+    error_message = "Staging bootstrap must grant Cloud SQL connection and IAM login to both workloads."
   }
 
   assert {
@@ -846,6 +967,114 @@ run "accept_broker_loopback_transport" {
 
   variables {
     jms_broker_url = "tcp://127.23.42.5:61616"
+  }
+}
+
+run "reject_uppercase_broker_transport" {
+  command = plan
+
+  variables {
+    jms_broker_url = "SSL://broker.example.org:61617"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_uppercase_broker_failover_scheme" {
+  command = plan
+
+  variables {
+    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_uppercase_broker_failover_member_scheme" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_socket_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?socket.VERIFYHOSTNAME=FaLsE"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_member_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_nested_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?nested.socket.verifyHostName=false"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_member_hostname_verification_non_boolean" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?transport.verifyHostName=truex)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_nested_hostname_verification_empty" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?nested.transport.VERIFYHOSTNAME="
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_hostname_verification_uppercase_value" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?verifyHostName=TRUE"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_hostname_verification_semicolon_suffix" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?socket.verifyHostName=true;yes"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "accept_broker_hostname_verification_enabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?nested.verifyHostName=true"
   }
 }
 

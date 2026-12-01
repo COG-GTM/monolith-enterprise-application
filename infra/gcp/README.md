@@ -30,7 +30,8 @@ remains behind IAP. The health alert opens when two or more checker locations fa
 for two minutes. During health-only failback the probe follows the same URL to
 the DC and can stay green while protected traffic still fails on Cloud Run. An
 independent load-balancer 5xx alert scoped to the Cloud Run API backend uses
-the same notification channels; it needs API traffic to detect a failure.
+the same notification channels. It requires API traffic and defaults to a 5xx
+rate above 5% for five minutes; both the threshold and duration are configurable.
 
 Cloud Run request metrics cover requests reaching the Snowman container across
 revisions in the configured region, not failures at the load balancer or IAP. The
@@ -40,8 +41,8 @@ confirm with the service owner). Each SLO has two burn alerts: fast when both th
 1-hour and 5-minute rates exceed 14.4x, or slow when both the 6-hour and 30-minute
 rates exceed 6x. Each tier evaluates both windows in one PromQL condition, so the
 two windows don't open separate incidents.
-A separate alert covers p95 over the latency target for five minutes; the
-foundation's API backend alert detects load-balancer 5xx. The **Snowman Cloud Run observability** dashboard shows
+A separate alert covers p95 over the latency target for five minutes.
+The **Snowman Cloud Run observability** dashboard shows
 uptime, request count, service-wide and per-revision p95, the 5xx fraction, and
 the client-system retry and JMS transport event counts.
 
@@ -74,8 +75,9 @@ DNS/TLS, app, database and Slack destination are ready:
 2. In a controlled staging exercise, interrupt database connectivity and check
    that `/health` returns 503, the uptime policy opens an incident, Slack receives
    it and the on-call bot triages it. Restore connectivity and verify recovery.
-3. Generate controlled 5xx and slow authenticated requests. Verify the API backend
-   5xx, p95 and SLO burn incidents and their Slack delivery (allow for metric
+3. Generate controlled 5xx and slow authenticated requests. Sustain the API
+   backend 5xx rate above its configured threshold for the configured duration.
+   Verify backend 5xx, p95 and SLO burn incidents and Slack delivery (allow for metric
    ingestion and lookback windows). Deploy the cloud-ready build, exercise an
    ActiveMQ transport interruption and recovery with an adapter invocation, and
    induce a retryable client-system failure. Verify all three integration counters.
@@ -100,6 +102,9 @@ DNS/TLS, app, database and Slack destination are ready:
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
   `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  The image must use an ActiveMQ client that verifies the broker hostname
+  (enabled by default in ActiveMQ Classic 5.15.6 and later). Use a hostname
+  valid for the certificate and do not disable hostname verification.
   For failover, list the endpoints explicitly and use `ssl://` for every
   remote member. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.
@@ -119,8 +124,8 @@ DNS/TLS, app, database and Slack destination are ready:
   so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
   exempt from the direct MySQL TLS rule. For any operator-supplied direct
   non-loopback MySQL JDBC URL, such as for DC staging, set
-  `sslMode=VERIFY_IDENTITY` (recommended: verifies the CA and hostname) or
-  `sslMode=VERIFY_CA`, and configure Connector/J to trust the database CA.
+  `sslMode=VERIFY_IDENTITY` and configure Connector/J to trust the database CA.
+  This verifies both the CA and the hostname; `VERIFY_CA` is not accepted.
   Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
   unset. Terraform provisions
@@ -135,10 +140,18 @@ DNS/TLS, app, database and Slack destination are ready:
   private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
-  migration. After promotion, run
-  `terraform plan -target=google_sql_database_instance.snowman -out=cloudsql-backups.tfplan`
-  to reconcile the backup settings without deploying Cloud Run or supplying
-  app inputs. Review and apply the saved plan, then verify automated backups
+  migration. After promotion, run the targeted plan below to reconcile the
+  backup settings and ensure workload service accounts and Cloud SQL IAM
+  grants are in place without deploying Cloud Run or supplying app inputs:
+
+  ```sh
+  terraform plan -out=cloudsql-backups.tfplan \
+    -target=google_sql_database_instance.snowman \
+    -target=google_service_account.run \
+    -target=google_project_iam_member.cloud_sql
+  ```
+
+  Review and apply the saved plan, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   For staging or after DMS promotion, create the two IAM database users out of band
@@ -169,7 +182,21 @@ DNS/TLS, app, database and Slack destination are ready:
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
-  IAP service agent's invoker grant. Keep ingress restricted to internal and
+  IAP service agent's invoker grant. Before the full apply, check the effective
+  policies for both domain-restricted sharing constraints:
+
+  ```sh
+  gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains \
+    --project=PROJECT_ID --effective
+  gcloud org-policies describe iam.managed.allowedPolicyMembers \
+    --project=PROJECT_ID --effective
+  ```
+
+  Neither the legacy constraint `iam.allowedPolicyMemberDomains` nor the managed
+  constraint `iam.managed.allowedPolicyMembers` can block `allUsers` without
+  causing the invoker grant to fail. If either blocks it, obtain an approved
+  organization-policy exception or project-level override before applying.
+  Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the configured hostname bypasses
   IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
@@ -217,13 +244,19 @@ terraform plan -out=dms-bootstrap.tfplan \
   -target=google_compute_network_peering_routes_config.private_services \
   -target=module.ha_vpn \
   -target=google_sql_database_instance.snowman \
+  -target=google_service_account.run \
+  -target=google_project_iam_member.cloud_sql \
   -target=google_project_iam_audit_config.data_access
 ```
 
 Terraform includes the VPC, private services range and peering, and required
 APIs as dependencies. After reviewing the plan, apply the saved plan with the
 VPN secrets supplied again to configure Cloud SQL and Secret Manager data access
-audit logging before migration. Verify the VPN and routes in both directions
+audit logging before migration. The plan grants both workload service accounts
+`roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
+but does not register IAM database users on the instance. Register them and grant
+SQL permissions out of band only after promotion, before testing workload logins.
+Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
 ### First staging rollout after ARB approval
@@ -231,16 +264,21 @@ before starting DMS. Do not run a full apply during migration.
 1. In the staging project and state, plan and apply only the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
+   `google_project_iam_member.cloud_sql`,
    `google_project_iam_audit_config.data_access`, `google_compute_subnetwork.run`,
    `google_compute_network_peering_routes_config.private_services`, and
    `module.ha_vpn`. Terraform includes the VPC, private services range and
    peering as dependencies. Include the DC database administration client's
    source prefix in `dc_vpn.route_cidrs`. Finish this apply before publishing
-   broker secrets or running Liquibase. Do not target the Cloud Run service yet.
+   broker secrets or running Liquibase. This grants both workload service
+   accounts `roles/cloudsql.client` and `roles/cloudsql.instanceUser`.
+   Do not target the Cloud Run service yet.
 2. Publish the two workload images and pin their digests, populate the two broker
-   secret containers, and verify that the DC learns the private services range
-   and that the administration client's prefix is learned and exported to
-   Cloud SQL. Before connecting from the DC:
+   secret containers, and register `snowman-app` and `snowman-liquibase` as
+   IAM service-account database users on the staging instance out of band,
+   before attempting either workload's IAM login. Verify that the DC learns
+   the private services range and that the administration client's prefix is
+   learned and exported to Cloud SQL. Before connecting from the DC:
    - Check that the principal running the Cloud SQL Auth Proxy has
      `roles/cloudsql.client` on the staging project. If using IAM database
      authentication, check that the login principal also has
@@ -280,9 +318,14 @@ before starting DMS. Do not run a full apply during migration.
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
-   The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
-   traffic, so it does not detect outages with no requests. Review incidents in
-   Cloud Monitoring. Before cutover, set `notification_channels` to the on-call
+   The Cloud Run API backend's 5xx alert is always enabled, including during
+   failback. It divides 5xx responses by all requests to that backend in
+   one-minute windows and fires when the ratio stays above 5% for five minutes
+   by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
+   `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
+   uses live load-balancer traffic, so it does not detect outages with no
+   requests. Review incidents in Cloud Monitoring. Before cutover, set
+   `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
    and apply the configuration; the default empty list sends no notifications.
    Once the switch has propagated, wait for both a public uptime check result and
