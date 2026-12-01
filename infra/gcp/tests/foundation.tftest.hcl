@@ -975,6 +975,7 @@ run "configure_signed_in_dc_verification" {
       google_compute_backend_service.dc_health[0].protocol == "HTTPS" &&
       google_compute_network_endpoint.dc_health[0].port == 443 &&
       one(google_compute_health_check.dc[0].https_health_check).request_path == "/health" &&
+      one(google_compute_health_check.dc[0].https_health_check).host == "verify.snowman.example.org" &&
       one(google_compute_backend_service.dc_verification[0].backend).group == one(google_compute_backend_service.dc_health[0].backend).group &&
       google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
       toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&

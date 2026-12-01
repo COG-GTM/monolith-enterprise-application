@@ -370,7 +370,8 @@ traffic switch to provision the verification hostname.
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, both DC backend services
    use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
-   default). Serve exact `/health` on that listener too. Install a trusted
+   default). Serve exact `/health` on that listener too; the HTTPS probe
+   sends the verification hostname as its Host header. Install a trusted
    backend certificate valid for the verification hostname, and make it the
    default certificate on the DC listener so it is served without SNI.
    Leave `route_health` false while preparing. Include the app

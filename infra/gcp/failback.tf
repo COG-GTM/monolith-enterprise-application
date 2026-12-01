@@ -53,6 +53,7 @@ resource "google_compute_health_check" "dc" {
   dynamic "https_health_check" {
     for_each = local.dc_verification_domain == null ? [] : [1]
     content {
+      host               = local.dc_verification_domain
       request_path       = local.health_path
       port_specification = "USE_SERVING_PORT"
     }
