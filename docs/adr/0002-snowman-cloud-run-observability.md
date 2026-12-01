@@ -440,13 +440,15 @@ serving API leaves maintenance. If the configured paging probe will see
 the maintenance revision, use the time-boxed snooze without silencing
 public uptime or DC API backend 5xx. If production already serves
 maintenance before the freeze, activate the cutover snooze for every
-policy in `maintenance_snooze_policy_names` before applying the
-notification channels. This requirement is independent of probe
+policy in `maintenance_snooze_policy_names` before enabling a listed policy
+or applying channels to an already enabled listed policy. This requirement is independent of probe
 configuration. Prefer creating the policies before the first maintenance
 pin while the primary serves normal traffic. If it already serves
-startup maintenance and policies are missing, stop the freeze preflight
-and defer creation until the primary serves normal traffic. Set non-empty
-on-call `notification_channels` before the first production plan,
+startup maintenance and policies are missing, stage only missing
+snooze-listed policies disabled with their configured channels (except
+the pre-handoff probe). Compare the output to the full live policy set,
+activate the snooze for that set, and only then enable the staged policies.
+Set non-empty on-call `notification_channels` before the first production plan,
 including targeted DMS and probe bootstrap, and keep them configured
 even with all fences off.
 Verify the output against the full set of live snooze-listed policies,
@@ -464,7 +466,8 @@ outside first cutover, confirm both production tfvars settings are still
 `true` and verify the live probe policy is enabled with every approved
 on-call channel before proceeding. Defer creation of missing snooze-listed
 policies until the primary API serves normal traffic.
-Keep all alert policies enabled. Immediately before entering
+Outside the startup maintenance bootstrap, keep all alert policies
+enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
 policies, and the main signed-in probe policy if configured, using the

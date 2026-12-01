@@ -1,3 +1,21 @@
+variable "startup_maintenance_pending_snooze_policies" {
+  description = "Temporarily create these missing first-cutover policies disabled, then clear the set once the live policies are covered by the maintenance snooze."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.startup_maintenance_pending_snooze_policies) == 0 || (
+      var.deployment_environment == "production" && var.maintenance_mode && var.rollback_window_open &&
+      !local.api_cutover_controls_enabled && !var.iap_synthetic_probe_dns_handoff_verified &&
+      length(setsubtract(var.startup_maintenance_pending_snooze_policies, [
+        "app-backend-5xx", "availability-fast", "availability-slow", "latency-fast", "latency-slow", "iap-probe"
+      ])) == 0
+    )
+    error_message = "Stage only missing snooze-listed policies during first-cutover production startup maintenance, before setting handoff attestation or migration fences."
+  }
+}
+
 variable "request_latency_threshold_ms" {
   description = "Provisional latency target in milliseconds for the API backend latency SLO and the separate Cloud Run container p95 alert."
   type        = number

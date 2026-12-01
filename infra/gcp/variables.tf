@@ -686,7 +686,7 @@ variable "iap_synthetic_probe_service_account_email" {
 }
 
 variable "iap_synthetic_probe_paging_enabled" {
-  description = "Attach notification channels to the main signed-in IAP probe policy. Defaults off; enable after production DNS handoff and a passing probe, or explicitly for the staging paging drill."
+  description = "Attach notification channels to the main signed-in IAP probe policy. Defaults off; enable after a passing probe on the normal serving API (and DNS handoff in production), or during the staging paging drill."
   type        = bool
   default     = false
   nullable    = false

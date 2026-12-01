@@ -239,7 +239,7 @@ resource "google_monitoring_alert_policy" "iap_probe" {
   for_each              = local.iap_probe
   display_name          = "Snowman signed-in IAP read failed"
   combiner              = "OR"
-  enabled               = true
+  enabled               = !contains(var.startup_maintenance_pending_snooze_policies, "iap-probe")
   notification_channels = var.iap_synthetic_probe_paging_enabled ? var.notification_channels : []
 
   conditions {

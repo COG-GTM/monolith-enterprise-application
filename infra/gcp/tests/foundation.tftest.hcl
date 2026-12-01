@@ -2280,6 +2280,50 @@ run "allow_production_cutover_fence_with_paging_channels" {
   }
 }
 
+run "stage_missing_production_alerts_with_channels_before_startup_snooze" {
+  command = plan
+
+  variables {
+    deployment_environment                      = "production"
+    notification_channels                       = ["projects/snowman-test/notificationChannels/123"]
+    startup_maintenance_pending_snooze_policies = ["app-backend-5xx", "availability-fast", "iap-probe"]
+    iap_programmatic_client_id                  = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email   = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                     = true
+  }
+
+  assert {
+    condition = (
+      !google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels) &&
+      alltrue([
+        for key, policy in google_monitoring_alert_policy.slo_burn :
+        policy.enabled == (key != "availability-fast") && toset(policy.notification_channels) == toset(var.notification_channels)
+      ]) &&
+      !google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      length(google_monitoring_alert_policy.iap_probe["read"].notification_channels) == 0 &&
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      length(output.maintenance_snooze_policy_names) == 6
+    )
+    error_message = "Stage only the missing policies without changing paging channels or excluding them from the snooze output."
+  }
+}
+
+run "reject_production_cutover_fence_with_pending_snooze_policies" {
+  command = plan
+
+  variables {
+    deployment_environment                      = "production"
+    notification_channels                       = ["projects/snowman-test/notificationChannels/123"]
+    api_rate_limit                              = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only                       = true
+    startup_maintenance_pending_snooze_policies = ["app-backend-5xx"]
+  }
+
+  expect_failures = [var.startup_maintenance_pending_snooze_policies]
+}
+
 run "allow_nonproduction_fence_without_paging_channels" {
   command = plan
 

@@ -167,7 +167,9 @@ credentials to the old listener.
 
 The signed-in read alert does not attach notification channels by default.
 Set `iap_synthetic_probe_paging_enabled = true` only after production DNS
-handoff and a fresh passing probe, or for the approved staging paging drill.
+handoff and a fresh passing probe. In staging, enable it for the approved
+maintenance paging drill, turn it off afterward, and enable it for normal
+staging paging once a fresh probe passes against the normal serving API.
 Without channels, the check still runs and
 the policy is still included in the snooze output. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
@@ -281,8 +283,8 @@ policy before it could be included in the snooze. Enable the probe while
 the main API serves normal traffic, verify a fresh passing result, then
 create the snooze from the updated output before entering maintenance.
 For a new staging bootstrap, provision the probe without paging. Enable
-its paging only for the staging maintenance drill below, then detach its
-channels until the cutover gate passes.
+paging for the staging maintenance drill below, then detach its channels
+until a fresh probe passes against the normal serving API.
 For first production cutover, follow the
 [production paging preflight](#production-paging-preflight).
 
@@ -1062,7 +1064,8 @@ never use those values to bypass the production gate.
 
 Whenever the primary hostname serves the maintenance
 revision, an active [cutover snooze](#create-a-maintenance-snooze) is
-required **before applying** notification channels. The probe setting
+required **before enabling** any paging policy on the snooze list or
+applying channels to an already enabled policy on that list. The probe setting
 does not change this requirement. Verify coverage for every policy in
 `maintenance_snooze_policy_names` through the approved cutover window.
 Keep public uptime and DC API backend 5xx unsnoozed.
@@ -1077,14 +1080,31 @@ below pass. Read the updated output and activate the cutover snooze
 before exposing maintenance on the primary.
 
 If the primary already serves startup maintenance and any required policy
-is missing, stop the freeze preflight. Defer creating missing policies
-until the primary serves normal traffic so they can be created with the
-required channels without paging on expected maintenance. Do not empty
-`notification_channels`, detach existing paging, or change the environment
-to bootstrap production. Before entering maintenance again, compare
-`terraform output -json maintenance_snooze_policy_names` with the full
-names of the live snooze-listed policies and activate the snooze for the
-verified set.
+is missing, bootstrap the missing policies before freezing writes:
+
+1. Keep the approved production `notification_channels` configured and
+   leave probe paging off until DNS handoff. Cloud Monitoring assigns
+   policy resource names on creation, so stage missing snooze-listed
+   policies disabled until their resource names can be snoozed. Set
+   `startup_maintenance_pending_snooze_policies` to **only** the keys for
+   the missing snooze-listed policies: `app-backend-5xx`,
+   `availability-fast`, `availability-slow`, `latency-fast`, `latency-slow`,
+   and `iap-probe` if configured and missing. Review a full saved plan
+   before applying. It must create the missing policies and their
+   prerequisites without modifying any existing alert policy or changing
+   routes, revisions, or fences. The new policies retain their configured
+   channels, except the pre-handoff probe policy.
+2. Compare `terraform output -json maintenance_snooze_policy_names` with
+   the full resource names of **all** live snooze-listed policies,
+   including those just created. Stop if any are missing or unexpected.
+   Create a [cutover snooze](#create-a-maintenance-snooze) covering that
+   exact set. Verify it is active through the approved window before
+   enabling the staged policies.
+3. Clear `startup_maintenance_pending_snooze_policies`. Apply a saved plan
+   that only enables the staged policies and verify live policy status,
+   channel attachments and on-call delivery as described below before
+   freezing writes. Do not remove the snooze to test delivery against
+   expected maintenance responses.
 
 For later upgrades outside first cutover, defer creating any missing
 snooze-listed policy until the primary serves normal traffic. If the main

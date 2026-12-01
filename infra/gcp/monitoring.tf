@@ -225,7 +225,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   display_name          = "Snowman ${each.value.objective} SLO burn (${each.value.tier})"
   combiner              = "OR"
-  enabled               = true
+  enabled               = !contains(var.startup_maintenance_pending_snooze_policies, each.key)
   notification_channels = var.notification_channels
 
   conditions {
@@ -359,7 +359,7 @@ moved {
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
   display_name          = "Snowman API backend 5xx"
   combiner              = "OR"
-  enabled               = true
+  enabled               = !contains(var.startup_maintenance_pending_snooze_policies, "app-backend-5xx")
   notification_channels = var.notification_channels
 
   conditions {
