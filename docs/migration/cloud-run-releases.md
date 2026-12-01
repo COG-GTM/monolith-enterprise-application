@@ -470,76 +470,87 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-On [return to Cloud Run](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-8-observability-slos/infra/gcp/README.md#return-traffic-to-cloud-run),
-freeze DC writes, reconcile the two databases, and verify Cloud Run is
-configured for the intended database before routing traffic. Apply
-`dc_failback.route_health = false` and `dc_failback.route_api = false`
-to restore both routes to Cloud Run. Verify public health and,
-if API routes moved, require HTTP 503 with `{"status":"DRAINED"}` from a
-signed-in request through a restored route before stopping the DC app.
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1483ed6c68bc35c924412412cb8f3ae276a79fcc/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
+return in staging before production. Freeze DC writes and reconcile the
+databases. Verify the Cloud Run maintenance revision targets the intended
+database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
+Keep both existing DC routes and the client write and normal CI pauses in place.
+Set `return_api_read_only = true` in an interactive Terraform apply and verify
+the Cloud Run API's live priority-10 `deny(502)` for non-GET/HEAD requests.
+Keep it active through all post-switch checks.
 
-Rehearse the full return in staging before returning production. For the
-CI deploy path, manually dispatch **Cloud Run CI/CD** on master with
-`prepare_dc_return` selected and `promote_to_production` off to target
-staging only. Confirm `default_uri_disabled` is enabled and leave the default
-`run.app` URL disabled throughout the rehearsal. Require a fresh
-Quartz check-in from the tagged zero-traffic revision before moving traffic.
-Rehearse both successful verification and restoring the maintenance pin
-after a failed health check.
+Provision #86's `snowman-return-verification` job with the approved
+digest-pinned `return_verification_image`. #86 grants the job identity Cloud
+Run Invoker on the app, but does not grant the #92 CI identity access to the
+job. Before using `prepare_dc_return`, grant the deploy identity
+`run.jobs.get`, `run.jobs.run`, `run.jobs.runWithOverrides`, and
+`run.executions.get` on that job and its executions. Do not grant job update
+or policy write access for this check.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#return-traffic-to-cloud-run)
-to stop the DC app and scheduler, pin 100% to the exact Cloud Run
-maintenance revision (not `LATEST`), and clear tags. Keep client writes
-and normal releases paused. Confirm the client write pause covers all writers
-before scheduling the switch; do not promote if clients cannot stay paused.
-Apply `maintenance_mode = false` and
-`quartz_enabled = true` in Terraform without changing traffic allocation.
-If the resulting revision already has the intended image digest, use
-#86's operator procedure to tag it for verification. If a different,
-schema-compatible app digest is needed, manually dispatch **Cloud Run CI/CD**
-on master with both `promote_to_production` and `prepare_dc_return` selected.
-After a normal staging release passes and production reviewers approve, CI checks the
-maintenance pin and Terraform template, deploys the staged app digest with
-`--no-traffic --tag return-check`, and checks that the exact new revision
-is Ready and the maintenance pin remains at 100%. If the legacy maintenance
-image returns valid UP/DOWN health without a revision field, this mode
-accepts it only after rechecking the validated, exact maintenance pin in
-the live Cloud Run service. That response alone does not prove routing;
-verify the restored routes as directed by #86. The prepare
-step does not run Liquibase, write runtime settings, or move traffic.
-Do not use this return procedure to roll out a schema change.
+Use #86's `return_tag_access = "prepared"` to remove the public invoker.
+Verify live IAM, including inherited grants, before opening the default
+`run.app` URL. Stop the DC app and verify its scheduler and process have
+exited. Apply `maintenance_mode = false`, `quartz_enabled = true` and
+`return_tag_access = "private"` without changing traffic. The tag URL will
+now work from the VPC with an authorized identity, while ingress remains
+internal plus load balancer. Do not route a load-balancer hostname to the tag;
+in staging, verify direct service and tag invocations cannot succeed from
+outside the VPC.
 
-Under #86's internal/load-balancer ingress, with the default `run.app`
-URL disabled, neither the GitHub runner nor the public load balancer
-probes the tag. Ready alone does not verify database health: #86 has no
-HTTP startup/readiness probe or in-VPC revision probe. Before shifting
-traffic, verify the tagged revision's digest and runtime settings, app
-startup and Quartz initialization in that revision's logs, and a fresh
-check-in in Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that
-revision, as described in #86. If a check
-fails, remove the tag and keep the maintenance pin. Before the switch, the
-maintenance revision still enforces the write block because it has 100% of
-traffic and the tag is not exposed. At the switch, the new revision can
-accept writes. #86 does not install a separate edge write block for the
-post-switch checks: during those checks the freeze is a client-side
-operating requirement, not a server-side guarantee.
+If the Terraform revision already has the intended digest, use #86's operator
+tag and job procedure. Otherwise dispatch **Cloud Run CI/CD** from `master`
+with `prepare_dc_return` selected; leave `promote_to_production` off for a
+staging rehearsal or select it for a protected production run. CI verifies
+the Terraform settings and maintenance pin, deploys the app digest with
+`--no-traffic --tag return-check`, checks the Ready revision and zero-traffic
+tag, then runs `snowman-return-verification` with `--wait` and execution
+overrides for `TAG_URL`, `SERVICE_URL`, and `EXPECTED_REVISION`. The job checks
+authenticated `/health` and `/app/info` inside the VPC; the runner never calls
+the tag. CI records the verified revision and successful execution name in
+the job summary. It does not run Liquibase, change Terraform settings, or
+move traffic; use only a schema-compatible image.
 
-Only after the tagged revision passes those checks, set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`,
-`GCP_REGION`, and `HEALTH_HOST` for the target, then run:
+Verify the tagged revision's digest and runtime settings, revision-scoped
+startup and Quartz initialization logs, and a fresh `QRTZ_SCHEDULER_STATE`
+check-in attributable to the revision. If a check fails, including the job,
+remove the tag, disable private URL access as below, and keep maintenance
+pinned, the existing routes unchanged, and writes frozen.
+
+Before restoring any public invoker or shifting traffic, remove the tag and
+apply `return_tag_access = "prepared"`. Verify the default URL is disabled and
+there are no tags, then apply `return_tag_access = "disabled"` to restore the
+public health invoker. Only after successful verification, restore both
+load-balancer routes to Cloud Run (`dc_failback.route_health = false` and
+`dc_failback.route_api = false`) while maintenance still has 100%. Check
+public health, signed-in maintenance (HTTP 503/`DRAINED`), and the live
+method deny using an authenticated non-GET/HEAD request on a harmless path.
+A legacy maintenance UP/DOWN response without a revision is not proof of
+routing; validate the live pin and restored routes independently.
+
+Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, and `HEALTH_HOST`
+for the target. Use an operator identity that can read the verification
+execution (`run.executions.get`), backend and policy
+(`compute.backendServices.get`, `compute.securityPolicies.get`), inspect the
+service, and shift traffic. Supply the successful execution name from CI or
+the operator-run job:
 
 ```sh
-bash scripts/cloud-run-promote-return.sh --operator-verified "$MAINTENANCE_REVISION" "$RETURN_REVISION"
+bash scripts/cloud-run-promote-return.sh --operator-verified \
+  "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$VERIFICATION_EXECUTION"
 ```
 
-The command rechecks Ready, the tag, and the maintenance pin, then sends
-100% to the exact verified revision. If the switch or the HTTPS
-`/health` check (HTTP 200, `status: UP`, exact revision) fails, it
-re-pins to maintenance and removes the tag. Repeat the public health
-and signed-in IAP checks. If any manual check fails, immediately re-pin
-to maintenance and remove the tag. Keep writes and CI paused. After success, confirm
-the verified revision is still the latest ready, restore latest-revision
-routing, clear the temporary tag, and resume client writes and normal CI
-only after #95's return checks pass.
+The helper verifies the successful execution belongs to the exact revision,
+the revision is still Ready and latest-created, the service is still pinned
+with no tags and the default URL disabled, and the attached Cloud Armor
+policy is enforcing the method deny. It then moves 100% to the exact verified
+revision. If the switch, HTTPS `/health` check (HTTP 200, `status: UP`, exact
+revision), or a cancellation before health succeeds fails, it re-pins to
+maintenance. Repeat the public health and signed-in IAP/read checks and
+the authenticated non-GET/HEAD deny check. If any manual check fails,
+re-pin to maintenance and leave the rule enabled. Only after #86 and #95's
+post-switch checks pass, confirm the verified revision is still latest-ready,
+restore latest-revision routing, and set `return_api_read_only = false` in an
+interactive apply. Then resume client writes and normal CI.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,

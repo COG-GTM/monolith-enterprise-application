@@ -223,17 +223,19 @@ maintenance mode. Verify public health and require
 HTTP 503 with `{"status":"DRAINED"}` from a
 signed-in request through a restored API route if one moved, before stopping
 the DC app. A staging rehearsal must pass before production failback.
-Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#return-traffic-to-cloud-run) in staging with the default
-`run.app` URL disabled. Keep traffic pinned to
-the exact maintenance revision until the tagged, zero-traffic revision is
-verified using revision logs and a fresh Quartz check-in. There is no
-GitHub-runner tag URL probe under #86's ingress. The approved
-`prepare_dc_return` dispatch can deploy a new app digest with no traffic,
-but only operators move 100% after verification and re-pin maintenance if
-post-switch health or IAP fails. Clients must stay paused through those
-checks; the new revision can accept writes once it receives traffic.
-Normal CI refuses while a maintenance
-revision serves traffic.
+Rehearse [return](https://github.com/COG-GTM/monolith-enterprise-application/blob/1483ed6c68bc35c924412412cb8f3ae276a79fcc/infra/gcp/README.md#return-traffic-to-cloud-run) in staging. Keep traffic pinned to
+the exact maintenance revision until the tagged, zero-traffic revision passes
+the authenticated in-VPC `/health` and `/app/info` checks, revision-log checks,
+and a fresh Quartz check-in. The approved `prepare_dc_return` dispatch can
+deploy a new app digest with no traffic and execute the verifier job with
+tag URL and revision overrides. Temporary private `run.app` access requires
+the public invoker to be removed first; remove the tag and disable the URL
+again before restoring public health routing or shifting traffic.
+Only operators move 100% after verification. The helper checks the exact
+successful job execution and the live Cloud Armor non-GET/HEAD deny before
+the shift. Keep the deny and client write pause through the post-switch
+health, IAP, and deny checks, and re-pin maintenance if a check fails.
+Normal CI refuses while a maintenance revision serves traffic.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,

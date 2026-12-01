@@ -39,6 +39,7 @@ jobs:
       ARTIFACT_REGISTRY_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
+      RETURN_VERIFICATION_JOB: snowman-return-verification
       HEALTH_HOST: ${{ vars.HEALTH_HOST }}
       TARGET: ${{ inputs.target }}
       PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return }}
@@ -100,12 +101,24 @@ jobs:
           google_api --json '{"permissions":["run.services.get","run.services.update","run.operations.get"]}' "$service_url:testIamPermissions" |
             jq --exit-status '.permissions | index("run.services.get") != null and index("run.services.update") != null and index("run.operations.get") != null' > /dev/null ||
             { echo "::error::Could not verify run.services.get, run.services.update, and run.operations.get on the Snowman service for the deploy identity."; exit 1; }
-          app_runtime_sa=$(google_api "$service_url" | jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)') ||
+          service=$(google_api "$service_url")
+          app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
             "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$app_runtime_sa:testIamPermissions" |
             jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
             { echo "::error::Could not verify iam.serviceAccounts.actAs on the Snowman runtime service account for the deploy identity."; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" and
+              .defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
+              { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
+            job_url="$run_url/jobs/$RETURN_VERIFICATION_JOB"
+            google_api --json '{"permissions":["run.jobs.get","run.jobs.run","run.jobs.runWithOverrides","run.executions.get"]}' "$job_url:testIamPermissions" |
+              jq --exit-status '(.permissions // []) as $granted |
+                (["run.jobs.get","run.jobs.run","run.jobs.runWithOverrides","run.executions.get"] - $granted | length) == 0' > /dev/null ||
+              { echo "::error::Grant the deploy identity permission to execute $RETURN_VERIFICATION_JOB with overrides."; exit 1; }
+            exit 0
+          fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
           google_api --json '{"permissions":["run.jobs.update","run.jobs.run"]}' "$job_url:testIamPermissions" |
             jq --exit-status '.permissions | index("run.jobs.update") != null and index("run.jobs.run") != null' > /dev/null ||
@@ -239,21 +252,11 @@ jobs:
             ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to only the current Snowman IAP project number and backend ID before releasing." >&2; exit 1; }
       - name: Check the release health route reaches Cloud Run
-        if: inputs.target == 'production' || inputs.prepare_dc_return
+        if: inputs.target == 'production' && !inputs.prepare_dc_return
         shell: bash
-        env:
-          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
-          if [[ "$PREPARE_DC_RETURN" == true ]]; then
-            jq --slurp --exit-status --arg revision "$MAINTENANCE_REVISION" '
-              length == 1 and ($revision | length > 0) and
-              ([.[0].status.traffic[] | select((.percent // 0) > 0)] |
-                length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true)
-            ' <<< "$traffic" > /dev/null ||
-              { echo "::error::The maintenance revision checked by preflight is no longer pinned at 100%." >&2; exit 1; }
-          fi
           health=$(mktemp)
           trap 'rm -f "$health"' EXIT
           http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
@@ -265,18 +268,12 @@ jobs:
               exit 1
               ;;
           esac
-          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" \
-            --arg prepare "$PREPARE_DC_RETURN" '
+          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
               length == 1 and (.[0] | .revision as $revision |
                 (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
-                ((($revision | type == "string" and length > 0) and
-                  any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)) or
-                ($prepare == "true" and (has("revision") | not))))
+                ($revision | type == "string" and length > 0) and
+                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision))
             ' "$health" > /dev/null; then
-            if [[ "$PREPARE_DC_RETURN" == true ]]; then
-              echo "::error::HEALTH_HOST must return an UP or DOWN response from the pinned maintenance setup before preparing the return." >&2
-              exit 1
-            fi
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
             bootstrap_image=us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63
             if serving_revision=$(jq --exit-status --raw-output '
@@ -299,9 +296,6 @@ jobs:
             fi
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
-          fi
-          if [[ "$PREPARE_DC_RETURN" == true ]] && jq --exit-status 'has("revision") | not' "$health" > /dev/null; then
-            echo "::notice::HEALTH_HOST did not report a revision. The legacy maintenance exception uses the verified live pin, not the response as routing proof."
           fi
       - name: Push the release images to Artifact Registry
         id: publish
@@ -388,19 +382,28 @@ jobs:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
-          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+          tag_url=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
-            jq --slurp --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
-              length == 1 and (.[0] |
+            jq --slurp --exit-status --raw-output --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+              select(length == 1) | .[0] | select(
               $revision != $maintenance and
               .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision and
               ([.status.traffic[] | select((.percent // 0) > 0)] |
                 length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
               ([.status.traffic[] | select((.tag // "") != "")] |
-                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
-            ' > /dev/null || { echo "::error::The tagged return revision is not ready or traffic is not pinned to maintenance."; exit 1; }
-          printf 'Tagged return revision: %s. Traffic remains on %s. Follow the operator verification and routing steps in the release runbook.\n' \
-            "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0)) |
+              .status.traffic[] | select(.tag == "return-check") | .url |
+              select(type == "string" and test("^https://return-check---[a-z0-9-]+[.]run[.]app\\z"))
+            ') || { echo "::error::The tagged return revision is not ready or traffic is not pinned to maintenance."; exit 1; }
+          service_url="https://${tag_url#https://return-check---}"
+          execution=$(gcloud run jobs execute "$RETURN_VERIFICATION_JOB" --wait --quiet \
+            --update-env-vars="TAG_URL=$tag_url,SERVICE_URL=$service_url,EXPECTED_REVISION=$RELEASE_REVISION" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(metadata.name)') ||
+            { echo "::error::The in-VPC return verification failed. Keep maintenance pinned and follow the runbook for cleanup."; exit 1; }
+          [[ "$execution" =~ ^snowman-return-verification-[a-z0-9]+$ ]] ||
+            { echo "::error::Cloud Run did not report the return verification execution name."; exit 1; }
+          printf 'In-VPC HTTP verified for tagged revision `%s` (execution `%s`). Traffic remains on `%s`. Follow the remaining operator checks and cleanup in the release runbook.\n' \
+            "$RELEASE_REVISION" "$execution" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
       - name: Route traffic to the release revision
         if: "!inputs.prepare_dc_return"
         shell: bash

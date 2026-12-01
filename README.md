@@ -196,14 +196,15 @@ for the API switch and acceptance checks. Only after both routes are on DC
 and those checks pass, restore connector enforcement in a separate
 database-only apply and verify IAM connector access. While
 `dc_failback.route_api` is on, #86's separate DC 5xx policy watches the DC
-API backend. On return or failed verification,
-restore public health and any moved API routes via
-`dc_failback.route_api = false` and `dc_failback.route_health = false`.
-Follow the [return procedure](docs/migration/cloud-run-releases.md#dc-failback):
-keep traffic pinned to the exact maintenance revision until the tagged,
-zero-traffic revision passes the operator checks. If a new app digest is
-needed, `prepare_dc_return` deploys it without shifting traffic; normal
-releases refuse while maintenance serves traffic.
+API backend. Follow the [return procedure](docs/migration/cloud-run-releases.md#dc-failback):
+keep traffic pinned to the exact maintenance revision until the zero-traffic
+revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
+and an operator verifies a fresh Quartz check-in. If a new digest is needed,
+`prepare_dc_return` deploys it without shifting traffic and runs the verification
+job. Remove the tag and disable the private `run.app` URL before restoring the
+public health and API routes. The promotion helper requires the live Cloud
+Armor non-GET/HEAD deny. Keep `return_api_read_only` enabled until post-switch
+checks pass; normal releases refuse while maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
 

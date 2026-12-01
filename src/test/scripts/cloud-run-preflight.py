@@ -211,41 +211,6 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             event=event, target=target)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
-    def test_only_return_with_verified_maintenance_pin_accepts_health_without_revision(self):
-        script = self.workflow_script("Check the release health route reaches Cloud Run")
-        mock = """gcloud() {
-          [[ "$1 $2 $3" == 'run services describe' ]] || return 1
-          printf '%s\\n' "$MOCK_SERVICE"
-        }
-        curl() {
-          while [[ "$1" != --output ]]; do shift; done
-          printf '%s\\n' "$MOCK_BODY" > "$2"
-          printf '%s' "$MOCK_HTTP_STATUS"
-        }
-        """
-        pin = {"revisionName": "maintenance", "percent": 100}
-        for prepare, traffic, body, status, expected in (
-            (True, pin, {"status": "UP"}, 200, 0),
-            (True, pin, {"status": "DOWN"}, 503, 0),
-            (True, pin, {"status": "UP", "revision": "wrong"}, 200, 1),
-            (True, pin, {"status": "UP", "revision": "maintenance"}, 200, 0),
-            (True, dict(pin, revisionName="other"), {"status": "UP"}, 200, 1),
-            (True, dict(pin, latestRevision=True), {"status": "UP"}, 200, 1),
-            (False, pin, {"status": "UP"}, 200, 1),
-        ):
-            with self.subTest(prepare=prepare, traffic=traffic, body=body, status=status):
-                result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, "PREPARE_DC_RETURN": str(prepare).lower(),
-                         "MAINTENANCE_REVISION": "maintenance",
-                         "MOCK_SERVICE": json.dumps({"status": {"traffic": [traffic]}}),
-                         "MOCK_BODY": json.dumps(body), "MOCK_HTTP_STATUS": str(status)},
-                    capture_output=True, text=True,
-                )
-                self.assertEqual(result.returncode, expected, result.stderr)
-                if expected == 0 and "revision" not in body:
-                    self.assertIn("legacy maintenance exception uses the verified live pin", result.stdout)
-
     def test_bootstrap_exception_requires_the_exact_image_on_the_sole_serving_revision(self):
         bootstrap = ("us-docker.pkg.dev/cloudrun/container/hello@"
                      "sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63")
@@ -306,27 +271,84 @@ class CloudRunPreflightTest(unittest.TestCase):
               [[ "$*" == *'--no-traffic --tag return-check --revision-suffix return-12-1 '* ]] || return 1
               printf '%s\\n' snowman-return ;;
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run jobs execute")
+              [[ "$*" == *'snowman-return-verification --wait --quiet --update-env-vars=TAG_URL=https://return-check---snowman-example.run.app,SERVICE_URL=https://snowman-example.run.app,EXPECTED_REVISION=snowman-return '* ]] || return 1
+              printf '%s\\n' probe-called >&2
+              [[ "$MOCK_PROBE" == success ]] || return 1
+              printf '%s\\n' snowman-return-verification-example ;;
             *) return 1 ;;
           esac
         }
         """
-        for ready in ("snowman-return", "snowman-maintenance"):
+        for ready, tag_url, probe, expected, called in (
+            ("snowman-return", "https://return-check---snowman-example.run.app", "success", 0, True),
+            ("snowman-return", "https://return-check---snowman-example.run.app", "failure", 1, True),
+            ("snowman-return", "https://other.example.test", "success", 1, False),
+            ("snowman-maintenance", "https://return-check---snowman-example.run.app", "success", 1, False),
+        ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
-                                  {"revisionName": "snowman-return", "tag": "return-check"}]}
-            with self.subTest(ready=ready), tempfile.TemporaryDirectory() as temp:
+                                  {"revisionName": "snowman-return", "tag": "return-check", "url": tag_url}]}
+            with self.subTest(ready=ready, tag_url=tag_url, probe=probe), tempfile.TemporaryDirectory() as temp:
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + deploy + "\n" + verify],
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
                          "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
+                         "RETURN_VERIFICATION_JOB": "snowman-return-verification", "MOCK_PROBE": probe,
                          "RELEASE_REVISION": "snowman-return", "MAINTENANCE_REVISION": "snowman-maintenance",
                          "MOCK_SERVICE": json.dumps({"status": status})},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, 0 if ready == "snowman-return" else 1, result.stderr)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual("probe-called" in result.stderr, called, result.stderr)
                 if ready != "snowman-return":
                     self.assertIn("not ready", result.stdout)
+                elif probe == "failure":
+                    self.assertIn("Keep maintenance pinned", result.stdout)
+                elif expected == 0:
+                    self.assertIn("snowman-return-verification-example", (Path(temp) / "summary").read_text())
+
+    def test_return_requires_private_tag_settings_and_permission_to_execute_with_overrides(self):
+        script = self.workflow_script("Check release permissions")
+        mock = """gcloud() { printf '%s\\n' mock-token; }
+        curl() {
+          case "${!#}" in
+            */repositories/snowman:testIamPermissions)
+              printf '%s\\n' '{"permissions":["artifactregistry.repositories.uploadArtifacts"]}' ;;
+            */services/snowman:testIamPermissions)
+              printf '%s\\n' '{"permissions":["run.services.get","run.services.update","run.operations.get"]}' ;;
+            */services/snowman) printf '%s\\n' "$MOCK_SERVICE" ;;
+            */serviceAccounts/app@example.test:testIamPermissions)
+              printf '%s\\n' '{"permissions":["iam.serviceAccounts.actAs"]}' ;;
+            */jobs/snowman-return-verification:testIamPermissions)
+              printf '%s\\n' "$MOCK_PERMISSIONS" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        granted = ["run.jobs.get", "run.jobs.run", "run.jobs.runWithOverrides", "run.executions.get"]
+        for disabled, permissions, expected in (
+            (False, granted, None),
+            (False, [p for p in granted if p != "run.jobs.runWithOverrides"], "execute snowman-return-verification"),
+            (True, granted, "Prepare private tag access"),
+        ):
+            with self.subTest(disabled=disabled, permissions=permissions):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                         "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
+                         "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
+                         "PREPARE_DC_RETURN": "true",
+                         "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+                                                     "defaultUriDisabled": disabled,
+                                                     "template": {"serviceAccount": "app@example.test"}}),
+                         "MOCK_PERMISSIONS": json.dumps({"permissions": permissions})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
+                if expected:
+                    self.assertIn(expected, result.stdout)
 
     def test_approved_liquibase_digest(self):
         digest = "sha256:" + "a" * 64
@@ -364,46 +386,91 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = """gcloud() {
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run jobs executions") printf '%s\\n' "$MOCK_EXECUTION" ;;
+            "compute backend-services describe") printf '%s\\n' "$MOCK_BACKEND" ;;
+            "compute security-policies describe") printf '%s\\n' "$MOCK_POLICY" ;;
             "run services update-traffic")
               printf '%s\\n' "$*"
-              if [[ "${!#}" == --to-revisions=snowman-return=100 && "$MOCK_SIGNAL_STAGE" == update ]]; then
-                bash -c 'kill -s "$1" "$PPID"' bash "$MOCK_SIGNAL"
+              if [[ "${!#}" == --to-revisions=snowman-return=100 ]]; then
+                touch "$MOCK_SHIFTED"
+                if [[ "$MOCK_SIGNAL_STAGE" == update ]]; then
+                  bash -c 'kill -s "$1" "$PPID"' bash "$MOCK_SIGNAL"
+                fi
               fi ;;
             *) return 1 ;;
           esac
         }
         curl() {
           [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
-          if [[ "$MOCK_SIGNAL_STAGE" == health ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
-          [[ "$MOCK_SIGNAL_STAGE" != update ]] || { echo "Health was called after interrupting the shift" >&2; return 1; }
           while [[ "$1" != --output ]]; do shift; done
-          printf '%s\\n' "$MOCK_HEALTH" > "$2"
-          printf '%s' 200
+          if [[ -f "$MOCK_SHIFTED" ]]; then
+            if [[ "$MOCK_SIGNAL_STAGE" == health ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
+            [[ "$MOCK_SIGNAL_STAGE" != update ]] || { echo "Health was called after interrupting the shift" >&2; return 1; }
+            printf '%s\\n' "$MOCK_HEALTH" > "$2"
+            printf '%s' 200
+          else
+            printf '%s\\n' "$MOCK_MAINTENANCE_HEALTH" > "$2"
+            printf '%s' "$MOCK_MAINTENANCE_CODE"
+          fi
         }
         sleep() { :; }
         """
         shift = "--to-revisions=snowman-return=100"
-        restore = "--to-revisions=snowman-maintenance=100 --remove-tags=return-check"
-        for ready, health_revision, signal, signal_stage, expected, changes in (
-            ("snowman-return", "snowman-return", "", "", 0, [shift]),
-            ("snowman-return", "snowman-other", "", "", 1, [shift, restore]),
-            ("snowman-return", "snowman-return", "INT", "health", 130, [shift, restore]),
-            ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, restore]),
-            ("snowman-return", "snowman-return", "INT", "update", 130, [shift, restore]),
-            ("snowman-return", "snowman-return", "TERM", "update", 143, [shift, restore]),
-            ("snowman-maintenance", "snowman-return", "", "", 1, []),
+        restore = "--to-revisions=snowman-maintenance=100"
+        execution = "snowman-return-verification-example"
+        rule = {"priority": 10, "action": "deny(502)",
+                "match": {"expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}
+        pin = {"revisionName": "snowman-maintenance", "percent": 100}
+        for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
+            ("snowman-return", "snowman-return", "", "", 0, [shift], {}),
+            ("snowman-return", "snowman-other", "", "", 1, [shift, restore], {}),
+            ("snowman-return", "snowman-return", "INT", "health", 130, [shift, restore], {}),
+            ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, restore], {}),
+            ("snowman-return", "snowman-return", "INT", "update", 130, [shift, restore], {}),
+            ("snowman-return", "snowman-return", "TERM", "update", 143, [shift, restore], {}),
+            ("snowman-maintenance", "snowman-return", "", "", 1, [], {}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"rules": []}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [dict(rule, preview=True)]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"rules": [rule, {"priority": 0, "action": "allow"}]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "False"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"default_url_disabled": "false"}),
+            ("snowman-return", "snowman-return", "", "", 1, [],
+             {"traffic": [pin, {"revisionName": "snowman-return", "tag": "return-check"}]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [dict(pin, latestRevision=True)]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [dict(pin, revisionName="other")]}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift], {"pre_health": {"status": "UP"}}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift],
+             {"pre_health": {"status": "DOWN"}, "pre_code": "503"}),
+            ("snowman-return", "snowman-return", "", "", 1, [],
+             {"pre_health": {"status": "UP", "revision": "snowman-other"}}),
         ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
-                      "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
-                                  {"revisionName": "snowman-return", "tag": "return-check"}]}
-            with self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage):
+                      "traffic": overrides.get("traffic", [pin])}
+            annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "true")}
+            receipt = {"metadata": {"name": execution, "labels": {"run.googleapis.com/job": "snowman-return-verification"}},
+                       "status": {"conditions": [{"type": "Completed", "status": overrides.get("completed", "True")}]},
+                       "spec": {"template": {"spec": {"containers": [{"env": [
+                           {"name": "EXPECTED_REVISION", "value": overrides.get("verified_revision", "snowman-return")}
+                       ]}]}}}}
+            with (self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage,
+                               overrides=overrides), tempfile.TemporaryDirectory() as temp):
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--operator-verified",
-                     "snowman-maintenance", "snowman-return"],
+                     "snowman-maintenance", "snowman-return", execution],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
-                         "MOCK_SERVICE": json.dumps({"status": status}), "MOCK_SIGNAL": signal,
+                         "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations}, "status": status}),
+                         "MOCK_EXECUTION": json.dumps(receipt),
+                         "MOCK_BACKEND": json.dumps(overrides.get(
+                             "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
+                         "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
+                         "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
+                         "MOCK_MAINTENANCE_HEALTH": json.dumps(overrides.get(
+                             "pre_health", {"status": "UP", "revision": "snowman-maintenance"})),
+                         "MOCK_MAINTENANCE_CODE": overrides.get("pre_code", "200"),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
                     capture_output=True, text=True,
                 )

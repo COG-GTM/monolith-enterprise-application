@@ -1,28 +1,64 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 || "$1" != --operator-verified ]]; then
-  echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION" >&2
+if [[ $# != 4 || "$1" != --operator-verified ]]; then
+  echo "Usage: bash $0 --operator-verified MAINTENANCE_REVISION RETURN_REVISION VERIFICATION_EXECUTION" >&2
   exit 1
 fi
 maintenance=$2
 revision=$3
+execution=$4
 : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
 [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
 target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+
+[[ "$execution" =~ ^snowman-return-verification-[a-z0-9]+$ ]] ||
+  { echo "Supply the execution name from the in-VPC return verification job." >&2; exit 1; }
+gcloud run jobs executions describe "$execution" "${target[@]}" --format=json |
+  jq --slurp --exit-status --arg revision "$revision" --arg execution "$execution" '
+    length == 1 and (.[0] |
+      .metadata.name == $execution and .metadata.labels["run.googleapis.com/job"] == "snowman-return-verification" and
+      any(.status.conditions[]?; .type == "Completed" and .status == "True") and
+      any(.spec.template.spec.containers[0].env[]?; .name == "EXPECTED_REVISION" and .value == $revision))
+  ' > /dev/null || { echo "Require a successful in-VPC job execution for the exact return revision." >&2; exit 1; }
 
 gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
   jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
     length == 1 and (.[0] |
     $revision != $maintenance and
+    .metadata.annotations["run.googleapis.com/default-url-disabled"] == "true" and
     .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision and
     ([.status.traffic[] | select((.percent // 0) > 0)] |
       length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
-    ([.status.traffic[] | select((.tag // "") != "")] |
-      length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
-  ' > /dev/null || { echo "Return revision is not Ready, tagged, and behind the maintenance pin." >&2; exit 1; }
+    all(.status.traffic[]; (.tag // "") == ""))
+  ' > /dev/null || { echo "Require the verified Ready revision behind the maintenance pin, with no tags and the default URL disabled." >&2; exit 1; }
+
+gcloud compute backend-services describe snowman --global --project "$GCP_PROJECT_ID" --format=json |
+  jq --slurp --exit-status --arg project "$GCP_PROJECT_ID" '
+    ("projects/" + $project + "/global/securityPolicies/snowman") as $policy |
+    length == 1 and (.[0].securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy)))
+  ' > /dev/null || { echo "Cannot verify the Cloud Armor policy attached to the Snowman API backend." >&2; exit 1; }
+
+method_match="request.method != 'GET' && request.method != 'HEAD'"
+gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format=json |
+  jq --slurp --exit-status --arg match "$method_match" '
+    length == 1 and (.[0].rules | type == "array" and
+      all(.[]; .priority >= 10 or .preview == true) and
+      any(.[]; .priority == 10 and .preview != true and
+        .action == "deny(502)" and .match.expr.expression == $match))
+  ' > /dev/null || { echo "Enable the live priority-10 return API write block through Terraform before shifting traffic." >&2; exit 1; }
 
 health=$(mktemp)
+trap 'rm -f "$health"' EXIT
+if ! code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+  --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+  ! jq --slurp --exit-status --arg code "$code" --arg revision "$maintenance" '
+    length == 1 and (.[0] | (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
+      (.revision == $revision or (has("revision") | not)))
+  ' "$health" > /dev/null; then
+  echo "Verify that the restored public health route reaches the pinned maintenance revision before shifting traffic." >&2
+  exit 1
+fi
 health_passed=false
 finish() {
   local status=$?
@@ -31,7 +67,7 @@ finish() {
   if [[ "$health_passed" != true ]]; then
     echo "Return traffic or health verification failed; restoring $maintenance." >&2
     gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet \
-      --to-revisions="$maintenance=100" --remove-tags=return-check ||
+      --to-revisions="$maintenance=100" ||
       { echo "Could not restore maintenance traffic. Re-pin $maintenance immediately; do not resume writes." >&2; status=1; }
   fi
   rm -f "$health"
