@@ -6,8 +6,10 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
 import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.UserService;
+import com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -56,6 +58,7 @@ public class UserHttpUTest {
     private static final String OTHER_SUBJECT = "accounts.google.com:1003";
 
     private final UserService service = mock(UserService.class);
+    private final ClientCacheService cacheService = mock(ClientCacheService.class);
     private MockMvc mvc;
     private ECKey signingKey;
 
@@ -64,7 +67,7 @@ public class UserHttpUTest {
         signingKey = new ECKeyGenerator(Curve.P_256).keyID("test-key").generate();
         IapIdentity identity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
-        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service))
+        mvc = MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
             .addInterceptors(new UserIapInterceptor(identity))
             .setControllerAdvice(new UserRequestBodyLimit()).build();
         User user = new User();
@@ -295,6 +298,20 @@ public class UserHttpUTest {
         }
         verify(service, never()).createUser(any());
         verify(service, never()).updateUser(any());
+    }
+
+    @Test
+    public void onlyVerifiedAdminPostCanClearTheCache() throws Exception {
+        String path = "/cache/clientFindCache/clear";
+        String admin = assertion(ADMIN_SUBJECT, "admin@example.test");
+        mvc.perform(get(path).header(ASSERTION_HEADER, admin)).andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header(ASSERTION_HEADER, "not-a-verified-assertion")).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header(ASSERTION_HEADER, assertion(OTHER_SUBJECT, "admin@example.test")))
+            .andExpect(status().isForbidden());
+        verify(cacheService, never()).clearCache();
+        mvc.perform(post(path).header(ASSERTION_HEADER, admin)).andExpect(status().isOk());
+        verify(cacheService).clearCache();
     }
 
     @Test
