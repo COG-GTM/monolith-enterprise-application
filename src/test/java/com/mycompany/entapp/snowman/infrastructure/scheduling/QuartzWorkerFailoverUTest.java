@@ -12,6 +12,7 @@ import org.quartz.TriggerKey;
 import org.quartz.spi.JobFactory;
 import org.quartz.spi.OperableTrigger;
 import org.springframework.beans.factory.config.TypedStringValue;
+import org.springframework.context.annotation.AnnotatedBeanDefinitionReader;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
@@ -47,18 +48,28 @@ public class QuartzWorkerFailoverUTest {
 
     @Test(timeout = 55000)
     public void survivorResumesTriggerHeldBeforeExecution() throws Exception {
-        verifyFailover(KillPoint.ACQUIRED);
+        verifyFailover(KillPoint.ACQUIRED, false);
     }
 
     @Test(timeout = 55000)
     public void survivorResumesTriggerHeldDuringExecution() throws Exception {
-        verifyFailover(KillPoint.EXECUTING);
+        verifyFailover(KillPoint.EXECUTING, false);
     }
 
-    private void verifyFailover(KillPoint killPoint) throws Exception {
+    @Test(timeout = 55000)
+    public void freshDcSchedulerReleasesStrandedAcquiredTrigger() throws Exception {
+        verifyFailover(KillPoint.ACQUIRED, true);
+    }
+
+    @Test(timeout = 55000)
+    public void freshDcSchedulerReleasesStrandedExecutingTrigger() throws Exception {
+        verifyFailover(KillPoint.EXECUTING, true);
+    }
+
+    private void verifyFailover(KillPoint killPoint, boolean coldStart) throws Exception {
         String mysqlUrl = System.getenv("QUARTZ_TEST_MYSQL_URL");
         if (mysqlUrl != null) {
-            verifyFailover(mysqlUrl, killPoint);
+            verifyFailover(mysqlUrl, killPoint, coldStart);
             return;
         }
         String database = "mem:quartz-failover-" + UUID.randomUUID();
@@ -66,14 +77,14 @@ public class QuartzWorkerFailoverUTest {
             ScriptUtils.executeSqlScript(anchor, new ClassPathResource("org/quartz/impl/jdbcjobstore/tables_h2.sql"));
             var server = Server.createTcpServer("-tcpPort", "0", "-tcpDaemon", "-ifExists").start();
             try {
-                verifyFailover("jdbc:h2:tcp://127.0.0.1:" + server.getPort() + "/" + database, killPoint);
+                verifyFailover("jdbc:h2:tcp://127.0.0.1:" + server.getPort() + "/" + database, killPoint, coldStart);
             } finally {
                 server.stop();
             }
         }
     }
 
-    private void verifyFailover(String url, KillPoint killPoint) throws Exception {
+    private void verifyFailover(String url, KillPoint killPoint, boolean coldStart) throws Exception {
         Path workerEvents = files.newFile("worker-events").toPath();
         Path survivorEvents = files.newFile("survivor-events").toPath();
         Path workerLog = files.newFile("worker.log").toPath();
@@ -81,8 +92,9 @@ public class QuartzWorkerFailoverUTest {
         String schedulerName = "failover-probe-" + UUID.randomUUID();
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        String interval = coldStart ? "5000" : "400";
         var worker = new ProcessBuilder(java, "-cp", classpath, Worker.class.getName(), schedulerName, url,
-            workerEvents.toString(), barrier.toString(), killPoint.name())
+            workerEvents.toString(), barrier.toString(), killPoint.name(), interval)
             .redirectErrorStream(true).redirectOutput(workerLog.toFile()).start();
         try {
             try {
@@ -91,49 +103,26 @@ public class QuartzWorkerFailoverUTest {
             } catch (AssertionError failure) {
                 throw new AssertionError("Worker did not start its tick: " + Files.readString(workerLog), failure);
             }
-            try (var survivor = startScheduler(schedulerName, "survivor", url, survivorEvents, null, null)) {
-                var jdbc = new JdbcTemplate(dataSource(url));
-                await(() -> jdbc.queryForObject("SELECT COUNT(*) FROM QRTZ_SCHEDULER_STATE "
-                    + "WHERE SCHED_NAME = ? AND INSTANCE_NAME = 'survivor'", Integer.class, schedulerName) == 1,
-                    Duration.ofSeconds(5));
+            var jdbc = new JdbcTemplate(dataSource(url));
+            TriggerKey trigger = TriggerKey.triggerKey("simpleTrigger");
+            if (coldStart) {
+                var held = heldTrigger(jdbc, schedulerName, trigger, killPoint, workerEvents);
+                long killCompleted = kill(worker);
+                verifyColdStartup(jdbc, schedulerName, url, survivorEvents, killPoint, interval, trigger, held,
+                    killCompleted);
+                return;
+            }
+            try (var survivor = startScheduler(schedulerName, "survivor", url, survivorEvents, null, null, interval)) {
+                await(() -> schedulerIds(jdbc, schedulerName).contains("survivor"), Duration.ofSeconds(5));
                 var job = survivor.getBean(Scheduler.class).getJobDetail(JobKey.jobKey("reportingSnapshotJob"));
                 assertTrue(job.isConcurrentExecutionDisallowed());
                 assertFalse(job.requestsRecovery());
 
-                TriggerKey trigger = TriggerKey.triggerKey("simpleTrigger");
-                var held = jdbc.queryForObject("""
-                    SELECT ENTRY_ID, SCHED_TIME FROM QRTZ_FIRED_TRIGGERS
-                    WHERE SCHED_NAME = ? AND INSTANCE_NAME = 'worker' AND STATE = ?
-                      AND TRIGGER_NAME = ? AND TRIGGER_GROUP = ?
-                    """, (row, index) -> new HeldTrigger(row.getString(1), row.getLong(2)),
-                    schedulerName, killPoint.name(), trigger.getName(), trigger.getGroup());
-                var workerTicks = ticks(workerEvents);
-                assertEquals(killPoint == KillPoint.ACQUIRED ? 0 : 1, workerTicks.size());
-                if (killPoint == KillPoint.EXECUTING) {
-                    Tick interrupted = workerTicks.get(0);
-                    assertEquals(trigger, interrupted.trigger());
-                    assertEquals(held.fireId(), interrupted.fireId());
-                    assertEquals(held.scheduled(), interrupted.scheduled());
-                    assertFalse(interrupted.recovering());
-                }
-                worker.destroyForcibly();
-                assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
-                long killCompleted = System.currentTimeMillis();
+                var held = heldTrigger(jdbc, schedulerName, trigger, killPoint, workerEvents);
+                long killCompleted = kill(worker);
 
                 await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(30));
-                var resumed = ticks(survivorEvents);
-                assertTrue("Survivor started before the killed worker exited", resumed.stream()
-                    .allMatch(tick -> tick.started() > killCompleted));
-                assertEquals("Cluster recovery must clear the killed worker's fire record",
-                    Integer.valueOf(0), jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM QRTZ_FIRED_TRIGGERS WHERE SCHED_NAME = ? AND ENTRY_ID = ?
-                    """, Integer.class, schedulerName, held.fireId()));
-                assertTrue(resumed.stream().noneMatch(Tick::recovering));
-                assertTrue("Survivor must fire the same trigger", resumed.stream()
-                    .allMatch(tick -> trigger.equals(tick.trigger())));
-                assertTrue("Survivor must not replay the lost tick", resumed.stream()
-                    .allMatch(tick -> tick.scheduled() > held.scheduled()));
-                assertEquals(resumed.size(), resumed.stream().map(Tick::scheduled).distinct().count());
+                var resumed = assertResumed(jdbc, schedulerName, survivorEvents, trigger, held, killCompleted);
                 System.out.printf("Quartz worker killed while holding %s (%s) at tick %d; "
                         + "survivor resumed the same trigger at %d and %d without replay%n",
                     trigger, killPoint, held.scheduled(), resumed.get(0).scheduled(), resumed.get(1).scheduled());
@@ -146,6 +135,95 @@ public class QuartzWorkerFailoverUTest {
         }
     }
 
+    private static void verifyColdStartup(JdbcTemplate jdbc, String schedulerName, String url, Path survivorEvents,
+            KillPoint killPoint, String interval, TriggerKey trigger, HeldTrigger held, long killCompleted)
+            throws Exception {
+        assertEquals("Only the dead worker's scheduler state should be present",
+            List.of("worker"), schedulerIds(jdbc, schedulerName));
+        assertEquals("The fire record must remain stranded", 1, firedRecords(jdbc, schedulerName, held));
+        String strandedState = killPoint == KillPoint.ACQUIRED ? "ACQUIRED" : "BLOCKED";
+        assertEquals(strandedState, triggerState(jdbc, schedulerName, trigger));
+        AcquisitionBarrierJobStore.deferAcquisition = true;
+        long dcStarted = System.currentTimeMillis();
+        try (var dc = startScheduler(schedulerName, null, url, survivorEvents, null, null, interval)) {
+            String dcId = dc.getBean(Scheduler.class).getSchedulerInstanceId();
+            assertFalse("The DC scheduler needs a new instance ID", "worker".equals(dcId));
+            await(() -> schedulerIds(jdbc, schedulerName).equals(List.of(dcId))
+                    && firedRecords(jdbc, schedulerName, held) == 0
+                    && "WAITING".equals(triggerState(jdbc, schedulerName, trigger)),
+                Duration.ofSeconds(25));
+            long released = System.currentTimeMillis();
+            AcquisitionBarrierJobStore.deferAcquisition = false;
+            await(() -> !ticks(survivorEvents).isEmpty(), Duration.ofSeconds(15));
+            long firstFireMs = ticks(survivorEvents).get(0).started() - dcStarted;
+            assertTrue("DC took too long to fire the released trigger: " + firstFireMs, firstFireMs <= 30000);
+            await(() -> ticks(survivorEvents).size() >= 2, Duration.ofSeconds(7));
+            assertResumed(jdbc, schedulerName, survivorEvents, trigger, held, killCompleted);
+            System.out.printf("Fresh DC recovered %s from %s to WAITING in %d ms and fired it in %d ms without replay%n",
+                trigger, strandedState, released - dcStarted, firstFireMs);
+        } finally {
+            AcquisitionBarrierJobStore.deferAcquisition = false;
+        }
+    }
+
+    private static HeldTrigger heldTrigger(JdbcTemplate jdbc, String schedulerName, TriggerKey trigger,
+            KillPoint killPoint, Path workerEvents) {
+        var held = jdbc.queryForObject("""
+            SELECT ENTRY_ID, SCHED_TIME FROM QRTZ_FIRED_TRIGGERS
+            WHERE SCHED_NAME = ? AND INSTANCE_NAME = 'worker' AND STATE = ?
+              AND TRIGGER_NAME = ? AND TRIGGER_GROUP = ?
+            """, (row, index) -> new HeldTrigger(row.getString(1), row.getLong(2)),
+            schedulerName, killPoint.name(), trigger.getName(), trigger.getGroup());
+        var workerTicks = ticks(workerEvents);
+        assertEquals(killPoint == KillPoint.ACQUIRED ? 0 : 1, workerTicks.size());
+        if (killPoint == KillPoint.EXECUTING) {
+            Tick interrupted = workerTicks.get(0);
+            assertEquals(trigger, interrupted.trigger());
+            assertEquals(held.fireId(), interrupted.fireId());
+            assertEquals(held.scheduled(), interrupted.scheduled());
+            assertFalse(interrupted.recovering());
+        }
+        return held;
+    }
+
+    private static long kill(Process worker) throws InterruptedException {
+        worker.destroyForcibly();
+        assertTrue("Worker did not die", worker.waitFor(5, TimeUnit.SECONDS));
+        return System.currentTimeMillis();
+    }
+
+    private static List<Tick> assertResumed(JdbcTemplate jdbc, String schedulerName, Path events,
+            TriggerKey trigger, HeldTrigger held, long killCompleted) {
+        var resumed = ticks(events);
+        assertTrue("Survivor started before the killed worker exited", resumed.stream()
+            .allMatch(tick -> tick.started() > killCompleted));
+        assertEquals("Cluster recovery must clear the killed worker's fire record", 0,
+            firedRecords(jdbc, schedulerName, held));
+        assertTrue(resumed.stream().noneMatch(Tick::recovering));
+        assertTrue("Survivor must fire the same trigger", resumed.stream()
+            .allMatch(tick -> trigger.equals(tick.trigger())));
+        assertTrue("Survivor must not replay the lost tick", resumed.stream()
+            .allMatch(tick -> tick.scheduled() > held.scheduled()));
+        assertEquals(resumed.size(), resumed.stream().map(Tick::scheduled).distinct().count());
+        return resumed;
+    }
+
+    private static List<String> schedulerIds(JdbcTemplate jdbc, String schedulerName) {
+        return jdbc.queryForList("SELECT INSTANCE_NAME FROM QRTZ_SCHEDULER_STATE WHERE SCHED_NAME = ?", String.class,
+            schedulerName);
+    }
+
+    private static int firedRecords(JdbcTemplate jdbc, String schedulerName, HeldTrigger held) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM QRTZ_FIRED_TRIGGERS WHERE SCHED_NAME = ? AND ENTRY_ID = ?",
+            Integer.class, schedulerName, held.fireId());
+    }
+
+    private static String triggerState(JdbcTemplate jdbc, String schedulerName, TriggerKey trigger) {
+        return jdbc.queryForObject("""
+            SELECT TRIGGER_STATE FROM QRTZ_TRIGGERS WHERE SCHED_NAME = ? AND TRIGGER_NAME = ? AND TRIGGER_GROUP = ?
+            """, String.class, schedulerName, trigger.getName(), trigger.getGroup());
+    }
+
     private static DriverManagerDataSource dataSource(String url) {
         return url.startsWith("jdbc:h2:")
             ? new DriverManagerDataSource(url, "sa", "")
@@ -154,34 +232,43 @@ public class QuartzWorkerFailoverUTest {
     }
 
     private static GenericXmlApplicationContext startScheduler(String schedulerName, String id, String url,
-            Path events, Path barrier, KillPoint killPoint) {
+            Path events, Path barrier, KillPoint killPoint, String interval) {
         var context = new GenericXmlApplicationContext();
-        context.load("classpath:META-INF/application-context-scheduling.xml");
         var dataSource = dataSource(url);
         context.registerBean("dataSource", DriverManagerDataSource.class, () -> dataSource);
         context.registerBean("transactionManager", DataSourceTransactionManager.class,
             () -> new DataSourceTransactionManager(dataSource));
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-            "quartz.reportingIntervalMs", "400", "quartz.reportingStartDelayMs", "250", "quartz.threadCount", "2")));
+            "QUARTZ_ENABLED", "true", "quartz.reportingIntervalMs", interval,
+            "quartz.reportingStartDelayMs", "250", "quartz.threadCount", "2")));
+        new AnnotatedBeanDefinitionReader(context).register(QuartzSchedulingConfiguration.class);
         context.registerBean(PropertySourcesPlaceholderConfigurer.class);
-        var factory = context.getBeanFactory();
-        var properties = Arrays.stream(factory.getBeanDefinitionNames()).map(factory::getBeanDefinition)
-            .filter(bean -> ClusteredSchedulerFactoryBean.class.getName().equals(bean.getBeanClassName()))
-            .findFirst().orElseThrow().getPropertyValues();
-        var quartz = new Properties();
-        ((Properties) properties.get("quartzProperties")).forEach((key, value) ->
-            quartz.setProperty(((TypedStringValue) key).getValue(), ((TypedStringValue) value).getValue()));
-        quartz.setProperty("org.quartz.scheduler.instanceId", id);
-        assertEquals("7500", quartz.getProperty("org.quartz.jobStore.clusterCheckinInterval"));
-        assertEquals("5000", quartz.getProperty("org.quartz.jobStore.misfireThreshold"));
-        if (killPoint == KillPoint.ACQUIRED) {
-            AcquisitionBarrierJobStore.barrier = barrier;
-            quartz.setProperty("org.quartz.jobStore.class", AcquisitionBarrierJobStore.class.getName());
-        }
-        properties.add("quartzProperties", quartz);
-        properties.add("schedulerName", schedulerName);
-        properties.add("jobFactory", (JobFactory) (bundle, scheduler) ->
-            new ProbeJob(events, killPoint == KillPoint.EXECUTING ? barrier : null));
+        context.addBeanFactoryPostProcessor(factory -> {
+            var properties = Arrays.stream(factory.getBeanDefinitionNames()).map(factory::getBeanDefinition)
+                .filter(bean -> ClusteredSchedulerFactoryBean.class.getName().equals(bean.getBeanClassName()))
+                .findFirst().orElseThrow().getPropertyValues();
+            var quartz = new Properties();
+            ((Properties) properties.get("quartzProperties")).forEach((key, value) ->
+                quartz.setProperty(((TypedStringValue) key).getValue(), ((TypedStringValue) value).getValue()));
+            assertEquals("AUTO", quartz.getProperty("org.quartz.scheduler.instanceId"));
+            if (id != null) {
+                quartz.setProperty("org.quartz.scheduler.instanceId", id);
+            } else {
+                quartz.setProperty("org.quartz.scheduler.idleWaitTime", "1000");
+            }
+            assertEquals("7500", quartz.getProperty("org.quartz.jobStore.clusterCheckinInterval"));
+            assertEquals("5000", quartz.getProperty("org.quartz.jobStore.misfireThreshold"));
+            if (killPoint == KillPoint.ACQUIRED) {
+                AcquisitionBarrierJobStore.barrier = barrier;
+            }
+            if (killPoint == KillPoint.ACQUIRED || id == null) {
+                quartz.setProperty("org.quartz.jobStore.class", AcquisitionBarrierJobStore.class.getName());
+            }
+            properties.add("quartzProperties", quartz);
+            properties.add("schedulerName", schedulerName);
+            properties.add("jobFactory", (JobFactory) (bundle, scheduler) ->
+                new ProbeJob(events, killPoint == KillPoint.EXECUTING ? barrier : null));
+        });
         context.refresh();
         return context;
     }
@@ -224,7 +311,7 @@ public class QuartzWorkerFailoverUTest {
     public static class Worker {
         public static void main(String[] args) throws Exception {
             try (var context = startScheduler(args[0], "worker", args[1], Path.of(args[2]),
-                    Path.of(args[3]), KillPoint.valueOf(args[4]))) {
+                    Path.of(args[3]), KillPoint.valueOf(args[4]), args[5])) {
                 Thread.currentThread().join();
             }
         }
@@ -232,12 +319,16 @@ public class QuartzWorkerFailoverUTest {
 
     public static class AcquisitionBarrierJobStore extends LocalDataSourceJobStore {
         private static volatile Path barrier;
+        private static volatile boolean deferAcquisition;
 
         @Override
         public List<OperableTrigger> acquireNextTriggers(long noLaterThan, int maxCount, long timeWindow)
                 throws JobPersistenceException {
+            if (deferAcquisition) {
+                return List.of();
+            }
             var triggers = super.acquireNextTriggers(noLaterThan, maxCount, timeWindow);
-            if (!triggers.isEmpty()) {
+            if (barrier != null && !triggers.isEmpty()) {
                 try {
                     holdAt(barrier);
                 } catch (InterruptedException e) {
