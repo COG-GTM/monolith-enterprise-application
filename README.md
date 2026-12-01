@@ -717,10 +717,12 @@ hostname is read-only, pre-DNS Cloud Run returns 503 while pinned to
 maintenance, and `dc_writer_replacement` is a temporary canary route, not
 a production handoff destination. Do not enable writes on the hardened app while
 legacy writers still use the shared database, or reopen the legacy listener
-as a fallback after the freeze. During normal cutover, run only programmatic
+as a fallback after the freeze. Keep hardened DC Quartz disabled before the
+freeze; disable legacy automatic restart and verify the legacy JVMs have exited
+at the freeze. During normal cutover, run only programmatic
 writer canaries pre-DNS. Run browser writer canaries on the final hostname
-after DNS, with the primary write block temporarily lifted and routine
-writes paused. Restore the block if any check fails. Run browser writer
+after DNS, under a verified principal-scoped write fence with routine
+writes paused. Restore the full block if any check fails. Run browser writer
 canaries from the real application origin with the browser-generated
 `Sec-Fetch-Site` unchanged. A 403 or a canary requiring a different origin
 or modified header blocks writer sign-off. Headerless CLI canaries count
@@ -728,6 +730,19 @@ only for programmatic writers. The hardened build with #89 `5479dc1`
 rejects signed writes carrying `cross-site` or `same-site`.
 Signed `/employee` create and update still return the pre-existing HTTP
 500 seen on legacy main. Do not count either as a successful canary.
+
+**Browser writer pre-freeze gate:** Verify each real application origin
+(scheme, host, and effective port) equals the final primary API origin.
+From the real browser and production IAP identity, send a signed read-only
+GET directly to the primary API hostname, pinned to the primary load balancer
+IP before DNS with TLS validation. Verify exactly one browser-generated
+`Sec-Fetch-Site: same-origin`. Require the authorized read response or the
+authenticated maintenance 503 correlated with the Cloud Run revision log.
+Do not substitute a pre-DNS host, a CLI, or a modified header.
+Separate-origin browser writes are unsupported and `ALLOWED_WRITE_ORIGINS`
+does not override Fetch Metadata. If there are browser writers, require
+#86's principal-scoped primary write fence to be rehearsed before freeze;
+if the fence or any browser read cannot be verified, do not start cutover.
 
 Announce the planned read outage to migrated DC verification-hostname
 readers before the freeze. It starts when that endpoint enters maintenance
@@ -1037,10 +1052,16 @@ On failure, re-pin maintenance and keep the write block, DNS and writes
 frozen. Browser writers do not canary pre-DNS. After DNS, from their real
 origins on the final hostname, require an authorized read and an HTTP 502
 write-deny probe with unchanged `Sec-Fetch-Site`. With routine writers
-still paused, lift the deny for approved disposable browser-write canaries.
-A 403 blocks authorized-write sign-off. If a browser check fails, restore
-and verify the deny, stop and drain canaries, and keep routine writes and
-CI paused. Reconcile disposable writes before following the failback runbook.
+still paused, transition to the verified principal-scoped primary fence
+without any unrestricted-write interval; do not lift the full deny as a
+standalone step. Use the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+to verify that ordinary users are still denied before and during approved
+browser canaries. If there are no browser writers, keep the full fence
+until the applicable post-DNS checks pass. A 403 blocks authorized-write
+sign-off. If a browser check fails, restore and verify the full deny,
+stop and drain canaries, and keep routine writes and CI paused. Reconcile
+disposable writes before following the failback runbook. Remove the temporary
+fence only after all applicable gates pass.
 Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 and keep the maintenance revision until all post-DNS checks, including

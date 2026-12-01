@@ -47,6 +47,18 @@ public class QuartzSchemaValidationUTest {
     }
 
     @Test
+    public void onlyTheNullabilityCheckRejectsANonNullableDescription() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_JOB_DETAILS MODIFY DESCRIPTION VARCHAR(250) NOT NULL",
+            "QRTZ_JOB_DETAILS MODIFY DESCRIPTION VARCHAR(250) NULL", "IS_NULLABLE");
+    }
+
+    @Test
+    public void onlyTheNullabilityCheckRejectsANullableJobClassName() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_JOB_DETAILS MODIFY JOB_CLASS_NAME VARCHAR(250) NULL",
+            "QRTZ_JOB_DETAILS MODIFY JOB_CLASS_NAME VARCHAR(250) NOT NULL", "IS_NULLABLE");
+    }
+
+    @Test
     public void onlyThePrimaryKeyCheckRejectsASchedulerKeyWithoutInstanceName() throws Exception {
         assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME)",
             "QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME, INSTANCE_NAME)", "AS primary_keys");

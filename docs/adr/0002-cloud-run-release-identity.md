@@ -176,11 +176,15 @@ gets HTTP 502 with matching deny logs and no database change before any
 writer canary. Before DNS, allow only approved programmatic writer canaries
 and their reads on the isolated pre-DNS backend. Keep the primary block
 through the DNS change, post-DNS health and authenticated reads, and
-the write-deny probes on the final hostname. Then lift
-`cutover_api_read_only` for the approved disposable browser-write canaries
-on that hostname, with routine writes and CI still paused. If a canary
-fails, immediately restore and verify the primary block and keep writes
-paused. Resume routine writes only after the canaries pass.
+the write-deny probes on the final hostname. Before freeze, verify the real
+browser's same-origin authenticated primary read and rehearse a principal-scoped
+fence. After DNS, only transition from the full deny to that verified fence
+without an unrestricted-write interval. It must still deny ordinary users
+while allowing only approved browser canaries on the final hostname. If
+the fence is unavailable, do not start cutover. If a canary fails, restore
+and verify the full deny and keep routine writes and CI paused. If no browser
+writers exist, keep the full deny through the applicable post-DNS checks.
+Remove the temporary fence and resume writes only after all applicable checks pass.
 Before DNS moves, require each production employee reader to use its
 own IAP credential for a signed `GET /employee/{id}` on the primary
 hostname with `--resolve` pinned to the Terraform load balancer IP and

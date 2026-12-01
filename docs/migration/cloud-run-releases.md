@@ -535,8 +535,8 @@ probes, never evidence of health.
    503 for writes, and `dc_writer_replacement` is a temporary canary route,
    not a production handoff. Run production canaries during normal cutover:
    only programmatic writers pre-DNS; browser writers canary on the final
-   hostname after DNS and after lifting the primary write block while
-   routine writes are paused. If a browser canary fails, restore the block.
+   hostname after DNS under a verified principal-scoped write fence while
+   routine writes are paused. If a browser canary fails, restore the full block.
    Do not enable writes on the hardened app while legacy writers still use
    the shared database, or reopen the legacy listener as a fallback after the freeze.
    Before freezing production writes, require evidence from
@@ -1073,7 +1073,7 @@ probes, never evidence of health.
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
    Do not send browser writer canaries to pre-DNS. After DNS and after
-   temporarily lifting the primary write block as described below, run
+   switching to the verified principal-scoped write fence as described below, run
    each on the final primary hostname from the real application origin with the browser-generated
    `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
    origin or header blocks writer sign-off. Headerless CLI canaries
@@ -1193,8 +1193,21 @@ probes, never evidence of health.
    writer's real origin and production identity on the final hostname to verify an authorized read
    and require a disposable write probe to get Cloud Armor HTTP 502,
    not HTTP 403, with no data change. Keep CI and routine writers paused.
-   In a separate interactive apply, set `cutover_api_read_only = false`
-   and verify that normal WAF and isolated pre-DNS IAP remain unchanged.
+   If there are no browser writers, skip the scoped fence and retain the full
+   deny through the applicable post-DNS checks. Otherwise, transition to #86's
+   verified principal-scoped fence without an interval of unrestricted writes.
+   It must allow only approved browser-canary principals to write on the final
+   primary hostname and preserve the ordinary-user Cloud Armor HTTP 502 deny
+   on the primary backend, including retained hostnames and default routes.
+   Cloud Armor evaluates before IAP; do not trust a caller-supplied email or JWT
+   header or use the pre-DNS IAP grant as primary access control. The current
+   `cutover_api_read_only` is all-or-nothing; do not turn it off as a standalone
+   step. If the scoped control is unavailable or inconclusive, keep the full deny
+   and stop. Verify normal WAF and isolated pre-DNS IAP remain unchanged.
+   Repeat the ordinary-user disposable write probe under the full deny and
+   again under the scoped fence before and during browser canaries. Require
+   HTTP 502, the matching priority-10 deny log, and zero exact-name Cloud SQL rows
+   before and after each probe. Stop on any failed or inconclusive probe.
    Verify supported authorized browser writes on approved disposable data
    from the same origin and identity with `Sec-Fetch-Site` unchanged.
    HTTP 403 blocks authorized-write sign-off; retain the separate
@@ -1215,11 +1228,12 @@ probes, never evidence of health.
    the writer's live row. Prove self-delete in isolated staging from the
    real browser origin using a dedicated non-admin browser identity bound
    only to a disposable staging row; require HTTP 200 and verify deletion.
-   If a browser check fails, immediately restore and verify the deny,
+   If a browser check fails, immediately restore and verify the full deny,
    stop and drain canaries, and keep routine writers and CI paused.
    Reconcile disposable writes and follow the [failback procedure](#dc-failback);
    do not reopen the legacy listener.
-   Only after all post-DNS checks pass, including browser canaries, have
+   Only after all applicable post-DNS checks pass, including browser canaries,
+   lift the temporary fence with a separate reviewed interactive apply and have
    an authorized operator remove any remaining maintenance revision tags,
    wait for in-flight requests to drain, delete the maintenance revision,
    and verify it is absent with zero running instances.
