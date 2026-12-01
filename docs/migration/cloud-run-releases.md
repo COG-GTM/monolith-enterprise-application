@@ -927,9 +927,27 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b4d14ffb670d02e4984f0463b734dc1f90975938/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
-return in staging before production. Freeze DC writes and reconcile the
-databases. Verify the Cloud Run maintenance revision targets the intended
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/65c69bcd/infra/gcp/README.md#return-traffic-to-cloud-run) and rehearse the full
+return in staging before production. Pause routine writers and Liquibase,
+block direct DC writers, and verify DC MySQL has `read_only = ON` and
+`super_read_only = ON`. Drain in-flight writes, transactions and DC
+Quartz. Keep a verified read-only, Quartz-disabled DC app serving until
+the route shift. With the fence in place, record the full final DC
+`@@GLOBAL.gtid_executed` set and binlog file and position.
+
+Before using a Cloud SQL seed, rebuilding reverse replication, or moving
+either public route, reconcile the final DC writes to Cloud SQL.
+On Cloud SQL, require
+`SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
+to return 1. Separately require destination-side proof that Cloud SQL
+applied through the recorded DC binlog file and position. A source
+position, replication read position, zero lag, or GTID containment alone
+does not prove application through that position. Record both checks and
+recheck that the DC boundary has not moved. If either check fails or
+cannot be verified, or the boundary changed, keep writes frozen and stop.
+Keep the DC fence in place through the final app drain.
+
+Verify the Cloud Run maintenance revision targets the intended
 database, pin 100% to that exact revision (not `LATEST`), and clear old tags.
 Keep both routes on the live, read-only DC app through verification and until
 the routes switch. Keep client writes and normal releases paused.
@@ -1104,11 +1122,28 @@ pin and the write block until the operator verifies the new revision.
 After successful restoration, drain and stop the DC app. Delete the drained
 maintenance revision using the command the helper prints and verify it is
 absent with zero running instances. Within the rollback window, before
-clearing the deny, recheck that DC reverse replication is running with zero
-lag and no replication errors. If verification fails, keep both denies
-active and writes frozen. Then set `return_api_read_only = false` in an
+clearing the deny, prove that the rebuilt channel applies new writes.
+On a dedicated probe table outside the app schema that exists on both
+databases and is not filtered, confirm a run-specific marker is absent
+on both databases. Insert it on Cloud SQL in one committed transaction
+and record the transaction GTID. On DC require that GTID in
+`@@GLOBAL.gtid_executed` using `GTID_SUBSET` and require the exact row.
+Delete only that marker on Cloud SQL in a separate committed transaction
+and record that GTID. On DC require that GTID using `GTID_SUBSET` and
+confirm the row is gone on both databases. Require both replication
+threads to be running with zero lag and no errors. If any check fails,
+keep both denies active and writes frozen. Recheck the recorded final
+DC boundary, both Cloud SQL application checks, and that DC MySQL is
+still write-fenced after the app drain. Then set `return_api_read_only = false` in an
 interactive apply, verify the lift on both configured API backends, and
 resume client writes and normal CI.
+
+When the rollback window closes with Cloud Run authoritative, retire the
+active DC reverse replica, including any rebuilt on return, before
+permanent DC shutdown. Stop and reset only the channel that uses
+`snowman_reverse_replica`, using the version-specific commands.
+Verify the channel and its filters are gone and will not be recreated
+on restart.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,

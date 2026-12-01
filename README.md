@@ -226,7 +226,11 @@ Armor non-GET/HEAD deny on both configured Cloud Run API backends. Keep
 rollback window, [rebuild and verify DC reverse replication](docs/migration/cloud-run-releases.md#dc-failback)
 from the consistent return seed before starting Cloud Run Quartz or
 allowing Cloud Run writes; recheck zero lag and no errors before lifting
-either deny. Normal releases refuse while maintenance serves traffic.
+either deny. Require proof that Cloud SQL applied through the frozen
+DC boundary before returning traffic; on an in-window return use the
+runbook's insert/delete marker check before lifting the denies. Keep DC
+write-fenced through the final app drain. Normal releases refuse while
+maintenance serves traffic.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -428,6 +432,11 @@ URL for remote client systems; `http://` is allowed only on loopback (including
 the local default). Redirects must stay on the configured scheme, host, and port.
 Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
+
+On IAP-protected API hostnames, the approved IAP group is the access
+gate for `/client` and `/project` in this rollout. As a scope decision,
+`GET /client/{id}` can return projects from client-system that the local
+`GET /project/{id}` cannot return.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
