@@ -761,7 +761,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `c721291` or later: changeset 008
+Use the changelog from PR #89 commit `7d64bb5` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -1067,7 +1067,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `c721291` or later with
+Use a Cloud Run image containing PR #89 commit `7d64bb5` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -1776,7 +1776,8 @@ writes fenced; do not grant execution back to CI.
    `snowman-liquibase` after the [job drift gate](#liquibase-job-drift-gate)
    passes. Require the guarded execution
    to succeed and verify in its logs that repeatable 008 ran and validated
-   Quartz JobStore. CI stages the approved app image without shifting traffic;
+   Quartz JobStore. Hand the exact successful execution resource to #92's
+   resume dispatch to stage the approved app image without shifting traffic;
    do not enable Quartz or deploy the normal-mode candidate until these
    checks and the scheduler handoff below pass. Confirm reverse replication has
    passed the canary gate above. Confirm every DC JVM that ran Quartz has
@@ -2181,8 +2182,11 @@ Application IAP JWT and route authorization checks still apply.
    address and numeric audience from `browser_writer_canary_endpoint`;
    independently verify the live backend ID, project number, IAP policy,
    and trusted certificate for the final hostname. Set
-   `browser_writer_canary_iap_audience` to that value through Terraform
-   before verifying the serving revision; confirm its `IAP_AUDIENCE`
+   `browser_writer_canary_iap_audience` in Terraform and
+   `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the target GitHub Actions
+   environment to that same value before deploying. Verify both against the
+   live backend; Terraform does not set the GitHub variable.
+   Confirm the serving revision's `IAP_AUDIENCE`
    contains exactly the configured audiences. Keep the listener closed.
 2. Keep `cutover_api_read_only = true` for first cutover (or
    `return_api_read_only = true` for return from DC) throughout the canaries.
@@ -2441,12 +2445,14 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md),
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
-For the Cloud SQL IAM socket-factory URL, set `LIQUIBASE_ADC_FILE` to an
+For any Cloud SQL socket-factory URL, set `LIQUIBASE_ADC_FILE` to an
 absolute path readable by the container user and usable without host-only
-paths. Mount it read-only and do not pass a password. For a password-authenticated
-rehearsal URL, export `LIQUIBASE_COMMAND_PASSWORD`; do not mount ADC:
+paths and mount it read-only even when authenticating to MySQL with a
+password. With `enableIamAuth=true`, use the Cloud SQL socket factory and
+do not pass a password. Otherwise export `LIQUIBASE_COMMAND_PASSWORD`;
+a direct password-authenticated URL does not need the ADC mount:
 
 ```bash
 release_liquibase() (
@@ -2454,14 +2460,21 @@ release_liquibase() (
   local -a auth_args=()
   shift
   shopt -s nocasematch
-  if [[ "$url" =~ [\?\&]enableIamAuth=true(\&|$) ]]; then
+  local cloud_sql_socket='[?&]socketFactory=com\.google\.cloud\.sql\.mysql\.SocketFactory(&|$)'
+  if [[ "$url" =~ $cloud_sql_socket ]]; then
     [[ "${LIQUIBASE_ADC_FILE:-}" == /* && -r "$LIQUIBASE_ADC_FILE" ]] || return 1
-    unset LIQUIBASE_COMMAND_PASSWORD
     auth_args=(--mount "type=bind,source=$LIQUIBASE_ADC_FILE,target=/run/liquibase-adc.json,readonly"
       -e GOOGLE_APPLICATION_CREDENTIALS=/run/liquibase-adc.json)
+  fi
+  if [[ "$url" =~ [\?\&]enableIamAuth=true(\&|$) ]]; then
+    if [[ ! "$url" =~ $cloud_sql_socket ]]; then
+      echo 'Cloud SQL IAM authentication requires the Cloud SQL socket factory' >&2
+      return 1
+    fi
+    unset LIQUIBASE_COMMAND_PASSWORD
   else
     : "${LIQUIBASE_COMMAND_PASSWORD:?Export the rehearsal database password}"
-    auth_args=(-e LIQUIBASE_COMMAND_PASSWORD)
+    auth_args+=(-e LIQUIBASE_COMMAND_PASSWORD)
   fi
   docker run --rm "${auth_args[@]}" \
     -e "LIQUIBASE_COMMAND_URL=$url" -e LIQUIBASE_COMMAND_USERNAME \
@@ -2816,7 +2829,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `c721291` or later that retains the maintenance and
+   from PR #89 commit `7d64bb5` or later that retains the maintenance and
    Quartz switches.
    Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
    the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
@@ -4285,7 +4298,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `c721291` or its equivalent: on Cloud
+tags. Use a build containing #89 at `7d64bb5` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
