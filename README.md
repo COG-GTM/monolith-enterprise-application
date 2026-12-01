@@ -146,9 +146,14 @@ If changeset 004 was applied last, a rollback count of 1 truncates the entire
 against legacy DC production data; use a reviewed forward changeset or restore
 from backup instead.
 
-For Cloud SQL schema changes, ship a reviewed forward changeset through
-CI's fixed Liquibase `update` job. For data loss, follow the applicable
-point-in-time recovery procedure in the GCP operations runbook linked below.
+For Cloud SQL schema changes, ship a reviewed forward changeset. CI publishes
+the reviewed image digest to the fixed Liquibase `update` job and hands off
+the digest; CI cannot execute the job. The separate Liquibase executor checks
+fresh job JSON against the independently reviewed baseline and digest with
+`infra/gcp/liquibase-job.jq`, runs the checked job with its nonempty v2 `etag`
+and no overrides, and waits for that exact execution to succeed. For data loss,
+follow the applicable point-in-time recovery procedure in the GCP operations
+runbook linked below.
 
 ### <a name="scalability"></a>Scalability
 
