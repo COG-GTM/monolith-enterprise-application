@@ -579,7 +579,15 @@ or the comparison fails. Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
 on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
-using `SHOW GRANTS`. At the write freeze, have the DBA
+using `SHOW GRANTS`. Before freezing production writes, rehearse these
+exact forward revokes with equivalent accounts and grants on the same
+DMS migration configuration in staging. Capture their source binlog
+positions and GTIDs and verify DMS applies through them without error,
+or that configured filtering excludes the grant statements while DMS
+still advances through the recorded boundary. Prove the destination
+GTID and applied-position checks below still pass. Do not begin the
+production freeze if the rehearsal stalls or its evidence is incomplete.
+At the write freeze, have the DBA
 revoke the app and Liquibase write grants while retaining the read
 privileges needed for health, and terminate sessions with open write
 transactions. Then set `super_read_only = ON` to fence operator writes.
