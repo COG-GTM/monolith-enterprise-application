@@ -24,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -31,19 +32,63 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class ClientSystemHttpConfigurationUTest {
 
     @Test
-    public void leavesRedirectHandlingToTheClientService() {
-        assertEquals(HttpClient.Redirect.NEVER,
-            new ClientSystemHttpConfiguration().clientSystemHttpClient(2000).followRedirects());
+    public void leavesRedirectHandlingToTheClientService() throws Exception {
+        runInFork("redirects");
     }
 
     @Test
     public void doesNotReplayAnExchangeClosedBeforeResponseHeaders() throws Exception {
+        runInFork("headers");
+    }
+
+    @Test
+    public void logsExactlyOneRetryForTwoTransportAttemptsWhenTheFirstConnectionCloses() throws Exception {
+        runInFork("retry");
+    }
+
+    private static void runInFork(String check) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var command = new ProcessBuilder(java, "-cp", classpath, RetryProbe.class.getName(), check).inheritIO();
+        command.environment().remove("JDK_JAVA_OPTIONS");
+        command.environment().remove("JAVA_TOOL_OPTIONS");
+        command.environment().remove("_JAVA_OPTIONS");
+        var process = command.start();
+        try {
+            assertTrue("HTTP check timed out: " + check, process.waitFor(20, TimeUnit.SECONDS));
+            assertEquals("HTTP check failed: " + check, 0, process.exitValue());
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                process.waitFor(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    public static class RetryProbe {
+        public static void main(String[] args) throws Exception {
+            switch (args[0]) {
+                case "redirects" -> checkRedirectHandling();
+                case "headers" -> checkNoHeaderReplay();
+                case "retry" -> checkRetryLogging();
+                default -> throw new IllegalArgumentException(args[0]);
+            }
+        }
+    }
+
+    private static void checkRedirectHandling() {
+        assertEquals(HttpClient.Redirect.NEVER,
+            new ClientSystemHttpConfiguration().clientSystemHttpClient(2000).followRedirects());
+    }
+
+    private static void checkNoHeaderReplay() throws Exception {
         var requests = new AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
@@ -65,8 +110,7 @@ public class ClientSystemHttpConfigurationUTest {
         }
     }
 
-    @Test
-    public void logsExactlyOneRetryForTwoTransportAttemptsWhenTheFirstConnectionCloses() throws Exception {
+    private static void checkRetryLogging() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         try (var socket = new ServerSocket(0, 1, loopback)) {
             socket.setSoTimeout(5000);
