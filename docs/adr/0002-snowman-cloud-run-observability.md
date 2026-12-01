@@ -346,7 +346,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `c721291` or later, with Quartz off) serves `/health` while
+revision (PR #89 `7d64bb5` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -776,7 +776,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `866cc5f`](https://github.com/COG-GTM/monolith-enterprise-application/commit/866cc5f)
+[#96 at `c4554a4`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c4554a4)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -805,7 +805,8 @@ run. In the ActiveMQ-only setup, read and export `JMS_PASSWORD` using
 Bash `read -rs JMS_PASSWORD`, never
 inline. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
 without that flag even with the harness environment variables set, so
-those runs do not count.
+those runs do not count. Pass `PUBSUB_NOTIFICATION_TOPIC` explicitly to
+the harness so a blank value is not replaced by a test default.
 First, run a positive control through that same harness and log export:
 set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a nonexistent
 topic, and send one invoice harness message with disposable IDs reserved for
@@ -835,8 +836,11 @@ bridged-message checks, or anything else acknowledges messages before the
 switch. Subscription retention defaults to 7 days and can be set up to
 31 days. If the planned gap could exceed 31 days, move the switch earlier.
 Check each printed topic against the corresponding subscription; a swapped
-pair does not count. Exclude emulator, skipped or JMS-only
-runs. Measure from the start of the first qualifying run through the end
+pair does not count. Exclude emulator, skipped or JMS-only runs. A run
+ending in an error does not qualify: in `both` mode the adapter unwraps
+and rethrows a wrapped Pub/Sub `OutOfMemoryError` instead of returning
+success. Missing confirmations block the gate; fix the failure and
+repeat the run. Measure from the start of the first qualifying run through the end
 of the last. After log ingestion catches up, query raw Cloud Logging entries
 by event timestamp within those exact bounds, not metric buckets. Exclude
 the control IDs and match every payroll and invoice
@@ -897,6 +901,8 @@ interactive apply that sets `dc_failback.api_read_only = true` and
 clears `dc_failback.write_canary_verified`.
 
 ## Policy exceptions requested
+
+ARB risk: Pub/Sub's gRPC library bundles Netty 4.2.17, affected by CVE-2026-93492; #96 uses Google Cloud BOM 26.94.0 and cannot pin bundled Netty independently. Exposure requires a hostile Pub/Sub peer, and no HTTP route calls the publishers.
 
 | Rule | Resources | Justification | Expiry |
 | --- | --- | --- | --- |
