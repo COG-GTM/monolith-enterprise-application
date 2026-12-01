@@ -1,0 +1,35 @@
+name: terraform
+
+on:
+  pull_request:
+    paths: ["infra/**", "policy/**", "scripts/iac-guard/**", ".github/workflows/terraform.yml"]
+  push:
+    branches: [master, devin/ab-657-snowman-gcp-migration]
+    paths: ["infra/**", "policy/**", "scripts/iac-guard/**", ".github/workflows/terraform.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Terraform fmt and validate
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [staging, pilot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.9.8", terraform_wrapper: false }
+      - run: terraform fmt -check -recursive infra/terraform
+      - working-directory: infra/terraform/envs/${{ matrix.env }}
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+  probe:
+    name: Connectivity probe (local rehearsal)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: infra/probe/local-test.sh

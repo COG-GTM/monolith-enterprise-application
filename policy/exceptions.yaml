@@ -1,0 +1,15 @@
+# ARB-approved policy exceptions. Every entry needs a ticket, an expiry (<= 12 months) and a
+# justification; expired entries are ignored by the checkers and reported as WARN.
+#
+# rule:      checker rule id (IAC-SVC, IAC-PUB, IAC-ENC, IAC-IAM, IAC-TAG, IAC-RET, IAC-DEL, IAC-LOG,
+#            IAC-SEC, IAC-REG, IAC-TLS) or CDK-* equivalents; "*" for any rule
+# resource:  terraform address, CFN logical id, or resource type; "*" for any
+# stacks:    optional list of stack/workspace names the exception applies to
+version: 1
+exceptions: []
+#  - ticket: ARB-1042
+#    rule: IAC-SVC
+#    resource: aws_redshift_cluster
+#    expires: 2026-12-31
+#    justification: Legacy analytics warehouse; migration to Athena tracked in ARB-1042
+#    compensating_control: Private subnet only, CMK encryption, quarterly access review
