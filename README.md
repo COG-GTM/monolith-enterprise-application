@@ -492,9 +492,12 @@ with nested projects in both fixtures.
 Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
 broker certificate:
 
+Read the password without echoing it so it stays out of shell history:
+
 ```
+read -rs JMS_PASSWORD && export JMS_PASSWORD
 HARNESS_JMS_BROKER_URL=ssl://<dc-broker>:61617 HARNESS_EMPLOYEE_ID=<id> HARNESS_CLIENT_ID=<id> \
-  JMS_USERNAME=... JMS_PASSWORD=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
+  JMS_USERNAME=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
 ```
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
