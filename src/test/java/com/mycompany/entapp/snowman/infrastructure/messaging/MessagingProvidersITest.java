@@ -18,6 +18,7 @@ import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -29,8 +30,10 @@ import org.apache.activemq.ActiveMQConnectionFactory;
 import org.junit.Test;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
@@ -94,14 +97,17 @@ public class MessagingProvidersITest {
             JsonNode employeeJson = JSON.readTree(payroll.getData().toByteArray());
             assertEquals(42, employeeJson.get("id").asInt());
             assertEquals("Grace", employeeJson.get("firstName").asText());
+            assertEquals(employee(), JSON.readValue(payroll.getData().toByteArray(), EmployeeDTO.class));
 
             PubsubMessage invoice = pullOne(subscriptionAdmin, topics.get("PUBSUB_INVOICE_TOPIC"));
             assertEquals("ClientID-9", invoice.getAttributesOrThrow("correlationId"));
             assertEquals("Acme", JSON.readTree(invoice.getData().toByteArray()).get("clientName").asText());
+            assertEquals(client(), JSON.readValue(invoice.getData().toByteArray(), ClientDTO.class));
 
             PubsubMessage notification = pullOne(subscriptionAdmin, topics.get("PUBSUB_NOTIFICATION_TOPIC"));
             assertEquals("ClientDTO", notification.getAttributesOrThrow("payloadType"));
             assertEquals(9, JSON.readTree(notification.getData().toByteArray()).get("clientId").asInt());
+            assertEquals(client(), JSON.readValue(notification.getData().toByteArray(), ClientDTO.class));
             System.out.println("Pub/Sub emulator consumed: payroll=" + payroll.getData().toStringUtf8()
                 + " " + payroll.getAttributesMap() + "; invoice=" + invoice.getAttributesMap()
                 + "; notification=" + notification.getAttributesMap());
@@ -139,15 +145,16 @@ public class MessagingProvidersITest {
                 assertNotNull("payroll message", payroll);
                 assertEquals("EmployeeId-42", payroll.getJMSCorrelationID());
                 assertTrue(payroll.getBooleanProperty("pristine"));
-                assertEquals(42, ((EmployeeDTO) payroll.getObject()).getId());
+                assertEquals(employee(), payroll.getObject());
 
                 ObjectMessage invoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix)).receive(5000);
                 assertNotNull("invoice message", invoice);
                 assertEquals("ClientID-9", invoice.getJMSCorrelationID());
+                assertEquals(client(), invoice.getObject());
 
                 ObjectMessage notification = (ObjectMessage) notifications.receive(5000);
                 assertNotNull("notification message", notification);
-                assertEquals(9, ((ClientDTO) notification.getObject()).getClientId());
+                assertEquals(client(), notification.getObject());
                 System.out.println("ActiveMQ consumed: payroll=" + payroll.getJMSCorrelationID()
                     + " invoice=" + invoice.getJMSCorrelationID() + " notification=" + notification.getObject());
             }
@@ -217,11 +224,15 @@ public class MessagingProvidersITest {
 
             PubsubMessage payroll = pullOne(subscriptionAdmin, "payroll-" + suffix);
             assertEquals("EmployeeId-42", payroll.getAttributesOrThrow("correlationId"));
-            assertEquals(42, JSON.readTree(payroll.getData().toByteArray()).get("id").asInt());
+            assertEquals(jmsPayroll.getObject(), JSON.readValue(payroll.getData().toByteArray(), EmployeeDTO.class));
+            assertEquals(employee(), jmsPayroll.getObject());
             PubsubMessage invoice = pullOne(subscriptionAdmin, "invoice-" + suffix);
             assertEquals("ClientID-9", invoice.getAttributesOrThrow("correlationId"));
+            assertEquals(jmsInvoice.getObject(), JSON.readValue(invoice.getData().toByteArray(), ClientDTO.class));
+            assertEquals(client(), jmsInvoice.getObject());
             PubsubMessage notification = pullOne(subscriptionAdmin, "notification-" + suffix);
             assertEquals("ClientDTO", notification.getAttributesOrThrow("payloadType"));
+            assertEquals(jmsNotification.getObject(), JSON.readValue(notification.getData().toByteArray(), ClientDTO.class));
             System.out.println("Both consumed: ActiveMQ payroll=" + jmsPayroll.getJMSCorrelationID()
                 + " invoice=" + jmsInvoice.getJMSCorrelationID() + " notification=" + jmsNotification.getObject()
                 + "; Pub/Sub payroll=" + payroll.getAttributesMap() + " invoice=" + invoice.getAttributesMap()
@@ -251,6 +262,9 @@ public class MessagingProvidersITest {
         employee.setId(42);
         employee.setFirstName("Grace");
         employee.setSurname("Hopper");
+        employee.setRole("Engineer");
+        employee.setProjectDTOList(List.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
+            project(12, "UNIVAC", 1_720_000_000_789L, null)));
         return employee;
     }
 
@@ -258,6 +272,17 @@ public class MessagingProvidersITest {
         ClientDTO client = new ClientDTO();
         client.setClientId(9);
         client.setClientName("Acme");
+        client.setProjectDTOS(Set.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
+            project(12, "UNIVAC", 1_720_000_000_789L, null)));
         return client;
+    }
+
+    private static ProjectDTO project(int id, String title, long started, Long ended) {
+        ProjectDTO project = new ProjectDTO();
+        project.setProjectId(id);
+        project.setProjectTitle(title);
+        project.setDateStarted(new Date(started));
+        project.setDateEnded(ended == null ? null : new Date(ended));
+        return project;
     }
 }
