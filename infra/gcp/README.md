@@ -1879,7 +1879,10 @@ logging owner check routing and view access before proceeding.
 **Production prerequisite:** rehearse failback in staging with a stranded
 Quartz trigger in the staging database. In staging, stop the owning Cloud
 Run instance abruptly while the reporting job is executing to strand the
-first trigger. Record that every older Cloud Run
+first trigger. Before stopping it, record the exact Cloud SQL
+`QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including
+`ENTRY_ID`, `INSTANCE_NAME`, `FIRED_TIME`, `SCHED_TIME`, and the trigger
+name and group. Record that every older Cloud Run
 revision stopped before DC started, and that the DC scheduler removed the old
 fired-trigger row and fired the reporting job as described below. Require
 the second, mid-execution kill and peer recovery in step 5 to pass. After the
@@ -2178,7 +2181,12 @@ backend and stop if anyone other than the canary principal has access.
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
    Confirm Cloud SQL remains fenced and the stopped DC reverse channel
-   was reset. Keep DC API traffic off and routine writers paused. Only then
+   was reset. Keep DC API traffic off and routine writers paused.
+   In the write-capable staging drill, query **DC MySQL** while DC Quartz
+   is still off and require the exact first fired-trigger row recorded on
+   Cloud SQL. If it is absent or differs, do not start DC Quartz; rerun
+   the drill with a new stranded row.
+   Only then
    set DC MySQL `super_read_only = OFF` and `read_only = OFF`, and verify
    `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
    either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
@@ -2206,15 +2214,23 @@ backend and stop if anyone other than the canary principal has access.
    through the listener before the kill, during recovery, and after the peer
    clears the row. Require HTTP 200 with `status: UP` throughout and record
    the probe results. Wait until the non-upstream instance is executing a
-   reporting job, record its instance ID, fired entry ID and scheduled fire
-   time from `QRTZ_FIRED_TRIGGERS`
-   (`SCHED_NAME = 'snowman'`), then kill that instance mid-execution.
-   Keep it stopped and verify its fired row was stranded. Require the
-   surviving peer to clear that exact row. Use the peer's execution
-   evidence to verify it did not replay the interrupted scheduled run;
-   distinguish that fire time from a later normal scheduled fire. Record
-   the row and execution evidence, and stop the rehearsal if health or
-   either recovery check fails.
+   reporting job. Before killing it, record the exact fired row from
+   `QRTZ_FIRED_TRIGGERS` (`SCHED_NAME = 'snowman'`), including
+   `ENTRY_ID`, `INSTANCE_NAME`, `FIRED_TIME`, `SCHED_TIME`, and the job
+   and trigger names and groups. Record `PREV_FIRE_TIME` and
+   `NEXT_FIRE_TIME` on the reporting job's matching `QRTZ_TRIGGERS` row.
+   Record a DC row-based binlog position before the kill and verify the
+   binlog captures changes to both tables with those fields. Kill the
+   non-upstream instance mid-execution and keep it stopped. Verify its
+   fired row was stranded and the surviving peer clears that exact row.
+   Review the binlog from the recorded position through row cleanup and
+   a subsequent normal fire, so short-lived fired rows are not missed.
+   Require no new fired row for the interrupted job at the original
+   `SCHED_TIME`, no fired row for that job in the Quartz recovery trigger
+   group, and no regression of the reporting trigger's recorded fire
+   times. Confirm the subsequent normal fire has a later
+   `SCHED_TIME`. Record the database evidence and stop if health, row
+   cleanup, or no-replay verification fails or the evidence is incomplete.
 
    Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
