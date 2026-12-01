@@ -32,6 +32,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -158,6 +159,23 @@ public class ClientDaoImplTransactionUTest {
         assertNotNull(loaded.getProjects());
         assertFalse(loaded.getProjects().isEmpty());
         assertEquals("Snowman Migration", loaded.getProjects().iterator().next().getProjectTitle());
+    }
+
+    @Test
+    public void boundedClientLookupReturnsAllProjectsAndNullForAnUnknownClient() {
+        Client client = new Client();
+        client.setClientName("Two projects");
+        clientDao.saveClient(client);
+        for (String title : new String[]{"First project", "Second project"}) {
+            Project project = new Project();
+            project.setProjectTitle(title);
+            project.setDateStarted(new Date());
+            project.setClient(client);
+            projectDao.saveProject(project);
+        }
+
+        assertEquals(2, clientDao.getClient(client.getId()).getProjects().size());
+        assertNull(clientDao.getClient(Integer.MAX_VALUE));
     }
 
     @Test

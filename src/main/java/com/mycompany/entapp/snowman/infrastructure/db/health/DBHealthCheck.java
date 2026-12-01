@@ -63,7 +63,10 @@ public class DBHealthCheck extends AbstractJDBCDao {
 
     private boolean probeDatabase() {
         try (Connection connection = getConnection()) {
-            connection.setNetworkTimeout(Runnable::run, PROBE_NETWORK_TIMEOUT_MS);
+            int currentTimeout = connection.getNetworkTimeout();
+            if (currentTimeout == 0 || currentTimeout > PROBE_NETWORK_TIMEOUT_MS) {
+                connection.setNetworkTimeout(Runnable::run, PROBE_NETWORK_TIMEOUT_MS);
+            }
             try (Statement stmt = connection.createStatement();
                  ResultSet rs = stmt.executeQuery(PROBE_QUERY)) {
                 return rs.next();

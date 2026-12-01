@@ -12,6 +12,9 @@ public class ClientSystemHttpConfiguration {
 
     @Bean
     HttpClient clientSystemHttpClient(@Value("${client.system.connectTimeoutMs}") long connectTimeoutMs) {
+        System.setProperty("jdk.httpclient.disableRetryConnect", "true");
+        // JDK 17 also replays expired exchanges independently of connect retries.
+        System.setProperty("jdk.httpclient.redirects.retrylimit", "1");
         HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER);
         if (connectTimeoutMs != 0) {
             builder.connectTimeout(Duration.ofMillis(connectTimeoutMs));

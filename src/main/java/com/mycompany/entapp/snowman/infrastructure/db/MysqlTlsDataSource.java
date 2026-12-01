@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.infrastructure.db;
 
+import com.mysql.cj.conf.PropertyKey;
 import com.zaxxer.hikari.HikariDataSource;
 
 public class MysqlTlsDataSource extends HikariDataSource {
@@ -10,7 +11,14 @@ public class MysqlTlsDataSource extends HikariDataSource {
 
     @Override
     public void setJdbcUrl(String jdbcUrl) {
-        MysqlTlsPolicy.validate(jdbcUrl, null);
+        var mysqlUrl = MysqlTlsPolicy.parseAndValidate(jdbcUrl, null);
+        String key = PropertyKey.socketTimeout.getKeyName();
+        boolean useDefault = mysqlUrl != null && mysqlUrl.getProperties().keySet().stream().noneMatch(key::equalsIgnoreCase);
         super.setJdbcUrl(jdbcUrl);
+        if (useDefault) {
+            addDataSourceProperty(key, "30000");
+        } else {
+            getDataSourceProperties().remove(key);
+        }
     }
 }

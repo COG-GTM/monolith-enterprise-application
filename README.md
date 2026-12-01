@@ -181,9 +181,11 @@ mvn compile liquibase:update
 The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
-Explicit `-Dliquibase.*` connection settings still take precedence.
-Liquibase and the app enforce the same MySQL TLS settings below, before
-attempting a database connection.
+Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
+`-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
+MySQL always goes through the same TLS check as the app, regardless of
+`-Dliquibase.driver`. For other targets, such as `jdbc:h2:mem:snowman`, put a
+JDBC service provider on the Maven classpath; no driver override is needed.
 
 And to rollback those particular patches:
 
@@ -202,7 +204,7 @@ environment variables with these local development defaults:
 | Environment variable | Default |
 | --- | --- |
 | `PORT` | `8090` (legacy `-Dport` is a fallback) |
-| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true` |
+| `JDBC_URL` | `jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true&socketTimeout=30000` (effective MySQL default; the pool supplies the timeout when omitted) |
 | `JDBC_DRIVER_CLASS_NAME` | `com.mysql.cj.jdbc.Driver` |
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Local demo credentials in `application.properties`; inject production credentials, never reuse these defaults |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
@@ -223,6 +225,15 @@ The local loopback default is unchanged. URLs using
 `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
 the Cloud SQL connector handles encryption and server authentication.
 
+The application pool defaults to a 30-second Connector/J socket read timeout
+for direct MySQL and Cloud SQL URLs, including connections used by Quartz.
+To override it, set `socketTimeout` once in the `JDBC_URL` query string, for
+example `?socketTimeout=5000`. Both the app and Maven Liquibase reject per-host
+timeouts. Hikari uses one network timeout for the whole pool, and the 30-second
+default applies only to that pool, not to Liquibase. The socket timeout limits
+waiting for a database read, separate from pool acquisition.
+The local Maven and Compose migration URLs omit `socketTimeout`.
+
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from
 tables that already existed. To remove them manually, stop all schedulers using
@@ -235,6 +246,8 @@ The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
 fit within the same six-second lookup budget.
+The app disables JDK 17 HTTP client resends (a JVM-wide setting) so the
+client-system retry loop emits one `client_system_rest_retry` event per retry.
 `CLIENT_SYSTEM_PROJECTS_URL` is validated at startup. Use an absolute `https://`
 URL for remote client systems; `http://` is allowed only on loopback (including
 the local default). Redirects must stay on the configured scheme, host, and port.
@@ -286,12 +299,17 @@ verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
 
-Rolling back changeset 007 intentionally keeps `user.iap_subject`, its unique
-index, and the wider email column. Roll back the application without removing
-these objects. If permanent schema removal is required, have a DBA first back up
-and verify the user-to-subject mappings, then remove the subject index and column
-manually; do not narrow the email column. When reapplied to the retained schema,
-Liquibase marks 007 as ran without altering its columns, index, or bindings.
+Stop application and operator writes before rolling back changeset 007. If no
+user has a subject binding, the rollback removes `user.iap_subject` and its
+unique index, so the original 004 seed inserts can run again. If any binding
+exists, 007 retains the column, index, and bindings; Liquibase marks 007 as ran
+when reapplied to that retained schema. Both paths keep the wider email column.
+Do not roll back through the 004 seed migration on a live database: its rollback
+truncates the user table, including all subject bindings. If you intentionally
+roll back through 004 on a disposable database with bindings, roll back 007
+first, then drop the retained `user.iap_subject` column and its unique index
+before continuing through 004. Otherwise the original 004 inserts cannot run
+again: they expect the table to have no subject column.
 
 The packaged app includes the Cloud SQL Java connector used by the migration's
 private-IP/IAM JDBC URL. With `enableIamAuth=true`, set `JDBC_PASSWORD` to an empty

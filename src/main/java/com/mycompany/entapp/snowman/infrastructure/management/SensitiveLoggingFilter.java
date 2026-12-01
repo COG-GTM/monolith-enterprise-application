@@ -1,4 +1,4 @@
-package com.mycompany.entapp.snowman.infrastructure.rest;
+package com.mycompany.entapp.snowman.infrastructure.management;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -6,13 +6,14 @@ import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.core.spi.FilterReply;
 import org.slf4j.Marker;
 
-public class HttpLoggingFilter extends TurboFilter {
+public class SensitiveLoggingFilter extends TurboFilter {
 
     @Override
     public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] params, Throwable throwable) {
         String name = logger.getName();
         if (!level.isGreaterOrEqual(Level.INFO)
-                && (isLoggerIn(name, "org.springframework.web") || isLoggerIn(name, "org.eclipse.jetty"))) {
+                && (isLoggerIn(name, "org.springframework.web") || isLoggerIn(name, "org.eclipse.jetty")
+                    || name.equals("com.zaxxer.hikari.HikariConfig"))) {
             return FilterReply.DENY;
         }
         return FilterReply.NEUTRAL;

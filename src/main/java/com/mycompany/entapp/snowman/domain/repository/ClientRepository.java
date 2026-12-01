@@ -11,6 +11,8 @@ public interface ClientRepository {
 
     Client getClient(int clientId);
 
+    boolean clientExists(int clientId);
+
     void createClient(Client client);
 
     void updateClient(Client client);

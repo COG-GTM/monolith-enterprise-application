@@ -358,7 +358,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Creating client {}", client);
 
-        if (clientRepository.getClient(client.getId()) != null) {
+        if (clientRepository.clientExists(client.getId())) {
             throw new SnowmanException("Client already exists");
         }
 
@@ -371,7 +371,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Updating client {}", client);
 
-        if (clientRepository.getClient(client.getId()) == null) {
+        if (!clientRepository.clientExists(client.getId())) {
             throw new SnowmanException("Client doesn't exists");
         }
 
@@ -384,7 +384,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Deleting client with id {}", clientId);
 
-        if (clientRepository.getClient(clientId) == null) {
+        if (!clientRepository.clientExists(clientId)) {
             LOG.error("Trying to delete a client with id {} that doesn't exist", clientId);
             throw new SnowmanException("Client doesn't exists");
         }

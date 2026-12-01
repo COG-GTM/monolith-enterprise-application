@@ -6,7 +6,7 @@
             <withArguments>false</withArguments>
         </encoder>
     </appender>
-    <turboFilter class="com.mycompany.entapp.snowman.infrastructure.rest.HttpLoggingFilter"/>
+    <turboFilter class="com.mycompany.entapp.snowman.infrastructure.management.SensitiveLoggingFilter"/>
     <root level="${LOG_LEVEL:-INFO}">
         <appender-ref ref="STDOUT"/>
     </root>

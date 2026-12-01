@@ -39,7 +39,7 @@ jobs:
       - name: Build application and Liquibase images
         run: docker compose build
       - name: Start the simulated DC
-        run: docker compose up --no-build -d
+        run: docker compose up --no-build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
         run: python3 scripts/dc/smoke.py
       - name: Show stack logs on failure
