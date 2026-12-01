@@ -168,6 +168,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   display_name          = "Snowman ${each.value.objective} SLO burn (${each.value.tier})"
   combiner              = "OR"
+  enabled               = true
   notification_channels = var.notification_channels
 
   conditions {
@@ -200,6 +201,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 resource "google_monitoring_alert_policy" "uptime" {
   display_name          = "Snowman HTTPS health probe failed"
   combiner              = "OR"
+  enabled               = !var.pause_uptime_alert_for_dc_startup
   notification_channels = var.notification_channels
 
   conditions {
@@ -219,13 +221,14 @@ resource "google_monitoring_alert_policy" "uptime" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. HTTP 503 with DOWN points to application readiness; check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM. If failback is active, this URL probes the DC backend instead."
+    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check application readiness and database connectivity on the backend currently serving /health. If failback moved /health to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
   }
 }
 
 resource "google_monitoring_alert_policy" "latency" {
   display_name          = "Snowman Cloud Run p95 latency"
   combiner              = "OR"
+  enabled               = true
   notification_channels = var.notification_channels
 
   conditions {

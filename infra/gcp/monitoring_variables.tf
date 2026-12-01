@@ -8,3 +8,9 @@ variable "request_latency_threshold_ms" {
     error_message = "The request latency threshold must be positive."
   }
 }
+
+variable "pause_uptime_alert_for_dc_startup" {
+  description = "Temporarily disable public /health paging while the DC app starts after routing /health to DC. The probe and API alerting continue to run."
+  type        = bool
+  default     = false
+}

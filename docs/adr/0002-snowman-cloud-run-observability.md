@@ -84,18 +84,20 @@ C4Container
 Existing log classification, region, encryption, audit settings and access to
 Cloud Monitoring and Logging are inherited from the migration. Terraform stores
 channel IDs, not credentials. Notifications carry service identifiers and triage
-steps, not request bodies or client data. No new public path, IAM binding, log
-export or retention policy is introduced. Access to staging Slack and bot
+steps, not request bodies or client data. The dedicated probe identity has
+one backend-scoped IAP grant; no new public path, log export or retention policy
+is introduced. Access to staging Slack and bot
 configuration needs confirmation before enabling delivery.
 
 ## Cost
 
 Monthly incremental cost is TBD pending staging traffic and current Google Cloud
-pricing. Estimate from one existing probe, two SLOs, seven policies (including the
+pricing. Estimate from one existing probe, the optional signed-in synthetic
+function and its alert, two SLOs, seven other policies (including the
 foundation's API backend 5xx policy), one dashboard
 and three project log-based counters; check pricing for condition evaluation and
-time series volume using expected log and request rates. No new compute instances
-or log sinks are planned.
+time series volume using expected log and request rates. No new Snowman app
+instances or log sinks are planned.
 
 ## Operations
 
@@ -106,8 +108,11 @@ delivery without changing application traffic or the existing probe, remove the
 channel IDs and review the resulting policy-only plan.
 
 During health-only failback the public probe reports DC readiness, while the
-IAP-protected API still goes to Cloud Run. A green probe therefore does not prove
-that the API is healthy. The independent Cloud Run API backend 5xx policy routes
+IAP-protected API still goes to the Quartz-off Cloud Run revision. Only public
+uptime paging is paused for planned DC startup; the probe still runs, and
+responders re-enable paging once DC readiness is verified. The IAP synthetic
+read, API burn alerts, and Cloud Run p95 alert stay active. A green public probe
+does not prove that the API is healthy. The independent Cloud Run API backend 5xx policy routes
 to the same on-call channels. It depends on API traffic, not on the probe, and
 defaults to alerting when the 5xx rate exceeds 5% for five minutes; both values
 are configurable.

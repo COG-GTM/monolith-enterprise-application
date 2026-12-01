@@ -1096,6 +1096,7 @@ run "cloud_run_observability" {
 
   assert {
     condition = (
+      google_monitoring_alert_policy.uptime.enabled &&
       endswith(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).filter, "metric.labels.check_id = \"snowman-health-test\"") &&
       one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).threshold_value == 1 &&
       one(one(one(google_monitoring_alert_policy.uptime.conditions).condition_threshold).aggregations).cross_series_reducer == "REDUCE_COUNT_FALSE" &&
@@ -1327,6 +1328,54 @@ run "failback_switches_only_the_existing_uptime_route" {
   assert {
     condition     = toset(google_monitoring_alert_policy.app_backend_5xx.notification_channels) == toset(var.notification_channels)
     error_message = "The Cloud Run API backend alert must use the configured notification channels."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.uptime.enabled
+    error_message = "Public uptime paging must resume on the DC health route when the startup pause is cleared."
+  }
+}
+
+run "keep_api_alerting_during_dc_startup" {
+  command = plan
+
+  variables {
+    pause_uptime_alert_for_dc_startup = true
+    manage_app_iap_settings           = true
+    iap_programmatic_client_id        = "123456789012-fixture.apps.googleusercontent.com"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-test"
+    }
+  }
+
+  assert {
+    condition = (
+      !google_monitoring_alert_policy.uptime.enabled &&
+      one(google_monitoring_uptime_check_config.health.http_check).path == "/health" &&
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      google_monitoring_alert_policy.latency.enabled &&
+      google_monitoring_alert_policy.iap_probe["read"].enabled &&
+      one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info" &&
+      google_iap_web_backend_service_iam_member.iap_probe["read"].web_backend_service == google_compute_backend_service.app.name &&
+      length(google_monitoring_alert_policy.slo_burn) == 4 &&
+      alltrue([
+        for policy in google_monitoring_alert_policy.slo_burn :
+        policy.enabled && strcontains(one(one(policy.conditions).condition_prometheus_query_language).query, "backend_target_name=\"snowman\"")
+      ]) &&
+      strcontains(google_monitoring_dashboard.snowman.dashboard_json, "resource.label.revision_name")
+    )
+    error_message = "Pause only public uptime paging during DC startup; keep the probe, IAP synthetic, Cloud Run API alerts, and revision diagnostics."
   }
 }
 

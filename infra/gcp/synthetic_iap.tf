@@ -131,6 +131,7 @@ resource "google_monitoring_alert_policy" "iap_probe" {
   for_each              = local.iap_probe
   display_name          = "Snowman signed-in IAP read failed"
   combiner              = "OR"
+  enabled               = true
   notification_channels = var.notification_channels
 
   conditions {
