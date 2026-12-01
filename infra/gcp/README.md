@@ -755,13 +755,27 @@ through changeset 004 on a live database: its rollback truncates the user table.
 
 **Harden the DC listener before the write freeze.** After the schema changes
 and backfill, identify and notify direct Jetty readers and writers. Start the
-hardened #89 instance on a separate private port or host against the same DC MySQL
-database, in parallel with the old instance. Using the DC verification
+hardened #89 Jetty on the same host as the DC TLS listener, on a separate port
+against the same DC MySQL database, in parallel with the old instance. Set
+`HTTP_BIND_ADDRESS=127.0.0.1` explicitly; the default is all interfaces.
+Using the DC verification
 preparation below, point the single shared hybrid NEG endpoint at the
 private DC TLS listener on `dc_failback.tls_port`. Configure that listener
-to forward the verification hostname to the hardened instance. Do not add
+to forward the verification hostname to `http://127.0.0.1:<upstream-port>`. Do not add
 another NEG endpoint or change the old direct-Jetty listener. Keep both DC
 route flags off and the verification hostname read-only.
+
+For every hostname routed to hardened Jetty, the TLS listener must overwrite,
+not append to, `X-Forwarded-Proto` with `https` and `X-Forwarded-Host` with the
+validated public authority (including the port if non-default). DC Jetty trusts
+these headers only when it is bound to loopback and its immediate peer is loopback.
+Before admitting traffic, use `ss -ltn` on the listener host to verify that
+Jetty's upstream port listens only on `127.0.0.1` (for example,
+`127.0.0.1:8090`) and confirm a connection to that port on a non-loopback
+address fails. Send a staging request through the TLS listener with
+deliberately incorrect values for both forwarded headers. Verify at the
+upstream that each header appears exactly once with the expected value
+and neither client-supplied value was relayed.
 
 Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 `terraform output -raw dc_app_iap_audience` in the production foundation
@@ -819,6 +833,9 @@ origin, targeting the approved IAP endpoint. Leave the browser-generated
 before the write handler. A 403 or a canary that needs a different origin
 or a modified header blocks that writer's verification. Headerless CLI
 canaries (omit `Sec-Fetch-Site`) cover only programmatic writers.
+If an approved browser uses a separate origin or the public authority is
+rewritten, set `ALLOWED_WRITE_ORIGINS` to the required comma-separated exact
+HTTPS origins, without paths.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
@@ -2133,7 +2150,10 @@ backend and stop if anyone other than the canary principal has access.
    validation, independently of the public API hostname. Keep the
    verification hostname stable while DC serves traffic, and configure the
    DC listener to accept the primary and retained HTTP Host headers over
-   that TLS connection.
+   that TLS connection. Use a same-host Jetty upstream with
+   `HTTP_BIND_ADDRESS=127.0.0.1` and repeat the
+   [loopback and forwarded-header overwrite checks](#before-cutover-to-the-promoted-cloud-sql-instance)
+   before routing traffic.
    HTTPS load-balancer health probes themselves do not authenticate certificates.
    Leave `route_health` and `route_api` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
@@ -2236,6 +2256,7 @@ backend and stop if anyone other than the canary principal has access.
    still replicating. Start or restart the DC app with
    `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`, and
    `USER_OWNERSHIP_ENFORCED=true` so it can serve reads without scheduling jobs.
+   Set `HTTP_BIND_ADDRESS=127.0.0.1` on the TLS listener's host.
    Set DC's `IAP_ADMIN_SUBJECTS` to the comma-separated subjects in the
    applied production Terraform `iap_admin_subjects` input, with no extras;
    an empty input means an empty value. Verify the running DC process has
@@ -2452,10 +2473,12 @@ backend and stop if anyone other than the canary principal has access.
    either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
    and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
    In both paths, keep the Quartz-disabled DC instance serving
-   health while starting the Quartz-enabled instance on a separate
-   upstream port. Switch the existing TLS listener to the new instance
-   only after its health passes; keep the NEG unchanged and recheck public
-   health through the listener.
+   health while starting the Quartz-enabled replacement on the same TLS
+   listener host, with `HTTP_BIND_ADDRESS=127.0.0.1` and a separate loopback
+   port. Verify its health and loopback-only bind before switching the
+   listener to `http://127.0.0.1:<replacement-port>`. Keep the NEG unchanged,
+   recheck the forwarded-header overwrite, and verify public health
+   through the listener before shifting API traffic.
    After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
    `QRTZ_FIRED_TRIGGERS` must have no rows with `SCHED_NAME = 'snowman'`
    for the recorded Cloud Run
@@ -3464,11 +3487,13 @@ changes.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a
-separate hardened DC instance on a private upstream port with
-`MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=false` with read-only
-database access. Verify its health and signed-in reads, switch the
-existing TLS listener's upstream to it without changing the listener or
-NEG, and verify public health and signed-in reads again. Drain and stop
+separate hardened DC instance on the TLS listener's host at a separate port
+with `HTTP_BIND_ADDRESS=127.0.0.1`, `MAINTENANCE_MODE=false`, and
+`QUARTZ_ENABLED=false` with read-only database access. Verify its health,
+signed-in reads, and loopback-only bind; switch the existing TLS listener's
+upstream to that loopback port without changing the listener or NEG. Recheck
+the forwarded-header overwrite and verify public health and signed-in reads
+again. Drain and stop
 only the former scheduler-enabled JVM. Confirm it exited, cannot restart
 with Quartz enabled, and no DC Quartz run is in flight. Stop the return
 if DC cannot keep serving without its scheduler.
