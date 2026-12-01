@@ -377,14 +377,12 @@ path and confirm they can read their authorized rows. Keep the DC
 verification hostname read-only; do not enable the failback write canary
 or use that hostname to migrate writers during the parallel run.
 
-Inventory employee readers alongside `/user` readers. Before retiring
-the legacy listener, require each employee reader to use its own
-production IAP credential to send a signed `GET /employee/{id}` on its
-approved replacement route and verify HTTP 200 and the expected employee
-row. Use the primary Cloud Run IAP hostname after DNS moves if the approved
-pre-cutover replacement does not serve employee reads. The `/user` canary
-does not qualify an employee read; an unverified employee reader blocks
-legacy configuration retirement.
+Inventory employee readers alongside `/user` readers. Before changing
+production DNS, require each employee reader to use its own production IAP
+credential to send a signed `GET /employee/{id}` via the pre-DNS hostname or
+its approved replacement route and verify HTTP 200 and the expected employee
+row. The `/user` canary does not qualify an employee read. An unverified
+employee reader blocks the DNS switch and legacy configuration retirement.
 
 Before moving any client or project writer or sending a client or project
 canary write to a hardened instance that shares its database, move all
@@ -405,7 +403,8 @@ staging API. Use the writer's intended credentials, including a programmatic
 IAP client for noninteractive writers. Use disposable staging data to verify
 that missing or invalid assertions cannot write on protected routes and
 valid calls produce the expected database result. Verify reader replacements
-too. Keep the production canary requirements below. If any caller has no
+too, including the signed pre-DNS employee reader evidence above. Keep the
+production canary requirements below. If any caller has no
 verified replacement, block the switch.
 
 Verification does not move writers or enable production writes. Switch
