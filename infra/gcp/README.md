@@ -842,13 +842,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```
 
    Confirm the named API revision has 100% and `return-check` still points
-   to it. Record the database clock in epoch milliseconds
-   (`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
+   to it.
    Clear `return_verification_target` and remove the temporary job and its
    grants using the return cleanup procedure. Then remove only the tag
    (`gcloud run services update-traffic snowman --project=PROJECT_ID
    --region=REGION --remove-tags=return-check`) and verify it is gone and
-   the named API revision still has 100%. Finish restoring tag access via
+   the named API revision still has 100%. Only then record the database
+   clock in epoch milliseconds
+   (`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED);`).
+   Finish restoring tag access via
    `prepared` then `disabled` as in the return cleanup.
 
    Verify health and signed-in API access. Rerun the freshness query and
