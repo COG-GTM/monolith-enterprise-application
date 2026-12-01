@@ -477,6 +477,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
     error_message = "An enabled job without a configured CI identity must not create deployer IAM grants."
   }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service_iam_member.app_ci) == 0 && length(google_service_account_iam_member.app_ci) == 0
+    error_message = "Without a configured CI identity, do not grant deployer access to the app service or runtime account."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -550,6 +555,29 @@ run "empty_dms_destination" {
     condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
     error_message = "A disabled job must not grant the configured deployer access to the job or its runtime identity."
   }
+
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-app@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_service_iam_member.app_ci).project == var.project_id &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).location == var.region &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).name == google_cloud_run_v2_service.app.name &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      one(google_service_account_iam_member.app_ci).service_account_id == google_service_account.run["app"].name &&
+      one(google_service_account_iam_member.app_ci).role == "roles/iam.serviceAccountUser" &&
+      one(google_service_account_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured deployer access to the app service and its runtime identity even when Liquibase is disabled."
+  }
 }
 
 run "grant_ci_access_to_liquibase" {
@@ -558,6 +586,15 @@ run "grant_ci_access_to_liquibase" {
   variables {
     enable_liquibase_job            = true
     ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-app@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com"
+    }
   }
 
   override_resource {
