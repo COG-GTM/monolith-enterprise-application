@@ -297,8 +297,10 @@ the replacement is unchanged. In staging and production, once traffic
 exercises the Cloud Run API policy and the verified non-maintenance
 revision is serving, collect [priority-10 load-balancer log evidence](docs/migration/cloud-run-releases.md#priority-10-log-evidence)
 for a signed project-delete GET and a signed non-GET/HEAD write. For
-return from DC, check the primary and configured pre-DNS hostnames; for
-PITR, check the primary only. Require an ordinary signed read to return
+return from DC, check the primary and also pre-DNS if `predns_hostname`
+is set. If pre-DNS was never configured or has been retired, skip its
+probes and logging changes. For PITR, check the primary only.
+Require an ordinary signed read to return
 HTTP 200. Saved-plan review, not
 Terraform, enforces the order.
 When [retiring the DC reverse replica](docs/migration/cloud-run-releases.md#retire-the-dc-reverse-replica),

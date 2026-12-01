@@ -1489,12 +1489,13 @@ uses its own write block.
 
 Use [#86's API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
 for return-target and PITR adoption. Before a production handoff, pass
-the Cloud Run-only PITR staging rehearsal on both the primary and pre-DNS
-API policies. Enter step 2 with `forced_failback_fence = true`,
+the staging rehearsal on the primary policy and on the pre-DNS policy if
+configured for the return. In the Cloud Run-only PITR rehearsal, enter
+step 2 with `forced_failback_fence = true`,
 `cutover_reverse_replication_verified = false`, and
-`cutover_reverse_replication_instance_name = null`. Record both live
-policies after step 2 with priority 0 present and again after step 3 with
-priority 0 absent. Both captures must show the same non-preview
+`cutover_reverse_replication_instance_name = null`. Record each applicable
+live policy after step 2 with priority 0 present and again after step 3
+with priority 0 absent. Both captures must show the same non-preview
 priority-10 `deny(502)` with the exact expression below. It blocks
 non-GET/HEAD requests and the project delete path on all methods.
 
@@ -1588,10 +1589,13 @@ writes and CI paused if either log is missing or differs.
 
 For return from DC, collect both logs and require a signed
 `GET /user/{id}` to return HTTP 200 with the expected authorized record
-on the primary and configured pre-DNS hostnames, in staging and production.
+on the primary and, if configured, pre-DNS hostnames in staging and production.
 Run these probes only when the hostname reaches the Cloud Run policy and
-serves the verified non-maintenance revision. Rehearse both hosts in
-staging and retain the logs before proceeding in production. Pre-DNS
+serves the verified non-maintenance revision. Retain staging logs from
+each applicable hostname before proceeding in production.
+The `snowman-predns` backend exists only when `predns_hostname` is set.
+If pre-DNS was never configured or has been retired, require only primary
+evidence and skip all pre-DNS probes and logging changes. Otherwise, pre-DNS
 request logging is normally disabled; follow [#86's fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
 to verify the password-query exclusions on all applicable sinks, enable
 full pre-DNS request logging temporarily with routine traffic paused, and
@@ -2446,7 +2450,10 @@ stored URLs, verifier identity, image digest, and exact fixed command and
 script. The live revision must still have the approved app digest,
 the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policies
-on the configured Cloud Run API backends enforce the method deny. Before
+enforce the read-only deny on the primary and, if present, pre-DNS API
+backends. The helper skips the pre-DNS policy check only when the backend
+is confirmed absent; it stops if discovery fails for any other reason.
+Before
 shifting traffic, the helper requires the operator to confirm the pre-start
 Quartz and reverse-channel checks, and that Terraform applied
 `cutover_reverse_replication_verified = true` with
