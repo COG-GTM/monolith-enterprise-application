@@ -109,8 +109,17 @@ when configured, the DC verification and DC API backends. The DC API grant
 is provisioned before routing moves. Cloud Armor permits only GET and HEAD
 on that path; the synthetic sends only `GET /app/info`, without a trailing slash.
 The [operator isolation check](../../infra/gcp/README.md#paging-probe-isolation-check)
-requires GET and HEAD to pass, POST and `/app/info/` to be denied, and an
-IAP-denied business read to reach neither the app nor the DC listener.
+requires GET and HEAD to return 200 on the normal revision after promotion
+and before moving DNS. Before the freeze, pin the primary hostname to the
+load balancer IP and require maintenance HTTP 503 with `Retry-After: 60`
+for GET and HEAD, `DRAINED` for GET, and no body for HEAD. Correlate those
+results with the pinned maintenance revision; they prove admission, not
+database readiness. POST and `/app/info/` must be denied, and an IAP-denied
+business read must reach neither the app nor the DC listener. On DC, leave
+backend request logging disabled: use a successful probe in the TLS
+listener log as a positive control, then verify the denied requests are absent
+using the IAP denial marker for the read and the live Cloud Armor policy
+for POST.
 No new public path, log export or retention policy
 is introduced. With the probe enabled, the Terraform applying identity needs project Role Administrator
 (`roles/iam.roleAdmin`) or equivalent permissions, including
@@ -186,6 +195,9 @@ their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
 `--noproxy '*'`. Keep the write deny active. A missing or failed read
 blocks cutover; the pre-DNS hostname is for canaries only.
+For a browser-only writer inventory, use one approved programmatic verifier
+as the sole pre-DNS principal for the maintenance and client-enrichment
+reads. Do not grant it app-admin privileges or use it for writes.
 Before freezing writes, each writer must also sign off using its own
 production identity and existing primary IAP grant for a read-only GET on
 the primary hostname pinned to the load balancer IP. Keep the priority-10

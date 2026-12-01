@@ -1293,13 +1293,21 @@ exact-path binding and check for broader direct or inherited access using
 the [IAP inheritance preflight](#iap-inheritance-preflight). Check each
 API backend the probe is allowed to use: Cloud Run, DC verification if
 configured, and the main API routed to DC during the staging failback
-rehearsal. Do not follow redirects.
+rehearsal. Before production DNS moves, use `curl --noproxy '*' --resolve
+"${PRIMARY_HOST}:443:${LB_IP}"` for the primary Cloud Run checks. Do not
+follow redirects.
 
 - On each backend in normal mode, require `GET /app/info` to return HTTP
   200 with app-info JSON and `HEAD /app/info` to return HTTP 200 without
-  a body. On the same path send a bodyless POST; require
-  Cloud Armor to deny it, not the app. Run this method check with the
-  temporary write fences off in staging to exercise the permanent rule.
+  a body. For the pre-freeze Cloud Run check on the pinned maintenance
+  revision, require HTTP 503 and `Retry-After: 60` for both methods,
+  `{"status":"DRAINED"}` for GET and no body for HEAD. Correlate the
+  responses with requests to the pinned revision; this proves probe
+  admission, not database readiness. Do not unpin maintenance for the check.
+  Repeat the normal-mode checks on the writable revision before DNS moves.
+- On the same exact path send a bodyless POST; require Cloud Armor to deny
+  it, not the app. Run this method check with the temporary write fences
+  off in staging to exercise the permanent rule.
 - With the same credential, require IAP to deny a GET to a business
   route on each active API backend (for example `/user/1`; use an approved
   disposable fixture on DC verification). Also check `GET /app/info/`
@@ -1307,10 +1315,22 @@ rehearsal. Do not follow redirects.
   Where Cloud Armor denies a path first, record that deny separately
   rather than treating it as an IAP deny. Test an Armor-permitted
   business read to prove the IAP restriction.
-- Correlate each denial with the load balancer log and confirm the app
-  or DC listener did not receive the request. Record the backend,
-  method, path, and result without recording credentials. Stop if a
-  denial is missing or a request reaches a business route.
+- For Cloud Run, correlate each denial with the load balancer log and
+  confirm the app did not receive the request. For DC verification and
+  DC API, leave backend request logging disabled. Use a distinct
+  nonsecret User-Agent for each request. First confirm a successful
+  probe GET appears in the DC TLS listener access log with its Host,
+  path, and User-Agent. Then require HTTP 403 with
+  `X-Goog-IAP-Generated-Response: true` for the business read rejected
+  by IAP. For the POST, verify that the live Cloud Armor policy denies
+  the exact path and method (an explicit deny or the verification
+  policy's default deny), and require HTTP 403 without the IAP header
+  in the staging check with temporary fences off. After allowing for
+  log delivery, confirm neither denied request appears in the DC
+  listener log. If the positive control is missing, absence is not
+  evidence. Record the backend, method, path, and result without
+  recording credentials. Stop if a denial is missing or a request
+  reaches a business route.
 
 ## Before a future staging deployment
 
@@ -2146,9 +2166,14 @@ reverse-replication sign-off.
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
 `predns_iap_access_members` to only individually approved **programmatic writer**
-canary principals or a vetted group containing only those principals. Do not
-grant access to read-only testers, copy `iap_access_members`, or reuse
-general access groups. This IAP grant is not method-scoped. On this global
+canary principals or a vetted group containing only those principals. If
+the writer inventory is browser-only, keep pre-DNS configured and use
+one individually approved programmatic verifier as the sole member for
+the maintenance and client enrichment checks below. This is a temporary
+canary identity, not a browser writer or an ordinary reader. Do not give
+it app-admin privileges or use it for writes. Do not grant access to
+other read-only testers, copy `iap_access_members`, or reuse general
+access groups. This IAP grant is not method-scoped. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
 header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
@@ -2253,12 +2278,14 @@ app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
 pre-DNS API. From an approved programmatic write-canary identity, send a signed-in
-`GET /user/{userId}` on pre-DNS without following redirects. Require
+`GET /user/{userId}` on pre-DNS without following redirects. For a browser-only
+inventory, use the designated programmatic verifier and the known client
+from the step 5 enrichment check instead (`GET /client/{id}`). Require
 HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
 that the revision accepted the IAP assertion before draining the request;
 it does not verify access to the requested row.
-Require the signed-in HTTP 200 with the expected authorized row after
+Require the signed-in HTTP 200 with the expected authorized data after
 promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any of the maintenance or IAP checks above fails.
 The post-promotion read and writer canaries do not gate the freeze.
@@ -3003,6 +3030,9 @@ writes fenced; do not grant execution back to CI.
    `API_REVISION` logs, with no unexpected fresh rows. If allocation or
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
+   Before switching production DNS, repeat the normal-mode Cloud Run
+   GET and HEAD checks in the [paging probe isolation check](#paging-probe-isolation-check)
+   on the serving revision.
    Before switching production DNS, require each approved programmatic
    writer to make one successful read-only HTTP 200 call through the
    **dedicated pre-DNS IAP backend**, returning the expected authorized
@@ -3012,8 +3042,10 @@ writes fenced; do not grant execution back to CI.
    do not use the DC verification hostname or the private Cloud Run tag.
    Do not grant ordinary readers pre-DNS access to satisfy this check.
    Stop if the endpoint is not ready or an approved canary has not passed.
-   Through that production Cloud Run endpoint, read a known client that
-   has no local projects and require the expected upstream project ID in
+   On the same pre-DNS HTTPS endpoint, use an approved programmatic writer
+   canary or, for a browser-only inventory, the designated programmatic
+   verifier with its own Google-signed IAP credential to read a known client
+   that has no local projects. Require the expected upstream project ID in
    the response. HTTP 200 alone is not a pass: the app can return the client
    without enrichment if the client-system call over the VPN fails. Stop
    before DNS if the expected project is absent.
