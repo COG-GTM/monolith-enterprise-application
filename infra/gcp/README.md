@@ -715,14 +715,15 @@ an operator from bypassing the saved-plan workflow.
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
 `GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Artifact Registry Writer on
-the Snowman image repository for both image pushes, Cloud Run Developer on the
-Snowman service for service reads and updates, and Service Account User on
+the Snowman image repository for both image pushes, `snowmanCiAppDeployer` on
+the Snowman service for service and revision reads, updates and operation
+polling, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
 enabled. It also grants a custom role containing only
 `compute.backendServices.get` on the main Snowman load-balancer backend so
 #92 can verify the live IAP audience and that IAP is enabled. With
-`enable_liquibase_job = true`, it grants Cloud Run Developer
-on the job for update, run, and execution reads, and Service Account User
+`enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
+on the job for reads, updates, execution and polling, and Service Account User
 on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
