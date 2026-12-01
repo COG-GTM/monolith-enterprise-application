@@ -62,11 +62,15 @@ does not change ingress; enforce the required ingress through GCP policy.
    before probing the load balancer. The post-deploy check requires HTTP 200 and JSON
    `"status": "UP"` from the load balancer’s public `/health`. Do not run
    releases while `/health` is routed to the DC failback backend. The check
-   is not a test of IAP, broker delivery or client-system connectivity.
+   is not a test of IAP, broker delivery or client-system connectivity. After
+   the probe passes, the workflow restores latest-revision routing so future
+   Terraform changes such as secret rotations can roll out. If the tested
+   revision is no longer the latest ready revision, the release fails and
+   leaves traffic pinned. Avoid concurrent Terraform applies during releases.
 4. The workflow changes image digests and the three rollout environment
    variables; the existing network, runtime accounts, database config and
    secret references are preserved. Reconcile the digests from the run
    summary with Terraform before the next apply and review the plan so it
-   doesn't remove the rollout configuration or undo the traffic pin. An unsuccessful health check
+   doesn't remove the rollout configuration. An unsuccessful health check
    fails the workflow and blocks promotion; it does not roll back a revision
    or a completed schema change.

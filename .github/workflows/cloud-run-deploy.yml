@@ -180,3 +180,17 @@ jobs:
           done
           echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP"
           exit 1
+      - name: Restore latest-revision routing after a healthy release
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          latest_ready=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
+            --format='value(status.latestReadyRevisionName)')
+          if [[ "$latest_ready" != "$RELEASE_REVISION" ]]; then
+            echo "::error::The healthy release ($RELEASE_REVISION) is not the latest ready revision ($latest_ready); leaving traffic pinned."
+            exit 1
+          fi
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
