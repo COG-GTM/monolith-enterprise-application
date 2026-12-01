@@ -3809,6 +3809,12 @@ run "configure_signed_in_dc_verification" {
   }
 
   override_resource {
+    target          = google_storage_bucket_object.iap_probe["read"]
+    override_during = plan
+    values          = { generation = 1735689600123456 }
+  }
+
+  override_resource {
     target          = google_cloudfunctions2_function.iap_probe["dc"]
     override_during = plan
     values          = { id = "projects/snowman-test/locations/us-central1/functions/snowman-iap-probe-dc" }
@@ -3980,6 +3986,14 @@ run "configure_signed_in_dc_verification" {
   assert {
     condition     = one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     error_message = "Enabling DC verification must not retarget the signed-in synthetic read from the main API."
+  }
+
+  assert {
+    condition = alltrue([
+      for probe in google_cloudfunctions2_function.iap_probe :
+      one(one(one(probe.build_config).source).storage_source).generation == google_storage_bucket_object.iap_probe["read"].generation
+    ])
+    error_message = "Pin both signed-in probe builds to the exact generation of the uploaded archive."
   }
 
   assert {

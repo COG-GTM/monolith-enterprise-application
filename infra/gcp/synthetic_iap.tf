@@ -163,8 +163,9 @@ resource "google_cloudfunctions2_function" "iap_probe" {
 
     source {
       storage_source {
-        bucket = google_storage_bucket_object.iap_probe["read"].bucket
-        object = google_storage_bucket_object.iap_probe["read"].name
+        bucket     = google_storage_bucket_object.iap_probe["read"].bucket
+        object     = google_storage_bucket_object.iap_probe["read"].name
+        generation = google_storage_bucket_object.iap_probe["read"].generation
       }
     }
   }

@@ -4098,9 +4098,10 @@ pass, including a manual signed-in main-host read against the serving API
 even without probe inputs. Require a fresh passing monitor result only when
 the signed-in monitor is configured.
 
-If return to Cloud Run is aborted after traffic follows `LATEST`, keep
-the snooze active only until the read-only DC routes propagate. If both
-routes still serve DC when return is abandoned, end the snooze immediately.
+If return to Cloud Run is aborted after either public route moves to
+Cloud Run, keep the snooze active until both read-only DC routes are
+verified in the live URL map and have propagated. If both routes still
+serve DC when return is abandoned, end the snooze immediately.
 Do not wait for a passing signed-in read. If the read fails, page on-call
 and escalate with writers frozen; do not extend or recreate the snooze.
 
@@ -4424,9 +4425,10 @@ backend 5xx, all four SLO burn policies, and the main signed-in IAP
 paging policy if configured. Keep public uptime and DC alerts active,
 and continue checking signed-in reads while the main hostname still
 serves DC. If return is abandoned while both routes still serve DC,
-[end the snooze](#end-the-freeze-snooze) immediately. If traffic already
-follows `LATEST`, follow step 4 below: end the snooze as soon as the
-read-only DC routes propagate. In either case, do not wait for a successful
+[end the snooze](#end-the-freeze-snooze) immediately. If either route has
+moved to Cloud Run, follow the applicable rollback in step 3 or 4 below:
+end the snooze as soon as both read-only DC routes are verified and have
+propagated. In either case, do not wait for a successful
 signed-in read; page on-call and escalate if it fails. Complete step 1 of the
 API fence handoff below before applying the connector and revision changes
 that depend on workload IAM.
@@ -4847,13 +4849,21 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
    acknowledging `checks-passed`. If the helper, route change, or any
    check fails, keep the rule enabled and writes frozen, confirm the
    maintenance pin is restored, and restore both public routes to the
-   still-running DC app. In the same interactive apply, set
+   still-running DC app. If either route moved to Cloud Run, verify that
+   the maintenance snooze is active and covers every policy in
+   `maintenance_snooze_policy_names` through rollback propagation. In the
+   same interactive apply, set
    `dc_failback.route_health = true`, `dc_failback.route_api = true`,
    `dc_failback.api_read_only = true`, and
    `dc_failback.write_canary_verified = false`, even if the failed switch
-   left the prior canary attestation in place. End the maintenance snooze before
-   applying the rollback; confirm DC health and signed-in reads before
-   investigating.
+   left the prior canary attestation in place. Verify the health route
+   and each API route point to their DC backends in the live URL map and
+   confirm both routes have propagated. [End the snooze](#end-the-freeze-snooze)
+   then if it is still active, without waiting for a successful signed-in
+   read. Check public health and a signed-in `GET /app/info` on the
+   primary hostname, with evidence both reached DC. If the signed-in
+   read fails, page on-call and escalate; do not extend or recreate the snooze. Leave DC read-only
+   and stop to investigate.
 4. After the main hostname serves the verified revision and all checks
    pass, use the same helper with
    `--restore-latest-after-dns "$RETURN_REVISION"` and the same environment.
