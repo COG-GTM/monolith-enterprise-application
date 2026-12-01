@@ -761,7 +761,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `7d64bb5` or later: changeset 008
+Use the changelog from PR #89 commit `196d360` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -1067,7 +1067,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `7d64bb5` or later with
+Use a Cloud Run image containing PR #89 commit `196d360` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -1296,8 +1296,31 @@ Record the job, sample time, applied binlog position evidence and both SQL resul
 fails, the lag is unavailable or nonzero, or the destination cannot
 expose the executed source GTIDs, keep the fence and stop before promotion.
 
-Once writes are fenced and DMS has drained, recheck
-the final DC changelog against the same manifest **before promotion**. Re-run
+Once writes are fenced and DMS has drained, export the frozen DC changelog
+identities **before promotion**. Use an existing absolute
+`CUTOVER_RECORD_DIR` restricted to authorized operators and retained after
+promotion, not the rehearsal directory. From the directory with the
+pre-freeze manifest, run this gate and retain the printed path and SHA-256
+in the operator record alongside the DMS boundary. Stop if the export,
+comparison, or retention check fails.
+
+```bash
+(
+  set -euo pipefail
+  : "${CUTOVER_RECORD_DIR:?Set the restricted, retained operator record directory}"
+  [[ "$CUTOVER_RECORD_DIR" == /* && -d "$CUTOVER_RECORD_DIR" ]]
+  umask 077
+  manifest=$(mktemp "$CUTOVER_RECORD_DIR/dc-changelog-XXXXXX")
+  mysql --login-path=dc-readonly --batch --raw --skip-column-names snowman \
+    -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' | LC_ALL=C sort > "$manifest"
+  [[ $(wc -l < "$manifest") -eq 14 ]]
+  diff -u dc-changesets.tsv "$manifest"
+  hash=$(sha256sum < "$manifest")
+  printf 'DC_CHANGESET_MANIFEST=%s\nDC_CHANGESET_SHA256=%s\n' "$manifest" "${hash%% *}"
+)
+```
+
+Re-run
 status with the same image against a fresh DC-snapshot copy; require **no
 pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
@@ -1739,12 +1762,26 @@ writes fenced; do not grant execution back to CI.
    the pinned command and args `["status", "--verbose"]`. Verify the update job uses the
    pinned command and args `["update"]`; the executor sets its image to the same approved digest
    before the executor runs it. Do not approve production CI before the status gate.
-   From a MySQL session on the promoted
-   application database, record the changeset identities imported from the source:
+   Set `DC_CHANGESET_MANIFEST` and `DC_CHANGESET_SHA256` from the retained
+   freeze record. With an approved read-only login profile for the
+   promoted application database, verify the checksum and compare the
+   imported changeset identities before the guarded update:
 
-   ```sql
-   SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG;
+   ```bash
+   (
+     set -euo pipefail
+     : "${DC_CHANGESET_MANIFEST:?Set the frozen DC manifest path from the cutover record}"
+     : "${DC_CHANGESET_SHA256:?Set its recorded SHA-256}"
+     hash=$(sha256sum < "$DC_CHANGESET_MANIFEST")
+     [[ "${hash%% *}" == "$DC_CHANGESET_SHA256" ]]
+     promoted=$(mysql --login-path=snowman-promoted --batch --raw --skip-column-names snowman \
+       -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' | LC_ALL=C sort)
+     printf '%s\n' "$promoted" | diff -u "$DC_CHANGESET_MANIFEST" -
+   )
    ```
+
+   Keep writes frozen and stop if the manifest is missing, fails its
+   checksum, or differs from the promoted changelog.
 
 2. As the cutover operator, run the fixed status job without overrides.
    The job-scoped role grants `run.jobs.run` and execution-monitoring
@@ -1760,8 +1797,8 @@ writes fenced; do not grant execution back to CI.
    require **no pending changesets apart from repeatable 008**.
 
 3. Stop cutover if status fails or any changeset other than repeatable 008
-   is pending. Compare all 14 promoted rows to the pre-freeze manifest and
-   compare any unexpected pending IDs, authors, and filenames with those rows; a
+   is pending. Compare any unexpected pending IDs, authors, and filenames
+   with the verified frozen manifest; a
    differing filename for an already-applied changeset can indicate path
    drift. Reconcile the discrepancy and rerun status. Do not run
    `liquibase update` to work around an unexpected pending changeset or
@@ -2454,7 +2491,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md),
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL socket-factory URL, set `LIQUIBASE_ADC_FILE` to an
 absolute path readable by the container user and usable without host-only
@@ -2838,7 +2875,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `7d64bb5` or later that retains the maintenance and
+   from PR #89 commit `196d360` or later that retains the maintenance and
    Quartz switches.
    Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
    the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
@@ -4318,7 +4355,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `7d64bb5` or its equivalent: on Cloud
+tags. Use a build containing #89 at `196d360` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
