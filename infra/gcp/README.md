@@ -49,8 +49,10 @@ or test real service behavior.
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
-  Never apply a saved Terraform plan: Cloud Run updates can send the whole
-  template and overwrite an image CI deployed after planning. Pause CI
+  Never apply a saved Terraform plan that can change Cloud Run or routing:
+  Cloud Run updates can send the whole template and overwrite an image CI
+  deployed after planning. The only saved-plan exception is the targeted
+  reverse-replication database workflow below. For Cloud Run or routing, pause CI
   deploys and wait for in-flight deploys to finish. Record the current image
   digest for the service and, if enabled, the Liquibase job. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
@@ -322,6 +324,10 @@ or test real service behavior.
   `app_max_instances` only after the image uses clustered Quartz JDBC JobStore and
   disables the per-instance client cache (ticket 2). The cap alone does not prevent
   overlapping revisions from running the scheduler during rollouts.
+  Budget Cloud SQL connections for the application pool plus one dedicated
+  `/health` connection per normal instance, counting overlapping revisions.
+  Maintenance instances use only the one health connection; reserve capacity
+  separately for Liquibase, replication, and operators.
 
 ### DMS destination bootstrap after ARB approval
 
@@ -377,11 +383,22 @@ DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
 Cloud SQL connector.
 
-For every plan while preparing, opening, or closing this window, including
-targeted recovery plans, use a refreshed saved plan and run the credential
-gate below before applying that same file. Do not use `-refresh=false`.
-The gate rejects account or secret-version changes unless connector enforcement
-is REQUIRED before and after the apply (or a new instance starts REQUIRED).
+Use a refreshed saved plan **only** for the targeted reverse-replication
+database steps below, including recovery. Target only the replica account,
+its secret and version, the Cloud SQL instance, and, when registering IAM
+database users, their database IAM dependencies. Complete any prerequisite
+network or API provisioning separately. Never include Cloud Run, routing,
+or other resources in a saved plan. Do not use `-refresh=false`.
+
+Before planning, pause CI deploys, wait for in-flight deploys to finish,
+and record the live image digests for the Cloud Run service and enabled
+Liquibase job (or record that a workload does not yet exist). Keep CI paused
+through planning, apply, and the digest checks below.
+
+Review the saved plan and run this gate before applying that same file.
+The gate rejects any change outside its database-resource allowlist, and
+rejects account or secret-version changes unless connector enforcement is
+REQUIRED before and after the apply (or a new instance starts REQUIRED).
 Store plans securely, and do not write or share the raw JSON.
 
 ```sh
@@ -389,15 +406,19 @@ set -o pipefail
 terraform show -json reverse-replication.tfplan | jq -e -f reverse-replication-plan.jq
 ```
 
-Stop if the gate exits nonzero. The gate checks the planned operations;
-Terraform cannot inspect MySQL grants or prevent an operator from bypassing
-the saved-plan workflow.
+Stop if the gate exits nonzero. Otherwise apply only the checked file with
+`terraform apply reverse-replication.tfplan`. Before resuming CI, verify
+that the live service and job still reference the recorded digests and that
+any previously absent workload is still absent. If a check fails, keep
+CI paused and investigate. Terraform cannot inspect MySQL grants or prevent
+an operator from bypassing the saved-plan workflow.
 
 1. After promotion, set `register_iam_db_users = true` and
    `reverse_replication_host` to the exact source IPv4 address Cloud SQL sees
    for the DC replica. Keep connector enforcement on until a DBA constrains
    the new SQL account. Save the plan as `reverse-replication.tfplan` with
-   the post-promotion targets above, adding
+   `terraform plan -out=reverse-replication.tfplan` and the post-promotion
+   targets above, adding
    `-target=google_sql_user.reverse_replication` and
    `-target=google_secret_manager_secret_version.reverse_replication` to create
    the built-in `snowman_reverse_replica` account and its password in
@@ -452,8 +473,8 @@ the saved-plan workflow.
    Secret Manager outside Terraform: the pinned `google_sql_ssl_cert`
    resource would persist the generated key in state. Grant access only
    to the authorized replication operator. In a separate, database-only
-   maintenance apply, set `require_cloud_sql_connector = false`. Reject the
-   plan if it also changes health or API routing. Entering
+   maintenance apply, set `require_cloud_sql_connector = false` and target
+   only `google_sql_database_instance.snowman` in the gated saved plan. Entering
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to be ready and verify an
    IAM-authenticated connector connection before starting replication. Cloud SQL
@@ -503,13 +524,15 @@ the saved-plan workflow.
    Quartz tables exist there.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC, set `require_cloud_sql_connector = true` in a
-   separate database-only apply that leaves the user and secret untouched.
-   Reject any health or API route changes in that plan. Leaving
+   separate gated plan targeting only `google_sql_database_instance.snowman`
+   that leaves the user and secret untouched. Leaving
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to recover and verify an
    IAM-authenticated connector connection while traffic remains on DC. Then set
    `reverse_replication_host = null` and `reverse_replication_grants_verified = null`
-   in a separate gated plan to remove the user and secret. Do not disable IAM user
+   in a separate gated plan targeting `google_sql_user.reverse_replication`,
+   `google_secret_manager_secret.reverse_replication`, and
+   `google_secret_manager_secret_version.reverse_replication`. Do not disable IAM user
    registration for cleanup. Revoke the replica's client certificate and
    remove its private key from the replica and Secret Manager.
 
@@ -570,7 +593,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    and the DC API backend (not the DC verification backend). Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
-5. Before switching production DNS, require each caller to make one successful
+5. After the DC schema changes and backfill and once the verification
+   endpoint is ready, deploy the hardened #89 build to DC. Set the DC app's
+   `IAP_AUDIENCE` to the exact value from
+   `terraform output -raw dc_app_iap_audience` in the production foundation
+   state; leave Cloud Run's audience unchanged. Before retiring direct
+   readers, sign in through the DC verification hostname and run
+   `GET /user/{id}` as the owner or an allowed admin. Require HTTP 200
+   and the expected user record without a `password` field. Stop if the
+   canary fails; do not retire direct readers until it passes.
+6. Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
