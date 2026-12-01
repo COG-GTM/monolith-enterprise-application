@@ -343,6 +343,9 @@ environment variables with these local development defaults:
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; time limit to read a bounded request body before HTTP 408, in addition to Jetty's idle timeout |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
+On `/user` routes, method, content-type or IAP checks may return HTTP 405,
+415 or 401 before the body-size check returns 413.
+
 Terraform pins the Cloud Run enrichment cap to `4` and the request-body
 read timeout to `10000` ms. CI does not write either runtime setting.
 
@@ -557,6 +560,13 @@ they need IAP credentials and the endpoint's write authorization.
 On builds with #89's legacy-mode IAP enforcement, the owner-or-admin
 check applies to IAP-authenticated `/user` writes even with ownership
 enforcement off. Only direct writes without IAP retain legacy behavior.
+Before DNS or routine writes, require each writer to use its own production
+IAP credential to verify access on its routes. Owner-only delete writers
+verify ownership with GET in production and rehearse deletion of a bound
+disposable row in staging. On failure, re-pin maintenance and keep DNS and
+writes frozen. Keep the private `return-check` tag until the API revision
+has 100% traffic; after tag removal verify fresh serving Quartz check-ins
+before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not close the hardened DC writer port until each caller has verified an
 authorized Cloud Run IAP API call for every route it uses on that listener.
 For an owner-only delete writer, a signed-in GET of its own row satisfies

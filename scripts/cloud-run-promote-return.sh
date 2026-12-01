@@ -34,12 +34,13 @@ jq --slurp --exit-status --arg revision "$revision" --arg job "projects/$GCP_PRO
 jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
     length == 1 and (.[0] |
     $revision != $maintenance and
-    .metadata.annotations["run.googleapis.com/default-url-disabled"] == "true" and
+    .metadata.annotations["run.googleapis.com/default-url-disabled"] != "true" and
     .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision and
     ([.status.traffic[] | select((.percent // 0) > 0)] |
       length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
-    all(.status.traffic[]; (.tag // "") == ""))
-  ' <<< "$service" > /dev/null || { echo "Require the verified Ready revision behind the maintenance pin, with no tags and the default URL disabled." >&2; exit 1; }
+    ([.status.traffic[] | select((.tag // "") != "")] |
+      length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
+  ' <<< "$service" > /dev/null || { echo "Require the exact Ready return-check revision at zero traffic behind the maintenance pin." >&2; exit 1; }
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||
@@ -60,24 +61,24 @@ gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --
         .action == "deny(502)" and .match.expr.expression == $match))
   ' > /dev/null || { echo "Enable the live priority-10 return API write block through Terraform before shifting traffic." >&2; exit 1; }
 
+check_route() {
+  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    jq -e --arg revision "$revision" --arg tag "$1" '
+      ([.status.traffic[] | select((.percent // 0) > 0)] |
+        length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and .[0].latestRevision != true) and
+      ([.status.traffic[] | select((.tag // "") != "")] |
+        if $tag == "" then length == 0
+        else length == 1 and .[0].tag == $tag and .[0].revisionName == $revision end)
+    ' > /dev/null
+}
 health=$(mktemp)
-trap 'rm -f "$health"' EXIT
-if ! code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-  --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
-  ! jq --slurp --exit-status --arg code "$code" --arg revision "$maintenance" '
-    length == 1 and (.[0] | (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
-      (.revision == $revision or (has("revision") | not)))
-  ' "$health" > /dev/null; then
-  echo "Verify that the restored public health route reaches the pinned maintenance revision before shifting traffic." >&2
-  exit 1
-fi
-health_passed=false
+handoff_passed=false
 finish() {
   local status=$?
   trap - EXIT
   trap '' INT TERM
-  if [[ "$health_passed" != true ]]; then
-    echo "Return traffic or health verification failed; restoring $maintenance." >&2
+  if [[ "$handoff_passed" != true ]]; then
+    echo "Return handoff did not pass; restoring $maintenance. Keep writes frozen." >&2
     gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet \
       --to-revisions="$maintenance=100" ||
       { echo "Could not restore maintenance traffic. Re-pin $maintenance immediately; do not resume writes." >&2; status=1; }
@@ -88,15 +89,30 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
+if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100" &&
+  check_route return-check; then
+  echo "Confirmed 100% Cloud Run traffic on $revision with return-check retained."
+  read -r -p "Record the database clock checkpoint now. Enter checkpoint-recorded to remove return-check: " answer
+  [[ "$answer" == checkpoint-recorded ]] || exit 1
+  gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --remove-tags=return-check
+  check_route ""
+  read -r -p "Confirm private URL cleanup and restore the Cloud Run load-balancer routes with writes still blocked. Enter routes-ready: " answer
+  [[ "$answer" == routes-ready ]] || exit 1
+  gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+    jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
   for attempt in {1..12}; do
     if code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
       --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") &&
       [[ "$code" == 200 ]] &&
       jq --slurp --exit-status --arg revision "$revision" \
         'length == 1 and (.[0] | .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
-      health_passed=true
-      echo "HTTPS health passed for $revision. Keep writes paused until the remaining return checks pass."
+      echo "HTTPS health passed for $revision."
+      read -r -p "Verify signed-in reads, the write deny, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
+      [[ "$answer" == checks-passed ]] || exit 1
+      check_route ""
+      handoff_passed=true
+      printf 'After all operator gates pass, drain and delete the untagged maintenance revision as an authorized operator: gcloud run revisions delete %q --project %q --region %q\n' \
+        "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
       exit 0
     fi
     if [[ "$attempt" != 12 ]]; then sleep 10; fi

@@ -263,12 +263,15 @@ deploy a new app digest with no traffic. Once Terraform provisions the job
 for that live tag and revision, the separate `verify_dc_return_digest` dispatch
 validates the tag mapping and approved image digest, then executes the job
 without overrides. Temporary private `run.app` access requires
-the public invoker to be removed first; remove the tag and disable the URL
-again before restoring public health routing or shifting traffic.
+the public invoker to be removed first. Keep the private tag until the exact
+API revision has 100% of Cloud Run traffic. Then remove the tag and disable
+the default URL before restoring the public invoker and routing.
 Only operators move 100% after verification. The helper checks the exact
 successful job execution, live image digest, and Cloud Armor non-GET/HEAD deny before
 the shift. Keep the deny and client write pause through the post-switch
-health, IAP, and deny checks, and re-pin maintenance if a check fails.
+health, IAP, deny, and fresh serving Quartz check-in checks. Re-pin
+maintenance if a check fails. Only operators can delete the maintenance
+revision, after the post-tag handoff checks have passed.
 Normal CI refuses while a maintenance revision serves traffic.
 
 After rollback, traffic stays pinned to the selected revision. Later

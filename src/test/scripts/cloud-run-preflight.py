@@ -571,12 +571,19 @@ class CloudRunPreflightTest(unittest.TestCase):
         script = (root / "scripts/cloud-run-promote-return.sh").read_text()
         mock = """gcloud() {
           case "$1 $2 $3" in
-            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run services describe")
+              if [[ -f "$MOCK_SHIFTED.removed" ]]; then
+                jq '.metadata.annotations["run.googleapis.com/default-url-disabled"] = "true" |
+                  .status.traffic = [{"revisionName":"snowman-return","percent":100}]' <<< "$MOCK_SERVICE"
+              elif [[ -f "$MOCK_SHIFTED" ]]; then
+                jq '.status.traffic = [{"revisionName":"snowman-return","percent":100,"tag":"return-check"}]' <<< "$MOCK_SERVICE"
+              else printf '%s\\n' "$MOCK_SERVICE"; fi ;;
             "run revisions describe") printf '%s\\n' "test/image@$MOCK_IMAGE_DIGEST" ;;
             "compute backend-services describe") printf '%s\\n' "$MOCK_BACKEND" ;;
             "compute security-policies describe") printf '%s\\n' "$MOCK_POLICY" ;;
             "run services update-traffic")
               printf '%s\\n' "$*"
+              if [[ "${!#}" == --remove-tags=return-check ]]; then touch "$MOCK_SHIFTED.removed"; fi
               if [[ "${!#}" == --to-revisions=snowman-return=100 ]]; then
                 touch "$MOCK_SHIFTED"
                 if [[ "$MOCK_SIGNAL_STAGE" == update ]]; then
@@ -589,28 +596,28 @@ class CloudRunPreflightTest(unittest.TestCase):
         curl() {
           [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
           while [[ "$1" != --output ]]; do shift; done
-          if [[ -f "$MOCK_SHIFTED" ]]; then
+          if [[ -f "$MOCK_SHIFTED.removed" ]]; then
             if [[ "$MOCK_SIGNAL_STAGE" == health ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
             [[ "$MOCK_SIGNAL_STAGE" != update ]] || { echo "Health was called after interrupting the shift" >&2; return 1; }
             printf '%s\\n' "$MOCK_HEALTH" > "$2"
             printf '%s' 200
-          else
-            printf '%s\\n' "$MOCK_MAINTENANCE_HEALTH" > "$2"
-            printf '%s' "$MOCK_MAINTENANCE_CODE"
-          fi
+          else return 1; fi
         }
         sleep() { :; }
         """
         shift = "--to-revisions=snowman-return=100"
         restore = "--to-revisions=snowman-maintenance=100"
+        remove_tag = "--remove-tags=return-check"
         rule = {"priority": 10, "action": "deny(502)",
                 "match": {"expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
+        tag = {"revisionName": "snowman-return", "tag": "return-check"}
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
-            ("snowman-return", "snowman-return", "", "", 0, [shift], {}),
-            ("snowman-return", "snowman-other", "", "", 1, [shift, restore], {}),
-            ("snowman-return", "snowman-return", "INT", "health", 130, [shift, restore], {}),
-            ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, restore], {}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
+            ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
+            ("snowman-return", "snowman-other", "", "", 1, [shift, remove_tag, restore], {}),
+            ("snowman-return", "snowman-return", "INT", "health", 130, [shift, remove_tag, restore], {}),
+            ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, remove_tag, restore], {}),
             ("snowman-return", "snowman-return", "INT", "update", 130, [shift, restore], {}),
             ("snowman-return", "snowman-return", "TERM", "update", 143, [shift, restore], {}),
             ("snowman-maintenance", "snowman-return", "", "", 1, [], {}),
@@ -621,20 +628,14 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "CONDITION_FAILED"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"digest": "sha256:" + "b" * 64}),
-            ("snowman-return", "snowman-return", "", "", 1, [], {"default_url_disabled": "false"}),
-            ("snowman-return", "snowman-return", "", "", 1, [],
-             {"traffic": [pin, {"revisionName": "snowman-return", "tag": "return-check"}]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"default_url_disabled": "true"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [pin]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [dict(pin, latestRevision=True)]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [dict(pin, revisionName="other")]}),
-            ("snowman-return", "snowman-return", "", "", 0, [shift], {"pre_health": {"status": "UP"}}),
-            ("snowman-return", "snowman-return", "", "", 0, [shift],
-             {"pre_health": {"status": "DOWN"}, "pre_code": "503"}),
-            ("snowman-return", "snowman-return", "", "", 1, [],
-             {"pre_health": {"status": "UP", "revision": "snowman-other"}}),
         ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
-                      "traffic": overrides.get("traffic", [pin])}
-            annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "true")}
+                      "traffic": overrides.get("traffic", [pin, tag])}
+            annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "false")}
             receipt = {"name": VERIFIER_EXECUTION, "completionTime": "2026-01-01T00:00:00Z",
                        "taskCount": 1, "succeededCount": 1,
                        "conditions": [{"type": "Completed", "state": overrides.get("completed", "CONDITION_SUCCEEDED")}],
@@ -658,14 +659,13 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
                          "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
-                         "MOCK_MAINTENANCE_HEALTH": json.dumps(overrides.get(
-                             "pre_health", {"status": "UP", "revision": "snowman-maintenance"})),
-                         "MOCK_MAINTENANCE_CODE": overrides.get("pre_code", "200"),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
+                    input="checkpoint-recorded\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertNotIn("Health was called after interrupting the shift", result.stderr)
+                self.assertEqual("gcloud run revisions delete" in result.stdout, expected == 0)
                 self.assertEqual([line.split("--quiet ", 1)[1] for line in result.stdout.splitlines()
                                   if line.startswith("run services update-traffic")], changes)
 

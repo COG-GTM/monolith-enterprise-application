@@ -394,11 +394,16 @@ required ingress through GCP policy.
    procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/ec8f307bc776f5cc2bf11b5132bf5d2f3cf972b4/infra/gcp/README.md#return-traffic-to-cloud-run) and its operator-run job to verify the exact candidate
    at 0% behind `return-check`; do not route a public hostname to the tag.
    Require one fresh `snowman` row per running Quartz-enabled instance,
-   matching startup logs, with no other fresh rows. Clean up the temporary
-   verifier, tag and private URL access on either outcome. On failure, keep
-   maintenance pinned and writes frozen. On success, route 100% of Cloud Run
-   traffic to the exact verified API revision and require exact-revision
-   public health and IAP checks before changing DNS or reopening routine writes.
+   matching startup logs, with no other fresh rows. On failure, clean up the
+   verifier, tag and private URL access; keep maintenance pinned and writes
+   frozen. On success, route 100% of Cloud Run traffic to the exact verified
+   API revision and confirm `return-check` still points to it. Record
+   the database's current time in epoch milliseconds, remove the verifier and
+   tag, and disable private URL access before restoring the public invoker.
+   Confirm the API revision still has 100% and passes exact-revision public
+   health and signed-in IAP checks. Rerun the freshness query and require one
+   fresh `snowman` check-in per serving instance after the recorded checkpoint,
+   matching revision startup logs, and no unexpected fresh rows.
    Before changing production routing, verify that every production
    `iap_access_members` caller has access on
    the production main and DC API IAP backends (not DC verification), and
@@ -419,10 +424,29 @@ required ingress through GCP policy.
    unverified caller blocks port closure and cutover sign-off. An owner-only
    delete writer satisfies that route's gate with a signed-in `GET /user/{id}`
    of its own row; never delete that row or grant admin solely for this check.
-   Before resuming routine writes, each migrated cross-user delete writer uses its own
+   Before changing DNS or resuming routine writes, inventory every production
+   writer and its methods and routes, including non-`/user` routes. Keep DC
+   in maintenance and routine writers paused; allow only approved canary
+   calls through the pre-cutover HTTPS endpoint on the production Cloud Run
+   API IAP backend. Each writer uses its own production credentials to
+   verify an authorized call on every route it uses. For an owner-only delete
+   writer, verify ownership with GET in production and rehearse the delete
+   with its own identity and bound disposable row in isolated staging.
+   Each migrated cross-user delete writer uses its own
    production IAP identity and admin authorization to delete a separate approved
    disposable user not bound to that writer. Require HTTP 200 and confirm
    each row was deleted; a shared canary does not count.
+   If any writer, health or Quartz check fails, leave DNS unchanged and
+   routine writes frozen and re-pin to maintenance:
+
+   ```sh
+   gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" \
+     --region "$GCP_REGION" --to-revisions="$MAINTENANCE_REVISION=100"
+   ```
+
+   Only after these checks pass, drain and delete the untagged maintenance
+   revision as an authorized operator and verify its absence and zero
+   instances before moving DNS.
    After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
@@ -674,16 +698,20 @@ On success or failure, clear `return_verification_target` and remove the
 job and temporary IAM through #86's targeted cleanup. If verification fails,
 keep maintenance pinned, both DC routes unchanged, and writes frozen.
 
-Before restoring any public invoker or shifting traffic, remove the tag and
-apply `return_tag_access = "prepared"`. Verify the default URL is disabled and
-there are no tags, then apply `return_tag_access = "disabled"` to restore the
-public health invoker. Only after successful verification, restore both
-load-balancer routes to Cloud Run (`dc_failback.route_health = false` and
-`dc_failback.route_api = false`) while maintenance still has 100%. Check
-public health, signed-in maintenance (HTTP 503/`DRAINED`), and the live
-method deny using an authenticated non-GET/HEAD request on a harmless path.
-A legacy maintenance UP/DOWN response without a revision is not proof of
-routing; validate the live pin and restored routes independently.
+On failure remove the tag and disable private URL access. On success, keep
+`return-check` private and attached until the helper confirms the exact API
+revision has 100% of Cloud Run traffic. This replaces #86's earlier traffic
+ordering: do not restore the public invoker or routes before the shift.
+Before invoking the helper, confirm both public routes serve the read-only
+DC app and that the tagged service still has no public invoker. Keep both public routes on the
+read-only DC app until tag cleanup. At the helper prompt record the
+database's epoch-millisecond time before removing the tag. After it removes
+the tag, apply `return_tag_access = "prepared"` to disable the default URL.
+Verify the URL is disabled and there are no tags before applying
+`return_tag_access = "disabled"` to restore the public health invoker.
+Restore both load-balancer routes to Cloud Run
+(`dc_failback.route_health = false` and `dc_failback.route_api = false`)
+with the write block still active.
 
 Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, and `HEALTH_HOST`
 for the target. Use an operator identity that can read the backend and policy
@@ -699,18 +727,22 @@ bash scripts/cloud-run-promote-return.sh --operator-verified \
 The helper verifies the saved successful execution targets the exact revision
 and the live revision still has the approved digest,
 the revision is still Ready and latest-created, the service is still pinned
-with no tags and the default URL disabled, and the attached Cloud Armor
-policy is enforcing the method deny. It then moves 100% to the exact verified
-revision. If the switch, HTTPS `/health` check (HTTP 200, `status: UP`, exact
-revision), or a cancellation before health succeeds fails, it re-pins to
-maintenance. Repeat the public health and signed-in IAP/read checks and
-the authenticated non-GET/HEAD deny check. If any manual check fails,
-re-pin to maintenance, restore both DC routes to the still-serving read-only
-DC app, and leave the rule enabled. Only after #86 and #95's
+with the private `return-check` tag, and the attached Cloud Armor policy
+is enforcing the method deny. It then moves 100% to the exact verified
+revision. The helper checks exact-revision HTTPS health and waits for the
+operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD
+deny, and fresh `snowman` check-ins after the database checkpoint and within
+22.5 seconds, matched to serving instances via the revision's logs. CI
+does not query SQL. On any failure or interruption before confirmation it
+re-pins to maintenance; do not enter `checks-passed` if a check fails.
+Restore both DC routes to the still-serving read-only DC app on failure,
+finish tag/private URL cleanup, and leave the rule enabled. Only after #86 and #95's
 post-switch checks pass, confirm the verified revision is still latest-ready,
 restore latest-revision routing, drain and stop the DC app, and set
 `return_api_read_only = false` in an
-interactive apply. Then resume client writes and normal CI.
+interactive apply. Delete the drained maintenance revision only after all
+post-switch checks pass, using the command the helper prints. Then resume
+client writes and normal CI.
 
 Set the DC app's `IAP_AUDIENCE` to the exact value of #86's `dc_app_iap_audience`
 output (`terraform output -raw dc_app_iap_audience`): the separate Cloud Run API,
