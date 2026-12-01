@@ -658,10 +658,10 @@ method/route on the matching staging API with the intended credentials and
 disposable data; verify the expected database result. The DC verification
 hostname is read-only, pre-DNS Cloud Run returns 503 while pinned to
 maintenance, and `dc_writer_replacement` is a temporary canary route, not
-a writer destination. Do not enable writes on the hardened app while
+a production handoff destination. Do not enable writes on the hardened app while
 legacy writers still use the shared database, or reopen the legacy listener
-as a fallback after the freeze. During normal cutover, run programmatic canaries pre-DNS and
-browser canaries on the final hostname. Run browser writer
+as a fallback after the freeze. During normal cutover, run programmatic
+canaries pre-DNS and browser canaries on the final hostname. Run browser writer
 canaries from the real application origin with the browser-generated
 `Sec-Fetch-Site` unchanged. A 403 or a canary requiring a different origin
 or modified header blocks writer sign-off. Headerless CLI canaries count
@@ -788,11 +788,16 @@ Use the runbook's source IP, count, interval, and below/above-threshold
 HTTP results as DC switch evidence; DC API backend logging stays off.
 
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
-restart, and verify every writable DC JVM has exited. Keep the hardened
-endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Confirm
-any temporary IAP writer route was removed before cutover. Revoke the recorded write grants while preserving
-health reads, verify `super_read_only`, and drain non-replication sessions
-except verified read-only health connections. Leave DMS connected. Check
+restart, and verify every writable legacy DC JVM has exited. Keep the
+hardened endpoint in maintenance with Quartz off except for an optional
+IAP writer canary after the drain, as described in the
+[release runbook](docs/migration/cloud-run-releases.md#dc-writer-route-at-cutover).
+Before fencing DC MySQL and capturing the DMS boundary, confirm any
+temporary DC writer route has been drained and removed. The freeze does
+not depend on running that canary. Revoke the recorded write
+grants while preserving health reads, verify `super_read_only`, and drain
+non-replication sessions except verified read-only health connections.
+Leave DMS connected. Check
 the process list and `information_schema.innodb_trx` to confirm no write
 transactions remain before recording the GTID/binlog
 boundary. Before promotion require fresh zero DMS lag and no errors,

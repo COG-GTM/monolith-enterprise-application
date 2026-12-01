@@ -177,6 +177,9 @@ stay on DC until the freeze and drain there. Rehearse each IAP-backed writer
 replacement in staging before cutover. At normal cutover, programmatic
 writers canary pre-DNS and browser writers on the final hostname.
 `dc_writer_replacement` is a temporary canary route, not a handoff target.
+For Cloud Run cutover, remove any such route before fencing DC MySQL. For
+failback to DC, use the separate canary procedure and remove the route
+before lifting the public DC write deny.
 A future early handoff would need a named, writable IAP-backed destination
 that writers actually use.
 Writes to `/client`, `/employee`, and `/project` require a valid IAP JWT for a

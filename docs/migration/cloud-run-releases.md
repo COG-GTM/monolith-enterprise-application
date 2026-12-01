@@ -591,8 +591,7 @@ probes, never evidence of health.
    new load balancer before moving DNS. After moving DNS, wait at least
    30 minutes after the Google-managed certificate and its domain are both
    `ACTIVE` before detaching the temporary certificate, then verify trusted
-   HTTPS again. Remove any opt-in IAP `dc_writer_replacement` before
-   cutting over; Terraform rejects keeping it enabled during cutover.
+   HTTPS again.
    Require `predns_hostname` to use the dedicated IAP-enabled
    `snowman-predns` backend and its own serverless NEG to the same Cloud
    Run service. A separate hostname on the main backend is not isolation.
@@ -682,11 +681,24 @@ probes, never evidence of health.
    verify DMS applies the statements without error or filters them while
    advancing through the recorded boundary. Require the destination
    GTID and applied-position checks below before approving the rehearsal.
+   <a id="dc-writer-route-at-cutover"></a>
+
    At the freeze, pause and drain legacy DC writers and Quartz, disable
    JVM automatic restart, and verify all writable JVMs exited. A scheduler
    table check alone does not prove the old RAMJobStore scheduler stopped.
-   Keep hardened DC in maintenance. Any temporary IAP writer route, DNS,
-   grants and audience must already be removed before cutover.
+   This freeze does not require a DC writer canary. If operators use
+   [#86's optional DC canary](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
+   run it only after this drain and before fencing DC MySQL, using approved
+   IAP callers and disposable data. If a temporary IAP writer route exists,
+   pause and drain its writers, then clear `dc_writer_replacement` and remove
+   the host mapping, backend, IAP grants, DNS record, and the temporary
+   audience from the live app and recorded configuration. Before fencing
+   DC MySQL and capturing the DMS boundary, verify the former writer
+   hostname no longer routes to DC, including with DNS pinned to the
+   load balancer. Keep hardened DC in maintenance except during that
+   optional canary.
+   The [failback-to-DC writer canary](#dc-failback-write-canary) is a
+   separate procedure and does not use this cutover fence.
    Have the DBA revoke app and Liquibase write grants, retaining health
    reads, and terminate sessions with open write transactions. Set and
    verify `@@GLOBAL.super_read_only = ON` to fence operators. Drain
