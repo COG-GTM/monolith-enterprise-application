@@ -40,7 +40,7 @@ def wait_for_snowman():
             status, body = request("GET", "/health")
             if status == 200 and json.loads(body) == {"status": "UP"}:
                 return
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, ConnectionResetError):
             pass
         time.sleep(2)
     raise SystemExit("Snowman did not report database health UP within 120 seconds")
