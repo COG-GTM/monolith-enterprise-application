@@ -262,11 +262,16 @@ revision and repeat health and the signed read before declaring recovery.
 Before starting DC Quartz, restore the DC app
 and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
-Restore workload connector and login grants on return while the applicable
-API fence is still in place. Verify access to the promoted instance only,
-including no effective workload access to the former primary. The fence
-does not change the replication account. Rehearse the binlog audit in
-staging before relying on it in production.
+For return and PITR, use the foundation's
+[saved-plan API fence handoff](../../infra/gcp/README.md#hand-off-the-cloud-run-api-fence).
+Terraform permits restoring workload IAM under the forced deny only in
+maintenance with Quartz off and the SQL-only fence cleared. Verify access
+to the adopted instance only, with no effective access to the former
+primary. Before removing the forced deny, verify the live GET/HEAD-only
+policy alongside it, then test HTTP behavior once traffic reaches the
+Cloud Run API policy. Saved-plan review and live checks, not Terraform,
+enforce the order. The fence does not change the replication account.
+Rehearse the binlog audit in staging before relying on it in production.
 For cutover and return, follow the foundation's pre-freeze MySQL version
 and maintenance deny-period gates and verify live versions again after
 promotion. The optional Terraform deny period (at most 90 days) protects

@@ -186,7 +186,7 @@ resource "google_project_iam_member" "liquibase_status_operator_logs" {
 }
 
 resource "google_project_iam_member" "cloud_sql" {
-  for_each = var.api_rate_limit != null && (var.forced_failback_fence || var.cloud_sql_failback_fence) ? {} : local.sql_roles
+  for_each = var.api_rate_limit != null && ((var.forced_failback_fence && !var.restore_workload_iam_under_forced_deny) || var.cloud_sql_failback_fence) ? {} : local.sql_roles
   project  = var.project_id
   role     = each.value.role
   member   = google_service_account.run[each.value.workload].member

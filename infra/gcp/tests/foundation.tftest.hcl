@@ -1167,6 +1167,39 @@ run "forced_failback_fences_cloud_run_and_preserves_replication" {
   }
 }
 
+run "restore_workload_iam_while_forced_api_remains_fenced" {
+  command = plan
+
+  variables {
+    api_rate_limit                         = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                  = true
+    restore_workload_iam_under_forced_deny = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0])
+    )
+    error_message = "Restoring workload IAM must keep the forced API deny without installing the return deny yet."
+  }
+}
+
+run "reject_workload_iam_restore_under_forced_deny_outside_maintenance" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                     = true
+    restore_workload_iam_under_forced_deny    = true
+    maintenance_mode                          = false
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+  }
+
+  expect_failures = [var.restore_workload_iam_under_forced_deny]
+}
+
 run "forced_failback_fence_is_off_by_default" {
   command = plan
 
@@ -5034,6 +5067,52 @@ run "fence_predns_and_primary_for_return" {
       ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
     ])
     error_message = "Both Cloud Run API policies must deny only non-GET/HEAD methods during return."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      alltrue([
+        for key in ["app", "predns"] :
+        toset([for rule in google_compute_security_policy.app[key].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+      ])
+    )
+    error_message = "After dropping the forced deny, both API policies must retain only the return deny and all four IAM grants."
+  }
+}
+
+run "overlap_forced_and_method_specific_api_denies" {
+  command = plan
+
+  variables {
+    predns_hostname                        = "preflight.snowman.example.org"
+    predns_iap_access_members              = ["user:snowman-canary@example.org"]
+    predns_iap_audience                    = "/projects/123456789012/global/backendServices/987654325"
+    api_rate_limit                         = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                  = true
+    restore_workload_iam_under_forced_deny = true
+    return_api_read_only                   = true
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      alltrue([
+        for key in ["app", "predns"] :
+        toset([for rule in google_compute_security_policy.app[key].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10]) &&
+        try(one([
+          for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
+          if rule.priority == 10
+        ]), null) == "request.method != 'GET' && request.method != 'HEAD'"
+      ])
+    )
+    error_message = "Installing the return deny must retain the forced deny and restored IAM on both API hosts."
   }
 }
 

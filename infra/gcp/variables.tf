@@ -140,6 +140,18 @@ variable "cloud_sql_failback_fence" {
   nullable    = false
 }
 
+variable "restore_workload_iam_under_forced_deny" {
+  description = "Restore workload Cloud SQL IAM for a verified maintenance return while keeping the forced API deny active."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.restore_workload_iam_under_forced_deny || (var.forced_failback_fence && !var.cloud_sql_failback_fence && var.maintenance_mode && !var.quartz_enabled)
+    error_message = "Restore workload IAM under the forced deny only with the forced API fence active, the SQL-only fence cleared, and Cloud Run in maintenance with Quartz off."
+  }
+}
+
 variable "return_api_read_only" {
   description = "Deny non-GET/HEAD requests on both Cloud Run API backends during the return from DC."
   type        = bool
