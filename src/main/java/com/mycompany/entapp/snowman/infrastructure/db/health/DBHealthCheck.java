@@ -37,7 +37,7 @@ public class DBHealthCheck extends AbstractJDBCDao {
             }
 
         } catch (SQLException e) {
-            LOG.error("{}", e);
+            LOG.error("Database health query failed");
         } finally {
             try {
                 if (connection != null) {
@@ -49,7 +49,7 @@ public class DBHealthCheck extends AbstractJDBCDao {
                 }
 
             } catch (SQLException e) {
-                LOG.error("{}", e);
+                LOG.error("Database health query cleanup failed");
             }
         }
 

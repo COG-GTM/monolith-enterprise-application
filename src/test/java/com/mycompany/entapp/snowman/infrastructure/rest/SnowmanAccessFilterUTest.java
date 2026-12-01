@@ -1,0 +1,140 @@
+package com.mycompany.entapp.snowman.infrastructure.rest;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.servlet.FilterHolder;
+import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.eclipse.jetty.servlet.ServletHolder;
+import org.junit.Test;
+
+import javax.servlet.DispatcherType;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Scanner;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+
+import static org.junit.Assert.*;
+
+public class SnowmanAccessFilterUTest {
+
+    private static final String CANARY = "synthetic-private-canary";
+
+    @Test
+    public void verifierRejectsUnsignedAndWrongAudienceTokensBeforeFetchingKeys() throws Exception {
+        SnowmanAccessFilter.TokenVerifier verifier = SnowmanAccessFilter.googleVerifier("https://app.invalid");
+        String payload = encode("{\"aud\":\"https://app.invalid\",\"sub\":\"1001\",\"iat\":1,\"exp\":2}");
+        assertNull(verifier.verify(encode("{\"alg\":\"none\"}") + "." + payload + ".eA"));
+        assertNull(verifier.verify(encode("{\"alg\":\"RS256\"}") + "." +
+            encode("{\"aud\":\"https://wrong.invalid\",\"sub\":\"1001\",\"iat\":1,\"exp\":2}") + ".eA"));
+        assertNull(verifier.verify("invalid"));
+    }
+
+    @Test
+    public void protectsRoutesAndAuditsWithoutLeakingRequestOrExceptionData() throws Exception {
+        Logger logger = Logger.getLogger(SnowmanAccessFilter.class.getName());
+        StringBuilder audit = new StringBuilder();
+        Handler capture = new Handler() {
+            @Override public void publish(LogRecord record) {
+                assertNull(record.getThrown());
+                audit.append(record.getMessage()).append('\n');
+            }
+            @Override public void flush() { }
+            @Override public void close() { }
+        };
+        logger.addHandler(capture);
+        Server server = new Server(0);
+        try {
+            ServletContextHandler app = new ServletContextHandler();
+            app.setContextPath("/");
+            app.setErrorHandler(new SnowmanErrorHandler());
+            app.addFilter(new FilterHolder(new SnowmanAccessFilter(token -> {
+                switch (token) {
+                    case "operator.test.token": return "1001";
+                    case "admin.test.token": return "1002";
+                    case "unknown.test.token": return "1003";
+                    case "unavailable.test.token": throw new IOException(CANARY);
+                    default: return null;
+                }
+            }, Collections.singleton("1001"), Collections.singleton("1002"))), "/*",
+                EnumSet.of(DispatcherType.REQUEST));
+            app.addServlet(new ServletHolder(new HttpServlet() {
+                @Override
+                protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+                    if (request.getRequestURI().equals("/user/1")) {
+                        UserResource user = new UserResource();
+                        user.setUserId(1);
+                        user.setUsername("demo");
+                        user.setPassword(CANARY);
+                        user.setEmail(CANARY);
+                        new ObjectMapper().writeValue(response.getWriter(), user);
+                    } else if (request.getRequestURI().equals("/user/error")) {
+                        throw new IllegalStateException(CANARY);
+                    } else if (!request.getRequestURI().equals("/health")) {
+                        response.sendError(400, CANARY);
+                    }
+                }
+            }), "/*");
+            server.setHandler(app);
+            server.start();
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            assertResponse(port, "/health", null, 401);
+            assertResponse(port, "/health", "unavailable.test.token", 503);
+            assertResponse(port, "/health", "unknown.test.token", 403);
+            assertResponse(port, "/health", "operator.test.token", 200);
+            assertResponse(port, "/user/1", "operator.test.token", 403);
+            assertResponse(port, "/cache/example/clear", "operator.test.token", 403);
+            assertResponse(port, "/project/1/delete", "operator.test.token", 403);
+            assertResponse(port, "/user/1", "admin.test.token", 200);
+            assertResponse(port, "/user/error", "admin.test.token", 500);
+            assertResponse(port, "/not-a-route/" + CANARY, "admin.test.token", 400);
+        } finally {
+            server.stop();
+            logger.removeHandler(capture);
+        }
+        String logs = audit.toString();
+        assertTrue(logs.contains("action=user_admin subject=1001 outcome=denied status=403"));
+        assertTrue(logs.contains("action=user_admin subject=1002 outcome=completed status=200"));
+        assertTrue(logs.contains("action=user_admin subject=1002 outcome=failed status=500"));
+        assertFalse(logs.contains(CANARY));
+        assertFalse(logs.contains(".test.token"));
+    }
+
+    private static void assertResponse(int port, String path, String token, int status) throws Exception {
+        HttpURLConnection request = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
+        request.setConnectTimeout(5000);
+        request.setReadTimeout(5000);
+        if (token != null) {
+            request.setRequestProperty("Authorization", "Bearer " + token);
+        }
+        try {
+            assertEquals(status, request.getResponseCode());
+            assertTrue(request.getHeaderField("Cache-Control").contains("no-store"));
+            try (Scanner stream = new Scanner(status >= 400 ? request.getErrorStream() : request.getInputStream(), "UTF-8")) {
+                String body = stream.useDelimiter("\\A").hasNext() ? stream.next() : "";
+                assertFalse(body.contains(CANARY));
+                if (status == 200 && "/user/1".equals(path)) {
+                    assertEquals(new ObjectMapper().readTree("{\"username\":\"demo\",\"userId\":1}"),
+                        new ObjectMapper().readTree(body));
+                }
+            }
+        } finally {
+            request.disconnect();
+        }
+    }
+
+    private static String encode(String json) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    }
+}

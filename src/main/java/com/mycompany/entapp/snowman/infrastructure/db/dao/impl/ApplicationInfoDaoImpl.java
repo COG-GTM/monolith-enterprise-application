@@ -50,7 +50,7 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
             }
 
         } catch (SQLException e) {
-            LOG.error("{}", e);
+            LOG.error("Application info query failed");
         } finally {
             try {
                 if (connection != null) {
@@ -61,7 +61,7 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
                     stmt.close();
                 }
             } catch (SQLException e) {
-                LOG.error("{}", e);
+                LOG.error("Application info query cleanup failed");
             }
          }
 

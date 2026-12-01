@@ -129,11 +129,19 @@ to execute them in order to 'patch' up the database.
 
 To run, execute the maven liquibase plugin by...
 
-Running update patches:
+Running shared schema updates (no demo accounts or sample business data):
 
 ```xml
 mvn liquibase:update
 ```
+
+For a disposable local database only, explicitly select
+`-Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml`
+to include the legacy fixtures. Do not use this changelog in staging or pilot.
+
+The servlet requires authenticated, role-authorized requests. See the
+[pilot access runbook](docs/migration/ab-660-access-verification.md) for caller
+roles, user response changes, and how to validate private ingress.
 
 And to rollback those particular patches:
 

@@ -28,7 +28,7 @@ public abstract class AbstractJDBCDao {
         try {
             Class.forName("com.mysql.jdbc.Driver");
         } catch (ClassNotFoundException e) {
-            LOG.error("{}", e); // TODO should throw a business exception back up
+            LOG.error("JDBC driver unavailable");
         }
     }
 
@@ -37,7 +37,7 @@ public abstract class AbstractJDBCDao {
         try {
             connection = DriverManager.getConnection(DATABASE_CONNECTION_URL, DATABASE_USERNAME, DATABASE_PASSWORD);
         } catch (SQLException e) {
-            LOG.error("{}", e); // TODO should throw a business exception back up
+            LOG.error("JDBC connection failed");
         }
 
         return connection;
