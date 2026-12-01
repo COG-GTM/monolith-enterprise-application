@@ -28,9 +28,9 @@ dedicated same-project runtime identity supplied through the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
 identity access only to exact `/app/info` on the main IAP backend and on the
 optional DC verification backend, where Cloud Armor allows only GET on that
-path. The main monitor targets the main API hostname; with DC verification
-configured, a second monitor uses the same source and identity to check the
-DC hostname without paging.
+path. The main monitor targets the main API hostname. Terraform requires
+both probe inputs to configure DC verification, which adds a second monitor
+using the same source and identity to check the DC hostname without paging.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
