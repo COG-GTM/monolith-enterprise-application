@@ -49,8 +49,12 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
 
     static Database database(Map<String, String> env) {
         String url = required(env, "JDBC_URL");
-        if (!url.startsWith("jdbc:mysql:") || url.length() == "jdbc:mysql:".length()) {
-            throw new InvalidSetting("JDBC_URL must be a MySQL JDBC URL");
+        if (!url.startsWith("jdbc:mysql://")) {
+            throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
+        }
+        URI endpoint = uri("JDBC_URL", url.substring("jdbc:".length()));
+        if (endpoint.getHost() == null || endpoint.getUserInfo() != null || endpoint.getFragment() != null) {
+            throw new InvalidSetting("JDBC_URL must use jdbc:mysql:// with a host");
         }
         return new Database(url, required(env, "JDBC_USERNAME"), required(env, "JDBC_PASSWORD"));
     }

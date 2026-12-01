@@ -46,6 +46,19 @@ public class RuntimeSettingsTest {
     }
 
     @Test
+    public void jdbcUrlRequiresMySqlHost() {
+        var env = new HashMap<>(SETTINGS);
+        for (String url : new String[]{"jdbc:mysql:invalid", "jdbc:mysql:///snowman", "jdbc:postgresql://db/snowman"}) {
+            env.put("JDBC_URL", url);
+            var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.database(env));
+            assertEquals("JDBC_URL must use jdbc:mysql:// with a host", error.getMessage());
+        }
+        String url = "jdbc:mysql://[::1]:3306/snowman?connectTimeout=2000&sslMode=REQUIRED";
+        env.put("JDBC_URL", url);
+        assertEquals(url, RuntimeSettings.database(env).url());
+    }
+
+    @Test
     public void clientUrlAndSchedulerArePassedToSpring() {
         var env = new HashMap<>(SETTINGS);
         env.put("SNOWMAN_SCHEDULER_ENABLED", "false");

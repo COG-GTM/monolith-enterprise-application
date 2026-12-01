@@ -95,6 +95,9 @@ printf 'Missing config: %s\n' "$output"
 require_exit 2 docker run --rm -e PORT=0 "$image"
 [[ "$output" == 'Configuration error: PORT (or -Dport) must be an integer from 1 to 65535' ]]
 printf 'Invalid port: %s\n' "$output"
+require_exit 2 docker run --rm -e JDBC_URL=jdbc:mysql:invalid "$image"
+[[ "$output" == 'Configuration error: JDBC_URL must use jdbc:mysql:// with a host' ]]
+printf 'Invalid JDBC URL: %s\n' "$output"
 [[ "$(docker run --rm --entrypoint id "$image" -u)" == 10001 ]]
 docker image inspect -f 'Image: {{.Size}} bytes; user {{.Config.User}}' "$image"
 docker run --rm --entrypoint java "$image" -version
