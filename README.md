@@ -609,12 +609,20 @@ Roll back changeset 007 in this order:
    `MAINTENANCE_MODE=true` and confirm no upgraded normal-mode instance
    remains. Pausing writes alone is not enough: both the upgraded
    `findUser` and the database-backed health probe read `user.iap_subject`.
-2. Only then roll back 007. If no user has a subject binding, the rollback
-   removes `user.iap_subject` and its unique index, so the original 004 seed
-   inserts can run again. If any binding exists, 007 retains the column,
+2. With writes still frozen, record the binding count before rolling back:
+
+   ```sql
+   SELECT COUNT(iap_subject) AS binding_count FROM `user`;
+   ```
+
+   Then roll back 007. If the count is zero, the rollback removes
+   `user.iap_subject` and its unique index. If any binding exists, 007 retains the column,
    index, and bindings; Liquibase marks 007 as ran when reapplied to that
    retained schema. Both paths keep the wider email column.
-3. Verify the resulting schema before reopening traffic. If the column was
+3. Verify the resulting schema and unchanged binding count before reopening
+   traffic. If the column remains, rerun the count and compare it to the
+   recorded value. If the column is absent, confirm the original count was
+   zero and the unique index is also absent. If the column was
    removed, an upgraded instance left in maintenance still rejects
    application requests and its `/health` and `/health/` are expected to
    return 503 after the one-second health cache expires. Reopen only on a
