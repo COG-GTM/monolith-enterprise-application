@@ -15,10 +15,13 @@ import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +45,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -53,6 +60,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_RETRIES = 3;
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
+    private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
     private static final ObjectMapper UPSTREAM_PROJECT_MAPPER = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -67,6 +75,23 @@ public class ClientServiceImpl implements ClientService {
 
     @Autowired
     private ClientRepository clientRepository;
+
+    private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(0, DEFAULT_DB_LOOKUP_WORKERS, 30,
+        TimeUnit.SECONDS, new SynchronousQueue<>(), task -> {
+            Thread worker = new Thread(task, "snowman-client-lookup");
+            worker.setDaemon(true);
+            return worker;
+        });
+
+    @Value("${jdbc.maximumPoolSize:10}")
+    void setLookupWorkers(int maximumPoolSize) {
+        clientLookups.setMaximumPoolSize(maximumPoolSize);
+    }
+
+    @PreDestroy
+    void stopClientLookups() {
+        clientLookups.shutdownNow();
+    }
 
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
     void setProjectsUrl(String projectsUrl) {
@@ -112,7 +137,7 @@ public class ClientServiceImpl implements ClientService {
     @Override
     public Client getClient(int clientId) {
         long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
-        Client client = clientRepository.getClient(clientId);
+        Client client = lookupClient(clientId, deadline);
 
         LOG.info("Retrieved client: {}", client);
 
@@ -125,6 +150,33 @@ public class ClientServiceImpl implements ClientService {
         }
 
         return client;
+    }
+
+    private Client lookupClient(int clientId, long deadline) {
+        Future<Client> lookup;
+        try {
+            lookup = clientLookups.submit(() -> clientRepository.getClient(clientId));
+        } catch (RejectedExecutionException e) {
+            throw new TransientDataAccessResourceException("Client database lookup capacity exhausted", e);
+        }
+        try {
+            return lookup.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            lookup.cancel(true);
+            throw new QueryTimeoutException("Client database lookup exceeded its deadline", e);
+        } catch (InterruptedException e) {
+            lookup.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new TransientDataAccessResourceException("Client database lookup interrupted", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) {
+                throw failure;
+            }
+            if (e.getCause() instanceof Error failure) {
+                throw failure;
+            }
+            throw new TransientDataAccessResourceException("Client database lookup failed", e.getCause());
+        }
     }
 
     private static URI projectUri(String projectsUrl, int clientId) {

@@ -13,6 +13,9 @@ public class SensitiveLoggingFilter extends TurboFilter {
         String name = logger.getName();
         if (!level.isGreaterOrEqual(Level.INFO)
                 && (isLoggerIn(name, "org.springframework.web") || isLoggerIn(name, "org.eclipse.jetty")
+                    || isLoggerIn(name, "org.springframework.jdbc.core.StatementCreatorUtils")
+                    || isLoggerIn(name, "org.hibernate.type.descriptor.sql")
+                    || isLoggerIn(name, "org.hibernate.orm.jdbc.bind")
                     || name.equals("com.zaxxer.hikari.HikariConfig"))) {
             return FilterReply.DENY;
         }

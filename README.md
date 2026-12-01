@@ -315,6 +315,14 @@ to be dedicated to Snowman, in foreign-key dependency order.
 
 The six-second client lookup budget starts before the database read, so the
 client-system call and any backoff use only the time left after the read.
+To leave time for the database read, pool acquisition is capped at 3000 ms:
+`JDBC_CONNECTION_TIMEOUT_MS` can set a shorter Hikari timeout, but a higher
+value or zero uses the 3000 ms cap. A checkout timeout fails the lookup
+without calling client-system.
+The caller also stops waiting at the six-second deadline, including if a
+transaction stalls while starting or committing. The app interrupts the
+read-only lookup; if JDBC is still blocked, the driver timeout limits
+cleanup. The lookup workers are limited to the JDBC pool size.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
@@ -354,9 +362,12 @@ Quartz does not wait for running jobs. If cleanup stalls, for example on an
 unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
 within Cloud Run's 10-second shutdown window.
 
-Before the maintenance restart, verify that Liquibase changeset 007 is applied
-on DC MySQL. Run this read-only check against the DC application schema; it
-must return one row. If it does not, resolve the migration before cutover:
+Before the DMS full dump starts and before deploying the hardened build on
+DC, apply the Liquibase changesets on DC MySQL, including Quartz (006) and
+`user.iap_subject` (007), and backfill `user.iap_subject` for verified owner
+mappings as described below. DMS copies the schema, Liquibase changelog, and
+backfilled rows to Cloud SQL. Before the maintenance restart, run this
+read-only check against the DC application schema. It must return one row:
 
 ```sql
 SELECT COLUMN_NAME
@@ -365,8 +376,14 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'user' AND COLUMN_NAME = 'iap_subject';
 ```
 
-After the cutover DNS change, restart the DC app with `MAINTENANCE_MODE=true`
-and keep it listening until the old DNS TTL has expired. All routes except
+Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
+restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
+instances have drained, DC rejects application writes, and DMS has caught
+up through the last DC write. After promotion and before switching DNS,
+follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+to require **no pending changesets** from `liquibase status` on the promoted
+database and record the approved image digest. Keep DC in maintenance and
+listening until the old DNS TTL expires after the switch. All routes except
 `/health` (also `/health/`) return HTTP 503 with `{"status":"DRAINED"}` and
 `Retry-After: 60` for requests without a password query parameter.
 `GET /health` still uses the normal read-only database probe and returns 200
@@ -484,6 +501,9 @@ does not reschedule an already registered trigger.
 `QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
 The flag is read when each instance starts; deploying a new revision does not
 stop Quartz on older revisions. During failback:
+
+Pause CI and manual Liquibase runs against Cloud SQL before starting and
+keep them paused through the traffic shift.
 
 1. Deploy a Cloud Run revision with `MAINTENANCE_MODE=true` and
    `QUARTZ_ENABLED=false`. Health stays available, but ordinary API requests
