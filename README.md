@@ -132,12 +132,13 @@ and is never uploaded as a release artifact.
 For every production release, the approver must set
 `APPROVED_LIQUIBASE_DIGEST` in the protected GitHub `production` environment.
 For the first cutover, use the digest of the image that passed
-`liquibase status` with no pending changesets against the promoted DMS database.
-Stop the cutover if status fails or anything is pending; do not run `update`.
-A clean status does not validate the Quartz schema. The approved image must
-include #89's changeset 008 that runs on every `liquibase update`. After
-promotion, require the job's `update` to pass before rolling out the app
-or unfreezing writes.
+`liquibase status --verbose` against the promoted DMS database with no pending
+changesets except repeatable Quartz validation (008), which is expected to be
+listed. Stop the cutover if status fails or lists any other changeset.
+Status does not validate the Quartz schema. This gate requires the #90
+container changes carrying #89 `45938be`, which makes 008 run on every
+`liquibase update`. After promotion, require the job's `update` to pass
+before rolling out the app or unfreezing writes.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service
@@ -434,8 +435,9 @@ Before stopping DMS replication, promoting Cloud SQL, or changing DNS,
 restart the DC app with `MAINTENANCE_MODE=true`. Confirm the writable
 instances have drained, DC rejects application writes, and DMS has caught
 up through the last DC write. While forward replication is still active,
-run `liquibase status` against the DMS destination with a read-only account.
-Do not promote unless it shows **no pending changesets**. After promotion
+run `liquibase status --verbose` against the DMS destination with a read-only
+account. Do not promote unless repeatable 008 is the only pending changeset.
+After promotion
 and before switching DNS, repeat the status check and record the exact image
 digest as `APPROVED_LIQUIBASE_DIGEST` in the protected production environment;
 follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)

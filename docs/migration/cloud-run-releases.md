@@ -163,16 +163,19 @@ required ingress through GCP policy.
    set up and verify a read-only account with read access to both replicated
    tables: `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK`.
    Once DC writes are frozen and DMS has caught up, use that account to run
-   `liquibase status` from the candidate image against the DMS destination.
-   This only checks for pending changesets; it does not run the Quartz
-   validation in changeset 008. Keep forward replication active: do not
-   promote if status fails or shows pending changesets. After promotion,
+   `liquibase status --verbose` from the candidate image against the DMS
+   destination. This only checks for pending changesets; it does not run the
+   Quartz validation in changeset 008. Liquibase lists repeatable 008 as
+   pending even when DMS has copied its execution history. Keep forward
+   replication active: do not promote unless status succeeds and lists only
+   repeatable 008. After promotion,
    follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
-   repeat `liquibase status` against the promoted database and require
-   **no pending changesets** again.
-   If either check fails or anything is pending, stop the cutover;
+   repeat `liquibase status --verbose` against the promoted database and
+   require the same result.
+   If either check fails, does not list repeatable 008, or lists any other
+   changeset, stop the cutover;
    do not run `update`. Before approving the deployment, the approver records
-   the digest of the exact image that produced the clean status output in
+   the digest of the exact image that passed the post-promotion status check in
    `APPROVED_LIQUIBASE_DIGEST`. The workflow token cannot verify which scope
    supplied the value. Before approving production, have a GitHub admin
    confirm the variable exists in the protected `production` environment
@@ -182,8 +185,8 @@ required ingress through GCP policy.
    every production release and update it when the approved image changes.
    A missing, malformed, or mismatched digest blocks both the Liquibase job
    update and execution. For the first cutover, use an image that includes
-   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml).
-   Even with no pending changesets, the approved digest must pass the
+   [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/45938bed22f017b4d96009269f6b958a7e16edb8/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
+   which requires the #90 head carrying #89 `45938be`. The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
    CI waits for the job to succeed before updating the app by digest.
    If the job fails, stop the cutover and keep writes frozen. A release

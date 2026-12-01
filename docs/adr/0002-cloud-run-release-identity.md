@@ -28,13 +28,14 @@ production environment approval gate is passed.
 Every production release must match the Liquibase image digest in the protected
 `production` environment's `APPROVED_LIQUIBASE_DIGEST` before updating or
 executing the job. For the first cutover, require a read-only
-`liquibase status` against the DMS destination to show no pending changesets
-before stopping forward replication or promoting. After promotion, repeat
-the check; the approver records the digest of the exact image that showed
-no pending changesets against the promoted database. Neither status check
-runs the Quartz validation in changeset 008. If either check fails or
-anything is pending, stop the cutover without running `update`. Otherwise,
-run `update` with the approved digest containing #89's repeatable 008.
+`liquibase status --verbose` against the DMS destination before stopping
+forward replication or promoting. Repeatable Quartz validation (008) is
+expected to be listed even if already applied; no other changeset may be
+pending. After promotion, repeat the check; the approver records the digest
+of the exact image that passed against the promoted database. Neither status
+check runs 008. If either check fails or lists anything other than repeatable
+008, stop the cutover without running `update`. This gate requires the #90
+head carrying #89 `45938be`. Run `update` with the approved digest.
 It must succeed against the promoted database before app rollout or
 unfreezing writes.
 
