@@ -924,7 +924,12 @@ probes, never evidence of health.
    only from approved write-canary principals. After DNS, require a
    successful primary Cloud Run IAP read per reader, including each
    migrated DC reader, using a signed-in `GET /user/{id}` for user rows.
-   End the announced read outage only after those checks pass.
+   End the announced read outage only after those per-reader checks pass
+   and each recorded DNS64 client network passes the signed-in NAT64
+   probe below, unless "no DNS64 clients" was recorded. The NAT64 probe
+   must return the expected authorized record from a connected peer
+   matching a validated synthesized AAAA answer; IPv4 and proxied
+   successes do not count.
    Move verified writer replacements to the primary Cloud Run IAP hostname
    at cutover. Require signed-in or approved programmatic IAP credentials
    and any endpoint-specific authorization. Cloud Run requires a verified JWT

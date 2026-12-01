@@ -660,7 +660,10 @@ Signed `/employee` create and update still return the pre-existing HTTP
 Announce the planned read outage to migrated DC verification-hostname
 readers before the freeze. It starts when that endpoint enters maintenance
 at the freeze and ends only after production DNS moves and affected readers
-verify signed-in reads on the primary Cloud Run API. At the DNS move,
+verify signed-in reads on the primary Cloud Run API, including a passing
+authorized NAT64 read from every recorded DNS64 client network unless
+"no DNS64 clients" was recorded. An IPv4 or proxied read does not satisfy
+that NAT64 gate. At the DNS move,
 replace the primary A record with Terraform's `load_balancer_ip` IPv4
 and remove legacy AAAA records. Before sending IAP credentials to the
 DNS-resolved primary hostname, require the load balancer's IPv4 as the
