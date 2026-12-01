@@ -405,9 +405,15 @@ def main():
                           "VALUES ('Smoke', 'Employee', 3); SELECT LAST_INSERT_ID()"))
     with clean_up_row("employee", f"id = {employee_id}"):
         employee_form = {"firstName": "Smoke", "secondName": "Employee", "role": "Software Developer"}
-        expect("POST", "/employee/create", 500, form=employee_form)
-        expect("POST", "/employee/update", 500, form={**employee_form, "employeeId": employee_id})
-        expect("DELETE", f"/employee/{employee_id}/delete", 200)
+        update_form = {**employee_form, "employeeId": employee_id}
+        employee_path = f"/employee/{employee_id}"
+        expect("POST", "/employee/create", 401, form=employee_form)
+        expect("POST", "/employee/create", 500, form=employee_form, assertion=writer)
+        expect("POST", "/employee/update", 401, form=update_form)
+        expect("POST", "/employee/update", 500, form=update_form, assertion=writer)
+        expect("DELETE", f"{employee_path}/delete", 401)
+        expect("GET", employee_path, 200)
+        expect("DELETE", f"{employee_path}/delete", 200, assertion=writer)
         expect_deleted("employee", employee_id)
 
     project = json.loads(expect("GET", "/project/1", 200))
