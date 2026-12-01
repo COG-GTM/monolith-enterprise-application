@@ -1253,6 +1253,89 @@ run "reject_open_api_before_reverse_replication_is_verified" {
   expect_failures = [var.maintenance_mode]
 }
 
+run "cloud_run_only_pitr_keeps_public_health_and_restores_iam_under_forced_deny" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only                    = true
+    api_rate_limit                         = { count = 1200, interval_sec = 60 }
+    forced_failback_fence                  = true
+    restore_workload_iam_under_forced_deny = true
+    return_api_read_only                   = true
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.public) == 1 &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([0, 10])
+    )
+    error_message = "Cloud Run-only PITR must keep public health available and permit maintenance IAM restoration with both API denies live."
+  }
+}
+
+run "cloud_run_only_pitr_can_enable_quartz_without_dc_attestation" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only  = true
+    api_rate_limit       = { count = 1200, interval_sec = 60 }
+    return_api_read_only = true
+    maintenance_mode     = false
+    quartz_enabled       = true
+  }
+
+  assert {
+    condition = (
+      tomap({ for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.name => env.value if contains(["MAINTENANCE_MODE", "QUARTZ_ENABLED"], env.name)
+      }) == tomap({ MAINTENANCE_MODE = "false", QUARTZ_ENABLED = "true" }) &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    )
+    error_message = "Cloud Run-only PITR must allow the normal Quartz configuration while DC replication is unattested and writes remain fenced during verification."
+  }
+}
+
+run "cloud_run_only_pitr_blocks_dc_routing" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only                       = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      route_health        = true
+      route_api           = true
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
+run "cloud_run_only_pitr_blocks_targeted_planned_failback_fence" {
+  command = plan
+
+  variables {
+    pitr_cloud_run_only      = true
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+    cloud_sql_failback_fence = true
+  }
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  expect_failures = [var.cloud_sql_failback_fence]
+}
+
 run "enable_cloud_run_after_reverse_replication_is_verified" {
   command = plan
 

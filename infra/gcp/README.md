@@ -2292,18 +2292,24 @@ name, so it does not require Terraform adoption.
 
 For PITR during the rollback window, pause routine writers and CI, and
 confirm in-flight deployments and Liquibase executions have finished.
-Before changing any maintenance inputs, verify the read-only DC health
+Before changing any maintenance inputs, test the read-only DC health
 listener as in [DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
-If public health is not already there, set only `dc_failback.route_health
-= true` and keep `dc_failback.route_api = false`. Save and inspect a
-separate plan; approve only exact `/health` routing and its URL-map
-tests. Reject any Cloud Run service or revision change. Apply only the
-reviewed plan, then confirm public `GET /health` returns HTTP 200 with
-`status: UP` and correlates to a fresh DC listener log entry. Stop if
-the plan or live check fails.
+If the listener is healthy and public health is not already there, set only
+`dc_failback.route_health = true` and keep `dc_failback.route_api = false`.
+Save and inspect a separate plan; approve only exact `/health` routing and
+its URL-map tests. Reject any Cloud Run service or revision change. Apply
+only the reviewed plan, then confirm public `GET /health` returns HTTP 200
+with `status: UP` and correlates to a fresh DC listener log entry. Stop if
+the plan or live check fails; do not proceed on an unverified DC route.
 
-Only after verifying public health on DC, set the recovery Terraform
-inputs `maintenance_mode = true` and `quartz_enabled = false` before clearing
+If the read-only DC listener itself cannot serve healthy `/health` (for
+example, a destructive schema change already replicated), record the
+failure and take the [Cloud Run-only branch](#recover-when-dc-cannot-serve-health).
+Complete its step 1 before continuing here. Do not route public health
+to the failed listener.
+
+Only after verifying public health on DC or selecting that branch, set
+`maintenance_mode = true` and `quartz_enabled = false` before clearing
 `cutover_reverse_replication_verified` and setting
 `cutover_reverse_replication_instance_name = null` before changing
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
@@ -2325,6 +2331,10 @@ changes that depend on those grants. Repoint both connectors. Before
 serving traffic, verify and pin a new Cloud Run maintenance revision with
 Quartz off that targets the restored instance, and verify both workloads
 can connect and log in there.
+
+If using the Cloud Run-only branch, continue at
+[Recover when DC cannot serve health, step 2](#recover-when-dc-cannot-serve-health)
+instead of rebuilding DC reverse replication now.
 
 Before any reseed or channel reset, stop the DC reverse-replication channel
 and confirm it is idle: both replication threads must be stopped, no
@@ -2374,6 +2384,51 @@ Verify the exact revision, database target and Quartz startup through the
 restricted tag and pinned verifier. Pin 100% of Cloud Run traffic to that
 verified non-maintenance revision by name, clean up the tag and verifier
 access, and move public health to Cloud Run. Do not switch the API to DC.
+
+#### Recover when DC cannot serve health
+
+1. Before the shared maintenance, forced-deny, and IAM adoption steps
+   above, keep both public routes on Cloud Run and set
+   `pitr_cloud_run_only = true`. Keep `return_tag_access = "disabled"`
+   and the default Cloud Run URL disabled; skip private tag verification.
+   Keep the rollback window open and the reverse-replication attestation
+   cleared after adoption. Confirm DC is isolated from writes and Quartz
+   is stopped; do not enable its scheduler or reseed it as part of this
+   branch. Record that DC failback is unavailable, then perform the
+   shared maintenance, forced-deny, and IAM adoption steps above.
+2. After adoption, keep the verified Quartz-off maintenance revision
+   pinned with the priority-0 deny live. Public `GET /health` on the
+   primary hostname must report `UP` and that exact Cloud Run revision.
+   A signed primary API GET must still be denied with HTTP 502.
+   Follow steps 3 and 4 of
+   [post-retirement PITR](#recover-with-pitr-after-dc-retirement) to
+   account for valid post-restore commits and drain former-primary Quartz
+   revisions. Use any available DC evidence without overwriting DC.
+   Do not set `reverse_replica_retired` or perform the retirement path's
+   IAM restore. Workload IAM was already restored under the forced deny.
+3. Install and verify the priority-10 write deny in
+   [API fence handoff](#hand-off-the-cloud-run-api-fence) step 2 with
+   priority 0 still live. Stage the approved normal-mode revision with
+   `gcloud run services update --no-traffic` as in the
+   [return candidate rollout](#return-traffic-to-cloud-run), but without
+   a tag. Pin it by name as in step 5 of post-retirement PITR, retaining
+   priority 0. Leave Terraform in maintenance with Quartz off until
+   removing the forced deny, as required by IAM restoration mode.
+   Verify the exact serving revision, Cloud SQL target, public health and
+   Quartz check-ins. Only then remove priority 0 in the separate handoff
+   step 3, leaving the verified priority-10 deny in place. In that plan
+   set `maintenance_mode = false` and `quartz_enabled = true` to match
+   the serving revision; the plan must not change the service or create
+   a revision. Run the
+   primary-host PITR canaries below. Do not send writes to pre-DNS.
+4. When Cloud Run resumes normal traffic, leave `pitr_cloud_run_only`
+   enabled. DC failback remains unavailable. Before restoring it, repair
+   DC, schedule a separate freeze, and pause writers and CI again. Return
+   Cloud Run to maintenance with Quartz off, drain its schedulers, and
+   rebuild and re-attest DC reverse replication from the current Cloud SQL
+   primary using the fresh boundary, marker GTIDs, zero-lag and Quartz
+   checks above. Clear `pitr_cloud_run_only` only after those checks pass
+   and the fresh attestation names the current instance.
 
 #### Verify PITR recovery on the primary hostname
 
