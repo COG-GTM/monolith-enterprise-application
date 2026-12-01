@@ -118,7 +118,18 @@ or test real service behavior.
   and IAP access before admitting traffic. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
-  IAP service agent's invoker grant. Keep ingress restricted to internal and
+  IAP service agent's invoker grant. Before the full apply, check the effective
+  domain-restricted sharing policy:
+
+  ```sh
+  gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains \
+    --project=PROJECT_ID --effective
+  ```
+
+  The effective policy for `constraints/iam.allowedPolicyMemberDomains` must
+  permit `allUsers` or the invoker grant will fail. If sharing is restricted to
+  specific domains, obtain an approved organization-policy exception or a
+  project-level override before applying. Keep ingress restricted to internal and
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the configured hostname bypasses
   IAP. Cloud Armor allows only GET and HEAD on exact `/health` on that backend,
