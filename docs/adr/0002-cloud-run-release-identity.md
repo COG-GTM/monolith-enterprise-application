@@ -98,8 +98,11 @@ gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
 
 If that revision cannot be reused, redeploy a prior compatible image digest
 with current runtime configuration and explicitly route traffic to the resulting
-revision. Verify `/health` after switching traffic; coordinate schema rollback or
-DC failback with the approved cutover runbook.
+revision. After switching traffic, verify that the public `/health` returns
+HTTP 200 and `"status": "UP"` with the expected `revision`. For a revision
+that predates this health field, also use Cloud Run's traffic status to confirm
+the target serves 100% and confirm the load balancer is not on DC failback.
+Coordinate schema rollback or DC failback with the approved cutover runbook.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,

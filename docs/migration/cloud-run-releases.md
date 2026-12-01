@@ -75,9 +75,10 @@ does not change ingress; enforce the required ingress through GCP policy.
    changes. The release updates and executes the existing Liquibase job by
    digest, waits for it to succeed, then updates the app by digest. A release
    routes all traffic to the new revision and verifies that it is serving
-   before probing the load balancer. The post-deploy check requires HTTP 200 and JSON
-   `"status": "UP"` from the load balancer’s public `/health`. Do not run
-   releases while `/health` is routed to the DC failback backend. The check
+   before probing the load balancer. The public `/health` response must return
+   HTTP 200 with JSON `"status": "UP"` and a `revision` matching the release.
+   The app reports Cloud Run's `K_REVISION`; a healthy response from the DC
+   failback backend or a different revision cannot pass. The check
    is not a test of IAP, broker delivery or client-system connectivity. After
    the probe passes, the workflow restores latest-revision routing so future
    Terraform changes such as secret rotations can roll out. If the tested

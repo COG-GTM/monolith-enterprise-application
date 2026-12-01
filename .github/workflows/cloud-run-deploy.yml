@@ -161,17 +161,21 @@ jobs:
             ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
       - name: Smoke-test the load balancer health route
         shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
           url="https://$HEALTH_HOST/health"
           for attempt in {1..12}; do
-            if status=$(curl --silent --show-error --max-time 10 --output health.json --write-out '%{http_code}' "$url") &&
-              [[ "$status" == 200 ]] && jq --exit-status '.status == "UP"' health.json > /dev/null; then
-              echo "Load balancer health returned HTTP 200 and UP."
+            if status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+              --output health.json --write-out '%{http_code}' "$url") &&
+              [[ "$status" == 200 ]] && jq --exit-status --arg revision "$RELEASE_REVISION" \
+                '.status == "UP" and .revision == $revision' health.json > /dev/null; then
+              echo "Load balancer health returned HTTP 200 and UP for $RELEASE_REVISION."
               exit 0
             fi
             if [[ "$attempt" != 12 ]]; then sleep 10; fi
           done
-          echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP"
+          echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
           exit 1
       - name: Restore latest-revision routing after a healthy release
         shell: bash
