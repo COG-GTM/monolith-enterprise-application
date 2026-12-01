@@ -1,18 +1,19 @@
 package com.mycompany.entapp.snowman.infrastructure.db;
 
 import com.mysql.cj.conf.ConnectionUrlParser;
+import org.h2.util.StringUtils;
 
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Properties;
 import java.util.ServiceLoader;
-import java.util.regex.Pattern;
 
 public class LiquibaseJdbcDriver extends MysqlTlsDriver {
-
-    private static final Pattern URL_CREDENTIALS = Pattern.compile(
-        "//[^/?#]*@|[?&;,(]\\s*(?:user(?:name)?|password)\\s*=", Pattern.CASE_INSENSITIVE);
 
     public LiquibaseJdbcDriver() throws SQLException {
     }
@@ -24,9 +25,6 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
 
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
-        if (url != null && URL_CREDENTIALS.matcher(url).find()) {
-            rejectUrlCredentials();
-        }
         if (super.acceptsURL(url)) {
             if (hasMysqlUrlCredentials(url)) {
                 rejectUrlCredentials();
@@ -34,7 +32,37 @@ public class LiquibaseJdbcDriver extends MysqlTlsDriver {
             return super.connect(url, info);
         }
         Driver driver = findDriver(url);
-        return driver == null ? null : driver.connect(url, info);
+        if (driver == null) {
+            return null;
+        }
+        if (hasOtherUrlCredentials(url)) {
+            rejectUrlCredentials();
+        }
+        return driver.connect(url, info);
+    }
+
+    private static boolean hasOtherUrlCredentials(String url) {
+        if (url.startsWith("jdbc:h2:")) {
+            int settings = url.indexOf(';');
+            return settings >= 0 && Arrays.stream(StringUtils.arraySplit(url.substring(settings + 1), ';', false))
+                .anyMatch(option -> hasCredentialKey(option, false));
+        }
+        try {
+            URI locator = URI.create(url.substring("jdbc:".length()));
+            return locator.getRawUserInfo() != null || (locator.getRawQuery() != null
+                && Arrays.stream(locator.getRawQuery().split("&")).anyMatch(option -> hasCredentialKey(option, true)));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid JDBC_URL");
+        }
+    }
+
+    private static boolean hasCredentialKey(String option, boolean encoded) {
+        int separator = option.indexOf('=');
+        if (separator < 0) {
+            return false;
+        }
+        String key = option.substring(0, separator);
+        return isCredentialKey((encoded ? URLDecoder.decode(key, StandardCharsets.UTF_8) : key).trim());
     }
 
     private static boolean hasMysqlUrlCredentials(String url) {

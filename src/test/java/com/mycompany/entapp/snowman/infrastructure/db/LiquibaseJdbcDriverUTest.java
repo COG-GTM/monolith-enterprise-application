@@ -84,6 +84,23 @@ public class LiquibaseJdbcDriverUTest {
     }
 
     @Test
+    public void passesSessionVariablesContainingCredentialLikeTextToConnectorJ() throws Exception {
+        var driver = new LiquibaseJdbcDriver();
+        String url = "jdbc:mysql://localhost/snowman?sessionVariables=@fixture='x;user=ignored'"
+            + "&socketFactory=com.google.cloud.sql.mysql.SocketFactory";
+        try (var construction = mockConstruction(SocketFactory.class, (factory, context) ->
+                when(factory.connect(anyString(), anyInt(), any(PropertySet.class), anyInt()))
+                    .thenThrow(new IOException("Stop before contacting Cloud SQL")))) {
+            assertThrows(SQLException.class, () -> driver.connect(url, new Properties()));
+
+            var properties = ArgumentCaptor.forClass(PropertySet.class);
+            verify(construction.constructed().get(0)).connect(anyString(), anyInt(), properties.capture(), anyInt());
+            assertEquals("@fixture='x;user=ignored'",
+                properties.getValue().getStringProperty(PropertyKey.sessionVariables).getValue());
+        }
+    }
+
+    @Test
     public void rejectsCredentialsInLiquibaseUrlsBeforeConnecting() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         for (String url : new String[]{
