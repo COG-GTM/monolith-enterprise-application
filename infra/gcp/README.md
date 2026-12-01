@@ -2225,6 +2225,16 @@ check-ins newer than 22.5 seconds. Only then set
 `cloud_sql_instance_name`. Do not start a DC failback or route API traffic
 to DC before this fresh attestation. Keep fences in place if any check fails.
 
+Before production cutover, demonstrate the one-hour recovery time objective
+(RTO) with a timed staging rehearsal of this PITR path. Use a restore point
+behind the DC replica's already-applied transactions and keep DC MySQL
+read-only and fenced. Start timing at the simulated outage. Include the
+restore, adoption, verification, and reverse-replication reconciliation in
+the elapsed time. Stop only when Cloud Run serves normal traffic again, not
+when the restore or maintenance checks finish. Record the restore point,
+evidence that DC was ahead, the start and end times, and the normal-traffic
+checks. More than one hour fails the RTO and blocks production cutover.
+
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
 unaudited promotion procedure here.
