@@ -742,19 +742,19 @@ Verify the tagged revision's digest and runtime settings, revision-scoped
 startup and Quartz initialization logs, and fresh `QRTZ_SCHEDULER_STATE`
 check-ins (within 22.5 seconds) attributable only to running Quartz instances
 of that revision. Record the successful execution
-name from the verification summary (or operator-run job). Before cleanup,
-save the live execution result for the promotion helper:
+name from the verification summary (or operator-run job). Save that name
+for the promotion helper:
 
 ```sh
-run_api "https://run.googleapis.com/v2/$VERIFICATION_EXECUTION" > "$EXECUTION_JSON"
+jq -n --arg name "$VERIFICATION_EXECUTION" '{name: $name}' > "$EXECUTION_JSON"
 ```
 
-Use the `run_api` function from #86's return procedure and the full execution
-resource name reported by the verification.
-
-On success or failure, clear `return_verification_target` and remove the
-job and temporary IAM through #86's targeted cleanup. If verification fails,
-keep maintenance pinned, both DC routes unchanged, and writes frozen.
+Use the full execution resource name reported by verification. Keep the job
+and execution available until the helper checks it live and confirms the exact
+API revision has 100% traffic. If verification fails, keep maintenance pinned,
+both DC routes unchanged, and writes frozen; clear
+`return_verification_target` and remove the job and temporary IAM through
+#86's targeted cleanup.
 
 On failure remove the tag and disable private URL access. On success, keep
 `return-check` private and attached until the helper confirms the exact API
@@ -773,17 +773,18 @@ with the write block still active.
 
 Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, and `HEALTH_HOST`
 for the target. Use an operator identity that can read the backend and policy
-(`compute.backendServices.get`, `compute.securityPolicies.get`), inspect the
-service and revision, and shift traffic. Supply the approved digest and the
-execution JSON captured before cleanup:
+(`compute.backendServices.get`, `compute.securityPolicies.get`), read the
+live verifier execution (`run.executions.get`), inspect the service and
+revision, and shift traffic. Supply the approved digest and execution-name JSON:
 
 ```sh
 bash scripts/cloud-run-promote-return.sh --operator-verified \
   "$MAINTENANCE_REVISION" "$RETURN_REVISION" "$APP_DIGEST" "$EXECUTION_JSON"
 ```
 
-The helper verifies the saved successful execution targets the exact revision
-and the live revision still has the approved digest,
+The helper reads only the name from the file and fetches the exact Cloud Run
+v2 execution to verify the job, completion, success, target revision and
+stored URLs. The live revision must still have the approved digest,
 the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policy
 is enforcing the method deny. It then moves 100% to the exact verified

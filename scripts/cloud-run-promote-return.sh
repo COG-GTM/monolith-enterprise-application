@@ -70,18 +70,14 @@ target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json)
 project_number=$(jq -er '.metadata.namespace | select(type == "string" and test("^[1-9][0-9]*$"))' <<< "$service")
 job_suffix="locations/$GCP_REGION/jobs/snowman-return-verification"
-jq --slurp --exit-status --arg revision "$revision" --arg job "projects/$GCP_PROJECT_ID/$job_suffix" \
-  --arg numeric "projects/$project_number/$job_suffix" '
-    length == 1 and (.[0] |
-      def execution_of($job):
-        ($job + "/executions/") as $prefix | startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"));
-      (.name | type == "string" and (execution_of($job) or execution_of($numeric))) and
-      (.completionTime | type == "string" and length > 0) and
-      .taskCount == 1 and .succeededCount == 1 and
-      any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
-      ([.template.containers[0].env[]? | select(.name == "EXPECTED_REVISION")] |
-        length == 1 and .[0].value == $revision and .[0].valueSource == null))
-  ' -- "$receipt" > /dev/null || { echo "Require a saved successful in-VPC job execution for the exact return revision." >&2; exit 1; }
+job="projects/$GCP_PROJECT_ID/$job_suffix"
+numeric_job="projects/$project_number/$job_suffix"
+execution=$(jq -ser --arg job "$job" --arg numeric "$numeric_job" '
+    def execution_of($job):
+      ($job + "/executions/") as $prefix | startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+\\z"));
+    select(length == 1) | .[0].name |
+    select(type == "string" and (execution_of($job) or execution_of($numeric)))
+  ' -- "$receipt") || { echo "Require the saved execution name for the Snowman in-VPC verifier." >&2; exit 1; }
 
 jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintenance" '
     length == 1 and (.[0] |
@@ -93,6 +89,25 @@ jq --slurp --exit-status --arg revision "$revision" --arg maintenance "$maintena
     ([.status.traffic[] | select((.tag // "") != "")] |
       length == 1 and .[0].tag == "return-check" and .[0].revisionName == $revision and (.[0].percent // 0) == 0))
   ' <<< "$service" > /dev/null || { echo "Require the exact Ready return-check revision at zero traffic behind the maintenance pin." >&2; exit 1; }
+
+tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
+  select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
+service_url="https://${tag_url#https://return-check---}"
+token=$(gcloud auth print-access-token)
+curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
+  <<< "Authorization: Bearer $token" |
+  jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" \
+    --arg revision "$revision" --arg tag "$tag_url" --arg service "$service_url" '
+    def matches($name; $value):
+      [.template.containers[0].env[]? | select(.name == $name)] |
+        length == 1 and .[0].value == $value and .[0].valueSource == null;
+    (.name == ($job + "/executions/" + $id) or .name == ($numeric + "/executions/" + $id)) and
+    (.job == $job or .job == $numeric) and
+    (.completionTime | type == "string" and length > 0) and .taskCount == 1 and .succeededCount == 1 and
+    any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
+    matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
+  ' > /dev/null || { echo "Require a live successful verifier execution for the exact revision and URLs." >&2; exit 1; }
+unset token
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||

@@ -674,6 +674,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         script = (root / "scripts/cloud-run-promote-return.sh").read_text()
         mock = """gcloud() {
           case "$1 $2 $3" in
+            "auth print-access-token ") printf '%s\\n' mock-token ;;
             "run services describe")
               if [[ -f "$MOCK_SHIFTED.restored" ]]; then printf '%s\\n' "$MOCK_SERVICE"
               elif [[ -f "$MOCK_SHIFTED.removed" ]]; then
@@ -699,6 +700,12 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         curl() {
+          if [[ "${!#}" == "$MOCK_EXECUTION_URL" ]]; then
+            read -r auth
+            [[ "$auth" == "Authorization: Bearer mock-token" && "$MOCK_EXECUTION" != null ]] || return 1
+            printf '%s\\n' "$MOCK_EXECUTION"
+            return
+          fi
           [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
           while [[ "$1" != --output ]]; do shift; done
           if [[ -f "$MOCK_SHIFTED.removed" ]]; then
@@ -716,7 +723,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         rule = {"priority": 10, "action": "deny(502)",
                 "match": {"expr": {"expression": "request.method != 'GET' && request.method != 'HEAD'"}}}
         pin = {"revisionName": "snowman-maintenance", "percent": 100}
-        tag = {"revisionName": "snowman-return", "tag": "return-check"}
+        tag = {"revisionName": "snowman-return", "tag": "return-check",
+               "url": "https://return-check---snowman-example-uc.a.run.app"}
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
@@ -732,6 +740,11 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"backend": {}}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"completed": "CONDITION_FAILED"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_revision": "snowman-other"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verified_tag": "https://wrong.run.app"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verified_service": "https://wrong.run.app"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verified_job": "other"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"unavailable": True}),
+            ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"numeric": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"digest": "sha256:" + "b" * 64}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"default_url_disabled": "true"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"traffic": [pin]}),
@@ -741,16 +754,22 @@ class CloudRunPreflightTest(unittest.TestCase):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": overrides.get("traffic", [pin, tag])}
             annotations = {"run.googleapis.com/default-url-disabled": overrides.get("default_url_disabled", "false")}
-            receipt = {"name": VERIFIER_EXECUTION, "completionTime": "2026-01-01T00:00:00Z",
+            execution_name = VERIFIER_EXECUTION.replace("snowman-test", "1234") if overrides.get("numeric") else VERIFIER_EXECUTION
+            job = execution_name.rsplit("/executions/", 1)[0]
+            receipt = {"name": execution_name, "job": overrides.get("verified_job", job),
+                       "completionTime": "2026-01-01T00:00:00Z",
                        "taskCount": 1, "succeededCount": 1,
                        "conditions": [{"type": "Completed", "state": overrides.get("completed", "CONDITION_SUCCEEDED")}],
                        "template": {"containers": [{"env": [
-                           {"name": "EXPECTED_REVISION", "value": overrides.get("verified_revision", "snowman-return")}
+                           {"name": "EXPECTED_REVISION", "value": overrides.get("verified_revision", "snowman-return")},
+                           {"name": "TAG_URL", "value": overrides.get("verified_tag", tag["url"])},
+                           {"name": "SERVICE_URL", "value": overrides.get("verified_service",
+                                                                          "https://snowman-example-uc.a.run.app")},
                        ]}]}}
             with (self.subTest(ready=ready, health_revision=health_revision, signal=signal, signal_stage=signal_stage,
                                overrides=overrides), tempfile.TemporaryDirectory() as temp):
                 receipt_path = Path(temp) / "receipt"
-                receipt_path.write_text(json.dumps(receipt))
+                receipt_path.write_text(json.dumps({"name": execution_name, "succeededCount": 1}))
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--operator-verified",
                      "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
@@ -759,6 +778,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
                                                      "status": status}),
                          "MOCK_IMAGE_DIGEST": overrides.get("digest", APP_DIGEST),
+                         "MOCK_EXECUTION_URL": "https://run.googleapis.com/v2/" + execution_name,
+                         "MOCK_EXECUTION": json.dumps(None if overrides.get("unavailable") else receipt),
                          "MOCK_BACKEND": json.dumps(overrides.get(
                              "backend", {"securityPolicy": "projects/snowman-test/global/securityPolicies/snowman"})),
                          "MOCK_POLICY": json.dumps({"rules": overrides.get("rules", [rule])}),
