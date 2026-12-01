@@ -608,6 +608,7 @@ run "bootstrap_without_broker_secret_versions" {
       google_secret_manager_secret.app,
       google_sql_database_instance.snowman,
       google_service_account.run,
+      google_project_iam_member.cloud_sql,
       google_project_iam_audit_config.data_access,
       google_compute_subnetwork.run,
       google_compute_network_peering_routes_config.private_services,
@@ -625,9 +626,33 @@ run "bootstrap_without_broker_secret_versions" {
     }
   }
 
+  override_resource {
+    target          = google_service_account.run["app"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+
   assert {
     condition     = length(google_secret_manager_secret.app) == 2
     error_message = "Bootstrap must create both secret containers before their versions exist."
+  }
+
+  assert {
+    condition = toset([
+      for grant in google_project_iam_member.cloud_sql : "${grant.role} ${grant.member}"
+      ]) == toset([
+      "roles/cloudsql.client serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.instanceUser serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.client serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com",
+      "roles/cloudsql.instanceUser serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com",
+    ])
+    error_message = "Staging bootstrap must grant Cloud SQL connection and IAM login to both workloads."
   }
 
   assert {
