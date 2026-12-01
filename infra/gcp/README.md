@@ -5,6 +5,9 @@ This Terraform root implements [ticket 4 and ADR 0001](https://github.com/COG-GT
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
 
+ARB review must include the DC verification IAP inheritance preflight below:
+broader IAM grants can bypass the dedicated migration-operator allowlist.
+
 ## Credential-free verification
 
 From `infra/gcp`, using Terraform 1.11.4 and TFLint 0.58.1:
@@ -389,6 +392,22 @@ traffic switch to provision the verification hostname.
    POST on the separate IAP-protected DC backend when explicitly enabled.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals; the application IAP allowlist does not grant access here.
+   Before publishing DNS or enabling the canary, list project-level
+   IAP-Secured Web App User bindings:
+
+   ```sh
+   gcloud projects get-iam-policy PROJECT_ID --flatten='bindings[].members' \
+     --filter='bindings.role=roles/iap.httpsResourceAccessor' \
+     --format='table(bindings.role,bindings.members,bindings.condition.expression)'
+   ```
+
+   Require an empty result. In the Google Cloud IAP console, also inspect
+   **All Web Services** and **Backend Services** and require no IAP-Secured Web
+   App User bindings at either shared scope. Check for applicable grants
+   inherited from folders or the organization. Broader grants bypass the
+   backend-specific operator list; move them to the intended individual
+   backends before proceeding. Terraform does not inspect these policies.
+
    Leave `dc_failback.enable_canary_write = false` during preparation.
    Do not publish verification
    DNS yet. Apply to provision the backend and read `terraform output -raw
