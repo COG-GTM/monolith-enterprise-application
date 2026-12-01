@@ -252,7 +252,9 @@ job against the reviewed baseline, update only the image to the approved
 digest, recheck, and execute the checked v2 etag without overrides. CI
 publishes the reviewed digest and stops; it cannot act as the Liquibase
 runtime, update the job, or execute either job. A separate CI publisher
-identity has job-scoped read-only access to verify the execution record.
+identity has job-scoped execution get/list access to verify the record,
+but no live job read. The executor checks stored job configuration and
+checks for unfinished executions; CI does neither.
 The executor can read images only from the Snowman Artifact Registry
 repository through its repository-scoped Reader grant.
 Both jobs pin the entrypoint and arguments in
@@ -260,7 +262,7 @@ Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibas
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays
 unsnoozed during maintenance. With
-[#92 at `9d08a47`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9d08a47),
+[#92 at `87441ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/87441ee),
 resume binds the execution to the approved publication via
 `liquibase_publication_run` (`run-ID/attempt`) and rejects unreviewed
 non-image drift, including environment, changelog file, volumes, and
@@ -669,8 +671,12 @@ API backend SLO errors.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. Verify the public DC API
 denies non-GET/HEAD and legacy project deletes on any method before
-switching API routes. The read-only staging
-rehearsal has no canary backend and skips DC write grants, the Cloud SQL
+switching API routes. When starting or restarting DC, use the verified
+`dc_app_iap_audience` list: Cloud Run API, DC verification, and DC API,
+in that order, then the temporary DC writer audience when configured.
+The read-only staging rehearsal has its own API route switch with public
+health already on DC. It does not run a write canary, has no canary
+backend, and skips DC write grants, the Cloud SQL
 fence, reverse-replication changes, DC promotion and DC Quartz. On success
 or abort, restore both routes to the verified normal Cloud Run revision,
 verify the handoff to `LATEST`, then end the snooze and resume staging CI

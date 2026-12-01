@@ -893,7 +893,8 @@ DNS/TLS, app, database and Slack destination are ready:
    changing the replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
    main-host probe, not public uptime or DC API backend 5xx. Complete the
-   staging-only read-only routing rehearsal with no canary backend, without
+   staging-only read-only routing rehearsal using its own step 6 API route
+   switch, with no canary backend and without
    restoring DC write grants, fencing Cloud SQL, stopping reverse replication,
    promoting DC, or starting DC Quartz. Verify signed reads and the write
    deny. On success or abort, verify and pin the normal Cloud Run revision,
@@ -2818,7 +2819,10 @@ With `enable_liquibase_job = true`, the `snowmanCiLiquibaseExecutionReader`
 role gives that identity only
 `run.executions.get` and `run.executions.list` on the two Liquibase
 jobs, for verifying the operator's completion record. It grants
-no job update, execution, override or cancel permission. Neither CI identity
+no live job read (`run.jobs.get`), update, execution, override or cancel
+permission. The executor, not CI, checks stored job configuration and
+checks for unfinished executions before publishing and before execution.
+Neither CI identity
 may act as the Liquibase runtime. CI pushes the image to Artifact Registry
 with its existing repository grant; it never changes the stored job.
 Terraform does not create or configure WIF for these identities. Restrict
@@ -2878,7 +2882,7 @@ any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
 Before enabling Liquibase releases, require
-[#92 at `9d08a47`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9d08a47)
+[#92 at `87441ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/87441ee)
 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
@@ -2891,7 +2895,8 @@ from execution and replace its empty-command expectation with the
    ID and attempt. CI stops without
    updating or starting the job or rolling out the app.
 3. The approved operator impersonates
-   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`. Check
+   `snowman-liquibase-executor@PROJECT_ID.iam.gserviceaccount.com`. Recheck
+   that no execution is unfinished. Check
    the reviewed baseline and live v2 job JSON with `image=""` before
    running `gcloud run jobs update ... --image REVIEWED_IMAGE_BY_DIGEST`
    with no other configuration flags. Read fresh stored v2 job JSON
@@ -2931,7 +2936,8 @@ write access.
    Verify the record is from this release, not an earlier execution
    of the same digest. Missing, stale, unreadable or mismatched evidence
    blocks the app rollout. The second dispatch verifies execution; it
-   does not update or run a Liquibase job. Only after verification does
+   does not read the live job configuration, update it, or run it.
+   Only after verification does
    the workflow use the separate app deployer to roll out the app.
 
 Set `liquibase_executor_impersonators` only to named users or service
@@ -3812,7 +3818,8 @@ Keep `cloud_sql_failback_fence = false`, `forced_failback_fence = false`,
 and `dc_writer_replacement = null`. Keep DC MySQL read-only and the DC app
 in normal mode with Quartz off so it can serve signed reads. Keep the
 existing Cloud SQL reverse-replication attestation unchanged. Follow the
-read-only exceptions in steps 5 and 6, including
+read-only exceptions in step 5 and the separate read-only API switch in
+step 6, including
 restoring the normal Cloud Run revision and both routes before the write
 rehearsal.
 Do not run production failback until that rehearsal passes.
@@ -3951,6 +3958,9 @@ backend and stop if anyone other than the canary principal has access.
    still replicating. Start or restart the DC app with
    `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`, and
    `USER_OWNERSHIP_ENFORCED=true` so it can serve reads without scheduling jobs.
+   Use the verified `dc_app_iap_audience` output as `IAP_AUDIENCE`:
+   Cloud Run API, DC verification, and DC API in that order, followed by
+   the temporary DC writer audience when `dc_writer_replacement` is configured.
    Set `HTTP_BIND_ADDRESS=127.0.0.1` on the TLS listener's host.
    Set DC's `IAP_ADMIN_SUBJECTS` to the comma-separated subjects in the
    applied production Terraform `iap_admin_subjects` input, with no extras;
@@ -4188,6 +4198,8 @@ backend and stop if anyone other than the canary principal has access.
    `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
    either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
    and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
+   Use the same verified `dc_app_iap_audience` list, including the temporary
+   DC writer audience when configured, on the replacement.
    In both paths, keep the Quartz-disabled DC instance serving
    health while starting the Quartz-enabled replacement on the same TLS
    listener host, with `HTTP_BIND_ADDRESS=127.0.0.1` and a separate loopback
@@ -4284,14 +4296,26 @@ backend and stop if anyone other than the canary principal has access.
    production failback only, also require the canary principal's signed
    read to succeed and an ordinary API caller's signed read to receive an
    IAP-generated 403 on the canary host. Stop if that isolation fails.
-   Then set `dc_failback.route_api = true` and apply in Terraform.
+
+   **Read-only staging API switch:** Set `dc_failback.route_api = true`
+   for a separate interactive Terraform apply. Keep
+   `dc_failback.route_health = true`, `dc_failback.api_read_only = true`,
+   `dc_failback.write_canary_verified = false`, and
+   `dc_writer_replacement = null`. Keep DC MySQL read-only and replicating,
+   leave Cloud Run pinned to maintenance, and do not run step 7.
+
+   **Write-capable rehearsal or production API switch:** After the canary
+   isolation checks above pass, set `dc_failback.route_api = true`.
+
+   For either switch, review the plan before applying.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary and configured
    pre-DNS hostname, and leaves the verification hostname read-only. Leave
    the URL map's top-level default on Cloud Run. Do not edit these routes
-   outside Terraform as part of ticket 9.
+   outside Terraform as part of ticket 9. Apply only after these plan
+   checks pass.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Keep the separate Cloud
    Armor policies attached: the DC API backend uses the production WAF,
@@ -5868,7 +5892,7 @@ inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
 `status: UP`, and a `revision` equal to `EXPECTED_REVISION`. Use an app
 image that reports Cloud Run's `K_REVISION` in that response, as in #92
-at `e25648d`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
+at `87441ee`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
 expected app-info JSON (integer `id` and string or null `version`), with
 no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query
