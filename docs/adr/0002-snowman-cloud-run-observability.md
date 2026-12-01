@@ -262,11 +262,14 @@ Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibas
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays
 unsnoozed during maintenance. With
-[#92 at `87441ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/87441ee),
+[#92 at `4ed3616`](https://github.com/COG-GTM/monolith-enterprise-application/commit/4ed3616),
 resume binds the execution to the approved publication via
 `liquibase_publication_run` (`run-ID/attempt`) and rejects unreviewed
 non-image drift, including environment, changelog file, volumes, and
-mounts. Production uses the exact smoke archive and app and Liquibase
+mounts. Both the reviewed task template and execution receipt must contain
+integer `maxRetries: 0`; an omitted or nonzero retry limit blocks resume.
+This is unproven until a live staging execution confirms the receipt.
+Production uses the exact smoke archive and app and Liquibase
 digests attested by staging. Smoke uses #90's no-redirect client.
 First cutover requires both the primary and permanent pre-DNS write denies.
 The operator's Liquibase timeout
@@ -602,7 +605,8 @@ does not apply to the Cloud Run verifier. HTTP 503 still fails that
 execution; investigate and rerun the same fixed job within the deadline,
 leaving routes and fences unchanged. The `--operator-verified` helper
 receives the approved verifier digest and the adopted Cloud SQL instance
-name from Terraform. Neither check replaces
+name from Terraform. Keep shell tracing off during promotion and return
+until the verifier receipt has been checked. Neither check replaces
 the Quartz check. Drain DC Quartz before fencing DC and capturing the final boundary.
 The operator-managed DMS job to a fresh Cloud SQL target must show zero
 lag, no errors, full DC GTID containment and destination application
@@ -674,6 +678,9 @@ denies non-GET/HEAD and legacy project deletes on any method before
 switching API routes. When starting or restarting DC, use the verified
 `dc_app_iap_audience` list: Cloud Run API, DC verification, and DC API,
 in that order, then the temporary DC writer audience when configured.
+Use [#86's four-audience check](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to compare the entries in order with their live backend IDs and confirm
+the running DC process uses the same list before routing.
 The read-only staging rehearsal has its own API route switch with public
 health already on DC. It does not run a write canary, has no canary
 backend, and skips DC write grants, the Cloud SQL

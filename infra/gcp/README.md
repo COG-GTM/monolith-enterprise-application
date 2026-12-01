@@ -2072,7 +2072,10 @@ and neither client-supplied value was relayed.
 
 Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 `terraform output -raw dc_app_iap_audience` in the production foundation
-state; leave Cloud Run's audience unchanged. Use a hardened build that
+state; leave Cloud Run's audience unchanged. Before routing, run
+[#86's four-audience check](#verify-dc-failback-before-shifting-api-traffic)
+to compare each configured entry with its live backend ID and verify
+the running DC process uses that exact ordered list. Use a hardened build that
 requires a valid IAP JWT on every write route and keep
 `USER_OWNERSHIP_ENFORCED=true`. Reads still require IAP and the route's
 authorization. For operations on an existing
@@ -2882,7 +2885,7 @@ any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
 Before enabling Liquibase releases, require
-[#92 at `87441ee`](https://github.com/COG-GTM/monolith-enterprise-application/commit/87441ee)
+[#92 at `4ed3616`](https://github.com/COG-GTM/monolith-enterprise-application/commit/4ed3616)
 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
@@ -2932,7 +2935,11 @@ write access.
    terminal success and confirm its container image matches the reviewed
    digest. Resume rejects any unreviewed non-image configuration drift
    from the baseline, including environment and changelog file, volumes,
-   and mounts.
+   and mounts. Both the reviewed task template and the execution receipt
+   must explicitly report integer `maxRetries: 0`; missing or nonzero
+   values block resume. Confirm the execution receipt from a live staging
+   execution before relying on this guard in production; mocked checks
+   do not show how Cloud Run serializes the retry limit.
    Verify the record is from this release, not an earlier execution
    of the same digest. Missing, stale, unreadable or mismatched evidence
    blocks the app rollout. The second dispatch verifies execution; it
@@ -5892,7 +5899,7 @@ inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
 `status: UP`, and a `revision` equal to `EXPECTED_REVISION`. Use an app
 image that reports Cloud Run's `K_REVISION` in that response, as in #92
-at `87441ee`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
+at `4ed3616`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
 expected app-info JSON (integer `id` and string or null `version`), with
 no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query
@@ -5917,9 +5924,13 @@ helper from its checked-out revision. Set `APP_DIGEST` to the approved app
 digest, `APPROVED_RETURN_VERIFIER_DIGEST` to the independently approved
 `sha256:…` digest used in `return_verification_image`, and `PR92_CHECKOUT`
 to the checkout path. Read the adopted Cloud SQL instance name from the
-current Terraform workspace; it must match the recorded return target:
+current Terraform workspace; it must match the recorded return target.
+Keep shell tracing off while fetching, saving, and checking the verifier
+receipt during promotion and return. Do not invoke the helper with
+`bash -x`; leave tracing off until the receipt has been checked:
 
 ```sh
+set +x
 SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
   run_api "$RUN_API/$EXECUTION" > return-verifier-execution.json &&
   CLOUD_RUN_SERVICE=snowman GCP_PROJECT_ID="$PROJECT_ID" GCP_REGION="$REGION" \
