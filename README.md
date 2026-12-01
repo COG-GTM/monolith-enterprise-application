@@ -399,6 +399,25 @@ docker run -d -p 127.0.0.1:61616:61616 apache/activemq-classic:6.1.7
 PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
 ```
 
+`MessagingHarnessITest` is the send-only harness for the migration plan's consumer
+checks. It sends one payroll and one invoice fixture, with nested projects, through
+the adapters to `HARNESS_JMS_BROKER_URL`. For phase 1 this is the DC broker over the
+HA VPN, on the real `payroll-system-queue` and `invoice-system-queue`. It never
+consumes, so the real payroll and invoice consumers receive the messages, and it
+prints their correlation IDs (`EmployeeId-<HARNESS_EMPLOYEE_ID>`,
+`ClientID-<HARNESS_CLIENT_ID>`). Use disposable IDs agreed with the consumer owners.
+A successful run is a send only and does not pass. The check passes only when
+payroll and invoice each confirm they consumed the message with their correlation
+ID from that broker. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
+`MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings are read from the environment.
+Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
+broker certificate:
+
+```
+HARNESS_JMS_BROKER_URL=ssl://<dc-broker>:61617 HARNESS_EMPLOYEE_ID=<id> HARNESS_CLIENT_ID=<id> \
+  JMS_USERNAME=... JMS_PASSWORD=... mvn test -Dtest=MessagingHarnessITest -Dliquibase.should.run=false
+```
+
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.
 Allow for that extra connection per normal instance. Maintenance mode starts

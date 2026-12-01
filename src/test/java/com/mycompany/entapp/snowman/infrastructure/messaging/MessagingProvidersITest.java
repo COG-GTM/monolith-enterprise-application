@@ -18,7 +18,6 @@ import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
-import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.pubsub.PubSubPayrollSystemAdapter;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -30,10 +29,8 @@ import org.apache.activemq.ActiveMQConnectionFactory;
 import org.junit.Test;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
@@ -86,8 +83,7 @@ public class MessagingProvidersITest {
 
             try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
                 assertTrue(context.getBean(PayrollSystemPort.class) instanceof PubSubPayrollSystemAdapter);
-                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
-                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                MessagingHarness.sendOnce(context, 42, 9);
                 context.getBean(NotificationPort.class).broadcastUpdates(client());
             }
 
@@ -138,17 +134,18 @@ public class MessagingProvidersITest {
             MessageConsumer notifications = session.createConsumer(session.createTopic("notification-" + suffix));
 
             try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
-                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
-                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                List<String> sent = MessagingHarness.sendOnce(context, 42, 9);
                 context.getBean(NotificationPort.class).broadcastUpdates(client());
 
-                ObjectMessage payroll = (ObjectMessage) session.createConsumer(session.createQueue("payroll-" + suffix)).receive(5000);
+                ObjectMessage payroll = (ObjectMessage) session.createConsumer(session.createQueue("payroll-" + suffix),
+                    "JMSCorrelationID = '" + sent.get(0) + "'").receive(5000);
                 assertNotNull("payroll message", payroll);
                 assertEquals("EmployeeId-42", payroll.getJMSCorrelationID());
                 assertTrue(payroll.getBooleanProperty("pristine"));
                 assertEquals(employee(), payroll.getObject());
 
-                ObjectMessage invoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix)).receive(5000);
+                ObjectMessage invoice = (ObjectMessage) session.createConsumer(session.createQueue("invoice-" + suffix),
+                    "JMSCorrelationID = '" + sent.get(1) + "'").receive(5000);
                 assertNotNull("invoice message", invoice);
                 assertEquals("ClientID-9", invoice.getJMSCorrelationID());
                 assertEquals(client(), invoice.getObject());
@@ -207,8 +204,7 @@ public class MessagingProvidersITest {
             MessageConsumer notifications = session.createConsumer(session.createTopic("notification-" + suffix));
 
             try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
-                context.getBean(PayrollSystemPort.class).sendEmployeeInfo(employee());
-                context.getBean(InvoiceSystemPort.class).sendProjectInfo(client());
+                MessagingHarness.sendOnce(context, 42, 9);
                 context.getBean(NotificationPort.class).broadcastUpdates(client());
             }
 
@@ -280,31 +276,10 @@ public class MessagingProvidersITest {
     }
 
     private static EmployeeDTO employee() {
-        EmployeeDTO employee = new EmployeeDTO();
-        employee.setId(42);
-        employee.setFirstName("Grace");
-        employee.setSurname("Hopper");
-        employee.setRole("Engineer");
-        employee.setProjectDTOList(List.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null)));
-        return employee;
+        return MessagingHarness.employee(42);
     }
 
     private static ClientDTO client() {
-        ClientDTO client = new ClientDTO();
-        client.setClientId(9);
-        client.setClientName("Acme");
-        client.setProjectDTOS(Set.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null)));
-        return client;
-    }
-
-    private static ProjectDTO project(int id, String title, long started, Long ended) {
-        ProjectDTO project = new ProjectDTO();
-        project.setProjectId(id);
-        project.setProjectTitle(title);
-        project.setDateStarted(new Date(started));
-        project.setDateEnded(ended == null ? null : new Date(ended));
-        return project;
+        return MessagingHarness.client(9);
     }
 }
