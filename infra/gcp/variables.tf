@@ -472,7 +472,7 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
+          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
           replace(var.client_system_projects_url, "{clientId}", "1")
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&

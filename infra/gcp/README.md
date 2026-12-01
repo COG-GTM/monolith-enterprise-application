@@ -278,6 +278,8 @@ never use those values to bypass the production gate.
   not allowed in their URI component (for example, `%20` for a space,
   `%7C` for a pipe, or `%5B` and `%5D` for brackets in the path).
   Every percent escape must have two hexadecimal digits.
+  For IPv6 literal hosts, use hexadecimal groups in brackets; the app
+  rejects a dotted IPv4 suffix inside the brackets.
   HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.

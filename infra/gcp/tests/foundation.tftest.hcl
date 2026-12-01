@@ -4882,6 +4882,24 @@ run "accept_client_system_ipv6_loopback_http" {
   }
 }
 
+run "reject_client_system_dotted_ipv4_mapped_ipv6_host" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://[::ffff:1.2.3.4]/client/{clientId}/projects"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "accept_client_system_hex_ipv4_mapped_ipv6_host_over_https" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://[::ffff:102:304]/client/{clientId}/projects"
+  }
+}
+
 run "accept_client_system_https_with_noncredential_query" {
   command = plan
 
