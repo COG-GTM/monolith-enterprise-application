@@ -538,11 +538,17 @@ run "empty_dms_destination" {
 
   variables {
     ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    register_iam_db_users           = false
   }
 
   assert {
     condition     = length(google_cloud_run_v2_job.liquibase) == 0 && output.liquibase_job == null
     error_message = "Before migration the default configuration must not even provision the Liquibase job."
+  }
+
+  assert {
+    condition     = length(google_sql_user.runtime) == 0
+    error_message = "A fresh DMS destination must not register either IAM database user."
   }
 
   assert {
@@ -696,6 +702,7 @@ run "bootstrap_dms_without_app_inputs" {
   }
 
   variables {
+    register_iam_db_users      = false
     app_image                  = null
     iap_audience               = null
     liquibase_image            = null
@@ -785,6 +792,7 @@ run "reconcile_dms_backups_without_app_inputs" {
       google_sql_database_instance.snowman,
       google_service_account.run,
       google_project_iam_member.cloud_sql,
+      google_sql_user.runtime,
     ]
   }
 
@@ -800,13 +808,32 @@ run "reconcile_dms_backups_without_app_inputs" {
   override_resource {
     target          = google_service_account.run["app"]
     override_during = plan
-    values          = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+    values = {
+      email  = "snowman-app@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com"
+    }
   }
 
   override_resource {
     target          = google_service_account.run["liquibase"]
     override_during = plan
-    values          = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+    values = {
+      email  = "snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      tomap({ for workload, user in google_sql_user.runtime : workload => user.name }) == tomap({
+        app       = "snowman-app@snowman-test.iam.gserviceaccount.com"
+        liquibase = "snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      }) &&
+      alltrue([for user in google_sql_user.runtime :
+        user.type == "CLOUD_IAM_SERVICE_ACCOUNT" && user.instance == google_sql_database_instance.snowman.name
+      ])
+    )
+    error_message = "The post-promotion plan must register both service accounts as IAM database users on the DMS destination."
   }
 
   assert {
@@ -1581,6 +1608,7 @@ run "bootstrap_without_broker_secret_versions" {
       google_sql_database_instance.snowman,
       google_service_account.run,
       google_project_iam_member.cloud_sql,
+      google_sql_user.runtime,
       google_project_iam_audit_config.data_access,
       google_compute_subnetwork.run,
       google_compute_network_peering_routes_config.private_services,
@@ -1614,6 +1642,11 @@ run "bootstrap_without_broker_secret_versions" {
   assert {
     condition     = length(google_secret_manager_secret.app) == 2
     error_message = "Bootstrap must create both secret containers before their versions exist."
+  }
+
+  assert {
+    condition     = toset(keys(google_sql_user.runtime)) == toset(["app", "liquibase"])
+    error_message = "The staging bootstrap must register both runtime IAM database users before CI runs."
   }
 
   assert {

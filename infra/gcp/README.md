@@ -110,9 +110,10 @@ or test real service behavior.
   the app rejects per-host timeouts at startup.
   Terraform sets the app's `JDBC_PASSWORD` to an empty
   string to override its local demo default and leaves `LIQUIBASE_COMMAND_PASSWORD`
-  unset. Terraform provisions
-  neither SQL users nor the application database, and `enable_liquibase_job` defaults
-  to false. Leave the **fresh DMS destination** untouched until migration and promotion
+  unset. Terraform registers both IAM database users by default but does not
+  create the application database. `enable_liquibase_job` defaults to false.
+  Set `register_iam_db_users = false` for the **fresh DMS destination** and leave
+  it untouched until migration and promotion
   (ticket 6): no application database, IAM database users, or Liquibase executions.
   Before provisioning Cloud SQL for DMS, set `private_services_range` with an
   `address` and `prefix_length` for a block that does not overlap DC or VPC
@@ -122,8 +123,9 @@ or test real service behavior.
   private services range over both VPN BGP sessions.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
-  migration. After promotion, run the targeted plan below to reconcile the
-  backup settings and ensure workload service accounts and Cloud SQL IAM
+  migration. After promotion, set `register_iam_db_users = true` and run
+  the targeted plan below to reconcile the backup settings, register both
+  IAM database users on the promoted instance, and ensure the Cloud SQL IAM
   grants are in place without deploying Cloud Run or supplying app images
   or broker secrets. Use the same required `domain` and `iap_access_members`
   inputs as in the DMS bootstrap below:
@@ -132,17 +134,20 @@ or test real service behavior.
   terraform plan -out=cloudsql-backups.tfplan \
     -target=google_sql_database_instance.snowman \
     -target=google_service_account.run \
-    -target=google_project_iam_member.cloud_sql
+    -target=google_project_iam_member.cloud_sql \
+    -target=google_sql_user.runtime
   ```
 
   Review and apply the saved plan, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
-  For staging or after DMS promotion, create the two IAM database users out of band.
-  Grant the app user only the required runtime DML. Grant the Liquibase user the
-  required DDL and changelog-table permissions, plus `INSERT`, `UPDATE`, `DELETE`,
-  and `SELECT` on application tables so changesets can seed and update data.
-  Create the database out of band for standalone staging and enable the job.
+  After Terraform registers the users, a MySQL administrator must grant
+  `snowman-app` the required runtime DML on `snowman`, including the Quartz
+  tables, and grant `snowman-liquibase` the required DDL and changelog-table
+  permissions, plus `INSERT`, `UPDATE`, `DELETE`, and `SELECT` on application
+  tables so changesets can seed and update data. Scope both grants to
+  `snowman` and verify them with `SHOW GRANTS`. Create the database out of
+  band for standalone staging.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_BROKER_URL`,
   `JMS_USERNAME`, and `JMS_PASSWORD` from its environment.
 - When rotating broker credentials, keep the old pair active while creating the
@@ -294,8 +299,9 @@ or test real service behavior.
 ### DMS destination bootstrap after ARB approval
 
 In the DMS destination project and state, use this targeted plan before the
-Cloud Run images and broker secret versions are available. Leave
-`enable_liquibase_job = false` and supply the VPN inputs as above.
+Cloud Run images and broker secret versions are available. Set
+`register_iam_db_users = false`, leave `enable_liquibase_job = false`,
+and supply the VPN inputs as above.
 Terraform still requires `domain` and `iap_access_members` for both this plan
 and the post-promotion backup-reconciliation plan, even though neither targets
 Cloud Run or IAP. For example, include these in `terraform.tfvars`:
@@ -321,8 +327,9 @@ APIs as dependencies. After reviewing the plan, apply the saved plan with the
 VPN secrets supplied again to configure Cloud SQL and Secret Manager data access
 audit logging before migration. The plan grants both workload service accounts
 `roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
-but does not register IAM database users on the instance. Register them and grant
-SQL permissions out of band only after promotion, before testing workload logins.
+but does not register IAM database users on the instance. Only after promotion,
+register them with the post-promotion Terraform plan above, then apply the
+MySQL grants before testing workload logins or running Liquibase.
 Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
@@ -340,7 +347,10 @@ on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
-1. After promotion and workload IAM login verification, enable and provision
+1. After promotion, apply the targeted plan above to register both runtime
+   users on the promoted instance. Have the DB administrator apply and verify
+   the runtime DML and Liquibase DDL/DML grants described above on that instance.
+   Verify workload IAM login before enabling and provisioning
    the Liquibase job in the same project and Terraform state that created
    the DMS destination. Check that the `cloudSqlInstance` parameter in the
    job's `LIQUIBASE_COMMAND_URL` equals `terraform output -raw
@@ -378,23 +388,23 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 1. In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
    account email. Keep this first apply targeted: the job and CI deployer
-   grants are provisioned by the full apply in step 3. Plan and apply only
+   grants are provisioned by the full apply in step 3. Keep
+   `register_iam_db_users = true`. Plan and apply only
    the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
-   `google_project_iam_member.cloud_sql`,
+   `google_project_iam_member.cloud_sql`, `google_sql_user.runtime`,
    `google_project_iam_audit_config.data_access`, `google_compute_subnetwork.run`,
    `google_compute_network_peering_routes_config.private_services`, and
    `module.ha_vpn`. Terraform includes the VPC, private services range and
    peering as dependencies. Include the DC database administration client's
    source prefix in `dc_vpn.route_cidrs`. Finish this apply before publishing
    broker secrets or running Liquibase. This grants both workload service
-   accounts `roles/cloudsql.client` and `roles/cloudsql.instanceUser`.
+   accounts `roles/cloudsql.client` and `roles/cloudsql.instanceUser`
+   and registers both IAM database users on the staging instance.
    Do not target the Cloud Run service yet.
-2. Populate the two broker secret containers, set the runtime URLs and secret
-   versions, and register `snowman-app` and `snowman-liquibase` as
-   IAM service-account database users on the staging instance out of band,
-   before attempting either workload's IAM login. Verify that the DC learns
+2. Populate the two broker secret containers and set the runtime URLs and secret
+   versions. Verify that the DC learns
    the private services range and that the administration client's prefix is
    learned and exported to Cloud SQL. Before connecting from the DC:
    - Check that the principal running the Cloud SQL Auth Proxy has
@@ -409,8 +419,9 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    and signs in to MySQL as the built-in `root` user or a dedicated MySQL
    administrator. Retrieve the admin password from Secret Manager or set a
    one-off password with `gcloud sql users set-password`. As that administrator,
-   run `CREATE DATABASE` and `GRANT` to give the registered IAM workload users
-   only the access described above. Rotate the admin password afterward or
+   run `CREATE DATABASE` and apply and verify the MySQL grants described above
+   for both registered users before CI can run Liquibase.
+   Rotate the admin password afterward or
    remove the temporary dedicated administrator.
    IAM login does not grant MySQL admin privileges. To verify IAM login, run
    `cloud-sql-proxy --private-ip --auto-iam-authn PROJECT_ID:REGION:INSTANCE`

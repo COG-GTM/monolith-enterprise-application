@@ -9,6 +9,13 @@ variable "region" {
   default     = "us-central1"
 }
 
+variable "register_iam_db_users" {
+  description = "Register both runtime service accounts as Cloud SQL IAM database users. Set false for a fresh DMS destination until promotion."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "app_image" {
   description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string

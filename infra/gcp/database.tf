@@ -47,6 +47,13 @@ resource "google_sql_database_instance" "snowman" {
   ]
 }
 
+resource "google_sql_user" "runtime" {
+  for_each = var.register_iam_db_users ? google_service_account.run : {}
+  name     = each.value.email
+  instance = google_sql_database_instance.snowman.name
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
 locals {
   connector_jdbc_url = "jdbc:mysql:///snowman?cloudSqlInstance=${google_sql_database_instance.snowman.connection_name}&socketFactory=com.google.cloud.sql.mysql.SocketFactory&ipTypes=PRIVATE&enableIamAuth=true&sslMode=DISABLED&cloudSqlRefreshStrategy=lazy"
   jdbc_url           = "${local.connector_jdbc_url}&socketTimeout=30000"
