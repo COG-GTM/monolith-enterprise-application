@@ -2273,13 +2273,19 @@ For PITR during the rollback window, set the recovery Terraform inputs
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
 off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
-Use the restored instance as the target for the import, IAM and connector,
-and maintenance revision steps only; do not run the DMS promotion or DC
-route-switch steps. Set `cloud_sql_instance_name` and import the restored
+Use the restored instance as the target for the import, IAM, connector,
+and maintenance revision steps only; do not run DMS promotion or switch
+the API to DC. Set `cloud_sql_instance_name` and import the restored
 instance into the existing Terraform resource address. Recreate or import
 the app and Liquibase IAM database users. Require the unconditional API
 deny before restoring workload IAM, even if Cloud Run can roll a
-maintenance revision. If the deny is not already live, apply just the
+maintenance revision. First verify the read-only DC health listener as in
+[DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
+If public health is not already there, save and apply a separate
+health-only plan setting `dc_failback.route_health = true`; keep
+`dc_failback.route_api = false`. Verify the public `GET /health` returns
+HTTP 200 with `status: UP` and correlates to a fresh DC listener log
+entry. Stop if this check fails. If the deny is not already live, apply just the
 Cloud Armor policy change in
 [step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
 on every configured Cloud Run API policy. Do not run the shared database
@@ -2330,8 +2336,9 @@ place, complete steps 2 and 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 either route or opening writes. Use the PITR canaries below instead of
 the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
-Keep public health on the verified read-only DC listener during private
-tag verification. Adapt the
+Require the verified DC health route before setting `return_tag_access`
+to `prepared` or `private`, and keep it there until tag access is
+`disabled` and the public Cloud Run invoker is restored. Adapt the
 [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
