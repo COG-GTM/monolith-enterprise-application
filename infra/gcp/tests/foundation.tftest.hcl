@@ -1084,6 +1084,7 @@ run "failback_prepares_dc_without_switching_health" {
     condition = (
       length(google_compute_backend_service.dc_health) == 1 &&
       length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_network_security_backend_authentication_config.dc_verification) == 0 &&
       length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
       output.dc_app_iap_audience == null &&
       output.dc_verification_endpoint == null &&
@@ -1228,6 +1229,12 @@ run "configure_signed_in_dc_verification" {
   }
 
   override_resource {
+    target          = google_network_security_backend_authentication_config.dc_verification[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/locations/global/backendAuthenticationConfigs/snowman-dc-verification" }
+  }
+
+  override_resource {
     target          = google_compute_backend_service.dc_verification[0]
     override_during = plan
     values = {
@@ -1284,6 +1291,17 @@ run "configure_signed_in_dc_verification" {
       ])
     )
     error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
+  }
+
+  assert {
+    condition = (
+      google_network_security_backend_authentication_config.dc_verification[0].well_known_roots == "PUBLIC_ROOTS" &&
+      google_network_security_backend_authentication_config.dc_verification[0].location == "global" &&
+      one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config == "//networksecurity.googleapis.com/projects/snowman-test/locations/global/backendAuthenticationConfigs/snowman-dc-verification" &&
+      one(google_compute_backend_service.dc_verification[0].tls_settings).sni == "verify.snowman.example.org" &&
+      one(one(google_compute_backend_service.dc_verification[0].tls_settings).subject_alt_names).dns_name == "verify.snowman.example.org"
+    )
+    error_message = "The DC verification backend must authenticate the server certificate chain and verification hostname."
   }
 
   assert {

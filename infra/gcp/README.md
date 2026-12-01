@@ -49,6 +49,14 @@ or test real service behavior.
   The image input only controls creation, not whether CI has since deployed
   the app. Keep its runtime configuration present so the CI image update can
   start the real app without a separate Terraform rollout.
+  Never apply a saved Terraform plan: Cloud Run updates can send the whole
+  template and overwrite an image CI deployed after planning. Pause CI
+  deploys and wait for in-flight deploys to finish. Record the current image
+  digest for the service and, if enabled, the Liquibase job. Run
+  `terraform apply` without a plan file so it refreshes, plans, and applies
+  in one invocation; review its plan at the approval prompt. Before resuming
+  CI, verify the Cloud Run service and job still reference the recorded
+  digests (or the intended initial digests on first creation).
   Add active broker secret versions out of band and set `broker_secret_versions`
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
@@ -124,21 +132,21 @@ or test real service behavior.
   [DMS temporarily changes backup and recovery settings](https://cloud.google.com/database-migration/docs/mysql/known-limitations)
   on an existing destination. Pause Terraform applies to that destination during
   migration. After promotion, set `register_iam_db_users = true` and run
-  the targeted plan below to reconcile the backup settings, register both
+  the targeted apply below to reconcile the backup settings, register both
   IAM database users on the promoted instance, and ensure the Cloud SQL IAM
   grants are in place without deploying Cloud Run or supplying app images
   or broker secrets. Use the same required `domain` and `iap_access_members`
   inputs as in the DMS bootstrap below:
 
   ```sh
-  terraform plan -out=cloudsql-backups.tfplan \
+  terraform apply \
     -target=google_sql_database_instance.snowman \
     -target=google_service_account.run \
     -target=google_project_iam_member.cloud_sql \
     -target=google_sql_user.runtime
   ```
 
-  Review and apply the saved plan, then verify automated backups
+  Review the plan at the approval prompt, then verify automated backups
   and seven-day PITR before cutover.
   Use a separate Cloud SQL instance for the Liquibase-seeded staging environment.
   After Terraform registers the users, a MySQL administrator must grant
@@ -298,12 +306,12 @@ or test real service behavior.
 
 ### DMS destination bootstrap after ARB approval
 
-In the DMS destination project and state, use this targeted plan before the
+In the DMS destination project and state, use this targeted apply before the
 Cloud Run images and broker secret versions are available. Set
 `register_iam_db_users = false`, leave `enable_liquibase_job = false`,
 and supply the VPN inputs as above.
 Terraform still requires `domain` and `iap_access_members` for both this plan
-and the post-promotion backup-reconciliation plan, even though neither targets
+and the post-promotion backup-reconciliation apply, even though neither targets
 Cloud Run or IAP. For example, include these in `terraform.tfvars`:
 
 ```hcl
@@ -312,7 +320,7 @@ iap_access_members = ["group:snowman-operators@example.org"]
 ```
 
 ```sh
-terraform plan -out=dms-bootstrap.tfplan \
+terraform apply \
   -target=google_compute_subnetwork.run \
   -target=google_compute_network_peering_routes_config.private_services \
   -target=module.ha_vpn \
@@ -323,12 +331,12 @@ terraform plan -out=dms-bootstrap.tfplan \
 ```
 
 Terraform includes the VPC, private services range and peering, and required
-APIs as dependencies. After reviewing the plan, apply the saved plan with the
-VPN secrets supplied again to configure Cloud SQL and Secret Manager data access
+APIs as dependencies. Supply the VPN secrets for this invocation and review
+the plan at the approval prompt to configure Cloud SQL and Secret Manager data access
 audit logging before migration. The plan grants both workload service accounts
 `roles/cloudsql.client` and `roles/cloudsql.instanceUser` at the project level
 but does not register IAM database users on the instance. Only after promotion,
-register them with the post-promotion Terraform plan above, then apply the
+register them with the post-promotion Terraform apply above, then apply the
 MySQL grants before testing workload logins or running Liquibase.
 Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
@@ -347,7 +355,7 @@ on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
-1. After promotion, apply the targeted plan above to register both runtime
+1. After promotion, run the targeted apply above to register both runtime
    users on the promoted instance. Have the DB administrator apply and verify
    the runtime DML and Liquibase DDL/DML grants described above on that instance.
    Verify workload IAM login before enabling and provisioning
@@ -470,10 +478,16 @@ traffic switch to provision the verification hostname.
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, both DC backend services
    use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
-   default). Serve exact `/health` on that listener too; the HTTPS probe
-   sends the verification hostname as its Host header. Install a trusted
-   backend certificate valid for the verification hostname, and make it the
+   default). Serve exact `/health` for both the primary hostname and the
+   verification hostname: public health traffic keeps the primary Host header,
+   while the HTTPS health probe sends the verification hostname. Use a #89
+   build that returns HTTP 503 when health is DOWN. Install a publicly trusted
+   backend certificate with both hostnames in its SANs, and make it the
    default certificate on the DC listener so it is served without SNI.
+   The DC verification backend uses the verification hostname for SNI and
+   verifies its SAN and certificate chain against Google's public roots.
+   The separate public health backend still uses HTTPS without certificate
+   authentication, and HTTPS health probes do not authenticate certificates.
    Leave `route_health` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
@@ -550,6 +564,12 @@ traffic switch to provision the verification hostname.
    are configured in the applied failback environment, that the dedicated
    probe grant is present on both IAP backends, and that the shared client is
    registered on both. Do not freeze writes if any prerequisite is missing.
+   As the dedicated probe service account, mint a Google-signed OIDC ID token
+   with the account email included and the `iap_programmatic_client_id` output
+   as audience. Send it as an Authorization bearer token on `GET /app/info`
+   to the live main API hostname backed by Cloud Run. Require HTTP 200 and
+   app-info JSON with an integer `id` and string `version`, without following
+   redirects. Do not freeze writes unless this end-to-end read succeeds.
 4. Freeze application writes to Cloud SQL and pause CI deployments. Use a
    Snowman image built from PR #89 commit `b3b6c95` or a later commit that
    retains its Quartz switch. The image defaults `QUARTZ_ENABLED` to `true`,
@@ -601,8 +621,19 @@ traffic switch to provision the verification hostname.
    leave public `/health` on Cloud Run.
 
    From the designated ops host, verify the DC app's exact `/health` returns
-   HTTP 200 and `{"status":"UP"}`, and a non-health API request is denied.
-   If DC is unhealthy, leave the public health route on Cloud Run and stop.
+   HTTP 200 and `{"status":"UP"}` with the verification hostname, and a
+   non-health API request is denied. Also check the primary Host header
+   directly against the DC private listener, without going through the LB:
+
+   ```sh
+   curl --silent --show-error --include \
+     --resolve 'PRIMARY_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
+     --header 'Host: PRIMARY_DOMAIN' 'https://PRIMARY_DOMAIN:DC_TLS_PORT/health'
+   ```
+
+   Require HTTP 200 and `{"status":"UP"}` with normal certificate validation
+   for the primary hostname. If either health check fails, leave public
+   `/health` on Cloud Run and stop.
 
    Then set `dc_failback.enable_canary_write = true` and apply. Through the
    verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,

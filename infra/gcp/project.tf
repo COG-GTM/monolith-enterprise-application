@@ -1,5 +1,5 @@
 resource "google_project_service" "foundation" {
-  for_each = toset([
+  for_each = toset(concat([
     "artifactregistry.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",
@@ -10,7 +10,11 @@ resource "google_project_service" "foundation" {
     "secretmanager.googleapis.com",
     "servicenetworking.googleapis.com",
     "sqladmin.googleapis.com",
-  ])
+    ], local.dc_verification_domain == null ? [] : [
+    "certificatemanager.googleapis.com",
+    "networksecurity.googleapis.com",
+    "networkservices.googleapis.com",
+  ]))
 
   service            = each.key
   disable_on_destroy = false

@@ -81,6 +81,20 @@ resource "google_compute_backend_service" "dc_health" {
   depends_on = [google_compute_network_endpoint.dc_health]
 }
 
+resource "google_network_security_backend_authentication_config" "dc_verification" {
+  count            = local.dc_verification_domain == null ? 0 : 1
+  name             = "snowman-dc-verification"
+  location         = "global"
+  well_known_roots = "PUBLIC_ROOTS"
+
+  depends_on = [
+    google_project_service.foundation["certificatemanager.googleapis.com"],
+    google_project_service.foundation["compute.googleapis.com"],
+    google_project_service.foundation["networksecurity.googleapis.com"],
+    google_project_service.foundation["networkservices.googleapis.com"],
+  ]
+}
+
 resource "google_compute_backend_service" "dc_verification" {
   count                 = local.dc_verification_domain == null ? 0 : 1
   name                  = "snowman-dc-verification"
@@ -88,6 +102,15 @@ resource "google_compute_backend_service" "dc_verification" {
   load_balancing_scheme = "EXTERNAL_MANAGED"
   security_policy       = google_compute_security_policy.app["dc-verification"].id
   health_checks         = [google_compute_health_check.dc[0].id]
+
+  tls_settings {
+    sni                   = local.dc_verification_domain
+    authentication_config = "//networksecurity.googleapis.com/${google_network_security_backend_authentication_config.dc_verification[0].id}"
+
+    subject_alt_names {
+      dns_name = local.dc_verification_domain
+    }
+  }
 
   backend {
     group                 = google_compute_network_endpoint_group.dc_health[0].id
