@@ -50,7 +50,7 @@ backend web service.
  
 1. Start MySQL and create the application database if it does not exist.
 2. Build the JAR with `mvn package -Dliquibase.should.run=false`.
-3. Run `mvn liquibase:update` against that database (see [Database Migration](#database-migration)).
+3. Run `mvn compile liquibase:update` against that database (see [Database Migration](#database-migration)).
 4. Start the app with `./run.sh`.
 
 ### Simulate the data center locally
@@ -188,7 +188,7 @@ attempting a database connection.
 And to rollback those particular patches:
 
 ```xml
-mvn liquibase:rollback -Dliquibase.rollbackCount=1
+mvn compile liquibase:rollback -Dliquibase.rollbackCount=1
 ```
 
 ### Runtime configuration

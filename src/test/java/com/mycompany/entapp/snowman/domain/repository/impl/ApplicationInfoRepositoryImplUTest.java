@@ -103,4 +103,33 @@ public class ApplicationInfoRepositoryImplUTest {
         }
     }
 
+    @Test
+    public void returnsEmptyWithoutWaitingForAnExpiredCacheRefresh() throws Exception {
+        var refreshStarted = new CountDownLatch(1);
+        var releaseRefresh = new CountDownLatch(1);
+        AppInfo appInfo = new AppInfo();
+        appInfo.setId(1);
+        Mockito.when(applicationInfoDao.loadApplicationInfos()).thenReturn(List.of()).thenAnswer(invocation -> {
+            refreshStarted.countDown();
+            assertTrue(releaseRefresh.await(5, TimeUnit.SECONDS));
+            return List.of(appInfo);
+        });
+        classUnderTest.initialize();
+        nanoTime.addAndGet(TimeUnit.SECONDS.toNanos(1));
+
+        var threads = Executors.newFixedThreadPool(2);
+        try {
+            var refresh = threads.submit(classUnderTest::getAppInfoMap);
+            assertTrue(refreshStarted.await(5, TimeUnit.SECONDS));
+            assertTrue(threads.submit(classUnderTest::getAppInfoMap).get(1, TimeUnit.SECONDS).isEmpty());
+            releaseRefresh.countDown();
+            assertEquals(Map.of(1, appInfo), refresh.get(5, TimeUnit.SECONDS));
+            assertEquals(Map.of(1, appInfo), classUnderTest.getAppInfoMap());
+            Mockito.verify(applicationInfoDao, Mockito.times(2)).loadApplicationInfos();
+        } finally {
+            releaseRefresh.countDown();
+            threads.shutdownNow();
+        }
+    }
+
 }
