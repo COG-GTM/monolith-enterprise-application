@@ -211,9 +211,10 @@ logins before enabling the fixed Liquibase jobs on the promoted instance.
 The scoped operator runs `snowman-liquibase-status` before approving
 production publication. Once publication succeeds, the named operator
 runs the guarded `snowman-liquibase` update and verifies that only the
-already-recorded repeatable 008 reran. Resume CI using the publication
-run ID and attempt and the full update execution resource name to stage
-the app without shifting traffic.
+already-recorded repeatable 008 reran. Record the publication run ID and
+attempt. For the pinned workflow, pass only the numeric run ID as
+`liquibase_publication_run` and the full update execution resource name
+as `liquibase_execution` to stage the app without shifting traffic.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
