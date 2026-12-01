@@ -194,7 +194,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Snowman's 30-day API backend ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
+    content   = "Snowman's 30-day API backend ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} For a planned failback freeze, keep the policy enabled and follow the runbook's time-boxed snooze for the main signed-in probe and burn policies only. End the snooze when the freeze ends; public uptime and backend 5xx remain unsnoozed. Check whether the lookback windows still include the drain. Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
   }
 }
 

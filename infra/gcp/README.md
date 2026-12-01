@@ -41,12 +41,12 @@ public uptime before retrying. A green public probe does not prove that the
 API is serving reads.
 
 The main signed-in read still requires HTTP 200, so the maintenance revision's
-intentional HTTP 503 `{"status":"DRAINED"}` fails that check and can page.
-Those 503s count against the availability SLO and can trigger its burn alerts
-and the independent Cloud Run API backend 5xx alert. Policies stay enabled:
-correlate incidents with the planned window and verify the signed-in
-maintenance response before treating a failure as expected. The Cloud Run
-p95 alert and p95-by-revision chart continue to cover the maintenance revision.
+intentional HTTP 503 `{"status":"DRAINED"}` fails that check. Those 503s still
+count against the availability SLO. Leave the policies enabled and use the
+time-boxed snooze in the failback runbook for only the main signed-in probe
+and the SLO burn-rate policies. Public uptime, the independent Cloud Run API
+backend 5xx alert, and the Cloud Run p95 alert remain unsnoozed. The p95-by-revision
+chart continues to cover the maintenance revision.
 
 The SLOs and their burn-rate alerts use the HTTPS load balancer's backend request
 count and latency metrics, scoped to the Cloud Run API backend service. The
@@ -777,6 +777,27 @@ traffic switch to provision the verification hostname.
    read** result. Do not freeze writes unless these end-to-end reads succeed.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
+   **Immediately before entering maintenance**, create a time-boxed Cloud
+   Monitoring snooze in the target project. The operator needs Monitoring
+   Snooze Editor (`roles/monitoring.snoozeEditor`) or equivalent permissions.
+   From `infra/gcp` with the applied failback state selected, set `PROJECT_ID`,
+   `START_UTC` (scheduled just before maintenance), and `END_UTC` (the approved
+   freeze deadline). Use RFC 3339 UTC timestamps on minute boundaries, at
+   least one minute apart. Check that the output contains the main signed-in
+   probe and the four burn-rate policies only, not public `/health`, the
+   backend 5xx alert, or any other policy.
+
+   ```sh
+   POLICIES="$(terraform output -json maintenance_snooze_policy_names | jq -er 'join(",")')" &&
+     gcloud monitoring snoozes create --project="$PROJECT_ID" \
+       --display-name="Snowman planned failback freeze" \
+       --criteria-policies="$POLICIES" --start-time="$START_UTC" --end-time="$END_UTC"
+   ```
+
+   Record the snooze resource name and confirm the snooze is **Active** in
+   Cloud Monitoring before proceeding. Do not disable any policies. Follow
+   [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
+
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
    then apply with `dc_failback.route_health = false` and the DC canary still
    disabled. Verify that the latest ready revision has `MAINTENANCE_MODE=true`
@@ -907,6 +928,19 @@ traffic switch to provision the verification hostname.
    returns the Cloud Run maintenance response. Do not reopen Cloud Run
    writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+
+### End the freeze snooze
+
+When the freeze ends on DC or after an abort and return to Cloud Run, end the
+snooze immediately if it is still active (Monitoring > Alerting > Snoozes >
+**End now**, or
+`gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
+where `SNOOZE_NAME` is the recorded resource name). If maintenance was canceled
+before it began, cancel the scheduled snooze. Confirm it is no longer active
+or scheduled; Google retains the record. If the deadline arrives first, the
+snooze expires and alerting resumes. Verify a fresh passing main signed-in
+read against the serving API. Burn alerts can still see maintenance 503s
+in their lookback windows after the snooze ends.
 
 ### Return traffic to Cloud Run
 

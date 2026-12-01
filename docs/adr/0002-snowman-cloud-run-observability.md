@@ -139,11 +139,15 @@ probe does not prove that the API is serving reads.
 Confirm a fresh passing main-host read before the freeze. During the freeze,
 verify an authenticated main-host `GET /app/info` returns the expected HTTP
 503 with `DRAINED` and the DC host returns valid app-info JSON with HTTP 200.
-Confirm the non-paging DC monitor passes before cutover. The main probe
-continues to require HTTP 200 and can page during the drain. The intentional
-503s also count against the API availability SLO and can fire its burn
-alerts and the Cloud Run API backend 5xx policy. Alert policies remain
-enabled, and DC API traffic shifted by ticket 9 is outside the Cloud Run SLOs.
+Confirm the non-paging DC monitor passes before cutover. Keep all alert policies
+enabled. Immediately before entering maintenance, create a time-boxed Cloud
+Monitoring snooze for only the main signed-in probe policy and all four
+SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
+output. End the snooze when the freeze ends, on cutover or rollback. Public
+uptime and the independent Cloud Run API backend 5xx policy remain unsnoozed.
+The probe still requires HTTP 200, and intentional 503s still count against
+the availability SLO and can fire the backend 5xx policy. DC API traffic shifted
+by ticket 9 is outside the Cloud Run SLOs.
 
 If post-switch verification fails, return `/health` to Cloud Run immediately.
 When returning traffic to Cloud Run, restore and verify public uptime and any

@@ -89,6 +89,7 @@ run "programmatic_iap_is_opt_in" {
       length(google_monitoring_uptime_check_config.iap_probe) == 0 &&
       length(google_monitoring_alert_policy.iap_probe) == 0 &&
       length(google_cloudfunctions2_function.iap_probe) == 0 &&
+      length(output.maintenance_snooze_policy_names) == 4 &&
       one(google_monitoring_uptime_check_config.health.http_check).path == "/health"
     )
     error_message = "Without a programmatic client, keep the public health check and omit the signed-in probe."
@@ -1599,6 +1600,46 @@ run "keep_alerting_after_dc_health_handoff" {
     values = {
       uptime_check_id = "snowman-health-test"
     }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["availability-fast"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/1" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["availability-slow"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/2" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["latency-fast"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/3" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.slo_burn["latency-slow"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/4" }
+  }
+
+  override_resource {
+    target          = google_monitoring_alert_policy.iap_probe["read"]
+    override_during = plan
+    values          = { name = "projects/snowman-test/alertPolicies/5" }
+  }
+
+  assert {
+    condition = (
+      length(output.maintenance_snooze_policy_names) == 5 &&
+      toset(output.maintenance_snooze_policy_names) == toset([
+        for id in range(1, 6) : "projects/snowman-test/alertPolicies/${id}"
+      ])
+    )
+    error_message = "The freeze snooze must target the four SLO burn policies and the main signed-in policy only."
   }
 
   assert {
