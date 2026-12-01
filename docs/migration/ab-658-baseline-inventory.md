@@ -241,7 +241,8 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    Capture the code on each 1 Hz tick as shown below. Count code 1 as
    downtime and investigate code 3 before attributing it to the application.
    Do not sign off a window with gaps that prevent evaluating the gate.
-   Set `SNOWMAN_TOKEN_AUDIENCE` to the distinct application audience in
+   Set `SNOWMAN_TOKEN_AUDIENCE` to the distinct application audience
+   configured on that same service, as described in
    [ADR 0003's access runbook](ab-660-access-verification.md). Send both
    bearer headers over stdin so they never appear in curl arguments.
    `staging_curl METHOD URL` only sends them to the Cloud Run service URL or a
@@ -437,7 +438,9 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    any previous worker for the drill is stopped and no active lease holder
    remains. Start the drill worker, then verify that it acquired the lease
    and is the sole active holder. Set `BASE_URL` to the drill service URL
-   and mint a new token with that URL as the audience using step 2.
+   and `SNOWMAN_TOKEN_AUDIENCE` to the application audience configured on
+   that drill revision. Run `refresh_staging_token` from step 2 to mint
+   both tokens for the drill target; do not start probing unless it succeeds.
    Verify the database target
    by observing a drill-only fixture through the API and reconciling it
    against the restored database. Repeat the API and database tests in step 2,
