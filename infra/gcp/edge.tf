@@ -19,8 +19,8 @@ resource "google_compute_region_network_endpoint_group" "health" {
 }
 
 resource "google_compute_security_policy" "app" {
-  for_each = toset(["app", "health"])
-  name     = each.key == "app" ? "snowman" : "snowman-health"
+  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-verification"])
+  name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
   rule {
     action      = "deny(403)"
@@ -45,12 +45,28 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = each.key == "health" ? "deny(403)" : "allow"
+    action   = each.key == "app" ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
       config {
         src_ip_ranges = ["*"]
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "dc-verification" ? [1] : []
+
+    content {
+      action      = "allow"
+      priority    = 1020
+      description = "Allow the DC user verification request and the designated canary write"
+
+      match {
+        expr {
+          expression = "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '${local.dc_canary_write_path}')"
+        }
       }
     }
   }
@@ -148,7 +164,7 @@ resource "google_compute_backend_service" "health" {
 
 locals {
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
-  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains) : lower(domain)])
+  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*]) : lower(domain)])
 }
 
 resource "google_compute_url_map" "app" {
@@ -168,6 +184,49 @@ resource "google_compute_url_map" "app" {
       paths   = [local.health_path]
       service = local.active_health_backend
     }
+  }
+
+  dynamic "host_rule" {
+    for_each = local.dc_verification_domain[*]
+
+    content {
+      hosts        = [host_rule.value]
+      path_matcher = "dc-verification"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = local.dc_verification_domain[*]
+
+    content {
+      name = "dc-verification"
+
+      default_url_redirect {
+        host_redirect = lower(var.domain)
+        strip_query   = true
+      }
+
+      path_rule {
+        paths   = ["/user/*", local.dc_canary_write_path]
+        service = google_compute_backend_service.dc_verification[0].id
+      }
+    }
+  }
+
+  dynamic "test" {
+    for_each = local.dc_verification_domain[*]
+
+    content {
+      host    = test.value
+      path    = "/user/1"
+      service = google_compute_backend_service.dc_verification[0].id
+    }
+  }
+
+  test {
+    host    = lower(var.domain)
+    path    = "/user/1"
+    service = google_compute_backend_service.app.id
   }
 
   test {

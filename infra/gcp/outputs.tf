@@ -31,6 +31,11 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.app.address
 }
 
+output "dc_app_iap_audience" {
+  description = "IAP_AUDIENCE for the DC app: Cloud Run API audience followed by the DC verification audience, or null if verification is disabled."
+  value       = local.dc_iap_audiences == null ? null : join(",", local.dc_iap_audiences)
+}
+
 output "vpn_gateway_interfaces" {
   description = "Public GCP HA VPN interface IDs and IP addresses to configure on the DC gateway."
   value       = module.ha_vpn.gateway_interfaces

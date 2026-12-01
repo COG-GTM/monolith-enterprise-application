@@ -169,7 +169,7 @@ variable "client_system_projects_url" {
 }
 
 variable "iap_audience" {
-  description = "IAP assertion audience for the global API backend service. Required to deploy the Cloud Run service."
+  description = "IAP assertion audience for the Cloud Run API backend. Required to deploy the Cloud Run service."
   type        = string
   default     = null
 
@@ -323,12 +323,15 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write."
+  description = "Optional private DC app endpoint for failback. Set route_health only after checking DC health and a canary write. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
-    ip_address   = string
-    port         = number
-    zone         = string
-    route_health = optional(bool, false)
+    ip_address              = string
+    port                    = number
+    zone                    = string
+    route_health            = optional(bool, false)
+    verification_domain     = optional(string)
+    canary_write_path       = optional(string)
+    configured_iap_audience = optional(string)
   })
   default = null
 
@@ -340,6 +343,35 @@ variable "dc_failback" {
       startswith(var.dc_failback.zone, "${var.region}-")
     )
     error_message = "The DC endpoint needs an IPv4 address, a valid TCP port, and a NEG zone in the selected region."
+  }
+
+  validation {
+    condition = try(var.dc_failback.verification_domain, null) == null ? true : (
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.dc_failback.verification_domain))) &&
+      length(var.dc_failback.verification_domain) <= 253 &&
+      lower(var.dc_failback.verification_domain) != lower(var.domain)
+    )
+    error_message = "The DC verification domain must be a DNS hostname distinct from the main application domain."
+  }
+
+  validation {
+    condition = try(var.dc_failback.verification_domain, null) == null ? (
+      try(var.dc_failback.canary_write_path, null) == null && try(var.dc_failback.configured_iap_audience, null) == null
+      ) : (
+      can(regex("^(/[a-zA-Z0-9_-]+)+$", var.dc_failback.canary_write_path)) &&
+      var.dc_failback.canary_write_path != "/health" &&
+      var.dc_failback.canary_write_path != "/user" &&
+      !startswith(coalesce(var.dc_failback.canary_write_path, "/"), "/user/")
+    )
+    error_message = "Set a literal canary POST path outside /health and /user when enabling the DC verification domain."
+  }
+
+  validation {
+    condition = try(var.dc_failback.configured_iap_audience, null) == null ? true : alltrue([
+      for audience in split(",", var.dc_failback.configured_iap_audience) :
+      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", audience))
+    ])
+    error_message = "Each configured DC IAP audience must be a numeric global backend audience path."
   }
 }
 

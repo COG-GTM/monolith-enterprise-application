@@ -62,8 +62,9 @@ or test real service behavior.
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification. Use
   the numeric project number and backend ID, not an OAuth client ID or a
-  backend name. DMS and staging bootstrap plans that omit the app do not
-  need this input.
+  backend name. Cloud Run keeps this single audience; only the DC app needs
+  both values. DMS and staging bootstrap plans that omit the app do not need
+  this input.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support `update` and `status --verbose`.
   Bundle the changelogs under `/liquibase/changelog/src/main/resources/db/`,
@@ -163,12 +164,13 @@ or test real service behavior.
 
   Replace the temporary audience, review and apply a full plan, then verify
   IAP access before admitting traffic. Terraform's `iap_audience` check warns
-  (it does not block apply) if the configured value differs from the API backend.
+  (it does not block apply) if the configured value differs from the Cloud
+  Run API backend. The DC verification runbook below covers the DC audience.
   A replacement's numeric ID is available only after creation. If the API
   backend is replaced, keep traffic off it while you look up the new ID, update
-  `iap_audience` and apply the Cloud Run change in the same rollout, then verify
-  IAP access before restoring traffic. The load balancer uses Google's managed
-  OAuth client for internal users. Per the migration plan, Cloud Run grants
+  the corresponding audience and apply the app configuration change in the same
+  rollout, then verify IAP access before restoring traffic. The load balancer
+  uses Google's managed OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
   policies for both domain-restricted sharing constraints:
@@ -326,21 +328,44 @@ before starting DMS. Do not run a full apply during migration.
    targets, then verify VPN, DNS, HTTPS and IAP.
    Do not run these staging bootstrap steps against the reserved DMS destination.
 
-### Fail back the uptime check
+### Verify DC failback before shifting API traffic
 
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. Leave `route_health` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to that port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
    dynamic routing and advertises those return ranges over both VPN tunnels.
-2. Follow the migration runbook to stop cloud writes and validate the DC app's own
-   `/health` and a canary write directly on the DC backend. Verify private endpoint
-   reachability over the VPN. Do not wait for load-balancer backend health yet:
-   Google does not health-check the DC backend while it is unattached.
-3. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
+   Restrict direct access to those load-balancer ranges except for a temporary
+   designated ops host. On the DC HTTP layer (outside Terraform), allow that
+   host to access only exact `/health`; deny API requests and writes.
+2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
+   `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
+   the literal path of the agreed canary POST on the DC app. The migration
+   plan does not prescribe a canary endpoint. The hostname is off by default;
+   when enabled it can reach only `GET /user/{numeric userId}` and that exact
+   POST on the separate IAP-protected DC backend. Do not publish verification
+   DNS yet. Apply to provision the backend and read `terraform output -raw
+   dc_app_iap_audience`. The output contains the Cloud Run audience followed
+   by the DC audience. Use the #89 build with comma-separated audience
+   support (at least `72e3419`) on the DC app. Cloud Run's single value remains
+   compatible with #92's deploy preflight.
+3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
+   deployed value as `dc_failback.configured_iap_audience`. The Terraform
+   check warns on an unset or stale recorded value; it does not read the
+   running DC app. If either backend is replaced, update the DC app and
+   the recorded value before use. Apply the configuration, point verification
+   DNS at `load_balancer_ip`, and wait for the managed certificate to be active.
+4. Follow the migration runbook to stop cloud writes before testing the DC
+   app. From the ops host, verify that exact `/health` succeeds and a
+   non-health API request is denied. Through the verification hostname,
+   sign in with IAP, confirm the canary write succeeds and is recorded,
+   and confirm `GET /user/USER_ID` succeeds for a permitted account. Stop
+   if any check fails. Keep the main API on Cloud Run throughout.
+5. Set `dc_failback.route_health = true`. The existing HTTPS uptime check stays
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
-   application backend; the subsequent API traffic switch is a ticket 9 runbook step.
+   Cloud Run application backend on the main hostname. The API traffic switch
+   remains a separate ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -359,3 +384,9 @@ before starting DMS. Do not run a full apply during migration.
    Once the switch has propagated, wait for both a public uptime check result and
    a DC load-balancer backend health result timestamped after propagation. Proceed
    only if both pass; otherwise set `route_health = false` to restore the prior route.
+6. **Do not shift API traffic** until the signed-in DC checks and the public
+   uptime probe have passed.
+   To reuse the verified backend ID for the separate API switch, replace
+   its verification-only Cloud Armor policy with the API policy during
+   that rollout. If the switch uses a different DC backend ID, update
+   the audience allowlist and repeat the signed-in check against that backend.

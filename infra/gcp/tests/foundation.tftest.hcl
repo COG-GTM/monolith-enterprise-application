@@ -673,6 +673,10 @@ run "failback_prepares_dc_without_switching_health" {
   assert {
     condition = (
       length(google_compute_backend_service.dc_health) == 1 &&
+      length(google_compute_backend_service.dc_verification) == 0 &&
+      length(google_iap_web_backend_service_iam_member.dc_verification) == 0 &&
+      output.dc_app_iap_audience == null &&
+      length(google_compute_url_map.app.host_rule) == 1 &&
       google_compute_network.snowman.routing_mode == "GLOBAL" &&
       google_compute_network_endpoint_group.dc_health[0].network_endpoint_type == "NON_GCP_PRIVATE_IP_PORT" &&
       google_compute_network_endpoint.dc_health[0].ip_address == "10.80.2.25" &&
@@ -777,6 +781,124 @@ run "failback_switches_only_the_existing_uptime_route" {
   }
 }
 
+run "configure_signed_in_dc_verification" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values = {
+      id           = "projects/snowman-test/global/backendServices/snowman-dc-verification"
+      generated_id = 987654322
+    }
+  }
+
+  override_resource {
+    target          = google_compute_network_endpoint_group.dc_health[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/zones/us-central1-a/networkEndpointGroups/snowman-dc-health" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["dc-verification"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-verification" }
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.dc_verification[0].iap[0].enabled &&
+      !google_compute_backend_service.dc_health[0].iap[0].enabled &&
+      one(google_compute_backend_service.dc_verification[0].backend).group == one(google_compute_backend_service.dc_health[0].backend).group &&
+      google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
+      toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.iap_access_members &&
+      alltrue([
+        for grant in google_iap_web_backend_service_iam_member.dc_verification :
+        grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.dc_verification[0].name
+      ])
+    )
+    error_message = "The DC verification backend must use the health NEG and grant IAP access only to the configured callers."
+  }
+
+  assert {
+    condition = (
+      one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "dc-verification"]) == "verify.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).service if matcher.name == "dc-verification"]) == google_compute_backend_service.dc_verification[0].id &&
+      toset(one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.path_rule).paths if matcher.name == "dc-verification"])) == toset(["/user/*", "/project/create"]) &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(one(matcher.path_rule).paths) if matcher.name == "snowman"]) == "/health" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : one(matcher.default_url_redirect).host_redirect if matcher.name == "dc-verification"]) == var.domain &&
+      contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
+      one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
+      one([
+        for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
+        if rule.action == "allow"
+      ]) == "(request.method == 'GET' && request.path.matches('^/user/[0-9]+$')) || (request.method == 'POST' && request.path == '/project/create')"
+    )
+    error_message = "Only signed-in user lookups and the exact POST canary path may reach the DC verification service; the public health route must remain exact."
+  }
+
+  assert {
+    condition = (
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "IAP_AUDIENCE"
+      ]) == "/projects/123456789012/global/backendServices/987654321" &&
+      output.dc_app_iap_audience == "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322"
+    )
+    error_message = "Cloud Run must keep its single audience, while the DC app output contains both exact backend audiences in order."
+  }
+}
+
+run "warn_when_dc_verification_audience_is_stale" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654323"
+    }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
+  }
+
+  expect_failures = [check.dc_iap_audience]
+}
+
+run "reject_dc_verification_on_application_domain" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "SNOWMAN.example.org"
+      canary_write_path   = "/project/create"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
 run "accept_maximum_backend_5xx_duration" {
   command = plan
 
@@ -831,6 +953,39 @@ run "reject_iap_audience_with_backend_name" {
   }
 
   expect_failures = [var.iap_audience]
+}
+
+run "reject_malformed_dc_iap_audience_entry" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/snowman"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
+}
+
+run "reject_wildcard_dc_canary_path" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/*"
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "warn_when_iap_backend_replacement_makes_audience_stale" {
