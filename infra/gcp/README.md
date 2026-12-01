@@ -268,9 +268,10 @@ DNS/TLS, app, database and Slack destination are ready:
    A failed or missing required check blocks closure; wait for the old DNS TTL to expire.
    Rehearse the [pre-DNS hostname](#before-cutover-to-the-promoted-cloud-sql-instance)
    with its managed certificate and dedicated Cloud Run IAP backend. Grant
-   only approved staging canary counterparts through `predns_iap_access_members`;
+   only counterparts of approved write-canary principals through `predns_iap_access_members`;
    do not copy the primary API grants. Require an approved canary's signed-in
-   read to succeed. An ordinary signed-in user allowed on the primary but
+   read to succeed; verify other readers on the primary after DNS moves.
+   An ordinary signed-in user allowed on the primary but
    not on the canary backend must get HTTP 403 with
    `X-Goog-IAP-Generated-Response: true` on a pre-DNS API read, without
    following redirects, before the freeze and again before writer canaries.
@@ -282,26 +283,14 @@ DNS/TLS, app, database and Slack destination are ready:
    gate: verify DC MySQL has GTID mode and consistency enforcement on.
    Require zero lag, no errors, and evidence DMS has applied through the
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
-   Rehearse the [#89 cutover write block](https://github.com/COG-GTM/monolith-enterprise-application/pull/89)
-   before moving Cloud Run traffic to the writable revision. In a separate
-   apply, set `return_api_read_only = true` and verify the primary API
-   backend has an enforced, non-preview priority-10 Cloud Armor
-   `deny(502)` for methods other than GET and HEAD. Require the isolated
-   pre-DNS canary backend and enabled primary load-balancer request
-   logging before proceeding; the canary backend must not inherit the
-   primary write block. If either prerequisite is absent, stop while
-   traffic is still pinned to maintenance.
-   After the writable revision gets traffic and before any writer canary,
-   use a signed-in ordinary user approved for the primary backend but not
-   for pre-DNS canaries. If DNS still points to DC, pin the primary HTTPS
-   hostname to the Cloud Run load-balancer IP. Confirm a signed-in read,
-   then send a valid `POST /client/new` with a unique approved disposable
-   name and no projects. Require HTTP 502 and a matching Cloud Armor
-   deny log; verify zero matching rows in Cloud SQL before and after.
-   An application 503 from the maintenance revision or an IAP denial
-   does not pass. Keep the fence active through all writer canaries and
-   post-DNS checks. Lift it in a separate apply, verify the deny is gone
-   and the normal WAF rules remain, then resume routine writes.
+   Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
+   Verify the required sink exclusions before the first apply that enables
+   primary request logging. Apply `cutover_api_read_only = true` before
+   moving traffic to the writable revision. Confirm the ordinary user's
+   disposable primary write gets 502 with a matching deny log and no
+   Cloud SQL row change, not a maintenance 503 or IAP denial. Verify the
+   primary-only block leaves the approved pre-DNS writer canaries working.
+   Keep the block until writer canaries and post-DNS checks pass.
    Rehearse the
    [reader handoff at DNS cutover](#before-cutover-to-the-promoted-cloud-sql-instance).
    After DNS and signed-in checks pass, follow the same cutover procedure to
@@ -328,10 +317,13 @@ DNS/TLS, app, database and Slack destination are ready:
    `forced_failback_fence = true`. Record HTTP 502 without
    `Retry-After` on each Cloud Run API hostname. For planned failback,
    verify the named maintenance revision serves HTTP 503 on the API
-   without the Cloud Armor 502 rule. Keep verified health on DC before
-   revoking Cloud SQL workload access.
-   For both paths, do not move API traffic until DC Quartz recovery,
-   the write canary, and the signed-in verification reads pass.
+   without the Cloud Armor 502 rule. Keep verified public health on DC
+   throughout the drain and Cloud SQL workload revocation.
+   For both paths, rehearse restoring the exact DC app and Liquibase
+   write grants recorded at cutover. Compare `SHOW GRANTS` with that
+   record before starting DC Quartz or running the write canary. Do not
+   move API traffic until Quartz recovery, the write canary, and the
+   signed-in verification reads pass.
    In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
@@ -367,10 +359,13 @@ DNS/TLS, app, database and Slack destination are ready:
    remains non-paging and should be unaffected by either revocation.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
    DC read-only and its listener serving public health with Quartz disabled.
+   Verify `return_api_read_only = true` blocks writes on the primary and,
+   when configured, the pre-DNS Cloud Run API backends.
    Keep Cloud Run traffic pinned to maintenance while following that procedure
    to check the tag mapping and resolved image digest, run the in-VPC job
    with its Terraform-configured inputs and no execution overrides, and
-   confirm a fresh Quartz check-in. Remove the tag and disable
+   promote the verified revision before clearing the verifier target.
+   Confirm a fresh Quartz check-in after the handoff. Remove the tag and disable
    the default URL before restoring Cloud Run routes. Keep public uptime
    active. Confirm the return procedure switches from the temporary
    maintenance pin to 100% following latest on the verified revision.
@@ -408,7 +403,8 @@ DNS/TLS, app, database and Slack destination are ready:
    threshold; earlier healthy traffic can dilute
    the hour-long window. An edge-only failure doesn't count toward the SLO.
    Verify both incidents and Slack delivery after metric ingestion.
-   Separately, record the UTC time of the staged cutover write deny and
+   Separately, with the sink exclusions already verified, record the UTC
+   time of the staged primary `cutover_api_read_only` write deny and
    correlate its Cloud Armor log with the load balancer's frontend
    `https/request_count` 5xx series. Check whether the deny is attributed
    to the `snowman` backend target and appears in `app_backend_5xx`.

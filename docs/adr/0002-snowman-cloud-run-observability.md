@@ -169,6 +169,9 @@ workload processlist is empty, and audit the Cloud SQL binlog.
 Only audited revoke GTIDs are allowed in the delta. A late commit or
 missing audit evidence blocks promotion. Reset the channel only after
 the audit passes; recheck the source immediately before making DC writable.
+Before starting DC Quartz or enabling the write canary, restore the DC app
+and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
+with the cutover record.
 Restore the workload grants on return while the applicable API fence is
 still in place. The fence does not change the replication account. Rehearse the
 binlog audit and the [DC private writer firewall checks](../../infra/gcp/README.md#signed-in-dc-user-read-canary)
@@ -254,9 +257,11 @@ at least 60 days before expiry, outside migration or failback. Cloud SQL's
 built-in expiry notices supplement the reminder; there is no native
 Cloud Monitoring metric for the active certificate's expiry.
 
-The 4xx/5xx password-query exclusion applies to request logs. It does not
-remove the structured application events on stdout that feed the
-integration counters, or affect native backend metrics and probe results.
+Primary load-balancer request logging starts on its first apply; verify
+the required sink exclusions first. The exclusion applies to 4xx/5xx
+request logs with a non-empty password query value. It does not remove
+the structured application events on stdout that feed the integration
+counters, or affect native backend metrics and probe results.
 
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed
