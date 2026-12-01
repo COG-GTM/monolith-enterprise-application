@@ -409,7 +409,11 @@ does not reschedule an already registered trigger.
 
 `QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
 The flag is read when each instance starts; deploying a new revision does not
-stop Quartz on older revisions. During failback:
+stop Quartz on older revisions. On Cloud Run, if `QUARTZ_ENABLED=true`, use
+instance-based billing (CPU always allocated, `--no-cpu-throttling`) and
+configure at least one minimum instance so jobs can run without HTTP traffic.
+
+During failback:
 
 Pause all Liquibase runs against Cloud SQL before starting the failback, and
 keep them paused through the traffic shift.
