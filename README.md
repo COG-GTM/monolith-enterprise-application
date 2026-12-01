@@ -787,8 +787,11 @@ IAP writer switch and expiry of the old DNS TTL. Keep DC in maintenance and
 listening until the old DNS TTL expires after the switch. For requests
 without a password query parameter, Cloud Run maintenance checks IAP
 before draining: protected paths return HTTP 401 without a valid
-assertion, or HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`
-with one. The exempt `/app/info` path returns that drain response without
+assertion. With a valid assertion, non-GET/HEAD requests with
+`Sec-Fetch-Site: cross-site` or `same-site` return HTTP 403 before the
+drain. Other authenticated requests, including the pre-DNS GET canary,
+return HTTP 503 with `{"status":"DRAINED"}` and `Retry-After: 60`.
+The exempt `/app/info` path returns that drain response without
 an assertion. DC maintenance returns the drain response on non-health
 paths without an assertion.
 `GET /health` still uses the normal read-only database probe and returns 200

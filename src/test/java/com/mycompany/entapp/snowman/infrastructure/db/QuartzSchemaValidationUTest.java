@@ -1,0 +1,57 @@
+package com.mycompany.entapp.snowman.infrastructure.db;
+
+import org.junit.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+public class QuartzSchemaValidationUTest {
+
+    @Test
+    public void onlyTheWidthCheckRejectsAnUndersizedTriggerState() throws Exception {
+        String url = System.getenv("QUARTZ_MIGRATION_TEST_MYSQL_URL");
+        assumeTrue("Set QUARTZ_MIGRATION_TEST_MYSQL_URL to a disposable local MySQL fixture", url != null);
+        try (var changelog = new ClassPathResource("db/changelog/008_Validate_Quartz_JobStore.xml").getInputStream();
+             var connection = DriverManager.getConnection(url, System.getenv("QUARTZ_TEST_MYSQL_USERNAME"),
+                 System.getenv("QUARTZ_TEST_MYSQL_PASSWORD"));
+             var statement = connection.createStatement()) {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/changelog/006_Quartz_JobStore.sql"));
+            var checks = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(changelog)
+                .getElementsByTagName("sqlCheck");
+            assertEquals(List.of(), failedChecks(statement, checks));
+            statement.execute("ALTER TABLE QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(15) NOT NULL");
+            try {
+                var failures = failedChecks(statement, checks);
+                assertEquals(1, failures.size());
+                assertTrue(failures.get(0), failures.get(0).contains("CHARACTER_MAXIMUM_LENGTH < required_width"));
+            } finally {
+                statement.execute("ALTER TABLE QRTZ_TRIGGERS MODIFY TRIGGER_STATE VARCHAR(16) NOT NULL");
+            }
+            assertEquals(List.of(), failedChecks(statement, checks));
+        }
+    }
+
+    private static List<String> failedChecks(Statement statement, org.w3c.dom.NodeList checks) throws Exception {
+        var failures = new ArrayList<String>();
+        for (int i = 0; i < checks.getLength(); i++) {
+            var check = checks.item(i);
+            String query = check.getTextContent();
+            try (var result = statement.executeQuery(query)) {
+                assertTrue(result.next());
+                if (!result.getString(1).equals(check.getAttributes().getNamedItem("expectedResult").getNodeValue())) {
+                    failures.add(query);
+                }
+            }
+        }
+        return failures;
+    }
+}

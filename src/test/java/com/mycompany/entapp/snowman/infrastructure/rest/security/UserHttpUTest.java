@@ -657,6 +657,24 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void cacheClearUsesTheCallerVerifiedByCloudRun() throws Exception {
+        var edgeIdentity = new IapIdentity(AUDIENCE, ADMIN_SUBJECT,
+            new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
+        var endpointIdentity = mock(IapIdentity.class);
+        var cloudRun = MockMvcBuilders.standaloneSetup(new CacheManagementRestEndpoint(cacheService, endpointIdentity))
+            .addFilters(new CloudRunIapFilter(edgeIdentity)).build();
+        String path = "/cache/clientFindCache/clear";
+        cloudRun.perform(post(path)).andExpect(status().isUnauthorized());
+        cloudRun.perform(post(path).header(ASSERTION_HEADER, assertion(OWNER)))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(cacheService);
+        cloudRun.perform(post(path).header(ASSERTION_HEADER, assertion(ADMIN_SUBJECT, null)))
+            .andExpect(status().isOk());
+        verify(cacheService).clearCache();
+        verifyNoInteractions(endpointIdentity);
+    }
+
+    @Test
     public void authenticatesCreateAndUpdateBeforeParsingInvalidJson() throws Exception {
         for (String path : new String[]{"/user/create", "/user/update"}) {
             mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("malformed JSON"))
@@ -689,6 +707,10 @@ public class UserHttpUTest {
         var identity = new IapIdentity(AUDIENCE, "", new ImmutableJWKSet<>(new JWKSet(key.toPublicJWK())));
         return new SignedFixture(new CloudRunIapFilter(identity),
             assertion(OWNER_SUBJECT, OWNER, AUDIENCE, ISSUER, Instant.now(), key));
+    }
+
+    public static String maintenanceAssertion(String audience, ECKey key) throws JOSEException {
+        return assertion(OWNER_SUBJECT, OWNER, audience, ISSUER, Instant.now(), key);
     }
 
     private static String assertion(String subject, String email, String audience, String issuer, Instant issuedAt, ECKey key)
