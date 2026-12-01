@@ -37,12 +37,12 @@ public class MessagingHarnessITest {
         properties.put("JMS_BROKER_URL", brokerUrl);
         for (String name : PASS_THROUGH) {
             String value = System.getenv(name);
-            if (value != null && !value.isBlank()) {
+            if (value != null) {
                 properties.put(name, value);
             }
         }
         String gcpProject = System.getenv("GOOGLE_CLOUD_PROJECT");
-        if (!properties.containsKey("PUBSUB_PROJECT_ID") && gcpProject != null && !gcpProject.isBlank()) {
+        if (!properties.containsKey("PUBSUB_PROJECT_ID") && gcpProject != null) {
             properties.put("PUBSUB_PROJECT_ID", gcpProject);
         }
         try (GenericXmlApplicationContext context = MessagingContexts.start(properties)) {
