@@ -539,8 +539,8 @@ run "protected_foundation" {
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
-    error_message = "The Liquibase task must default to a one-hour timeout."
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1200s"
+    error_message = "The Liquibase task must default to 20 minutes to leave headroom in the CI deploy window."
   }
 
   assert {
@@ -1600,7 +1600,7 @@ run "grant_ci_access_to_liquibase" {
   assert {
     condition = (
       one(google_project_iam_custom_role.ci_liquibase_deployer).permissions == toset([
-        "run.executions.get", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
+        "run.executions.get", "run.executions.list", "run.jobs.get", "run.jobs.run", "run.jobs.update", "run.operations.get"
       ]) &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&

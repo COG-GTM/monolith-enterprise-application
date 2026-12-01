@@ -107,6 +107,7 @@ resource "google_project_iam_custom_role" "ci_liquibase_deployer" {
   title   = "Snowman CI Liquibase deployer"
   permissions = [
     "run.executions.get",
+    "run.executions.list",
     "run.jobs.get",
     "run.jobs.run",
     "run.jobs.update",

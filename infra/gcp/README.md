@@ -120,7 +120,10 @@ or test real service behavior.
   job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
-  3,600 seconds by default (maximum 168 hours).
+  1,200 seconds (20 minutes) by default (Cloud Run maximum: 168 hours).
+  The default leaves five minutes in the 25-minute CI deploy window for
+  other steps and its 90-second safety margin. CI refuses to launch the job
+  unless the configured timeout still fits in the remaining window.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
@@ -977,8 +980,9 @@ only `compute.backendServices.get`, on the main Snowman load-balancer
 backend and on `snowman-predns` when configured. These backend-level grants
 let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
-on the job for reads, updates, execution and polling, and Service Account User
-on the Liquibase runtime account for `actAs`.
+on the job for reads, updates, execution and polling, including
+`run.executions.list` so CI can check for unfinished executions. It grants
+Service Account User on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
 the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
@@ -1398,13 +1402,16 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    Leave traffic off the service until CI deploys the real
    image. The IAP audience, client-system URL, broker URL and secret versions
    must be ready before CI releases the app.
-4. With `maintenance_mode = true`, manually dispatch #92's
-   `dc-smoke.yml` workflow with `target: staging` and
-   `staging_bootstrap: true`, not the normal release or return modes.
+4. With `maintenance_mode = true` and `ENABLE_GCP_DEPLOY=true`, manually
+   dispatch #92's `dc-smoke.yml` workflow from `master` with
+   `staging_bootstrap: true`. Leave `promote_to_production`, `first_cutover`,
+   and `prepare_dc_return` false, and leave `verify_dc_return_digest` empty.
+   The dispatcher selects staging; `target` is an internal reusable-workflow input.
    Run this staging CI release authenticated by WIF as the configured
    CI deploy service account, without broader Cloud Run roles or an operator
    completing any release step. From the workflow logs, verify that identity
-   publishes both images, updates and executes the Liquibase job, polls it
+   publishes both images, lists the Liquibase job's executions, updates and
+   executes the job, polls it
    to success, and deploys the app and polls its update to completion. Confirm
    it can read the resulting revision and verify traffic. Save the workflow
    run link as evidence. If deploy or polling is denied, stop production

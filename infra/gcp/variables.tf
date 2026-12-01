@@ -951,7 +951,7 @@ variable "ci_deploy_service_account_email" {
 variable "liquibase_task_timeout_seconds" {
   description = "Cloud Run task timeout in seconds for the Liquibase job."
   type        = number
-  default     = 3600
+  default     = 1200
   nullable    = false
 
   validation {
