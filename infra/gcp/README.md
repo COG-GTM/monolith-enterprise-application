@@ -2034,7 +2034,14 @@ Then capture the complete DC `Executed_Gtid_Set` and binlog file and
 position with `SHOW MASTER STATUS;`. Keep DC fenced against local
 writes through the return, including the final DC app drain.
 
-Reconcile DC's final writes to Cloud SQL. Before taking the Cloud SQL
+Reconcile DC's final writes to Cloud SQL with a DC-to-Cloud SQL DMS
+continuous migration configured and rehearsed to expose the destination's
+applied source coordinates, or with Cloud SQL configured as an external
+replica of DC. For an external replica, use the SQL applier's
+`Relay_Master_Log_File` and `Exec_Master_Log_Pos` fields (or
+`Relay_Source_Log_File` and `Exec_Source_Log_Pos` on newer MySQL) from
+the replication channel status; do not use the receiver's read position.
+Before taking the Cloud SQL
 seed, rebuilding reverse replication, or moving either public route to
 Cloud Run, record both checks against the same final DC boundary:
 
@@ -2049,6 +2056,11 @@ Cloud Run, record both checks against the same final DC boundary:
 Recheck that the source boundary has not moved before using the seed.
 If either check fails, evidence is unavailable, or the DC boundary has
 changed, keep writes frozen and do not proceed.
+
+A logical copy alone cannot satisfy the applied-position gate. If a logical
+copy is used to prepare a new replication baseline, verify destination
+GTID containment and capture a fresh fenced DC boundary for the replication
+applier to prove before proceeding. Do not mark unapplied GTIDs as executed.
 
 Before any maintenance revision apply or route change that can expose
 maintenance on the main API, start time-bounded Cloud Monitoring snoozes
