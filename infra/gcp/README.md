@@ -274,8 +274,10 @@ never use those values to bypass the production gate.
   endpoint (for example,
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
   Use exactly one literal `{clientId}` placeholder in the path or query,
-  with no other braces. Percent-encode whitespace (for example, `%20`
-  for a space); every percent escape must have two hexadecimal digits.
+  with no other braces. Use Java URI syntax: percent-encode characters
+  not allowed in their URI component (for example, `%20` for a space,
+  `%7C` for a pipe, or `%5B` and `%5D` for brackets in the path).
+  Every percent escape must have two hexadecimal digits.
   HTTP is permitted only on loopback and is not supported for the DC rollout.
   Set `iap_audience` to the IAP-protected API backend's
   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.

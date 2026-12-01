@@ -4638,6 +4638,134 @@ run "accept_client_system_url_valid_percent_escapes" {
   }
 }
 
+run "accept_client_system_url_java_query_and_fragment_characters" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/café?filter=[été]?ref#section[1]"
+  }
+}
+
+run "reject_client_system_url_query_pipe" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one|two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_caret" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one^two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_backtick" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one`two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_less_than" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one<two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_greater_than" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one>two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_quote" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\"two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_backslash" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\\two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_path_open_bracket" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects[1"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_path_close_bracket" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects1]"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_non_ascii_space" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\u00a0two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_query_non_ascii_control" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects?filter=one\u0085two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
+run "reject_client_system_url_extra_fragment_delimiter" {
+  command = plan
+
+  variables {
+    client_system_projects_url = "https://client-system.example.org/client/{clientId}/projects#one#two"
+  }
+
+  expect_failures = [var.client_system_projects_url]
+}
+
 run "reject_client_system_url_unescaped_space" {
   command = plan
 

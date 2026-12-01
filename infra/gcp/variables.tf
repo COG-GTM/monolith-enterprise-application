@@ -433,6 +433,11 @@ variable "broker_secret_versions" {
   }
 }
 
+locals {
+  client_system_uri_path_unit       = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
+  client_system_uri_query_fragment = "(?:${local.client_system_uri_path_unit}|[?\\[\\]])*"
+}
+
 variable "client_system_projects_url" {
   description = "Credential-free client-system projects URL template. Required to deploy the Cloud Run service."
   type        = string
@@ -466,23 +471,23 @@ variable "client_system_projects_url" {
       can(regex("^[^{}]*\\{clientId\\}[^{}]*$", var.client_system_projects_url)) &&
       try(one([
         for url in [regex(
-          "^(?P<scheme>https?)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::(?P<port>[0-9]*))?(?:[/?#](?:[^%[:space:]\\p{Z}\\x0b\\x85]|%[0-9a-f]{2})*)?$",
-          lower(replace(var.client_system_projects_url, "{clientId}", "1"))
+          "^(?P<scheme>[Hh][Tt][Tt][Pp][Ss]?)://(?P<host>\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9.-]+)(?::(?P<port>[0-9]*))?(?:/${local.client_system_uri_path_unit}*)?(?:[?]${local.client_system_uri_query_fragment})?(?:#${local.client_system_uri_query_fragment})?$",
+          replace(var.client_system_projects_url, "{clientId}", "1")
           )] : (
           tonumber(coalesce(url.port, "0")) <= 65535 &&
-          (url.scheme == "https" ? (
+          (lower(url.scheme) == "https" ? (
             can(cidrhost("${trim(url.host, "[]")}/128", 0)) ||
             can(cidrhost("${url.host}/32", 0)) ||
-            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", url.host))
+            can(regex("^([a-z0-9][a-z0-9-]*[a-z0-9]\\.|[a-z0-9]\\.)*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\\.?$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.?$", lower(url.host)))
             ) : (
-            contains(["localhost", "localhost."], url.host) ||
+            contains(["localhost", "localhost."], lower(url.host)) ||
             try(cidrhost("${trim(url.host, "[]")}/128", 0) == "::1", false) ||
             can(regex("^127\\.", cidrhost("${url.host}/32", 0)))
           ))
         )
       ]), false)
     )
-    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Whitespace must be percent-encoded and percent escapes must have two hexadecimal digits."
+    error_message = "CLIENT_SYSTEM_PROJECTS_URL must be an absolute HTTPS URL or an HTTP URL on loopback, with a valid port and exactly one literal {clientId} in its path or query and no other braces. Percent-encode characters not allowed in their URI component, using two hexadecimal digits per escape."
   }
 }
 
