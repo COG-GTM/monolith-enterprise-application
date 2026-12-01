@@ -399,6 +399,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for flag in google_sql_database_instance.snowman.settings[0].database_flags :
+      flag.value if flag.name == "cloudsql_iam_authentication"
+    ]) == "on"
+    error_message = "The Cloud SQL instance must enable IAM database authentication."
+  }
+
+  assert {
     condition = (
       one([
         for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
@@ -650,6 +658,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     condition     = length(google_artifact_registry_repository_iam_member.ci_writer) == 0
     error_message = "Without a configured CI identity, do not grant deployer access to the image repository."
   }
+
+  assert {
+    condition     = length(google_project_iam_custom_role.ci_backend_reader) == 0 && length(google_compute_backend_service_iam_member.app_ci) == 0
+    error_message = "Without a configured CI identity, do not create the backend reader role or grant."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -704,6 +717,23 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
       google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1800s"
     )
     error_message = "Terraform must update workload settings without reverting CI-owned images to the bootstrap image."
+  }
+}
+
+run "allow_direct_tls_for_dc_reverse_replication" {
+  command = plan
+
+  variables {
+    require_cloud_sql_connector = false
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.snowman.settings[0].connector_enforcement == "NOT_REQUIRED" &&
+      !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
+      google_sql_database_instance.snowman.settings[0].ip_configuration[0].ssl_mode == "ENCRYPTED_ONLY"
+    )
+    error_message = "Reverse replication can bypass the connector, but must still use private TLS."
   }
 }
 
@@ -762,6 +792,24 @@ run "empty_dms_destination" {
       one(google_artifact_registry_repository_iam_member.ci_writer).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
     error_message = "Grant the configured deployer write access to the shared image repository even when Liquibase is disabled."
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).project == var.project_id &&
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.app_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
+      one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }
 }
 
@@ -1441,6 +1489,7 @@ run "failback_prepares_dc_without_switching_health" {
       google_compute_network_endpoint.dc_health[0].ip_address == "10.80.2.25" &&
       google_compute_network_endpoint.dc_health[0].port == 8090 &&
       google_compute_backend_service.dc_health[0].protocol == "HTTP" &&
+      length(google_compute_backend_service.dc_health[0].tls_settings) == 0 &&
       one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.health.id
     )
     error_message = "Preparing the hybrid DC backend must leave the uptime check on Cloud Run."
@@ -1452,6 +1501,7 @@ run "failback_prepares_dc_without_switching_health" {
       google_monitoring_alert_policy.iap_probe["read"].enabled &&
       strcontains(one(google_monitoring_alert_policy.uptime.documentation).content, "dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision") &&
       strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "DRAINED") &&
+      strcontains(one(google_monitoring_alert_policy.iap_probe["read"].documentation).content, "a fresh passing main monitor result after API cutover or rollback") &&
       one(google_cloudfunctions2_function.iap_probe["read"].service_config).environment_variables["IAP_READ_URL"] == "https://snowman.example.org/app/info"
     )
     error_message = "Keep both alerts enabled during the drain, and document the expected maintenance response and health route rollback."
@@ -1765,6 +1815,15 @@ run "configure_signed_in_dc_verification" {
       one(one(google_compute_backend_service.dc_verification[0].tls_settings).subject_alt_names).dns_name == "verify.snowman.example.org"
     )
     error_message = "The DC verification backend must authenticate the server certificate chain and verification hostname."
+  }
+
+  assert {
+    condition = (
+      one(google_compute_backend_service.dc_health[0].tls_settings).authentication_config == one(google_compute_backend_service.dc_verification[0].tls_settings).authentication_config &&
+      one(google_compute_backend_service.dc_health[0].tls_settings).sni == lower(var.domain) &&
+      one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == lower(var.domain)
+    )
+    error_message = "The DC health backend must authenticate the server certificate chain and primary hostname."
   }
 
   assert {

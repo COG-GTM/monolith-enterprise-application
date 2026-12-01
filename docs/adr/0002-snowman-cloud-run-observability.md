@@ -131,27 +131,31 @@ channel IDs and review the resulting policy-only plan.
 During failback, public uptime paging stays enabled. The Cloud Run maintenance
 revision (PR #89 `6149715` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
-drained and reverse replication has caught up before allowing writes on DC.
+drained, Liquibase is paused, and reverse replication has caught up. Remove
+the DC replica channel before allowing writes on DC.
 Keep public `/health` on Cloud Run until DC passes Quartz recovery, direct
 health, canary write, and the runbook's signed-in checks. A green public
 probe does not prove that the API is serving reads.
 
-Confirm a fresh passing main-host read before the freeze. During the freeze,
-verify an authenticated main-host `GET /app/info` returns the expected HTTP
-503 with `DRAINED` and the DC host returns valid app-info JSON with HTTP 200.
-Confirm the non-paging DC monitor passes before cutover. Keep all alert policies
+Confirm a fresh passing main-host read before the freeze. Do not repeat the
+manual `GET /app/info` on the main host during maintenance. After DC reopens,
+require the direct signed-in read on the DC verification hostname; its
+non-paging monitor is not a separate cutover gate. Keep all alert policies
 enabled. Immediately before entering maintenance, create a time-boxed Cloud
 Monitoring snooze for only the main signed-in probe policy and all four
 SLO burn-rate policies using the `maintenance_snooze_policy_names` Terraform
-output. End the snooze when the freeze ends, on cutover or rollback. Public
+output. After moving public health and then the API routes, require HTTP 200
+and valid app-info JSON on a direct signed-in read at the main hostname and
+a fresh passing main monitor result. End the snooze only after those checks
+pass on the serving API, on cutover or rollback, unless it has expired. Public
 uptime and the independent Cloud Run API backend 5xx policy remain unsnoozed.
 The probe still requires HTTP 200, and intentional 503s still count against
 the availability SLO and can fire the backend 5xx policy. DC API traffic shifted
 by ticket 9 is outside the Cloud Run SLOs.
 
-If post-switch verification fails, return `/health` to Cloud Run immediately.
-When returning traffic to Cloud Run, restore and verify public uptime and any
-shifted API routes on the maintenance revision before stopping DC.
+If post-switch verification fails, freeze DC writes, restore any shifted API
+routes to the maintenance revision, then return `/health` to Cloud Run.
+Verify public uptime and the restored routes before stopping DC.
 Confirm the DC app and its Quartz reporting job have stopped before
 leaving maintenance mode and re-enabling Cloud Run Quartz; then verify health
 and the signed-in main API read again.

@@ -68,6 +68,19 @@ resource "google_compute_backend_service" "dc_health" {
   security_policy       = google_compute_security_policy.app["health"].id
   health_checks         = [google_compute_health_check.dc[0].id]
 
+  dynamic "tls_settings" {
+    for_each = local.dc_verification_domain == null ? [] : [lower(var.domain)]
+
+    content {
+      sni                   = tls_settings.value
+      authentication_config = "//networksecurity.googleapis.com/${google_network_security_backend_authentication_config.dc_verification[0].id}"
+
+      subject_alt_names {
+        dns_name = tls_settings.value
+      }
+    }
+  }
+
   backend {
     group                 = google_compute_network_endpoint_group.dc_health[0].id
     balancing_mode        = "RATE"

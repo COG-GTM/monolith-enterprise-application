@@ -194,7 +194,7 @@ resource "google_monitoring_alert_policy" "slo_burn" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Snowman's 30-day API backend ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} For a planned failback freeze, keep the policy enabled and follow the runbook's time-boxed snooze for the main signed-in probe and burn policies only. End the snooze when the freeze ends; public uptime and backend 5xx remain unsnoozed. Check whether the lookback windows still include the drain. Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
+    content   = "Snowman's 30-day API backend ${each.value.objective} SLO burned budget above ${each.value.windows.threshold}x the sustainable rate across both the ${each.value.windows.long} and ${each.value.windows.short} lookback windows. ${each.value.steps} For a planned failback freeze, keep the policy enabled and follow the runbook's time-boxed snooze for the main signed-in probe and burn policies only. End it after the direct main-host read and main monitor pass on the serving API; public uptime and backend 5xx remain unsnoozed. Check whether the lookback windows still include the drain. Open the **Snowman Cloud Run observability** dashboard and filter Cloud Logging to service `${google_cloud_run_v2_service.app.name}` in `${var.region}` (project `${var.project_id}`). Correlate with the incident start time; do not include request bodies or credentials in Slack."
   }
 }
 
@@ -221,7 +221,7 @@ resource "google_monitoring_alert_policy" "uptime" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check readiness and database connectivity on the backend serving /health. During failback, /health stays on the Cloud Run maintenance revision until DC Quartz recovery, direct health, canary write and both hosts' IAP checks pass. If post-switch verification fails, set dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision and confirm public uptime before retrying. If /health points to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
+    content   = "Probe `https://${lower(var.domain)}${local.health_path}` through the load balancer. For HTTP 503 with DOWN, check readiness and database connectivity on the backend serving /health. During failback, /health stays on the Cloud Run maintenance revision until DC Quartz recovery, direct health, canary write and the DC verification IAP checks pass. If post-switch verification fails, freeze DC writes, restore any shifted API routes first, then set dc_failback.route_health = false to restore the route to the Cloud Run maintenance revision and confirm public uptime. If /health points to DC, check the DC app and MySQL; otherwise check Cloud SQL, the JDBC connector and recent Cloud Run revisions. For DNS/TLS errors, 403 or 429, check the certificate and health backend/Cloud Armor rule before changing IAM."
   }
 }
 

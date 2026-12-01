@@ -14,7 +14,7 @@ resource "google_sql_database_instance" "snowman" {
     availability_type           = "REGIONAL"
     disk_size                   = 50
     disk_type                   = "PD_SSD"
-    connector_enforcement       = "REQUIRED"
+    connector_enforcement       = var.require_cloud_sql_connector ? "REQUIRED" : "NOT_REQUIRED"
     deletion_protection_enabled = true
 
     ip_configuration {

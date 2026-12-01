@@ -16,6 +16,13 @@ variable "register_iam_db_users" {
   nullable    = false
 }
 
+variable "require_cloud_sql_connector" {
+  description = "Require Cloud SQL connectors. Disable only while the DC MySQL external replica needs a direct TLS connection during the failback window."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "app_image" {
   description = "Optional digest-pinned Snowman image to use on service creation instead of the placeholder. CI owns image updates."
   type        = string
@@ -531,7 +538,7 @@ variable "enable_liquibase_job" {
 }
 
 variable "ci_deploy_service_account_email" {
-  description = "Existing ticket 0 CI deploy service account email. Grants write access to the image repository, access to the Snowman service and its runtime identity, and access to the Liquibase job and its runtime identity when enabled."
+  description = "Existing ticket 0 CI deploy service account email. Grants write access to the image repository, read access to the main Snowman backend, access to the Snowman service and its runtime identity, and access to the Liquibase job and its runtime identity when enabled."
   type        = string
   default     = null
 

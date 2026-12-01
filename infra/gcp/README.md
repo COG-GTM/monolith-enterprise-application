@@ -121,12 +121,12 @@ The main signed-in monitor follows the main hostname; the uptime route
 change alone does not change where it sends API requests.
 With a DC verification hostname configured, **Snowman signed-in IAP read (DC
 verification)** uses the same identity and audience to call `GET /app/info`
-on that hostname each minute. The DC check does not page; failures are expected
-while DC is offline. Confirm a passing main read before the freeze. During
-the freeze, require a fresh passing DC result and complete the runbook's
-separate IAP checks, including direct probe-account requests on both hosts
-and the authorized `GET /user/USER_ID` on DC. The public health route switch
-alone does not require any change to the probe's IAP grants.
+on that hostname each minute. It is non-paging and is useful after DC
+reopens; failures while DC is offline are expected. The failback runbook
+requires a direct DC verification read after reopening, not a passing DC
+monitor as a separate gate. Require passing main-host reads before the freeze
+and again after API cutover, not while the main host serves maintenance.
+The public health route switch alone does not change the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
@@ -545,7 +545,26 @@ MySQL grants before testing workload logins or running Liquibase.
 Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
-### Before the first Liquibase update after DMS promotion
+### Before cutover to the promoted Cloud SQL instance
+
+Before deploying the hardened DC build, run Liquibase on **DC MySQL** to apply
+`snowman:006-quartz-jobstore` and `snowman:007-user-iap-subject` (and any
+pending prerequisites). Backfill `user.iap_subject` on DC MySQL using each
+caller's verified IAP subject. DMS must copy the Quartz tables, the
+`user.iap_subject` column and its populated mappings, and their
+`DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
+
+Immediately after promotion, while both apps still have writes frozen, set up
+DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
+replication channel connects directly over private networking, not through a
+Cloud SQL connector. Set `require_cloud_sql_connector = false` and apply the
+instance change before starting the reverse channel. Keep Cloud
+SQL private and TLS-only; restrict network access to the expected replica
+and use certificate verification for replication. The workloads still use
+IAM-authenticated connector URLs. Before unfreezing writes, verify a controlled
+Cloud SQL canary write replicates to DC and the Quartz tables exist there.
+Restore `require_cloud_sql_connector = true` when the reverse channel is
+removed, whether after failback or when the rollback window closes.
 
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
@@ -553,7 +572,10 @@ existing ticket 0 WIF deploy service account (the same email as #92's
 the Snowman image repository for both image pushes, Cloud Run Developer on the
 Snowman service for service reads and updates, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
-enabled. With `enable_liquibase_job = true`, it also grants Cloud Run Developer
+enabled. It also grants a custom role containing only
+`compute.backendServices.get` on the main Snowman load-balancer backend so
+#92 can verify the live IAP audience and that IAP is enabled. With
+`enable_liquibase_job = true`, it grants Cloud Run Developer
 on the job for update, run, and execution reads, and Service Account User
 on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
@@ -580,20 +602,19 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    ```
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
-   database connection that will be used for `update`. Override the args for this
-   execution only, then read the execution logs:
+   database connection intended for releases. Override the args for this
+   execution only, then read the execution logs. Require zero pending changesets:
 
    ```sh
    gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
      --args=status,--verbose --wait
    ```
 
-3. Compare each pending changeset's ID, author, and filename in the status
-   output with the recorded rows. For any previously applied ID and author,
-   a differing filename can indicate path drift, not a new changeset. Abort
-   if status fails, any already-applied changeset (including those in 001
-   through 005) appears pending, or you cannot reconcile the entries. Fix
-   the image or changelog path and rerun the check before executing `update`.
+3. Stop cutover if status fails or any changeset is pending. Compare the IDs,
+   authors, and filenames reported as pending with the recorded rows; a
+   differing filename for an already-applied changeset can indicate path
+   drift. Reconcile the discrepancy and rerun status. Do not run
+   `liquibase update` or backfill `user.iap_subject` on Cloud SQL at cutover.
 
 ### First staging rollout after ARB approval
 
@@ -642,14 +663,18 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Follow the IAP audience setup above. Review the full
    plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
-   without targets. Before CI runs, verify all five policies list the exact
+   without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
-   `roles/run.developer` on the service and job and
-   `roles/iam.serviceAccountUser` on each runtime account:
+   `roles/run.developer` on the service and job,
+   `roles/iam.serviceAccountUser` on each runtime account, and the
+   `snowmanCiBackendReader` custom role on the main backend. Verify that the
+   custom role contains only `compute.backendServices.get`:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
+   gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
@@ -690,8 +715,9 @@ traffic switch to provision the verification hostname.
    default certificate on the DC listener so it is served without SNI.
    The DC verification backend uses the verification hostname for SNI and
    verifies its SAN and certificate chain against Google's public roots.
-   The separate public health backend still uses HTTPS without certificate
-   authentication, and HTTPS health probes do not authenticate certificates.
+   The separate public health backend validates the certificate against the
+   same roots, using the primary hostname for SNI and SAN validation.
+   HTTPS load-balancer health probes themselves do not authenticate certificates.
    Leave `route_health` false while preparing. Include the app
    endpoint in the exact DC BGP routes and permit TCP to the serving port from
    `35.191.0.0/16` and `130.211.0.0/22` on the DC side. Terraform enables global
@@ -774,7 +800,8 @@ traffic switch to provision the verification hostname.
    to the live main API hostname backed by Cloud Run. Require HTTP 200 and
    app-info JSON with an integer `id` and a string or null `version`, without
    following redirects. Also confirm a fresh passing **Snowman signed-in IAP
-   read** result. Do not freeze writes unless these end-to-end reads succeed.
+   read** result. Do not freeze writes unless both reads succeed. Do not
+   repeat this manual `/app/info` check against the maintenance revision.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
    **Immediately before entering maintenance**, create a time-boxed Cloud
@@ -835,9 +862,14 @@ traffic switch to provision the verification hostname.
      confirmed stopped, do not proceed. Quartz cannot coordinate across
      Cloud SQL and DC MySQL.
 
-5. With Cloud Run drained, confirm there are no other writers to Cloud SQL
+5. Pause all Liquibase runs against Cloud SQL, including CI and manual job
+   runs, and verify any in-flight executions have finished before recording
+   Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
+   With Cloud Run drained, confirm there are no other writers to Cloud SQL
    and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
-   set. Do not reopen DC until reverse replication has caught up. Then make
+   set. After reverse replication catches up, run `STOP REPLICA;` then
+   `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
+   channel. Do not allow DC writes until the channel is removed. Then make
    DC MySQL writable and start or restart the DC app with
    `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
@@ -878,26 +910,25 @@ traffic switch to provision the verification hostname.
    Separately, mint a Google-signed OIDC ID token as the dedicated
    `iap_synthetic_probe_service_account_email` account, with its email included
    and the `iap_programmatic_client_id` Terraform output as the audience.
-   Use it as an Authorization bearer token to send `GET /app/info` through
-   both the main API hostname and the DC verification hostname without
-   following redirects. The main hostname must now return HTTP 503 with
-   `{"status":"DRAINED"}`, not the HTTP 200 app-info JSON required there
-   before the freeze. Require HTTP 200 and app-info JSON with an integer
-   `id` and a string or null `version` from the DC verification hostname. If either
-   response is unexpected, stop and leave public `/health` on Cloud Run.
+   Only after the DC app reopens, use the Authorization bearer token to
+   send `GET /app/info` to the DC verification hostname only, without following
+   redirects. Require HTTP 200 and app-info JSON with an integer `id` and a
+   string or null `version`. If this check fails, stop and leave public
+   `/health` on Cloud Run.
 
-   In Cloud Monitoring, also confirm a passing **Snowman signed-in IAP read
-   (DC verification)** result sampled after the DC app and IAP routes were
-   ready. The main monitor will fail while its requests receive the Cloud Run
-   maintenance response; verify the status and body with the direct check above.
-
-6. **Only after all the above gates pass**, shift the API routes using the
-   ticket 9 runbook and set `dc_failback.route_health = true` and apply to
-   move public health. Keep `maintenance_mode = true` and
-   `quartz_enabled = false` on Cloud Run.
-   The Terraform switch moves only exact `/health` to the IAP-disabled DC
-   hybrid NEG backend, with the same Cloud Armor rate limit. Leave public
-   uptime paging enabled; the probe follows the same URL to DC.
+6. **Only after all the above gates pass**, set
+   `dc_failback.route_health = true`, restore `require_cloud_sql_connector = true`
+   now that the reverse channel is gone, and run an interactive Terraform apply
+   **before** moving API routes using the ticket 9 runbook. At the approval
+   prompt, require both the URL map's top-level default service and the
+   primary hostname matcher's default service to remain unchanged. Reject
+   the plan if it changes either API default or any other API routing; this
+   apply moves only exact `/health` to the IAP-disabled DC hybrid NEG backend
+   with the same Cloud Armor rate limit. Once public uptime confirms
+   `/health` reaches DC, move the API routes. If ticket 9 changes the URL map
+   outside Terraform, do not apply a plan that would revert those routes;
+   reconcile the Terraform configuration or restore the API routes first.
+   Keep `maintenance_mode = true` and `quartz_enabled = false` on Cloud Run.
    If ticket 9 reuses the verified backend ID, replace its verification-only
    Cloud Armor policy with the API policy during that rollout. If it uses a
    different DC backend ID, update the audience allowlist, register the
@@ -918,41 +949,55 @@ traffic switch to provision the verification hostname.
    and apply the configuration; the default empty list sends no notifications.
    In staging, generate a sustained 5xx rate above the threshold and measure
    time to notification before relying on this alert during failback.
-   Once the switch has propagated, wait for both a public uptime check result and
-   a DC load-balancer backend health result timestamped after propagation. Proceed
-   only if both pass. If any post-switch verification fails, immediately set
-   `dc_failback.route_health = false` and apply to restore public `/health`
-   to Cloud Run. If the API routes moved, freeze DC writes and restore those
-   routes to the Cloud Run maintenance revision as well. Confirm the public
-   uptime probe passes on Cloud Run and that a restored main API route
+   Once the switch has propagated, require passing public uptime and DC
+   load-balancer backend health results both timestamped after propagation.
+   Through the main hostname, now serving the DC app, run a browser
+   `GET /user/USER_ID` as a signed-in user authorized to read that record.
+   Also send the synthetic `GET /app/info` using a token minted as the
+   dedicated probe account for the shared programmatic client. Require
+   HTTP 200 for both requests without following redirects, and the expected
+   app-info JSON (integer `id` and string or null `version`) for the
+   synthetic read. Confirm **Snowman signed-in IAP read** reports a passing
+   result sampled after the main hostname began serving DC. Do not probe the
+   main host while it points at the maintenance revision. If ticket 9 uses a different
+   backend, ensure it grants the probe account IAP access only to exact
+   `/app/info` before switching.
+   If any post-switch verification fails, freeze DC writes and, if the API
+   routes moved, restore them to the Cloud Run maintenance revision using
+   ticket 9. Immediately set `dc_failback.route_health = false` and apply
+   to restore public `/health`, again requiring no API route changes at
+   the approval prompt. Confirm the public uptime probe passes on Cloud Run
+   and that a restored main API route
    returns the Cloud Run maintenance response. Do not reopen Cloud Run
    writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
+   Once all post-switch checks pass, [end the freeze snooze](#end-the-freeze-snooze).
 
 ### End the freeze snooze
 
-When the freeze ends on DC or after an abort and return to Cloud Run, end the
-snooze immediately if it is still active (Monitoring > Alerting > Snoozes >
+After successful cutover or rollback, end the snooze immediately once the
+direct signed-in main-host read and a fresh main monitor result pass against
+the serving API. If it is still active, use Monitoring > Alerting > Snoozes >
 **End now**, or
 `gcloud monitoring snoozes cancel "$SNOOZE_NAME" --project="$PROJECT_ID"`,
-where `SNOOZE_NAME` is the recorded resource name). If maintenance was canceled
+where `SNOOZE_NAME` is the recorded resource name. If maintenance was canceled
 before it began, cancel the scheduled snooze. Confirm it is no longer active
 or scheduled; Google retains the record. If the deadline arrives first, the
-snooze expires and alerting resumes. Verify a fresh passing main signed-in
-read against the serving API. Burn alerts can still see maintenance 503s
+snooze expires and alerting resumes; the post-switch checks still must pass.
+Burn alerts can still see maintenance 503s
 in their lookback windows after the snooze ends.
 
 ### Return traffic to Cloud Run
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with
-`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
-`dc_failback.route_health = false` and apply to
-restore public `/health` to Cloud Run. If the main API routes moved to DC,
-restore them to Cloud Run as well. Confirm the public uptime probe reaches
-Cloud Run and passes. If the API routes moved, verify a signed-in request
-through the restored routes returns the Cloud Run maintenance response
-before stopping the DC app.
+`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If the main API routes
+moved to DC, restore them to Cloud Run using ticket 9. Set
+`dc_failback.route_health = false` and apply to restore public `/health` to
+Cloud Run, requiring no API route changes at the approval prompt. Confirm
+the public uptime probe reaches Cloud Run and passes. If the API routes moved,
+verify a signed-in request through the restored routes returns the Cloud Run
+maintenance response before stopping the DC app.
 
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
@@ -970,6 +1015,8 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
-Verify Cloud Run health, IAP, and a signed-in read again on the new revision.
+Verify Cloud Run health, IAP, a direct signed-in `GET /app/info` with HTTP 200
+and valid app-info JSON, and a fresh passing main monitor result on the new
+revision. [End the freeze snooze](#end-the-freeze-snooze) if it is still active.
 Resume client writes and CI only after the checks pass. Restore any needed revision
 tags only after verifying which revisions they expose.
