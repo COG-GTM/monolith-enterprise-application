@@ -1178,6 +1178,19 @@ access for the fixed job. CI requires the stored job and execution to use the
 dedicated account, independently approved image digest, and exact fixed
 Python command and script from #86. CI and the promotion helper permit only
 the three literal verifier target variables and no volumes or mounts.
+Return verification is blocked until #86 supplies the exact-revision
+verifier. Its fixed script must require both `status == "UP"` and
+`health["revision"] == EXPECTED_REVISION`; a missing or mismatched revision
+must fail the execution. The status-only verifier in `dfeb3355` cannot
+prove this, even if it logs the expected value. The approved script hash
+in `scripts/cloud-run-check-verifier.sh` is for that baseline with its
+health condition changed to
+`if health.get("status") != "UP" or health.get("revision") != revision:`
+and its error to
+`raise ValueError("/health did not report UP for the expected revision")`.
+If #86 ships a different implementation, review and pin its exact bytes
+before enabling return verification. Status-only health remains allowed
+only for the attested first-cutover legacy maintenance pin.
 These checks cannot attest external allowlists
 or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info

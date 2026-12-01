@@ -16,7 +16,9 @@ task=$(jq -ce --arg digest "$digest" --arg identity "$identity" '
       all(.[]; (.value | type == "string" and length > 0) and .valueSource == null)) and
     (.args | type == "array" and length == 2 and .[0] == "-c" and (.[1] | type == "string")))
 ')
-# Exact verify-return-revision.py bytes from #86 at 74497d69.
 hash=$(jq -j '.args[1]' <<< "$task" | sha256sum)
-[[ "${hash%% *}" == 49f36eb0fba423482c15b22b9cd0307cb386cfb83ade2eda19d5c32a2f211f94 ]]
+if [[ "${hash%% *}" != 9e2bec2da280158c5baea04a5b03488ebd96fca407c103da22cf619272e0c379 ]]; then
+  echo "Require the approved #86 verifier script to check /health status UP and revision == EXPECTED_REVISION. The status-only verifier is not accepted." >&2
+  exit 1
+fi
 printf '%s\n' "$task"

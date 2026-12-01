@@ -22,8 +22,11 @@ def database_env(instance=SQL_INSTANCE, *, liquibase=False):
 
 VERIFIER_HASH_MOCK = """
 sha256sum() {
-  [[ "$(cat)" == "fixed verifier fixture" ]] || return 1
-  printf '%s  -\\n' 49f36eb0fba423482c15b22b9cd0307cb386cfb83ade2eda19d5c32a2f211f94
+  case "$(cat)" in
+    "fixed verifier fixture") printf '%s  -\\n' 9e2bec2da280158c5baea04a5b03488ebd96fca407c103da22cf619272e0c379 ;;
+    "status-only verifier fixture") printf '%s  -\\n' 49f36eb0fba423482c15b22b9cd0307cb386cfb83ade2eda19d5c32a2f211f94 ;;
+    *) return 1 ;;
+  esac
 }
 export -f sha256sum
 """
@@ -932,6 +935,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "unpinned-verifier-image", 1, False),
             ("snowman-return", tag, "wrong-verifier-digest", 1, False),
             ("snowman-return", tag, "wrong-verifier-command", 1, False),
+            ("snowman-return", tag, "status-only-verifier", 1, False),
             ("snowman-return", tag, "unexpected-verifier-env", 1, False),
             ("snowman-return", tag, "changed-execution-mount", 1, True),
             ("snowman-return", tag, "changed-execution-script", 1, True),
@@ -957,6 +961,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                                                                                   else VERIFIER_DIGEST)),
                                         "command": ["sh" if probe == "wrong-verifier-command" else "python3"],
                                         "args": ["-c", "fixed verifier fixture"]}]}
+                if probe == "status-only-verifier":
+                    task["containers"][0]["args"][1] = "status-only verifier fixture"
                 if probe == "unexpected-verifier-env":
                     env.append({"name": "PYTHONPATH", "value": "/unexpected"})
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
@@ -998,6 +1004,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual("probe-called" in result.stderr, called, result.stderr)
+                if probe == "status-only-verifier":
+                    self.assertIn("revision == EXPECTED_REVISION", result.stderr)
                 if probe == "ingress-drift":
                     self.assertIn("refusing to route traffic", result.stdout)
                 if ready != "snowman-return":
@@ -1289,6 +1297,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_job": "other"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_digest": APP_DIGEST}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_args": ["-c", "different"]}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_args": ["-c", "status-only verifier fixture"]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_env": "UNEXPECTED"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_volume": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_mount": True}),

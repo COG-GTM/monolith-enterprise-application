@@ -812,7 +812,7 @@ jobs:
                 jq -e '.env' <<< "$execution_container" | target_matches &&
                 [[ "$(return_target)" == "$mapping" && "${image##*@}" == "$digest" ]] ||
                 { echo "::error::The execution inputs, live tag mapping, or image digest changed during verification."; exit 1; }
-              printf 'In-VPC HTTP verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \
+              printf 'In-VPC HTTP and exact health revision verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \
                 "$revision" "$digest" "$execution" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
