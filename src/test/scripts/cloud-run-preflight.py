@@ -1699,10 +1699,11 @@ class CloudRunPreflightTest(unittest.TestCase):
             if [[ "$MOCK_SIGNAL_STAGE" == health ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
             [[ "$MOCK_SIGNAL_STAGE" != update ]] || { echo "Health was called after interrupting the shift" >&2; return 1; }
             printf '%s\\n' "$MOCK_HEALTH" > "$2"
-            printf '%s' 200
+            printf '%s\\n' x >> "$MOCK_SHIFTED.probes"
+            printf '%s' "${MOCK_HEALTH_STATUS:-200}"
           else return 1; fi
         }
-        sleep() { :; }
+        sleep() { printf '%s\\n' "$1" >> "$MOCK_SHIFTED.waits"; }
         """
         shift = "--to-revisions=snowman-return=100"
         restore = "--to-revisions=snowman-maintenance=100"
@@ -1720,6 +1721,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
             ("snowman-return", "snowman-other", "", "", 1, [shift, remove_tag, restore], {}),
+            ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"health_status": "429"}),
             ("snowman-return", "snowman-return", "INT", "health", 130, [shift, remove_tag, restore], {}),
             ("snowman-return", "snowman-return", "TERM", "health", 143, [shift, remove_tag, restore], {}),
             ("snowman-return", "snowman-return", "INT", "update", 130, [shift, restore], {}),
@@ -1833,6 +1835,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_SIGNAL": signal, "MOCK_SHIFTED": str(Path(temp) / "shifted"),
                          "MOCK_SIGNAL_STAGE": signal_stage,
                          "MOCK_TAG_REMAINS": str(overrides.get("tag_remains", False)).lower(),
+                         "MOCK_HEALTH_STATUS": overrides.get("health_status", ""),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
                     input=overrides.get("return_gates", SQL_INSTANCE) +
                           "\nverifier-removed\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
@@ -1841,6 +1844,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertNotIn("Health was called after interrupting the shift", result.stderr)
                 self.assertEqual("gcloud run revisions delete" in result.stdout, expected == 0)
+                if overrides.get("health_status") == "429":
+                    self.assertEqual((Path(temp) / "shifted.probes").read_text().splitlines(), ["x"] * 12)
+                    self.assertEqual((Path(temp) / "shifted.waits").read_text().splitlines(), ["10"] * 11)
+                    self.assertNotIn("HTTPS health passed", result.stdout)
                 self.assertEqual([line.split("--quiet ", 1)[1] for line in result.stdout.splitlines()
                                   if line.startswith("run services update-traffic")], changes)
 

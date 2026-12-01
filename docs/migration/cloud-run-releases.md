@@ -1603,8 +1603,17 @@ between attempts, with up to twelve during handoff and six on HTTP 429
 after DNS. Cloud Monitoring uptime-check source ranges have a separate
 10 requests/minute throttle per source IP, shared with other Google Cloud
 customers using the same IP. GitHub release probes and other sources
-share the aggregate 60 requests/minute quota per backend. Avoid running
-release probes in parallel or retrying faster.
+share the aggregate 60 requests/minute quota per backend. A single source
+can exhaust that quota. This is accepted: Cloud Armor cannot verify a
+JWT on public `/health`, so an exemption would be spoofable. The retry
+budgets are at most 110 seconds for six requests and at most 230 seconds
+for twelve (10-second request cap and 10-second backoff), within the
+25-minute deploy job timeout. If 429 persists, the release stops: before
+Liquibase it cannot proceed to migration, after rollout it cannot restore
+`LATEST`, and during return handoff the helper restores the maintenance
+pin or reports that the pin could not be confirmed. After DNS, exhaustion
+leaves the exact revision pinned. Never treat a 429 as healthy or bypass
+the gate. Avoid running release probes in parallel or retrying faster.
 After successful restoration, drain and stop the DC app and verify its JVM
 has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is
