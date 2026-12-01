@@ -641,6 +641,12 @@ hosts and exact write privileges with `SHOW GRANTS`. Rehearse the exact
 revokes, captured source GTID execution, and applied source binlog file
 and position in staging as described in the
 [release runbook](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
+Before freezing production writes for first cutover or return, follow
+[#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
+Require staging HTTP 200, `UP`, and the serving revision for the exact
+approved app digest. Repeat the rehearsal and do not freeze if the evidence
+is missing or the digest changes.
+
 At the freeze, pause and drain legacy writers and Quartz, disable automatic
 restart, and verify every writable DC JVM has exited. Keep the hardened
 endpoint available with `MAINTENANCE_MODE=true` and Quartz off. Remove

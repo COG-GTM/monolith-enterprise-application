@@ -187,3 +187,4 @@ jobs:
       verify_dc_return_digest: ${{ inputs.verify_dc_return_digest }}
       staging_app_digest: ${{ needs.staging.outputs.app_digest }}
       staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}
+      staging_health_verified_digest: ${{ needs.staging.outputs.health_verified_digest }}

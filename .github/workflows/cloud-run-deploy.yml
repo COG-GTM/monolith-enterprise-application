@@ -10,6 +10,8 @@ on:
         type: string
       staging_liquibase_digest:
         type: string
+      staging_health_verified_digest:
+        type: string
       first_cutover:
         type: boolean
         default: false
@@ -27,6 +29,8 @@ on:
         value: ${{ jobs.deploy.outputs.app_digest }}
       liquibase_digest:
         value: ${{ jobs.deploy.outputs.liquibase_digest }}
+      health_verified_digest:
+        value: ${{ jobs.deploy.outputs.health_verified_digest }}
 
 jobs:
   deploy:
@@ -37,6 +41,7 @@ jobs:
     outputs:
       app_digest: ${{ steps.publish.outputs.app_digest }}
       liquibase_digest: ${{ steps.publish.outputs.liquibase_digest }}
+      health_verified_digest: ${{ steps.staging_health_evidence.outputs.digest }}
     concurrency:
       group: cloud-run-${{ inputs.target }}
       queue: max
@@ -604,6 +609,18 @@ jobs:
             printf '%s_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
             printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: Require same-run staging health evidence for first cutover
+        if: inputs.target == 'production' && inputs.first_cutover
+        shell: bash
+        env:
+          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
+        run: |
+          if [[ ! "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
+            "$RELEASE_DIGEST" != "$STAGING_HEALTH_VERIFIED_DIGEST" ]]; then
+            echo "::error::First cutover requires same-run staging HTTP 200/UP with the serving revision for the exact app digest. Keep writes frozen if already paused and stop the cutover."
+            exit 1
+          fi
       - name: Run the Liquibase job before deploying the app
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
@@ -891,3 +908,20 @@ jobs:
             fi
             exit 1
           fi
+      - name: Record verified staging health digest
+        id: staging_health_evidence
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
+        run: |
+          gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
+              ($digest | test("^sha256:[0-9a-f]{64}\\z")) and .metadata.name == $revision and
+              (.status.imageDigest | split("@") | last) == $digest
+            ' > /dev/null ||
+            { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
+          printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'Staging health: HTTP 200 / UP on serving revision `%s` at digest `%s`.\n' \
+            "$RELEASE_REVISION" "$RELEASE_DIGEST" >> "$GITHUB_STEP_SUMMARY"

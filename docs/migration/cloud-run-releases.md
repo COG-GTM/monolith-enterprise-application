@@ -273,6 +273,14 @@ all Cloud Run services. Do not grant organization policy access to CI.
    a digest from an earlier staging-only run: a separate dispatch builds again.
    For the first production cutover, also select `first_cutover`. Start it before
    freezing writes and leave production awaiting approval during the checks below.
+   Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
+   Require the same dispatch's staging summary to record HTTP 200, `UP`,
+   and the serving staging revision for the exact approved app digest.
+   Keep staging health routed to Cloud Run for the rehearsal. Do not freeze
+   production if the record is missing, reports status only, or the selected
+   digest changed; repeat the rehearsal for that digest. After approval, CI
+   also refuses to run Liquibase or roll out without a matching same-run
+   staging health digest.
    Before dispatching, put a merge hold on `master` (for example, a branch
    protection rule or ruleset that also prevents direct updates). Keep the hold
    through production completion. The production job checks that its commit
@@ -1060,7 +1068,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1073,6 +1081,18 @@ deny period covers return through the rollback window; for a
 Terraform-managed target the optional `deny_maintenance_period` input
 uses UTC dates and time and allows at most 90 days. Verify
 `snowman_replication_probe.markers` has the same definition on both.
+
+Before freezing production writes for return, deploy the exact approved
+return digest in the separate staging rehearsal. With staging health
+routed to Cloud Run rather than DC, check the serving revision's
+`status.imageDigest` and record the result of HTTPS `GET /health` without
+following redirects: HTTP 200, JSON `status: UP`, and `revision` equal to
+that serving revision. Compare the digest with the selected production
+candidate immediately before freezing. Missing or mismatched evidence
+blocks the freeze; repeat staging for the selected digest. This is an
+operator gate: production return dispatches do not run staging and cannot
+read the separate staging Cloud Run project with their scoped identity.
+The staging record does not replace the in-VPC production tag check.
 
 Pause routine writers and Liquibase and block direct DC writers. Switch the
 existing DC listener to a verified read-only, Quartz-disabled app, then drain

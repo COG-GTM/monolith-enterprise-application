@@ -806,6 +806,33 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(int(state.read_text()), attempts)
                     self.assertEqual(waits.read_text().splitlines(), ["10"] * (attempts - 1))
 
+    def test_first_cutover_requires_matching_staging_health_digest(self):
+        record = self.workflow_script("Record verified staging health digest")
+        require = self.workflow_script("Require same-run staging health evidence for first cutover")
+        mock = """gcloud() { printf '%s\\n' "$MOCK_REVISION"; }
+        """
+        for digest in (APP_DIGEST, VERIFIER_DIGEST, ""):
+            with self.subTest(digest=digest), tempfile.TemporaryDirectory() as temp:
+                output, summary = Path(temp) / "output", Path(temp) / "summary"
+                env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                       "RELEASE_DIGEST": APP_DIGEST, "RELEASE_REVISION": "snowman-stage",
+                       "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
+                       "MOCK_REVISION": json.dumps({"metadata": {"name": "snowman-stage"},
+                                                   "status": {"imageDigest": f"registry/snowman@{digest}"}})}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock + record],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(digest != APP_DIGEST), result.stderr)
+                if result.returncode == 0:
+                    self.assertEqual(output.read_text(), f"digest={APP_DIGEST}\n")
+                    self.assertIn(f"HTTP 200 / UP on serving revision `snowman-stage` at digest `{APP_DIGEST}`.",
+                                  summary.read_text())
+                else:
+                    self.assertFalse(output.exists())
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", require],
+                                        env={**env, "STAGING_HEALTH_VERIFIED_DIGEST": digest},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(digest != APP_DIGEST), result.stderr)
+
     def test_first_cutover_accepts_only_an_attested_safe_legacy_maintenance_pin(self):
         script = self.workflow_script("Check the release health route reaches Cloud Run")
         mock = """gcloud() {
