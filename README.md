@@ -141,6 +141,8 @@ The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
 Explicit `-Dliquibase.*` connection settings still take precedence.
+Use the same MySQL TLS settings below for Liquibase: Maven passes the URL
+through to Connector/J and does not enforce the application's startup check.
 
 And to rollback those particular patches:
 
@@ -171,6 +173,14 @@ environment variables with these local development defaults:
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; protected user operations fail closed without an audience, and no admins are granted by default |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
+
+For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set
+`sslMode=VERIFY_IDENTITY` (recommended; verifies the CA and hostname) or
+`sslMode=VERIFY_CA` (verifies the CA). Configure Connector/J to trust the
+database CA. `REQUIRED` encrypts but does not verify the server certificate.
+The local loopback default is unchanged. URLs using
+`socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
+the Cloud SQL connector handles encryption and server authentication.
 
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from

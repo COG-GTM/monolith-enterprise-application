@@ -23,7 +23,7 @@
     </bean>
 
     <bean id="dataSource"
-          class="com.zaxxer.hikari.HikariDataSource" destroy-method="close">
+          class="com.mycompany.entapp.snowman.infrastructure.db.MysqlTlsDataSource" destroy-method="close">
         <property name="driverClassName" value="${jdbc.driverClassName}" />
         <property name="jdbcUrl" value="${jdbc.url}" />
         <property name="username" value="${jdbc.username}" />
