@@ -42,7 +42,7 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 8 or later (the Maven source and target level is Java 8)
 - Maven
 - MySQL
  
