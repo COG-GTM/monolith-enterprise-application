@@ -76,6 +76,7 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(502)"
       priority    = 10
+      preview     = false
       description = "Keep the public DC API read-only until the failback write canary passes"
 
       match {
@@ -93,6 +94,7 @@ resource "google_compute_security_policy" "app" {
     content {
       action      = "deny(502)"
       priority    = 10
+      preview     = false
       description = "Keep the Cloud Run API read-only during traffic verification"
 
       match {
