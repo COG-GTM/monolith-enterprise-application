@@ -5,7 +5,7 @@ locals {
   dc_verification_read       = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD')"
   dc_verification_read_path  = var.iap_synthetic_probe_service_account_email == null ? "^/user/[0-9]+$" : "^/(user/[0-9]+|${trimprefix(local.synthetic_probe_path, "/")})$"
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
-  api_policy_keys            = ["app", "predns", "dc-api", "dc-writer"]
+  api_policy_keys            = ["app", "predns", "dc-api", "dc-writer", "browser-canary"]
   api_read_only_expression   = "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
   uptime_check_ip_batches = chunklist(distinct(sort([
     for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
@@ -50,8 +50,25 @@ resource "google_compute_security_policy" "app" {
     local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"],
     local.dc_writer_domain == null ? [] : ["dc-writer"],
     var.predns_hostname == null ? [] : ["predns"],
+    length(var.browser_writer_canary_members) == 0 ? [] : ["browser-canary"],
   )
   name = each.key == "app" ? "snowman" : "snowman-${each.key}"
+
+  dynamic "rule" {
+    for_each = each.key == "browser-canary" ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 0
+      description = "Keep the isolated browser listener closed except during the gated final-hostname rehearsal"
+
+      match {
+        expr {
+          expression = var.browser_writer_canary_enabled ? "!has(request.headers['host']) || request.headers['host'].lower() != ${jsonencode(lower(var.domain))}" : "true"
+        }
+      }
+    }
+  }
 
   dynamic "rule" {
     for_each = contains(["app", "predns"], each.key) && var.forced_failback_fence ? [1] : []
@@ -358,6 +375,98 @@ resource "google_compute_backend_service" "predns" {
   }
 
   depends_on = [google_cloud_run_v2_service_iam_member.iap]
+}
+
+resource "google_compute_backend_service" "browser_canary" {
+  count                 = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  name                  = "snowman-browser-canary"
+  protocol              = "HTTP"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.app["browser-canary"].id
+
+  backend {
+    group = one(google_compute_region_network_endpoint_group.browser_canary).id
+  }
+
+  iap {
+    enabled = true
+  }
+
+  log_config {
+    enable      = true
+    sample_rate = 1.0
+  }
+
+  depends_on = [google_cloud_run_v2_service_iam_member.iap, google_logging_project_exclusion.password_query_requests]
+}
+
+resource "google_compute_region_network_endpoint_group" "browser_canary" {
+  count                 = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  name                  = "snowman-browser-canary"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.app.name
+  }
+}
+
+resource "google_iap_web_backend_service_iam_member" "browser_canary" {
+  for_each            = var.browser_writer_canary_members
+  web_backend_service = one(google_compute_backend_service.browser_canary).name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = each.value
+}
+
+data "google_project" "browser_canary" {
+  count      = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  project_id = var.project_id
+}
+
+locals {
+  browser_canary_audience = length(var.browser_writer_canary_members) == 0 ? null : "/projects/${one(data.google_project.browser_canary).number}/global/backendServices/${one(google_compute_backend_service.browser_canary).generated_id}"
+}
+
+resource "google_compute_url_map" "browser_canary" {
+  count           = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  name            = "snowman-browser-canary"
+  default_service = one(google_compute_backend_service.browser_canary).id
+}
+
+resource "google_compute_target_https_proxy" "browser_canary" {
+  count   = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  name    = "snowman-browser-canary"
+  url_map = one(google_compute_url_map.browser_canary).id
+  ssl_certificates = concat(
+    [google_compute_managed_ssl_certificate.app[lower(var.domain)].id],
+    data.google_compute_ssl_certificate.primary_cutover[*].id
+  )
+  ssl_policy = google_compute_ssl_policy.app.id
+}
+
+resource "google_compute_global_address" "browser_canary" {
+  count      = length(var.browser_writer_canary_members) == 0 ? 0 : 1
+  name       = "snowman-browser-canary"
+  ip_version = "IPV4"
+}
+
+resource "google_compute_global_forwarding_rule" "browser_canary" {
+  count                 = var.browser_writer_canary_enabled ? 1 : 0
+  name                  = "snowman-browser-canary"
+  target                = one(google_compute_target_https_proxy.browser_canary).id
+  ip_address            = one(google_compute_global_address.browser_canary).address
+  ip_protocol           = "TCP"
+  port_range            = "443"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+
+  depends_on = [google_iap_web_backend_service_iam_member.browser_canary]
+
+  lifecycle {
+    precondition {
+      condition     = var.browser_writer_canary_iap_audience == local.browser_canary_audience
+      error_message = "Set the browser canary IAP audience to the actual isolated backend audience before opening the listener."
+    }
+  }
 }
 
 data "google_project" "predns" {

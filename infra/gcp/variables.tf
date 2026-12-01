@@ -192,6 +192,52 @@ variable "cutover_api_read_only" {
   nullable    = false
 }
 
+variable "browser_writer_canary_members" {
+  description = "Individual IAP users approved for the isolated final-hostname browser canary listener."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for member in var.browser_writer_canary_members : can(regex("^user:[^@[:space:]]+@[^@[:space:]]+$", member))])
+    error_message = "Use only individually approved user: principals for browser writer canaries."
+  }
+}
+
+variable "browser_writer_canary_enabled" {
+  description = "Open the isolated final-hostname browser canary listener while the public API write fence remains active."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.browser_writer_canary_enabled || (
+      length(var.browser_writer_canary_members) > 0 &&
+      (var.cutover_api_read_only || var.return_api_read_only) &&
+      !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
+      !var.maintenance_mode && var.return_tag_access == "disabled" &&
+      !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
+    )
+    error_message = "Enable the browser canary listener only with named users, writable Cloud Run serving both routes, private tag access disabled, and a public priority-10 fence without a forced or SQL fence."
+  }
+}
+
+variable "browser_writer_canary_iap_audience" {
+  description = "Numeric IAP JWT audience of the provisioned browser canary backend, added to the app before opening the listener."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.browser_writer_canary_iap_audience == null ? !var.browser_writer_canary_enabled : (
+      length(var.browser_writer_canary_members) > 0 &&
+      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", var.browser_writer_canary_iap_audience)) &&
+      var.browser_writer_canary_iap_audience != var.iap_audience &&
+      var.browser_writer_canary_iap_audience != var.predns_iap_audience
+    )
+    error_message = "Before opening the browser canary listener, set its distinct numeric IAP audience and configure its approved users."
+  }
+}
+
 locals {
   api_cutover_controls_enabled = (
     var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
@@ -1173,7 +1219,10 @@ variable "liquibase_terraform_deployer_email" {
   validation {
     condition = var.liquibase_terraform_deployer_email == null ? true : (
       can(regex("^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$", var.liquibase_terraform_deployer_email)) &&
-      lower(var.liquibase_terraform_deployer_email) != lower(coalesce(var.ci_deploy_service_account_email, "-"))
+      !contains([
+        lower(coalesce(var.ci_deploy_service_account_email, "-")),
+        lower(coalesce(var.ci_liquibase_publisher_service_account_email, "-")),
+      ], lower(var.liquibase_terraform_deployer_email))
     )
     error_message = "Use an email address for the Terraform apply principal, distinct from the CI deployer."
   }
@@ -1192,6 +1241,7 @@ variable "liquibase_executor_impersonators" {
           can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", member)) &&
           !contains([
             lower(coalesce(var.ci_deploy_service_account_email, "-")),
+            lower(coalesce(var.ci_liquibase_publisher_service_account_email, "-")),
             "snowman-app@${lower(var.project_id)}.iam.gserviceaccount.com",
             "snowman-liquibase@${lower(var.project_id)}.iam.gserviceaccount.com",
           ], lower(split(":", member)[1])), false
@@ -1211,7 +1261,10 @@ variable "liquibase_status_operator_member" {
     condition = var.liquibase_status_operator_member == null ? true : (
       var.enable_liquibase_job && var.liquibase_image != null &&
       can(regex("^(user|serviceAccount):[^@[:space:]]+@[^@[:space:]]+$", var.liquibase_status_operator_member)) &&
-      lower(var.liquibase_status_operator_member) != "serviceaccount:${lower(coalesce(var.ci_deploy_service_account_email, "-"))}"
+      !contains([
+        "serviceaccount:${lower(coalesce(var.ci_deploy_service_account_email, "-"))}",
+        "serviceaccount:${lower(coalesce(var.ci_liquibase_publisher_service_account_email, "-"))}",
+      ], lower(var.liquibase_status_operator_member))
     )
     error_message = "Configure a named Liquibase status operator distinct from CI only when the jobs are enabled and the Liquibase image is pinned."
   }
@@ -1230,7 +1283,7 @@ variable "liquibase_status_log_bucket_location" {
 }
 
 variable "ci_deploy_service_account_email" {
-  description = "Existing ticket 0 CI deploy service account email. Grants write access to the image repository, read access to the main Snowman backend, access to the Snowman service and its runtime identity, and access to the Liquibase job and its runtime identity when enabled."
+  description = "Existing ticket 0 CI app deploy service account email. Grants image repository write access, backend reads, and access to the Snowman service and its app runtime identity only."
   type        = string
   default     = null
 
@@ -1247,6 +1300,26 @@ variable "ci_deploy_service_account_email" {
   validation {
     condition     = var.ci_deploy_service_account_email != "${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com"
     error_message = "Do not reuse the dedicated Liquibase executor as the CI deployer."
+  }
+}
+
+variable "ci_liquibase_publisher_service_account_email" {
+  description = "Existing dedicated CI Liquibase publisher service account email. Grants only execution reads on both jobs when enabled, without job updates, execution, or Liquibase runtime actAs."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.ci_liquibase_publisher_service_account_email == null ? true : (
+      can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.ci_liquibase_publisher_service_account_email)) &&
+      !contains([
+        coalesce(var.ci_deploy_service_account_email, "-"),
+        local.return_verifier_email,
+        "${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com",
+        "snowman-app@${var.project_id}.iam.gserviceaccount.com",
+        "snowman-liquibase@${var.project_id}.iam.gserviceaccount.com",
+      ], var.ci_liquibase_publisher_service_account_email)
+    )
+    error_message = "Use a dedicated user-managed service account for the Liquibase publisher, distinct from the app deployer, executor, verifier, and runtime accounts."
   }
 }
 

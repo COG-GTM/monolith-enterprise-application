@@ -142,7 +142,7 @@ resource "google_cloud_run_v2_service" "app" {
 
       env {
         name  = "IAP_AUDIENCE"
-        value = var.iap_audience == null ? null : join(",", concat([var.iap_audience], var.predns_iap_audience[*]))
+        value = var.iap_audience == null ? null : join(",", concat([var.iap_audience], var.predns_iap_audience[*], var.browser_writer_canary_iap_audience[*]))
       }
 
       dynamic "env" {
