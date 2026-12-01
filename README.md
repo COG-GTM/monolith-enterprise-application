@@ -471,6 +471,16 @@ revision's request log. This proves routing, not application acceptance
 of the IAP assertion. Record hostname, TLS, routing, audience and
 allow/deny evidence; do not freeze writes until these checks pass.
 
+Before the initial DMS load, have the DBA create
+`snowman_replication_probe.markers` on DC outside the app schema and
+include it in the DMS load and CDC. Keep it outside reverse replication
+filters, and do not grant the app or Liquibase access. Before freezing
+production writes, verify the table exists on both sides without writing
+to the Cloud SQL destination. Compare the exact MySQL versions (record
+`SELECT VERSION()` on both); Cloud SQL must not be newer than DC. Verify
+the maintenance deny window covers the entire cutover and leaves enough
+time for rollback. Do not start the freeze if any of these checks fail.
+
 Before freezing production writes, record the DC app and Liquibase
 accounts, hosts and original write privileges at their exact scopes
 using `SHOW GRANTS`. Rehearse the exact forward grant revokes with
@@ -530,7 +540,8 @@ revision list and instance counts show no unsafe revision or running
 instance remains. Only then complete the migration and promote Cloud SQL.
 
 Once the promoted Cloud SQL primary is writable, but before reopening
-application traffic, run `mvn compile liquibase:update` against it. First
+application traffic, recheck the exact MySQL versions; keep writes frozen
+if Cloud SQL is newer than DC. Run `mvn compile liquibase:update` against it. First
 confirm that no unrecorded changesets are pending as above; the update
 must run only 008. Unlike `status`, the update runs 008's engine, column,
 and primary-key checks without changing the Quartz schema. Stop the cutover
@@ -1210,10 +1221,11 @@ backends deny non-GET/HEAD requests with HTTP 502. It is not the primary-only
 denies active through the route shift and post-switch verification.
 
 Before reconciliation or moving either public route, pause routine
-writers and Liquibase, block direct DC writers, and fence DC MySQL
-writes with `read_only = ON` and `super_read_only = ON`. Confirm the
-global settings, drain in-flight writes and transactions, and verify
-DC Quartz has drained and is off. Keep only a verified read-only DC
+writers and Liquibase and block direct DC writers. Stop and drain DC
+Quartz and verify it is off before fencing DC MySQL or capturing the
+boundary. Then fence DC MySQL writes with `read_only = ON` and
+`super_read_only = ON`. Confirm the global settings and drain in-flight
+writes and transactions. Keep only a verified read-only DC
 app serving health and reads while the DC routes are still in use.
 After the fence and drain are verified, capture the complete
 `@@GLOBAL.gtid_executed` set and current binlog file and position on DC.
@@ -1223,9 +1235,12 @@ app drain.
 The Cloud SQL-to-DC channel was reset during failback; it cannot carry
 later DC writes back to Cloud SQL. Rehearse a forward DMS migration
 from DC MySQL to Cloud SQL before production return. With DC
-authoritative and Cloud SQL app and Liquibase writes fenced, use DC as
-the source for a fresh full load plus CDC into a prepared Cloud SQL
-destination. Do not reuse the stale Cloud SQL data as a seed or mark
+authoritative and Cloud SQL app and Liquibase writes fenced, create a new
+DMS job with DC as the source and a fresh Cloud SQL target for a full
+load plus CDC, including the probe schema. Before the return freeze,
+verify the probe table on both databases and repeat the version and
+maintenance-window checks above for the new target. Do not reuse the
+stale Cloud SQL data as a seed or mark
 unreplayed GTIDs as executed. After the final DC fence and drain, let
 forward CDC apply through the captured boundary. Before taking a
 Cloud SQL seed, rebuilding DC reverse replication, or returning traffic,
@@ -1234,14 +1249,15 @@ prove both of the following against that recorded DC boundary:
 - On Cloud SQL, run
   `SELECT GTID_SUBSET('<FINAL_DC_GTID_SET>', @@GLOBAL.gtid_executed);`
   and require 1. Additional Cloud SQL GTIDs are allowed.
-- Require Cloud SQL destination-side evidence of application through
-  the captured DC binlog file and position. A source position, a read
+- Require Cloud SQL applier evidence of application through the
+  captured DC source binlog file and position. A source position, a read
   position, zero lag, or GTID containment alone is not proof of application
   through those coordinates.
 
-Record both results and recheck that the DC boundary has not moved
+Require the new DMS job to be in CDC with fresh zero lag and no replication
+errors. Record these results and recheck that the DC boundary has not moved
 before completing the forward migration and promoting Cloud SQL.
-Recheck the captured boundary on the promoted destination before
+Recheck the captured boundary and exact MySQL version on the promoted destination before
 using it as a seed or serving traffic. If either check fails, the evidence
 is unavailable, or the DC boundary changed, keep writes frozen and do
 not proceed.
@@ -1262,9 +1278,8 @@ return fence lift, along with all other applicable return checks. Skip
 only the DC reverse channel, zero-lag, and marker checks below.
 
 Before clearing `return_api_read_only` on an in-window return, have the DBA
-prove that the rebuilt channel applies new writes. Use a dedicated probe
-table outside the app schema that exists on both databases and is not
-filtered by reverse replication. Confirm a run-specific marker is absent
+prove that the rebuilt channel applies new writes. Use the unfiltered
+`snowman_replication_probe.markers` table. Confirm a run-specific marker is absent
 on both databases, insert it on Cloud SQL in one committed transaction,
 and record that transaction's GTID. On DC, require
 `GTID_SUBSET('<INSERT_GTID>', @@GLOBAL.gtid_executed) = 1` and the exact
