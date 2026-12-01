@@ -373,6 +373,18 @@ variable "enable_liquibase_job" {
   default     = false
 }
 
+variable "liquibase_task_timeout_seconds" {
+  description = "Cloud Run task timeout in seconds for the Liquibase job."
+  type        = number
+  default     = 3600
+  nullable    = false
+
+  validation {
+    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 168 * 60 * 60 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
+    error_message = "The Liquibase task timeout must be a whole number from 1 second to 168 hours (604800 seconds)."
+  }
+}
+
 variable "liquibase_socket_timeout_ms" {
   description = "Connector/J socket read timeout in milliseconds for the Liquibase job. Zero disables the read timeout."
   type        = number

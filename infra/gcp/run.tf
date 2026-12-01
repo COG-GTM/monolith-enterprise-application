@@ -133,6 +133,7 @@ resource "google_cloud_run_v2_job" "liquibase" {
 
     template {
       max_retries     = 0
+      timeout         = "${var.liquibase_task_timeout_seconds}s"
       service_account = google_service_account.run["liquibase"].email
 
       vpc_access {

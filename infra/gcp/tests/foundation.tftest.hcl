@@ -177,6 +177,11 @@ run "protected_foundation" {
   }
 
   assert {
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "3600s"
+    error_message = "The Liquibase task must default to a one-hour timeout."
+  }
+
+  assert {
     condition = (
       length(module.ha_vpn.tunnels) == 2 &&
       module.ha_vpn.tunnels["0"].gateway_interface == 0 &&
@@ -227,6 +232,30 @@ run "reject_negative_liquibase_socket_timeout" {
   }
 
   expect_failures = [var.liquibase_socket_timeout_ms]
+}
+
+run "accept_maximum_liquibase_task_timeout" {
+  command = plan
+
+  variables {
+    enable_liquibase_job           = true
+    liquibase_task_timeout_seconds = 604800
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "604800s"
+    error_message = "The job must use the configured timeout up to the 168-hour Cloud Run limit."
+  }
+}
+
+run "reject_liquibase_task_timeout_above_limit" {
+  command = plan
+
+  variables {
+    liquibase_task_timeout_seconds = 604801
+  }
+
+  expect_failures = [var.liquibase_task_timeout_seconds]
 }
 
 run "empty_dms_destination" {

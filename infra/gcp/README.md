@@ -82,6 +82,8 @@ or test real service behavior.
   The generated app URL sets `socketTimeout=30000` (30 seconds). The Liquibase
   job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
   timeout), so long changesets aren't subject to the app's 30-second limit.
+  Separately, `liquibase_task_timeout_seconds` limits the whole job task to
+  3,600 seconds by default (maximum 168 hours).
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
