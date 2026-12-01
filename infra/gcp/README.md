@@ -2322,8 +2322,10 @@ After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
 place, complete steps 2 and 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
-either route or opening writes. Keep public health on the verified read-only
-DC listener during private tag verification. Adapt the
+either route or opening writes. Use the PITR canaries below instead of
+the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
+Keep public health on the verified read-only DC listener during private
+tag verification. Adapt the
 [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
@@ -2904,10 +2906,12 @@ if a plan or live check does not match the step.
    on every affected policy. Reject a plan that installs it while removing
    the priority-0 rule, or changes IAM, routing, or anything else. After
    applying, confirm the priority-0 rule is absent and the priority-10
-   rule is unchanged. In both the staging rehearsal and production,
-   once each applicable API hostname reaches its Cloud Run policy and
-   serves the verified non-maintenance revision, send a signed
-   non-GET/HEAD write canary on a harmless path and a signed
+   rule is unchanged. For PITR, use the primary-host-only recovery
+   canaries in the [PITR procedure](#outage-forced-failback-fence) instead
+   of the HTTP checks here. For a return from DC in either the staging
+   rehearsal or production, once each applicable API hostname reaches
+   its Cloud Run policy and serves the verified non-maintenance revision,
+   send a signed non-GET/HEAD write canary on a harmless path and a signed
    `GET /user/{id}` for a known authorized record. Require HTTP 502 for
    the write and HTTP 200 with the expected record for the GET. On the
    primary hostname, correlate the write with the priority-10 Cloud
