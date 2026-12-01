@@ -2,6 +2,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.InvoiceSyst
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.PayrollSystemAdapter;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
+import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import jakarta.jms.ObjectMessage;
 import org.apache.activemq.ActiveMQConnectionFactory;
 import org.springframework.context.annotation.AnnotationConfigUtils;
@@ -17,6 +18,11 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
@@ -80,7 +86,7 @@ class ActiveMqCompatibilitySmoke {
             invoiceQueue.setReceiveTimeout(5000);
             payrollQueue.setReceiveTimeout(5000);
             var factory = app.getBean("amqConnectionFactory", ActiveMQConnectionFactory.class);
-            factory.setTrustedPackages(java.util.List.of(ClientDTO.class.getPackageName()));
+            factory.setTrustedPackages(List.of(ClientDTO.class.getPackageName(), "java.util"));
             try (var connection = app.getBean("connectionFactory", jakarta.jms.ConnectionFactory.class).createConnection()) {
                 connection.start();
                 roundTrip(invoice, payroll, invoiceQueue, payrollQueue, 1);
@@ -99,20 +105,37 @@ class ActiveMqCompatibilitySmoke {
             JmsTemplate invoiceQueue, JmsTemplate payrollQueue, int id) throws Exception {
         var client = new ClientDTO();
         client.setClientId(id);
+        client.setClientName("Invoice client " + id);
+        client.setProjectDTOS(new HashSet<>(List.of(project(100 + id, "Invoice project " + id))));
         invoice.sendProjectInfo(client);
         var employee = new EmployeeDTO();
         employee.setId(id);
+        employee.setFirstName("Payroll");
+        employee.setSurname("Employee " + id);
+        employee.setRole("Analyst");
+        employee.setProjectDTOList(new ArrayList<>(List.of(project(200 + id, "Payroll project " + id))));
         payroll.sendEmployeeInfo(employee);
         if (!(invoiceQueue.receive() instanceof ObjectMessage bill)
                 || !("ClientID-" + id).equals(bill.getJMSCorrelationID())
-                || !(bill.getObject() instanceof ClientDTO receivedClient) || receivedClient.getClientId() != id
-                || !(payrollQueue.receive() instanceof ObjectMessage pay)
-                || !("EmployeeId-" + id).equals(pay.getJMSCorrelationID()) || !pay.getBooleanProperty("pristine")
-                || !(pay.getObject() instanceof EmployeeDTO receivedEmployee) || receivedEmployee.getId() != id) {
-            throw new IllegalStateException("Invoice or payroll payload did not round-trip");
+                || !client.equals(bill.getObject())) {
+            throw new IllegalStateException("Invoice message did not round-trip");
         }
-        System.out.println("Client 6.1.8 / external broker 5.19.0: invoice and payroll passed "
+        if (!(payrollQueue.receive() instanceof ObjectMessage pay)
+                || !("EmployeeId-" + id).equals(pay.getJMSCorrelationID()) || !pay.getBooleanProperty("pristine")
+                || !employee.equals(pay.getObject())) {
+            throw new IllegalStateException("Payroll message did not round-trip");
+        }
+        System.out.println("Client 6.1.8 / external broker 5.19.0: invoice and payroll full bodies (including projects) matched "
             + (id == 1 ? "before restart" : "after failover reconnect"));
+    }
+
+    private static ProjectDTO project(int id, String title) {
+        var project = new ProjectDTO();
+        project.setProjectId(id);
+        project.setProjectTitle(title);
+        project.setDateStarted(Date.from(Instant.parse("2025-01-15T10:30:00Z")));
+        project.setDateEnded(Date.from(Instant.parse("2025-03-20T17:45:00Z")));
+        return project;
     }
 
     private static Process startBroker(Path home, Path work, Path config, int port, String attempt) throws Exception {
