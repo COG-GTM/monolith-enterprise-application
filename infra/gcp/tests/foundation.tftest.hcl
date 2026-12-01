@@ -444,6 +444,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     condition     = length(google_cloud_run_v2_service_iam_member.app_ci) == 0 && length(google_service_account_iam_member.app_ci) == 0
     error_message = "Without a configured CI identity, do not grant deployer access to the app service or runtime account."
   }
+
+  assert {
+    condition     = length(google_artifact_registry_repository_iam_member.ci_writer) == 0
+    error_message = "Without a configured CI identity, do not grant deployer access to the image repository."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -539,6 +544,17 @@ run "empty_dms_destination" {
       one(google_service_account_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
     error_message = "Grant the configured deployer access to the app service and its runtime identity even when Liquibase is disabled."
+  }
+
+  assert {
+    condition = (
+      one(google_artifact_registry_repository_iam_member.ci_writer).project == var.project_id &&
+      one(google_artifact_registry_repository_iam_member.ci_writer).location == var.region &&
+      one(google_artifact_registry_repository_iam_member.ci_writer).repository == google_artifact_registry_repository.snowman.repository_id &&
+      one(google_artifact_registry_repository_iam_member.ci_writer).role == "roles/artifactregistry.writer" &&
+      one(google_artifact_registry_repository_iam_member.ci_writer).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured deployer write access to the shared image repository even when Liquibase is disabled."
   }
 }
 

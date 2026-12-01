@@ -320,7 +320,8 @@ before starting DMS. Do not run a full apply during migration.
 
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
-`GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Cloud Run Developer on the
+`GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Artifact Registry Writer on
+the Snowman image repository for both image pushes, Cloud Run Developer on the
 Snowman service for service reads and updates, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
 enabled. With `enable_liquibase_job = true`, it also grants Cloud Run Developer
@@ -366,8 +367,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
-   account email. Keep this first apply targeted: the job and the app and job
-   deployer grants are provisioned by the full apply in step 3. Plan and apply only
+   account email. Keep this first apply targeted: the job and CI deployer
+   grants are provisioned by the full apply in step 3. Plan and apply only
    the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
@@ -407,13 +408,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Follow the IAP audience setup above. Review the full
-   plan for both `app_ci` and both `liquibase_ci` IAM grants, then apply
-   without targets. Before CI runs, verify all four policies list the exact
+   plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
+   without targets. Before CI runs, verify all five policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
+   `roles/artifactregistry.writer` on the Snowman image repository,
    `roles/run.developer` on the service and job and
    `roles/iam.serviceAccountUser` on each runtime account:
 
    ```sh
+   gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
