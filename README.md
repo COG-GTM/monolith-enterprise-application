@@ -258,7 +258,8 @@ restore workload IAM in maintenance with Quartz off and any forced deny
 still live, before applying connector or revision changes. Use the
 dedicated workload IAM saved-plan gate: allow missing bindings among the four workload grants
 to be created and allow replacement only to change the condition's
-instance name under the live forced deny. The reverse-replication gate
+instance name under the live forced deny (or the method-specific deny
+for PITR after DC retirement). The reverse-replication gate
 still rejects replacement. Then install and verify the GET/HEAD-only
 policy while the forced deny stays live. If active, remove only the forced deny and verify
 the replacement is unchanged. In staging and production, once traffic
@@ -402,7 +403,7 @@ JDBC service provider on the Maven classpath; no driver override is needed.
 For Cloud SQL, use a reviewed forward changeset through CI's fixed
 Liquibase `update` job. If data was lost, use
 [PITR during the rollback window](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
-or [PITR after DC retirement](infra/gcp/README.md#recover-with-pitr-after-dc-retirement).
+or [PITR after DC retirement](docs/migration/cloud-run-releases.md#pitr-after-dc-retirement).
 Do not run `liquibase:rollback` against Cloud SQL.
 
 For local or DC databases only, follow the [007 rollback procedure](#roll-back-changeset-007)
@@ -806,7 +807,7 @@ approved post-promotion Liquibase update runs and passes repeatable 008,
 reverse replication is verified, and both Quartz checks pass. Set
 `cutover_reverse_replication_instance_name` to the active
 `cloud_sql_instance_name`; clear both attestation inputs before a new
-DMS promotion or PITR adoption. After PITR, rebuild reverse replication
+DMS promotion or PITR adoption. After PITR during the rollback window, rebuild reverse replication
 from the restored instance and reattest only after the GTID, zero-lag and
 Quartz checks. No DC failback before reattestation. A
 [timed staging PITR rehearsal](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)

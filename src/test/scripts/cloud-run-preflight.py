@@ -1472,7 +1472,7 @@ class CloudRunPreflightTest(unittest.TestCase):
               elif [[ -n "${MOCK_LIQUIBASE_PAGE:-}" ]]; then printf '%s\\n' '{"nextPageToken":"next"}'
               else printf '%s\\n' '{}'; fi ;;
             */jobs/snowman-liquibase)
-              jq -nc --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-300}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" --arg containers "${MOCK_LIQUIBASE_CONTAINERS:-}" '
+              jq -nc --arg timeout "${MOCK_LIQUIBASE_TIMEOUT:-1080}s" --arg retries "${MOCK_LIQUIBASE_RETRIES-0}" --arg containers "${MOCK_LIQUIBASE_CONTAINERS:-}" '
                 (if $containers == "" then [{args:["update"]}] else ($containers | fromjson) end) as $tasks |
                 {template:{taskCount:1,template:({timeout:$timeout,containers:$tasks} +
                   if $retries == "" then {} else {maxRetries:($retries | tonumber)} end)}}' ;;
@@ -1568,9 +1568,9 @@ class CloudRunPreflightTest(unittest.TestCase):
         """
         for timeout, retries, elapsed, page, error in (
             ("3600", "0", 0, "{}", "Shorten liquibase_task_timeout_seconds"),
-            ("1200", "0", 0, "{}", "320s rollout reserve"),
-            ("900", "0", 279, "{}", None),
-            ("900", "0", 280, "{}", "320s rollout reserve"),
+            ("1180", "0", 0, "{}", "320s rollout reserve"),
+            ("1080", "0", 99, "{}", None),
+            ("1080", "0", 100, "{}", "320s rollout reserve"),
             ("300", "", 0, "{}", "explicit maxRetries=0"),
             ("300", "3", 0, "{}", "explicit maxRetries=0"),
             ("300", "0", 0, '{"executions":[{"name":"unfinished"}]}', "unfinished execution"),
@@ -1683,7 +1683,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("unfinished", "unfinished execution"), ("stale-image", "approved image"),
         ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
-                job = {"template": {"taskCount": 1, "template": {"maxRetries": 0, "timeout": "1200s", "containers": [
+                job = {"template": {"taskCount": 1, "template": {"maxRetries": 0, "timeout": "1080s", "containers": [
                     {"image": "previous", "args": ["status"] if case == "wrong-command" else ["update"],
                      "env": database_env("former-primary" if case == "wrong-db" else SQL_INSTANCE, liquibase=True)}
                 ]}}}

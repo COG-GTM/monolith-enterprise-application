@@ -195,14 +195,17 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   or the full list cannot be read. CI executes the configured `update`
   without overrides and does not get `run.jobs.runWithOverrides`.
   Keep manual executions paused during CI.
-  The foundation defaults `liquibase_task_timeout_seconds` to 1,200 seconds
-  in a 25-minute deploy. CI checks the live single-task, no-retry job against
-  the remaining time before executing it. Normal releases and staging
+  The foundation defaults `liquibase_task_timeout_seconds` to 1,080 seconds
+  for both the update and status jobs, configurable up to 1,180 seconds.
+  CI checks the live single-task, no-retry update job before changing its
+  image and again before executing it. Normal releases and staging
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
-  waits). Set a shorter, rehearsed Terraform timeout for those modes; the
-  1,200-second default cannot fit with this reserve. CI checks the reserve
-  again before updating the service, since a no-traffic update can pin
+  waits). The 1,080-second default leaves 100 seconds for earlier steps
+  in the 25-minute job. The Terraform cap is not a guarantee: CI refuses
+  to proceed if the timeout and reserve do not fit the actual time remaining.
+  CI checks the reserve again before updating the service, since a
+  no-traffic update can pin
   the previously serving revision. First cutover and Liquibase-only DC return
   do not run that health probe and keep the 90-second margin.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
@@ -1146,7 +1149,7 @@ uses its own write block.
 
 ### Hand off the Cloud Run API fence
 
-Use [#86 at `6e37e3d`](https://github.com/COG-GTM/monolith-enterprise-application/blob/6e37e3d4bcdaaa909799f9d5aba7478285283d35/infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
+Use [#86 at `aa0dbc04`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aa0dbc04975090c8a56cc4d53e0ffdee8039df1d/infra/gcp/README.md#hand-off-the-cloud-run-api-fence)
 for return-target and PITR adoption. Keep maintenance on, Quartz off,
 both routes unchanged, and routine writes, Liquibase runs, and CI paused.
 Use a separate, securely stored plan for
@@ -1184,9 +1187,11 @@ preflight plan, which must not be applied.
 
    The plan may create missing bindings from the four workload IAM
    grants scoped to the adopted instance. It may replace an existing
-   binding only under the live forced deny with maintenance on and
-   Quartz off, changing only the condition's instance name from the
-   former instance. Reject standalone deletes or other resource changes.
+   binding only with maintenance on and Quartz off and either the forced
+   deny live or, after DC retirement, the live method-specific write deny.
+   Change only the condition's instance name from the former instance;
+   the gate treats empty and unset optional condition fields as equivalent.
+   Reject standalone deletes or other resource changes.
    The reverse-replication saved-plan gate still rejects replacements;
    do not use it for this step. After IAM propagates, verify all four
    conditions name only the adopted instance and neither workload has
@@ -1214,7 +1219,8 @@ preflight plan, which must not be applied.
 
 For a return from DC, run the canaries on each applicable Cloud Run API
 hostname. For [PITR recovery](#pitr-during-the-rollback-window), run them
-only on the primary IAP API hostname. In both the staging rehearsal and
+only on the primary IAP API hostname, never sending PITR writes to pre-DNS.
+In both the staging rehearsal and
 production, once the hostname reaches the Cloud Run policy and serves the verified
 non-maintenance revision, send a signed non-GET/HEAD write canary on a
 harmless path and a signed `GET /user/{id}` for a known authorized
@@ -1231,15 +1237,29 @@ it. See [#86 at `2175336`](https://github.com/COG-GTM/monolith-enterprise-applic
 ### PITR during the rollback window
 
 HA failover preserves the instance and connection name. For PITR, follow
-[#86's recovery procedure at `6e37e3d`](https://github.com/COG-GTM/monolith-enterprise-application/blob/6e37e3d4bcdaaa909799f9d5aba7478285283d35/infra/gcp/README.md#outage-forced-failback-fence).
+[#86's recovery procedure at `aa0dbc04`](https://github.com/COG-GTM/monolith-enterprise-application/blob/aa0dbc04975090c8a56cc4d53e0ffdee8039df1d/infra/gcp/README.md#outage-forced-failback-fence).
 Before adopting the fresh restore, set the recovery Terraform inputs
 `maintenance_mode = true` and `quartz_enabled = false`, then set
 `cutover_reverse_replication_verified = false` and
 `cutover_reverse_replication_instance_name = null`. Keep writers paused,
-DC read-only, and the API off DC. Import the restored instance as the
+DC read-only, and the API off DC. Pause CI and routine Liquibase runs and
+verify in-flight deployments and migrations have finished. Verify the
+read-only DC health listener using
+[#86's DC failback health checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic). If public
+health is not already there, apply a reviewed health-only plan setting
+`dc_failback.route_health = true`, leaving `dc_failback.route_api = false`.
+Require public `GET /health` to return HTTP 200 with `status: UP` and
+correlate it with a fresh DC listener log entry. Stop if verification fails.
+Keep the public HTTPS health uptime alert active and verify
+`notification_channels` routes failures to on-call.
+Before adopting the restore, apply only the
+[forced API deny policy change](../../infra/gcp/README.md#apply-the-forced-api-deny)
+if not already live. Verify the priority-0 deny on every configured Cloud
+Run API policy. Do not apply the shared database fence or switch the API
+to DC. With the forced deny live, import the restored instance as the
 active `cloud_sql_instance_name` and recreate or import its app and
 Liquibase database users. Complete step 1 of the
-[API fence handoff](#hand-off-the-cloud-run-api-fence), keeping any forced
+[API fence handoff](#hand-off-the-cloud-run-api-fence), keeping the forced
 deny live, before applying the connector or revision changes. Repoint both
 connectors. Update the affected protected
 GitHub environment's `CLOUD_SQL_INSTANCE_NAME` to the restored instance
@@ -1248,7 +1268,7 @@ CI against the restored database. Keep normal releases paused through
 recovery.
 Verify and pin a new maintenance revision with Quartz off that targets
 the restored instance. Verify both workloads can connect and log in to the restored
-instance. Do not run the DMS promotion or DC routing steps.
+instance. Do not run the DMS promotion or DC API routing steps.
 
 Before any reseed or channel reset, stop the DC reverse-replication
 channel and confirm it is idle: both replication threads are stopped, no
@@ -1281,16 +1301,21 @@ After re-attesting, keep routine writers and CI paused and leave
 pinned, complete steps 2 and 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
 routes or opening writes.
-Keep public health on the verified read-only DC listener during private
-tag verification. Adapt the [tagged return checks](#verify-the-private-return-tag)
+Require the verified read-only DC health route before setting
+`return_tag_access` to `prepared` or `private`. Keep health on DC until
+tag access is `disabled` and the public Cloud Run invoker is restored.
+Adapt the [tagged return checks](#verify-the-private-return-tag)
 to the restored target: stage the approved digest with no traffic,
 maintenance off, and Quartz enabled; verify the exact revision, database
 target, and Quartz startup through the private tag and pinned verifier.
 Pin 100% of Cloud Run traffic to the verified recovery revision by name,
 remove the temporary tag and verifier access, and restore public health
-to Cloud Run. Do not route API traffic to DC. With the write deny still
-live, require public health UP for the pinned revision and fresh Quartz
-check-ins only from that revision. Run PITR canaries through the **primary
+to Cloud Run. Do not route API traffic to DC.
+
+#### Verify PITR recovery on the primary hostname
+
+With the write deny still live, require public health UP for the pinned
+revision and fresh Quartz check-ins only from that revision. Run PITR canaries through the **primary
 IAP API hostname only**, not the pre-DNS or DC verification hostname.
 Keep routine writers and CI paused throughout:
 
@@ -1327,8 +1352,9 @@ Keep routine writers and CI paused throughout:
    recovery pin, verify both live, and stop.
 
 If any earlier check fails, restore the write deny and verified
-maintenance pin; keep routine writers and CI paused and DC fenced. Never
-retry a POST whose outcome is unknown. If the response was lost or API
+maintenance pin; keep routine writers and CI paused and, during the rollback
+window, keep DC fenced. Never retry a POST whose outcome is unknown.
+If the response was lost or API
 cleanup is unavailable, have the DBA delete only the exact verified ID
 and name on restored Cloud SQL after confirming a unique match with no
 referencing projects. If the identity or uniqueness is uncertain, stop
@@ -1341,6 +1367,31 @@ through restore, adoption, verification, reverse-replication reconciliation,
 and the resumption of normal Cloud Run traffic. Record the restore point,
 proof DC was ahead, start and end times, and normal-traffic checks. Missing
 evidence or taking over one hour blocks production cutover.
+
+### PITR after DC retirement
+
+Follow [#86's post-retirement PITR procedure](../../infra/gcp/README.md#recover-with-pitr-after-dc-retirement)
+only after the rollback window is closed and `reverse_replica_retired = true`.
+Leave the live reverse-replication attestation cleared and both failback
+fences off. Do not run DC GTID, replication, or scheduler checks, route
+anything to DC, or enable private tag verification.
+
+Pause routine writes, CI and Liquibase, and wait for in-flight work to
+finish. Set maintenance on and Quartz off. Apply and verify the targeted
+priority-10 `return_api_read_only` deny on the configured Cloud Run API
+policies before adopting the restored instance. Restore and retarget
+workload IAM under that deny using the dedicated step 1 saved-plan gate,
+repoint both connectors, update the protected `CLOUD_SQL_INSTANCE_NAME`,
+and verify workload logins and the Quartz-off maintenance pin against
+the restored instance. Require public health on the primary hostname to
+report that exact maintenance revision UP.
+
+Stage the approved normal-mode digest with Quartz on and no traffic.
+Check the resolved digest, database target and runtime settings before
+pinning it by name under the write deny. Complete the
+[primary-host PITR checks and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname)
+before resuming CI or writers. On failure, keep or restore the write deny
+and verified maintenance pin; do not fall back to DC.
 
 ### Continue the audited failback
 

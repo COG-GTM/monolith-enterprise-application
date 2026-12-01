@@ -236,8 +236,10 @@ the response's `revision` to match the rollback target. Waive that match only
 for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 For Cloud SQL, use a reviewed forward changeset through CI's fixed
-Liquibase `update` job, or follow the [PITR runbook](../migration/cloud-run-releases.md#pitr-during-the-rollback-window)
-if data was lost. Do not run `liquibase:rollback` against Cloud SQL.
+Liquibase `update` job. If data was lost, follow the PITR runbook
+[during the rollback window](../migration/cloud-run-releases.md#pitr-during-the-rollback-window)
+or [after DC retirement](../migration/cloud-run-releases.md#pitr-after-dc-retirement).
+Do not run `liquibase:rollback` against Cloud SQL.
 Use the [007 rollback procedure](../../README.md#roll-back-changeset-007)
 only for local and DC databases.
 For DC failback,
