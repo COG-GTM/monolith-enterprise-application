@@ -1679,6 +1679,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     update, execute = result.stdout.splitlines()
                     self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
+                    self.assertEqual(update.split(), ["run", "jobs", "update", "snowman-liquibase",
+                                                      "--image", image, "--project", "snowman-test",
+                                                      "--region", "us-central1", "--quiet"])
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
                     self.assertEqual(execute.split(), ["run", "jobs", "execute", "snowman-liquibase", "--wait",
                                                        "--project", "snowman-test", "--region", "us-central1", "--quiet"])
@@ -1707,7 +1710,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
                 else:
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("Require the fixed Liquibase update command", result.stderr)
+                    self.assertIn("Liquibase job command or args drift", result.stderr)
                     self.assertEqual(result.stdout, "")
 
     def test_liquibase_requires_the_fixed_update_command_outside_return(self):
@@ -1715,7 +1718,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$1" == auth ]] || printf "%s\\n" "$*"; }\n'
         for target in ("staging", "production"):
             for container in ({"args": ["status", "--verbose"]}, {"args": ["update", "--verbose"]},
-                              {"command": ["other"], "args": ["update"]}, {}):
+                              {"command": ["other"], "args": ["update"]},
+                              {"command": False, "args": ["update"]}, {}):
                 with self.subTest(target=target, container=container):
                     result = subprocess.run(
                         ["bash", "-eo", "pipefail", "-c", mock + script],
@@ -1726,7 +1730,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                         capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("Require the fixed Liquibase update command", result.stderr)
+                    self.assertIn("Liquibase job command or args drift", result.stderr)
                     self.assertEqual(result.stdout, "")
 
     def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
@@ -1862,7 +1866,10 @@ class CloudRunPreflightTest(unittest.TestCase):
             */executions) printf '%s\n' "$MOCK_EXECUTIONS" ;;
             */jobs/snowman-liquibase)
               if [[ -f "$MOCK_IMAGE" && "$MOCK_STALE" != true ]]; then
-                jq --arg image "$( < "$MOCK_IMAGE" )" '.template.template.containers[0].image = $image' <<< "$MOCK_JOB"
+                jq --arg image "$( < "$MOCK_IMAGE" )" --arg drift "$MOCK_POST_UPDATE_DRIFT" '
+                  .template.template.containers[0] |=
+                  (.image = $image | if $drift == "true" then .args += ["--verbose"] else . end)
+                ' <<< "$MOCK_JOB"
               else printf '%s\n' "$MOCK_JOB"; fi ;;
             *) return 1 ;;
           esac
@@ -1879,7 +1886,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         repository = "us-central1-docker.pkg.dev/snowman-test/snowman"
         for case, error in (
             ("ok", ""), ("unapproved", "APPROVED_LIQUIBASE_DIGEST"), ("missing-image", "Cannot read"),
-            ("wrong-db", "promoted database"), ("wrong-command", "fixed Liquibase update"),
+            ("wrong-db", "promoted database"), ("wrong-command", "command or args drift"),
+            ("post-update-drift", "command or args drift"),
             ("unfinished", "unfinished execution"), ("stale-image", "approved image"),
         ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
@@ -1897,6 +1905,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
                          "GITHUB_STEP_SUMMARY": str(summary), "MOCK_JOB": json.dumps(job),
                          "MOCK_IMAGE": str(Path(temp) / "image"), "MOCK_STALE": str(case == "stale-image").lower(),
+                         "MOCK_POST_UPDATE_DRIFT": str(case == "post-update-drift").lower(),
                          "MOCK_REGISTRY": str(case != "missing-image").lower(),
                          "MOCK_EXECUTIONS": '{"executions":[{}]}' if case == "unfinished" else "{}"},
                     capture_output=True, text=True,
@@ -1906,6 +1915,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(summary.exists(), not error)
                 if error:
                     self.assertNotIn("run jobs execute", result.stdout)
+                    self.assertEqual("run jobs update" in result.stdout, case in ("stale-image", "post-update-drift"))
                 else:
                     self.assertEqual(result.stdout.splitlines(), [
                         f"run jobs update snowman-liquibase --image {repository}/snowman-liquibase@{APP_DIGEST}"

@@ -213,8 +213,13 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   `run.executions.list` in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/identity.tf).
   CI uses the job-scoped v2
   executions endpoint and refuses to start if any execution is unfinished
-  or the full list cannot be read. CI executes the configured `update`
-  without overrides and does not get `run.jobs.runWithOverrides`.
+  or the full list cannot be read. CI changes only the image digest. It
+  checks the stored command and args against the Terraform pin before
+  publishing the image and again before executing. A mismatch is drift:
+  stop, investigate the drift alert, and restore the pin through Terraform.
+  CI executes the pinned `update` without overrides and does not get
+  `run.jobs.runWithOverrides`. The job-scoped update permission is not
+  field-scoped; the drift alert is a separate Terraform control.
   Keep manual executions paused during CI.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,080 seconds
   for both the update and status jobs, configurable up to 1,180 seconds.

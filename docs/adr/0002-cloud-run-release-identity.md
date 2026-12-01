@@ -248,8 +248,11 @@ HTTP 200 and `"status": "UP"`. For targets that report `K_REVISION`, require
 the response's `revision` to match the rollback target. Waive that match only
 for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
-For Cloud SQL, use a reviewed forward changeset through CI's fixed
-Liquibase `update` job. If data was lost, follow the PITR runbook
+For Cloud SQL, use a reviewed forward changeset through the Liquibase
+`update` job. Terraform owns the command and args and alerts on drift.
+CI updates only the approved image digest, rejects command or args drift
+before the update and before execution, and runs without overrides. If
+data was lost, follow the PITR runbook
 [during the rollback window](../migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [after DC retirement](../migration/cloud-run-releases.md#pitr-after-dc-retirement).
 During the rollback window, use the

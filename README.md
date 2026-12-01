@@ -1143,7 +1143,11 @@ Liquibase run.
 
 <a name="liquibase-job"></a>
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
-Java connector. Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
+Java connector. Terraform owns the update job's command and args. CI publishes
+only the approved image digest, checks the stored command and args both before
+the update and before execution, and stops on drift. Restore the pin through
+Terraform; CI does not repair drift or execute with overrides.
+Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
 to `src/main/resources/db/liquibase-changelog-schema.xml` and set
 `LIQUIBASE_SEARCH_PATH=/liquibase/changelog`. The image must preserve the
 `src/main/resources/db/` directory and its `changelog/` subdirectory under

@@ -753,6 +753,10 @@ jobs:
               exit 1
             fi
           fi
+          if [[ ! "$LIQUIBASE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Require a digest-pinned Liquibase image." >&2
+            exit 1
+          fi
           target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
           job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
           set +x
@@ -766,15 +770,17 @@ jobs:
               "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman-liquibase/manifests/$APPROVED_LIQUIBASE_DIGEST" > /dev/null ||
               { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository."; exit 1; }
           fi
+          # Match the Terraform update job: no command override and exactly ["update"].
           require_migration_slot() {
             local check_image=$1 job timeout page next= remaining reserve=$ROLLOUT_MARGIN_SECONDS
-            job=$(run_api "$job_url") || return 1
-            jq -e '
-              .template.template.containers |
+            job=$(run_api "$job_url") ||
+              { echo "::error::Cannot verify Liquibase job command and args for drift." >&2; return 1; }
+            jq -es '
+              length == 1 and (.[0].template.template.containers |
               type == "array" and length == 1 and
-              (.[0] | (.command // []) == [] and .args == ["update"])
+              (.[0] | (.command == null or .command == []) and .args == ["update"]))
             ' <<< "$job" > /dev/null ||
-              { echo "::error::Require the fixed Liquibase update command; only the separate status job may run status." >&2; return 1; }
+              { echo "::error::Liquibase job command or args drift: require the Terraform-managed image entrypoint and exactly [\"update\"]. Restore the pinned job through Terraform before retrying." >&2; return 1; }
             if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
               jq -e --arg image "$check_image" '
                 .template.template.containers[0] | $image == "" or .image == $image
