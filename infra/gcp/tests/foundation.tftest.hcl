@@ -391,16 +391,16 @@ run "protected_foundation" {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "QUARTZ_ENABLED"
-    ]) == "true"
-    error_message = "Start Quartz on Cloud Run by default."
+    ]) == "false"
+    error_message = "Keep Quartz off before reverse replication is verified."
   }
 
   assert {
     condition = one([
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
       env.value if env.name == "MAINTENANCE_MODE"
-    ]) == "false"
-    error_message = "Do not put the default Cloud Run revision into maintenance mode."
+    ]) == "true"
+    error_message = "Keep the default Cloud Run revision in maintenance mode before reverse replication is verified."
   }
 
   assert {
@@ -809,6 +809,44 @@ run "prepare_private_return_tag_access" {
   assert {
     condition     = google_cloud_run_v2_service.app.default_uri_disabled && length(google_cloud_run_v2_service_iam_member.public) == 0
     error_message = "Remove the public invoker before enabling the direct URL."
+  }
+}
+
+run "reject_quartz_before_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    quartz_enabled = true
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "reject_open_api_before_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    maintenance_mode = false
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "enable_cloud_run_after_reverse_replication_is_verified" {
+  command = plan
+
+  variables {
+    cutover_reverse_replication_verified = true
+    maintenance_mode                     = false
+    quartz_enabled                       = true
+  }
+
+  assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
+    }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" })
+    error_message = "A verified cutover can exit maintenance and enable Quartz."
   }
 }
 

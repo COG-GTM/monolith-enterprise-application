@@ -382,6 +382,12 @@ DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
 
+If rolling back changeset 007, stop the upgraded build or replace it with
+a schema-compatible build before dropping `user.iap_subject`. Confirm
+no upgraded instance can still reach the database, including instances
+serving probes or direct requests, and prevent their restart. Pausing
+writes is not enough: health checks and `findUser` read the column.
+
 **Harden the DC listener before the write freeze.** After the schema changes
 and backfill, identify and notify direct Jetty readers and writers. Start the
 hardened #89 instance on a separate private port or host against the same DC MySQL
@@ -481,6 +487,16 @@ the final DC changelog against the same manifest **before promotion**. Re-run
 status with the same image against a fresh DC-snapshot copy; require **no
 pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
+
+Before promotion, keep `cutover_reverse_replication_verified = false`,
+`maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
+defaults). Inventory all Cloud Run revisions that can reach the promoted
+primary, including prestarted, tagged, and minimum-instance revisions.
+Verify `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false` on every one,
+not just the traffic target. A Terraform update does not change old
+revisions; stop or isolate noncompliant revisions and verify that they
+cannot connect before proceeding. Keep these settings until the DC
+reverse-replication check below passes.
 
 Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
@@ -660,7 +676,16 @@ an operator from bypassing the saved-plan workflow.
 
    Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
-   Quartz tables exist there.
+   Quartz tables exist there. Before enabling Quartz, on the promoted
+   primary require `SELECT COUNT(*) FROM QRTZ_SCHEDULER_STATE;` to return
+   zero. Stop if any row remains; investigate active or stale scheduler
+   state before proceeding. Only after both gates pass, attest
+   `cutover_reverse_replication_verified = true` and deploy the approved
+   cutover revision with `maintenance_mode = false` and
+   `quartz_enabled = true`; keep routine writes frozen through the cutover
+   checks. Retain the attestation for the lifetime of this completed cutover,
+   including failback and return. Reset it and restore safe defaults before
+   another DMS promotion.
 4. On failback, after removing the reverse channel **and** confirming public
    API and health traffic on DC, set `require_cloud_sql_connector = true` in a
    separate gated plan targeting only `google_sql_database_instance.snowman`
@@ -867,7 +892,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    must be ready before CI releases the app.
 4. Run the CI release to publish both images, update and execute the Liquibase
    job, then deploy the app. Confirm the job succeeds before admitting traffic;
-   verify VPN, DNS, HTTPS and IAP. Do not run these staging bootstrap steps
+   verify VPN, DNS, HTTPS and IAP. The default revision serves only health.
+   For app and Quartz tests, first verify reverse replication and an empty
+   scheduler table in the staging cutover rehearsal, then set the cutover
+   attestation and explicitly enable normal mode and Quartz in staging.
+   Do not run these staging bootstrap steps
    against the reserved DMS destination.
 
 ### Verify DC failback before shifting API traffic

@@ -729,15 +729,27 @@ variable "app_max_instances" {
 variable "quartz_enabled" {
   description = "Whether to start Quartz on the Snowman Cloud Run revision. Disable it during DC failback."
   type        = bool
-  default     = true
+  default     = false
   nullable    = false
 }
 
 variable "maintenance_mode" {
-  description = "Whether to serve only health checks and drain the Snowman Cloud Run API during DC failback."
+  description = "Whether to serve only health checks and drain the Snowman Cloud Run API during cutover or failback."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "cutover_reverse_replication_verified" {
+  description = "Attest that reverse replication to DC was verified for this cutover and QRTZ_SCHEDULER_STATE on the promoted primary had no rows before enabling Quartz. Reset before a new DMS promotion."
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition     = var.cutover_reverse_replication_verified || (var.maintenance_mode && !var.quartz_enabled)
+    error_message = "Keep Cloud Run in maintenance with Quartz disabled until reverse replication and the empty Quartz scheduler table have been verified at cutover."
+  }
 }
 
 variable "enable_liquibase_job" {
