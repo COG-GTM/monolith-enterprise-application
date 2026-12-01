@@ -598,8 +598,15 @@ on the temporary verifier job, not on other jobs. These grants do not allow
 execution overrides, job updates, or Cloud Armor list or write access.
 
 Use #86's `return_tag_access = "prepared"` to remove the public invoker.
-Verify live IAM, including inherited grants, before opening the default
-`run.app` URL. If the serving DC app runs Quartz, follow #86 to move the
+An authorized operator must verify live IAM, including inherited grants,
+before opening the default `run.app` URL. Stop if `roles/run.invoker` includes
+`allUsers` or `allAuthenticatedUsers` or if another unapproved principal
+can invoke the service. Only after the check passes, set
+`CLOUD_RUN_RETURN_IAM_VERIFIED` to `PROJECT_ID/REGION/SERVICE` in the target
+GitHub environment for this rehearsal or return. Clear it on an IAM change
+or after the return. The CI role lacks `run.services.getIamPolicy`, so CI
+cannot read the policy itself and refuses to tag or run the verifier without
+the operator's attestation. If the serving DC app runs Quartz, follow #86 to move the
 listener to a verified scheduler-off upstream on the same read-only DC
 database. Drain only the old JVM, confirm it exited with no DC Quartz run in
 flight, and leave the replacement serving. After confirming the former DC

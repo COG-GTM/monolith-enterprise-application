@@ -482,19 +482,23 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         """
         granted = ["run.jobs.get", "run.jobs.run", "run.executions.get", "run.executions.list"]
-        for disabled, policy, verify, permissions, expected in (
-            (False, True, True, granted, None),
-            (False, True, False, [], None),
-            (False, True, True, [p for p in granted if p != "run.jobs.run"], "job-scoped return verification grants"),
-            (False, False, True, granted, "CI policy-read grant"),
-            (True, True, True, granted, "Prepare private tag access"),
+        target = "snowman-test/us-central1/snowman"
+        for verified, disabled, policy, verify, permissions, expected in (
+            (target, False, True, True, granted, None),
+            (target, False, True, False, [], None),
+            (target, False, True, True, [p for p in granted if p != "run.jobs.run"], "job-scoped return verification grants"),
+            (target, False, False, True, granted, "CI policy-read grant"),
+            (target, True, True, True, granted, "Prepare private tag access"),
+            ("", False, True, False, [], "no public invoker"),
+            ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
         ):
-            with self.subTest(disabled=disabled, permissions=permissions):
+            with self.subTest(verified=verified, disabled=disabled, permissions=permissions):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
                     env={**os.environ, "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1",
                          "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
+                         "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
                          "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
                          "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",

@@ -53,6 +53,7 @@ jobs:
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
       CLOUD_RUN_CUTOVER_COMPLETE: ${{ vars.CLOUD_RUN_CUTOVER_COMPLETE }}
       CLOUD_RUN_CUTOVER_DRAIN_VERIFIED: ${{ vars.CLOUD_RUN_CUTOVER_DRAIN_VERIFIED }}
+      CLOUD_RUN_RETURN_IAM_VERIFIED: ${{ vars.CLOUD_RUN_RETURN_IAM_VERIFIED }}
     steps:
       - name: Reject stale releases
         env:
@@ -136,6 +137,8 @@ jobs:
             jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
             { echo "::error::Could not verify iam.serviceAccounts.actAs on the Snowman runtime service account for the deploy identity."; exit 1; }
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            [[ "$CLOUD_RUN_RETURN_IAM_VERIFIED" == "$GCP_PROJECT_ID/$GCP_REGION/$CLOUD_RUN_SERVICE" ]] ||
+              { echo "::error::Have an operator verify the service and inherited IAM have no public invoker, then record CLOUD_RUN_RETURN_IAM_VERIFIED in the target environment."; exit 1; }
             jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" and
               .defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
               { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
