@@ -100,10 +100,12 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline, including signed user reads and legacy direct
-writes with ownership enforcement off, as on the pre-cutover DC. Only Compose
-uses the test app target: the certs service generates an ES256 signing key in
-local volumes, and the app receives only its public key.
+current HTTP endpoint baseline. All `/client` and `/project` writes require
+a verified IAP assertion, even in the default local mode with user ownership
+enforcement off. The default mode also tests legacy direct `/user` writes;
+it does not model hardened DC, which requires `USER_OWNERSHIP_ENFORCED=true`.
+Only Compose uses the test app target: the certs service generates an ES256
+signing key in local volumes, and the app receives only its public key.
 The key is reused across restarts. To rotate or recover it, bring down the
 stack without `--volumes` so Compose removes the containers but preserves MySQL
 data. Then remove only the two IAP volumes for the current Compose project and
