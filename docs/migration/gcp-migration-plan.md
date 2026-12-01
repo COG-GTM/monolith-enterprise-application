@@ -25,7 +25,7 @@ Architecture decision: [ADR 0001](../adr/0001-migrate-snowman-to-gcp.md).
 flowchart LR
   C[API clients] -->|HTTPS| LB[External HTTPS LB + Cloud Armor / IAP]
   LB --> CR[Cloud Run: snowman<br/>Java 17 container]
-  CR -->|Cloud SQL connector, IAM| SQL[(Cloud SQL for MySQL 8<br/>private IP, HA)]
+  CR -->|Cloud SQL connector, Secret Manager DB password| SQL[(Cloud SQL for MySQL 8<br/>private IP, HA)]
   CR -->|Secret Manager| SM[Secrets]
   CR -->|phase 1: JMS over VPN| AMQ[ActiveMQ<br/>DC, then GCE]
   CR -->|phase 2| PS[Pub/Sub topics]
