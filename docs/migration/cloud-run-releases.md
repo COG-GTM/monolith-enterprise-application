@@ -144,6 +144,9 @@ required ingress through GCP policy.
 
 1. Follow the first staging rollout sequence in [#86's Terraform README](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#first-staging-rollout-after-arb-approval)
    and its [foundation prerequisites](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-a-future-staging-deployment).
+   Each workload subnet in `subnet_cidrs` must be `/26` or larger and entirely
+   within a Direct VPC egress IPv4 range: RFC 1918, RFC 6598
+   (`100.64.0.0/10`), or Class E (`240.0.0.0/4`).
    Use a staging database separate from the empty DMS destination. Set
    `enable_liquibase_job = true` and follow #86's targeted bootstrap to
    register both IAM database users before creating the job. A DB administrator
@@ -405,10 +408,12 @@ Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
 Repeat the private-listener checks before either routing apply if the
 listener, certificate, or hostnames have changed since the last check.
-After reopening DC, and before enabling the canary POST, remove the reader
-grants in a separate apply with the canary off. Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
-to verify former readers cannot inherit access. Terraform refuses the write
-canary while `dc_verification_reader_iap_members` is nonempty.
+After reopening DC, and before enabling the canary POST, empty
+`dc_verification_reader_iap_members` and remove any former readers from
+`dc_verification_iap_members` in a separate apply with the canary off.
+Follow [#86's live-policy check](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+to verify former readers cannot inherit access. Terraform refuses to enable
+the write canary while `dc_verification_reader_iap_members` is nonempty.
 Run the signed-in canary write after those checks pass.
 After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`. #86 pre-provisions `iap_access_members` grants on
@@ -453,7 +458,8 @@ signed-in request through a restored route before stopping the DC app.
 Rehearse the full return in staging before returning production. For the
 CI deploy path, manually dispatch **Cloud Run CI/CD** on master with
 `prepare_dc_return` selected and `promote_to_production` off to target
-staging only. Leave the default `run.app` URL disabled and require a fresh
+staging only. Confirm `default_uri_disabled` is enabled and leave the default
+`run.app` URL disabled throughout the rehearsal. Require a fresh
 Quartz check-in from the tagged zero-traffic revision before moving traffic.
 Rehearse both successful verification and restoring the maintenance pin
 after a failed health check.
