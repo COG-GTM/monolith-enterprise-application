@@ -127,7 +127,7 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
 to execute them in order to 'patch' up the database.
 
-With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md#database-migration),
+With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#database-migration),
 set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
 `JDBC_PASSWORD` before running local Maven Liquibase. Do not set
 `liquibase.password`, which Maven can log with `-X`. The Maven Liquibase
@@ -156,12 +156,14 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/ad41446993d716e15f7f086a531da75042efc579/.github/workflows/cloud-run-deploy.yml) are merged.
 
-For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/c7212915022567b65faead28b49b681d23769adf/README.md#L520-L615),
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d64bb52b69f5d4a2efedcc8fb63ce19c6f0f959/README.md#L520-L623),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
-For `enableIamAuth=true`, leave `LIQUIBASE_COMMAND_PASSWORD` unset and bind-mount
-only the `LIQUIBASE_ADC_FILE` read-only, pointing `GOOGLE_APPLICATION_CREDENTIALS`
-at that mount. For a password-authenticated URL, pass the exported
-`LIQUIBASE_COMMAND_PASSWORD` by name instead and do not mount ADC.
+For any Cloud SQL MySQL socket-factory URL, even with a MySQL password,
+bind-mount only `LIQUIBASE_ADC_FILE` read-only and point
+`GOOGLE_APPLICATION_CREDENTIALS` at that mount. For IAM database login
+(`enableIamAuth=true`), require the socket factory and leave
+`LIQUIBASE_COMMAND_PASSWORD` unset. Otherwise, pass the exported
+`LIQUIBASE_COMMAND_PASSWORD` by name.
 
 Before the first staging publication, rehearse the Liquibase drift guard with
 CI disabled. Set `LIQUIBASE_GUARD_STAGING_VERIFIED=true` in the protected
@@ -184,6 +186,16 @@ It rejects an execution whose container environment differs from the reviewed
 job baseline, including `LIQUIBASE_COMMAND_CHANGELOG_FILE`. Only then does the
 app deployer roll out the app. The operator's Liquibase timeout does not count
 against CI's rollout budget.
+
+At first cutover, promote Cloud SQL before registering the workload IAM
+database users and applying and verifying their grants. Verify both IAM
+logins before enabling the fixed Liquibase jobs on the promoted instance.
+The scoped operator runs `snowman-liquibase-status` before approving
+production publication. Once publication succeeds, the named operator
+runs the guarded `snowman-liquibase` update and verifies that only the
+already-recorded repeatable 008 reran. Resume CI using the publication
+run ID and attempt and the full update execution resource name to stage
+the app without shifting traffic.
 
 For data loss, follow the applicable point-in-time recovery procedure in the GCP
 operations runbook linked below.
@@ -238,10 +250,19 @@ listener. Approved browser profiles use the final hostname with a local
 override to `browser_writer_canary_endpoint.ip_address`; never publish that
 IP in DNS. Before opening the listener, verify that the serving revision’s
 `IAP_AUDIENCE` includes the exact `browser_writer_canary_endpoint.iap_audience`.
+Before deploying, set Terraform’s `browser_writer_canary_iap_audience` and
+the effective GitHub Actions `BROWSER_WRITER_CANARY_IAP_AUDIENCE` for the
+target environment to that exact value.
 Before lifting the public fence, close the isolated listener in a separate
 apply (`browser_writer_canary_enabled = false`), verify the forwarding rule
 is gone and the isolated policy denies all requests, then remove the browser
 overrides and verify normal DNS.
+
+During write-capable DC failback, use only the dedicated
+`dc_writer_replacement` hostname and its approved programmatic IAP
+principal for the canary write and API cleanup. Keep the primary DC API
+and DC verification routes read-only. Remove the temporary canary route
+and grants before lifting the public DC write deny.
 
 #### Failover and Recovery
 
