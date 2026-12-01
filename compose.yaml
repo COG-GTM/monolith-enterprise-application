@@ -10,6 +10,7 @@ services:
       target: dc-app
     environment:
       <<: *snowman-database
+      MAINTENANCE_MODE: ${MAINTENANCE_MODE:-false}
       JMS_BROKER_URL: tcp://activemq:61616
       CLIENT_SYSTEM_PROJECTS_URL: https://client-system:8080/client-system/client/{clientId}/projects
       IAP_AUDIENCE: snowman-compose-smoke
