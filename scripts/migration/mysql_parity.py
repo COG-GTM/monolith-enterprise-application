@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import sys
+import time
 from datetime import datetime, timezone
 
 try:
@@ -58,21 +59,24 @@ def connect(prefix):
     )
 
 
-def replica_lag(target):
+def replication_status(target):
     with target.cursor(dictionary=True) as cursor:
         try:
-            try:
-                cursor.execute("SHOW REPLICA STATUS")
-            except Error as exc:
-                if exc.errno != errorcode.ER_PARSE_ERROR:
-                    raise
-                cursor.execute("SHOW SLAVE STATUS")
-            channels = cursor.fetchall()
+            cursor.execute("SHOW REPLICA STATUS")
         except Error as exc:
-            if exc.errno != errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR:
+            if exc.errno != errorcode.ER_PARSE_ERROR:
                 raise
-            return {"state": "permission_denied", "seconds": None}
+            cursor.execute("SHOW SLAVE STATUS")
+        return cursor.fetchall()
 
+
+def replica_lag(target):
+    try:
+        channels = replication_status(target)
+    except Error as exc:
+        if exc.errno != errorcode.ER_SPECIFIC_ACCESS_DENIED_ERROR:
+            raise
+        return {"state": "permission_denied", "seconds": None}
     if not channels:
         return {"state": "not_a_replica", "seconds": None}
     lag = []
@@ -92,6 +96,58 @@ def sample_lag(target):
     except Error as exc:
         lag = {"state": "query_failed", "seconds": None, "mysql_errno": exc.errno}
     return {**lag, "sampled_at": datetime.now(timezone.utc).isoformat()}
+
+
+def source_position(source):
+    try:
+        with source.cursor() as cursor:
+            try:
+                cursor.execute("SHOW BINARY LOG STATUS")
+            except Error as exc:
+                if exc.errno != errorcode.ER_PARSE_ERROR:
+                    raise
+                cursor.execute("SHOW MASTER STATUS")
+            status = cursor.fetchone()
+    except Error:
+        return None
+    return (status[0], status[1]) if status else None
+
+
+def binlog_file(name):
+    if not name:
+        return None
+    prefix, dot, number = name.rpartition(".")
+    return (prefix, int(number)) if dot and number.isdecimal() else None
+
+
+def wait_for_position(target, source_uuid, position, timeout, standalone):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            channels = replication_status(target)
+        except Error:
+            return "position_unavailable"
+        if standalone and not channels:
+            return "not_a_replica"
+        matching = [
+            channel for channel in channels
+            if channel.get("Source_UUID", channel.get("Master_UUID")) == source_uuid
+        ]
+        if position is None or len(matching) != 1:
+            return "position_unavailable"
+        channel = matching[0]
+        applied_file = binlog_file(channel.get("Relay_Source_Log_File", channel.get("Relay_Master_Log_File")))
+        required_file = binlog_file(position[0])
+        applied_pos = channel.get("Exec_Source_Log_Pos", channel.get("Exec_Master_Log_Pos"))
+        if applied_file and required_file and applied_file[0] == required_file[0] and applied_pos is not None:
+            if (applied_file[1], applied_pos) >= (required_file[1], position[1]):
+                return "applied"
+        elif applied_file or not required_file:
+            return "position_unavailable"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "timed_out"
+        time.sleep(min(1, remaining))
 
 
 def tables(connection):
@@ -153,14 +209,33 @@ def table_summary(connection, table):
         return {**summarize(cursor), "columns": [name for name, _ in columns]}
 
 
-def compare(source, target, excluded, max_lag):
-    if database_identity(source) == database_identity(target):
+def start_snapshot(connection):
+    connection.start_transaction(
+        consistent_snapshot=True, isolation_level="REPEATABLE READ", readonly=True
+    )
+
+
+def scan_tables(source, target, source_tables, target_tables, names):
+    results = []
+    for name in sorted(names):
+        left = table_summary(source, name) if name in source_tables else None
+        right = table_summary(target, name) if name in target_tables else None
+        results.append({
+            "table": name, "status": "MATCH" if left == right else "MISMATCH",
+            "source": left, "target": right,
+        })
+    return results
+
+
+def compare(source, target, excluded, max_lag, catch_up_timeout=30):
+    source_id = database_identity(source)
+    if source_id == database_identity(target):
         raise ValueError("Source and target resolve to the same MySQL server and schema")
     before = sample_lag(target)
-    for connection in (source, target):
-        connection.start_transaction(
-            consistent_snapshot=True, isolation_level="REPEATABLE READ", readonly=True
-        )
+    standalone = before["state"] == "not_a_replica"
+    start_snapshot(source)
+    position = None if standalone else source_position(source)
+    start_snapshot(target)
     source_tables, target_tables = tables(source), tables(target)
     names = source_tables | target_tables
     unknown = excluded - names
@@ -169,23 +244,39 @@ def compare(source, target, excluded, max_lag):
     if not names - excluded:
         raise ValueError("No base tables to compare")
 
-    results = []
-    for name in sorted(names - excluded):
-        left = table_summary(source, name) if name in source_tables else None
-        right = table_summary(target, name) if name in target_tables else None
-        results.append({
-            "table": name, "status": "MATCH" if left == right else "DRIFT",
-            "source": left, "target": right,
-        })
+    results = scan_tables(source, target, source_tables, target_tables, names - excluded)
+    mismatched = {entry["table"] for entry in results if entry["status"] == "MISMATCH"}
+    confirmation = "not_needed"
+    if mismatched:
+        source.rollback()
+        target.rollback()
+        confirmation = wait_for_position(target, source_id[0], position, catch_up_timeout, standalone)
+        if confirmation == "applied":
+            start_snapshot(source)
+            start_snapshot(target)
+            retry_position = source_position(source)
+            retry = scan_tables(source, target, tables(source), tables(target), mismatched)
+            by_table = {entry["table"]: entry for entry in retry}
+            results = [by_table.get(entry["table"], entry) for entry in results]
+            if any(entry["status"] == "MISMATCH" for entry in retry):
+                if retry_position is None:
+                    confirmation = "position_unavailable"
+                elif retry_position != position:
+                    confirmation = "source_advanced"
+        for entry in results:
+            if entry["status"] == "MISMATCH":
+                entry["status"] = "DRIFT" if confirmation in ("applied", "not_a_replica") else "UNCONFIRMED"
     after = sample_lag(target)
     lag_ok = max_lag is None or all(
         sample["seconds"] is not None and sample["seconds"] <= max_lag
         for sample in (before, after)
     )
     drift = any(table["status"] == "DRIFT" for table in results)
+    unconfirmed = any(table["status"] == "UNCONFIRMED" for table in results)
     return {
-        "status": "DRIFT" if drift else "MATCH" if lag_ok else "LAG_FAILED",
+        "status": "DRIFT" if drift else "MATCH" if lag_ok and not unconfirmed else "LAG_FAILED",
         "tables": results, "excluded_tables": sorted(excluded),
+        "drift_confirmation": {"state": confirmation, "source_position": position},
         "replication_lag": {
             "before": before, "after": after, "maximum_seconds": max_lag,
             "passes": lag_ok if max_lag is not None else None,
@@ -213,6 +304,7 @@ def print_report(report, as_json):
                 print("  column names differ")
     if report["excluded_tables"]:
         print("Excluded tables: " + ", ".join(map(ascii, report["excluded_tables"])))
+    print(f"Drift confirmation: {report['drift_confirmation']['state']}")
     lag = report["replication_lag"]
     for phase in ("before", "after"):
         sample = lag[phase]
@@ -236,6 +328,8 @@ def main():
     parser.add_argument("--json", action="store_true", help="emit a JSON report for automation")
     parser.add_argument("--max-lag-seconds", type=nonnegative_seconds,
                         help="fail if lag exceeds this limit or cannot be measured")
+    parser.add_argument("--catch-up-timeout-seconds", type=nonnegative_seconds, default=30,
+                        help="seconds to wait for replica apply before rechecking a mismatch (default: 30)")
     parser.add_argument("--exclude-table", action="append", default=[], metavar="NAME",
                         help="skip an explicitly approved table (repeatable)")
     args = parser.parse_args()
@@ -247,7 +341,8 @@ def main():
         return EXIT_CODES["ERROR"]
     try:
         with connect("SOURCE_MYSQL") as source, connect("TARGET_MYSQL") as target:
-            report = compare(source, target, set(args.exclude_table), args.max_lag_seconds)
+            report = compare(source, target, set(args.exclude_table), args.max_lag_seconds,
+                             args.catch_up_timeout_seconds)
     except KeyError as exc:
         print_report({"status": "ERROR", "error": f"Missing environment variable {exc.args[0]}"},
                      args.json)

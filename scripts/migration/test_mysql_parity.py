@@ -97,6 +97,7 @@ class LagGateTest(unittest.TestCase):
             with (
                 self.subTest(samples=samples),
                 patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
+                patch("mysql_parity.source_position", return_value=("binlog.000001", 42)),
                 patch("mysql_parity.tables", return_value={"example"}),
                 patch("mysql_parity.table_summary", return_value=table),
                 patch("mysql_parity.replica_lag", side_effect=samples),
@@ -106,6 +107,70 @@ class LagGateTest(unittest.TestCase):
                 lag = report["replication_lag"]
                 self.assertFalse(lag["passes"])
                 self.assertLessEqual(lag["before"]["sampled_at"], lag["after"]["sampled_at"])
+
+
+class DriftConfirmationTest(unittest.TestCase):
+    def compare_replica(self, applied, retry=None, positions=None, source_uuid="left"):
+        source, target = MagicMock(), MagicMock()
+        initial = {"rows": 1, "checksum": "left", "columns": ["id"]}
+        changed = {**initial, "checksum": "right"}
+        counts = [initial, changed]
+        if retry:
+            counts += [initial, initial if retry == "match" else changed]
+        channel = {
+            "Source_UUID": source_uuid,
+            "Source_Log_File": "binlog.000001",
+            "Read_Source_Log_Pos": 100,
+            "Relay_Source_Log_File": "binlog.000001",
+            "Exec_Source_Log_Pos": applied,
+        }
+        with (
+            patch("mysql_parity.database_identity", side_effect=[("left", "db"), ("right", "db")]),
+            patch("mysql_parity.source_position", side_effect=positions or [("binlog.000001", 100)] * 2),
+            patch("mysql_parity.tables", return_value={"example"}),
+            patch("mysql_parity.table_summary", side_effect=counts) as summarize_table,
+            patch("mysql_parity.replica_lag", return_value={"state": "available", "seconds": 0}),
+            patch("mysql_parity.replication_status", return_value=[channel]),
+        ):
+            report = compare(source, target, set(), None, catch_up_timeout=0)
+        self.assertEqual(summarize_table.call_count, len(counts))
+        self.assertEqual(source.start_transaction.call_count, 2 if retry else 1)
+        self.assertEqual(target.start_transaction.call_count, 2 if retry else 1)
+        return report
+
+    def test_transient_mismatch_clears_after_apply(self):
+        report = self.compare_replica(applied=100, retry="match")
+        self.assertEqual(report["status"], "MATCH")
+        self.assertEqual(report["tables"][0]["status"], "MATCH")
+        self.assertEqual(report["drift_confirmation"]["state"], "applied")
+
+    def test_persistent_mismatch_after_apply_is_drift(self):
+        report = self.compare_replica(applied=100, retry="drift")
+        self.assertEqual(report["status"], "DRIFT")
+        self.assertEqual(report["tables"][0]["status"], "DRIFT")
+
+    def test_received_but_not_applied_times_out_without_drift(self):
+        report = self.compare_replica(applied=99)
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["tables"][0]["status"], "UNCONFIRMED")
+        self.assertEqual(report["drift_confirmation"]["state"], "timed_out")
+
+    def test_unavailable_position_is_not_drift(self):
+        report = self.compare_replica(applied=100, positions=[None])
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
+
+    def test_position_from_other_source_is_not_accepted(self):
+        report = self.compare_replica(applied=100, source_uuid="different")
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["drift_confirmation"]["state"], "position_unavailable")
+
+    def test_new_source_writes_make_persistent_mismatch_inconclusive(self):
+        report = self.compare_replica(applied=100, retry="drift",
+                                      positions=[("binlog.000001", 100), ("binlog.000001", 200)])
+        self.assertEqual(report["status"], "LAG_FAILED")
+        self.assertEqual(report["tables"][0]["status"], "UNCONFIRMED")
+        self.assertEqual(report["drift_confirmation"]["state"], "source_advanced")
 
 
 if __name__ == "__main__":

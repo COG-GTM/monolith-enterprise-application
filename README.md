@@ -166,8 +166,8 @@ both the server certificate and its identity, even on loopback, so the certifica
 must match the configured host. A CA is optional for literal loopback addresses
 (`127.0.0.0/8` or `::1`). Other hosts, including `localhost`, require a CA unless their
 `ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not for cutover).
-Grant schema-wide `SELECT` on both databases; the target also needs `REPLICATION CLIENT`
-to report MySQL replica status.
+Grant schema-wide `SELECT` on both databases. For DMS, grant `REPLICATION CLIENT` on
+the source to read its binlog position and on the target to read replica status.
 
 The checker streams every visible base table, including tables without primary keys.
 It counts rows and sums length-framed SHA-256 row hashes modulo 2²⁵⁶, so row order does
@@ -176,15 +176,27 @@ differences, and data drift; it does not compare DDL or publish row values. Use
 `--exclude-table NAME` (repeatable) only for tables explicitly left out of migration.
 Omit `--json` for the human-readable report.
 
-Exit codes are **0** for match (including any lag gate), **1** for drift, **2** for a
-failed lag gate without drift, and **3** for an execution or usage error. If both
-drift and lag fail, drift takes precedence and the report shows both. With a lag limit,
+During replication the checker captures a source binlog position with the first
+source snapshot. On a mismatch it waits for the target channel from that source
+to **apply** through that position, not just receive it. It then reads only the
+mismatched tables again using fresh snapshots. Set `--catch-up-timeout-seconds`
+to change the 30-second wait (0 checks immediately without waiting). If a repeated
+mismatch cannot be attributed to the captured position because the source advanced
+before the fresh snapshots aligned, the report marks it `UNCONFIRMED`, not drift.
+A positively identified standalone target is compared without this wait.
+
+Exit codes are **0** for match (including any lag gate), **1** for confirmed drift,
+**2** for an unconfirmed mismatch (including catch-up timeout or unavailable
+position) or a failed lag gate without confirmed drift, and **3** for an execution
+or usage error. Confirmed drift takes precedence over a failed lag gate; the report
+shows both. With a lag limit,
 missing permissions, an unhealthy replica, or a standalone target fails the gate;
 omit the limit to compare data on two standalone databases. The tool reads MySQL's
 `Seconds_Behind_Source` (the maximum over channels) before and after the scans, with
 UTC timestamps. Both samples must be available and within any configured limit.
 This is not a DMS or end-to-end heartbeat metric. Confirm the managed target exposes
-this status before configuring the bot.
+its source UUID and applied binlog position as well as the lag metric before
+configuring the bot.
 Snapshots are consistent per InnoDB database, not across servers: ongoing writes
 can produce transient drift. The scan holds metadata locks until its transactions
 end, so run during the schema freeze, with no Liquibase changes mid-scan. Freeze
