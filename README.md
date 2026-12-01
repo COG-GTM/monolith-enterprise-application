@@ -798,6 +798,30 @@ Keep the fence in place and stop before promotion if either destination
 check fails or cannot be verified, if the source boundary changed, or
 if DMS shows errors or lacks fresh zero lag.
 
+While the DC write fence is still active and before promotion, export the
+frozen DC changeset identities. Use the verified read-only `snowman-dc`
+login path for `DC_SCHEMA`. Set `CUTOVER_RECORD_DIR` to an existing absolute
+directory in the retained operator record, restricted to authorized
+operators and accessible after promotion. Do not use the rehearsal's
+temporary directory. Run this gate and record the printed file path and
+SHA-256 in the cutover record alongside the DMS boundary. Stop if the
+export or retention check fails.
+
+```bash
+set -euo pipefail
+: "${DC_SCHEMA:?Set the frozen DC application schema}"
+: "${CUTOVER_RECORD_DIR:?Set the restricted, retained operator record directory}"
+[[ "$CUTOVER_RECORD_DIR" == /* && -d "$CUTOVER_RECORD_DIR" ]]
+umask 077
+manifest=$(mktemp "$CUTOVER_RECORD_DIR/dc-changelog-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+mysql --login-path=snowman-dc --database="$DC_SCHEMA" --batch --raw --skip-column-names \
+  -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' \
+  | LC_ALL=C sort > "$manifest"
+[[ $(wc -l < "$manifest") -eq 14 ]]
+hash=$(sha256sum < "$manifest")
+printf 'DC_CHANGESET_MANIFEST=%s\nDC_CHANGESET_SHA256=%s\n' "$manifest" "${hash%% *}"
+```
+
 Before promotion, inventory every Cloud Run revision that can reach the
 primary. Until reverse replication to DC is verified, every such revision
 must run with both `QUARTZ_ENABLED=false` and `MAINTENANCE_MODE=true`.
@@ -822,10 +846,29 @@ specified by #86.
 
 The scoped status operator runs `snowman-liquibase-status` with its fixed
 `status --verbose` command and no overrides. Record the execution and
-compare the promoted `DATABASECHANGELOG` with the pre-freeze manifest.
+compare the promoted `DATABASECHANGELOG` with the retained DC manifest
+from the freeze, not a newly exported DC copy. Set
+`DC_CHANGESET_MANIFEST` and `DC_CHANGESET_SHA256` from the cutover record.
+Use a verified read-only MySQL login path named `snowman-promoted` for
+`PROMOTED_SCHEMA` on the promoted instance. Require both the checksum and
+the exact identity comparison to pass:
+
+```bash
+set -euo pipefail
+: "${DC_CHANGESET_MANIFEST:?Set the retained DC manifest path from the cutover record}"
+: "${DC_CHANGESET_SHA256:?Set its recorded SHA-256}"
+: "${PROMOTED_SCHEMA:?Set the promoted application schema}"
+hash=$(sha256sum < "$DC_CHANGESET_MANIFEST")
+[[ "${hash%% *}" == "$DC_CHANGESET_SHA256" ]]
+promoted=$(mysql --login-path=snowman-promoted --database="$PROMOTED_SCHEMA" --batch --raw --skip-column-names \
+  -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' | LC_ALL=C sort)
+printf '%s\n' "$promoted" | diff -u "$DC_CHANGESET_MANIFEST" -
+```
+
 Require only repeatable 008 in status and confirm it was already recorded
 as `EXECUTED` or `RERAN`; status does not execute the checks. Stop with
-writes frozen if status fails or any other changeset is pending.
+writes frozen if the manifest is missing or differs, status fails, or any
+other changeset is pending.
 
 Follow [#92's publication and resume procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1cc69dcb049f7477a1a148bd08a0d5c9dcf2e402/docs/migration/cloud-run-releases.md#liquibase-publication-and-resume).
 After the status gate, approve the production publication with
@@ -1434,6 +1477,12 @@ failback, and keep them paused through the traffic shift. Keep DC MySQL
 read-only until the database fence, catch-up, and audit below pass. Rehearse
 these controls and the binlog audit in staging before production.
 
+For a read-only staging routing rehearsal, record the original staging
+routes, Cloud Run traffic policy, image digest and normal Quartz setting
+before step 1.
+Keep `dc_failback.api_read_only = true`,
+`dc_failback.write_canary_verified = false` and `dc_writer_replacement = null`.
+
 1. Prepare the DC TLS listener with a verified read-serving DC instance
    (`MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`,
    `USER_OWNERSHIP_ENFORCED=true`, `HTTP_BIND_ADDRESS=127.0.0.1`)
@@ -1494,6 +1543,37 @@ these controls and the binlog audit in staging before production.
    margin. Scope all Quartz runtime row checks to `SCHED_NAME = 'snowman'`;
    unrelated schedulers on the shared JobStore do not count toward the gates.
    Confirm public health is still serving from DC before fencing Cloud SQL.
+
+   **Read-only staging branch — stop before step 4.** Do not apply the
+   Cloud SQL database fence, stop or reset DC replication, restore DC write
+   grants, or lift either DC MySQL read-only setting. Verify the reverse
+   channel is still running, `super_read_only = ON`, `read_only = ON`, and
+   the serving DC process has `QUARTZ_ENABLED=false`. With public health on
+   DC and Cloud Run still pinned to maintenance, verify the live DC API
+   write deny before setting `dc_failback.route_api = true` in staging.
+   Require signed reads and the exact paging probe to succeed on the DC API,
+   and a signed harmless non-GET/HEAD request on the primary and each retained
+   API hostname to return Cloud Armor HTTP 502. Do not run the write canary.
+
+   On success or abort, keep writers and CI paused. With maintenance still
+   pinned, prepare a Ready normal Cloud Run revision using the recorded
+   image digest and normal Quartz setting. Pin traffic to that verified
+   revision, then restore the original staging health and API routes to
+   Cloud Run in a separate apply (`dc_failback.route_health = false` and
+   `dc_failback.route_api = false`). Verify public health is UP on that
+   revision, signed reads and the primary paging probe pass through Cloud
+   Run, and DC replication, both read-only settings and disabled Quartz
+   are unchanged. If staging originally followed latest, restore that
+   traffic policy only after confirming this normal revision is still
+   the latest ready revision; verify it still receives 100% afterward.
+   End both rehearsal snoozes and verify monitoring is active
+   before resuming staging CI or writers. If cleanup cannot be verified,
+   keep them paused. This branch ends here; a failed rehearsal blocks
+   production failback.
+
+   **Steps 4–7 are only for an actual failback, including a write-capable
+   failback rehearsal.**
+
 4. Apply the Cloud SQL database fence and binlog audit even during planned
    failback; application maintenance is not a database fence. Follow the
    shared [#86 Cloud SQL database fence procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/123e401b95cf8531734ddeb5885224db3a0db86f/infra/gcp/README.md#cloud-sql-database-fence-for-both-failback-paths).
@@ -1662,9 +1742,7 @@ these controls and the binlog audit in staging before production.
 7. Once the primary API route is verified on DC, keep routine writers
    paused. Require signed reads to succeed and a signed harmless write to
    receive Cloud Armor HTTP 502 on the primary and every retained API host.
-   A read-only rehearsal stops here without running the write or lifting
-   the deny. For the write-capable rehearsal and production failback,
-   recheck IAP denial for an ordinary caller on the dedicated canary host.
+   Recheck IAP denial for an ordinary caller on the dedicated canary host.
    Use only that hostname and its approved programmatic IAP principal for
    both the write and cleanup, never the primary or read-only verification host.
    Generate and record an approved run-specific client name of at most 30
