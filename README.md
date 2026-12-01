@@ -305,9 +305,11 @@ at that instance for the verification hostname, without changing the
 existing direct-Jetty listener. #86's DC backends share one NEG endpoint,
 so make the change at the DC TLS listener, not by adding a second NEG
 endpoint. Keep `dc_failback.route_health`, `dc_failback.route_api`, and
-`dc_failback.enable_canary_write` off, and start the parallel instance
-with `QUARTZ_ENABLED=false` so it does not run reporting alongside the
-old instance.
+`dc_failback.enable_canary_write` off. Set `QUARTZ_ENABLED=false` in the
+hardened instance's service configuration for the entire parallel run,
+including any restarts. The old instance is the only scheduler during
+this period; its RAMJobStore does not coordinate with the hardened build's
+clustered JDBC JobStore.
 
 Set `USER_OWNERSHIP_ENFORCED=false` explicitly at this pre-cutover rollout
 so existing direct-Jetty `/user` writes can continue after replacement.
@@ -320,9 +322,16 @@ backend audiences in that order. Use the DC verification hostname to make a
 signed-in `GET /user/{id}` as the owner (or an allowed admin) with an IAP
 grant on that backend. Require HTTP 200 and the expected user row without a
 `password` field. After it passes, move the notified readers to the IAP
-path and confirm they can read their authorized rows. Only then replace
-the old direct-Jetty instance. If DC Quartz is needed, enable it on the
-hardened instance only after the old scheduler has stopped.
+path and confirm they can read their authorized rows. Only then retire
+the old direct-Jetty listener and stop the old app on every host. Disable
+its service or supervisor from restarting it and verify its JVM has exited;
+the Quartz table cannot confirm that a RAMJobStore scheduler has stopped.
+Once the old instances are gone, restart the hardened instance with
+`QUARTZ_ENABLED=true` if DC is to keep running reporting before the cutover
+freeze. Run the `QRTZ_SCHEDULER_STATE` query in the failback steps below
+against DC and require exactly one fresh `snowman` instance. Confirm its
+logs show `Running reporting snapshot` after startup. A subsequent
+`reporting_snapshot_skipped` means the job fired but did not collect data.
 Cloud Run must leave ownership enforcement
 unset or set it to `true`, and its `IAP_AUDIENCE` must remain the single
 Cloud Run API backend audience (Terraform input `iap_audience`).
