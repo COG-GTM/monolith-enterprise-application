@@ -87,6 +87,13 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_liquibase_status_job_uses_fixed_args_and_shares_update_runtime(self):
         root = Path(__file__).resolve().parents[3]
 
+        def check_jobs(*jobs):
+            return subprocess.run(
+                ["jq", "--slurp", "--exit-status", "-f", str(root / "scripts/cloud-run-check-liquibase-status.jq")],
+                input="\n".join(map(json.dumps, jobs)),
+                capture_output=True, text=True,
+            )
+
         def job(name, args):
             env = database_env(liquibase=True) + [
                 {"name": "LIQUIBASE_COMMAND_CHANGELOG_FILE", "value": "src/main/resources/db/liquibase-changelog-schema.xml"},
@@ -98,7 +105,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             return {"name": f"projects/snowman-test/locations/us-central1/jobs/{name}", "template": {"template": task}}
 
         update = job("snowman-liquibase", ["update"])
-        for case in ("ok", "missing", "wrong-args", "entrypoint", "db", "identity", "network"):
+        for case in ("ok", "missing", "missing-update", "wrong-args", "entrypoint", "db", "identity", "network"):
             with self.subTest(case=case):
                 status = job("snowman-liquibase-status", ["status", "--verbose"])
                 task = status["template"]["template"]
@@ -113,12 +120,22 @@ class CloudRunPreflightTest(unittest.TestCase):
                     task["serviceAccount"] = "other@example.test"
                 elif case == "network":
                     task["vpcAccess"]["networkInterfaces"][0]["subnetwork"] = "other"
-                result = subprocess.run(
-                    ["jq", "--slurp", "--exit-status", "-f", str(root / "scripts/cloud-run-check-liquibase-status.jq")],
-                    input=json.dumps(update) if case == "missing" else json.dumps(status) + "\n" + json.dumps(update),
-                    capture_output=True, text=True,
-                )
+                jobs = (update,) if case == "missing" else (status,) if case == "missing-update" else (status, update)
+                result = check_jobs(*jobs)
                 self.assertEqual(result.returncode, int(case != "ok"), result.stderr)
+
+        for name in ("LIQUIBASE_COMMAND_URL", "LIQUIBASE_COMMAND_USERNAME",
+                     "LIQUIBASE_COMMAND_CHANGELOG_FILE", "LIQUIBASE_SEARCH_PATH"):
+            for value in (None, "", 42):
+                for invalid in ((0,), (1,), (0, 1)):
+                    with self.subTest(name=name, value=value, invalid=invalid):
+                        jobs = (job("snowman-liquibase-status", ["status", "--verbose"]),
+                                job("snowman-liquibase", ["update"]))
+                        for index in invalid:
+                            env = jobs[index]["template"]["template"]["containers"][0]["env"]
+                            next(setting for setting in env if setting["name"] == name)["value"] = value
+                        result = check_jobs(*jobs)
+                        self.assertEqual((result.returncode, result.stdout), (1, "false\n"), result.stderr)
 
     def test_verifier_script_hash_requires_exact_health_revision(self):
         root = Path(__file__).resolve().parents[3]
