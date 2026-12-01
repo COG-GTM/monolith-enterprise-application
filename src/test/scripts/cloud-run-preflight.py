@@ -861,6 +861,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         tag = "https://return-check---snowman-example-uc.a.run.app"
         for ready, tag_url, probe, expected, called in (
             ("snowman-return", tag, "prepare", 0, False),
+            ("snowman-return", tag, "ingress-drift", 1, False),
             ("snowman-return", tag, "success", 0, True),
             ("snowman-return", tag, "numeric-project", 0, True),
             ("snowman-return", tag, "propagation", 0, True),
@@ -899,7 +900,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if probe == "changed-execution-identity":
                     receipt["template"] = dict(task, serviceAccount="unexpected@example.test")
                 result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", mock + (deploy + "\n" if probe == "prepare" else "") + verify],
+                    ["bash", "-eo", "pipefail", "-c",
+                     mock + (deploy + "\n" if probe in ("prepare", "ingress-drift") else "") + verify],
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
                          "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
@@ -913,11 +915,15 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_JOB": json.dumps(job), "MOCK_EXECUTION": json.dumps(receipt),
                          "MOCK_JOB_NAME": VERIFIER_JOB, "MOCK_EXECUTION_NAME": execution,
                          "MOCK_MOVED": str(Path(temp) / "moved"),
-                         "MOCK_SERVICE": json.dumps({"status": status})},
+                         "MOCK_SERVICE": json.dumps({"status": status, "metadata": {"annotations": {
+                             "run.googleapis.com/ingress": "all" if probe == "ingress-drift"
+                             else "internal-and-cloud-load-balancing"}}})},
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual("probe-called" in result.stderr, called, result.stderr)
+                if probe == "ingress-drift":
+                    self.assertIn("refusing to route traffic", result.stdout)
                 if ready != "snowman-return":
                     self.assertIn("not ready", result.stdout)
                 elif probe == "failure":
@@ -960,6 +966,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             (target, False, True, True, [p for p in granted if p != "run.jobs.run"], "job-scoped return verification grants"),
             (target, False, False, True, granted, "CI policy-read grant"),
             (target, True, True, True, granted, "Prepare private tag access"),
+            (target, False, True, False, granted, "before deployment"),
             ("", False, True, False, [], "no public invoker"),
             ("other/us-central1/snowman", False, True, False, [], "no public invoker"),
             (target, False, True, True, granted, "approved app digest"),
@@ -972,9 +979,11 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "CLOUD_RUN_SERVICE": "snowman", "RETURN_VERIFICATION_JOB": "snowman-return-verification",
                          "CLOUD_RUN_RETURN_IAM_VERIFIED": verified,
                          "MOCK_REGISTRY_ACCESS": str(expected != "approved app digest").lower(),
-                         "PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
+                         "PREPARE_DC_RETURN": "false" if expected == "before deployment" else "true",
+                         "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
                          "MOCK_POLICY_ACCESS": str(policy).lower(),
-                         "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+                         "MOCK_SERVICE": json.dumps({"ingress": "INGRESS_TRAFFIC_ALL" if expected == "before deployment"
+                                                     else "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
                                                      "defaultUriDisabled": disabled,
                                                      "template": {"serviceAccount": "app@example.test"}}),
                          "MOCK_PERMISSIONS": json.dumps({"permissions": permissions})},

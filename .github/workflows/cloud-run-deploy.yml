@@ -212,6 +212,8 @@ jobs:
               (["run.services.get","run.services.update","run.operations.get","run.revisions.get"] - $granted | length) == 0' > /dev/null ||
             { echo "::error::Could not verify snowmanCiAppDeployer grants on the Snowman service."; exit 1; }
           service=$(google_api "$service_url")
+          jq -e '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null ||
+            { echo "::error::Cloud Run ingress must be internal-and-cloud-load-balancing before deployment."; exit 1; }
           app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
             { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
           google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
@@ -221,8 +223,7 @@ jobs:
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
             [[ "$CLOUD_RUN_RETURN_IAM_VERIFIED" == "$GCP_PROJECT_ID/$GCP_REGION/$CLOUD_RUN_SERVICE" ]] ||
               { echo "::error::Have an operator verify the service and inherited IAM have no public invoker, then record CLOUD_RUN_RETURN_IAM_VERIFIED in the target environment."; exit 1; }
-            jq --exit-status '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" and
-              .defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
+            jq --exit-status '.defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
               { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
             gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format='value(name)' > /dev/null ||
               { echo "::error::Enable the Terraform return write block and its CI policy-read grant."; exit 1; }
@@ -649,6 +650,10 @@ jobs:
             echo "::error::Cloud Run did not report the release revision"
             exit 1
           fi
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e '.metadata.annotations["run.googleapis.com/ingress"] == "internal-and-cloud-load-balancing"' > /dev/null ||
+            { echo "::error::Cloud Run ingress is not internal-and-cloud-load-balancing after update; refusing to route traffic."; exit 1; }
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - name: Verify first cutover revision remains in maintenance
         if: inputs.first_cutover || inputs.staging_bootstrap
