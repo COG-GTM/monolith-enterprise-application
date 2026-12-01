@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import re
@@ -86,16 +87,49 @@ def expect_stub_project(client, client_id):
     print(f"Client-system received bound client ID {client_id}; Snowman attached the stub project", flush=True)
 
 
-def check_busy_client_lookup():
+def check_database_lookup_timeout():
     subprocess.run(["docker", "compose", "pause", "mysql"], check=True)
     try:
         start = time.monotonic()
         expect("GET", "/client/1", 503)
         elapsed = time.monotonic() - start
-        check(elapsed < 8, f"Busy client lookup took {elapsed:.2f}s (6s deadline plus 2s margin)")
+        check(elapsed < 8, f"Paused-MySQL lookup took {elapsed:.2f}s (6s deadline plus 2s margin)")
     finally:
         subprocess.run(["docker", "compose", "unpause", "mysql"], check=True)
-    print(f"Busy client lookup returned 503 in {elapsed:.2f}s", flush=True)
+    print(f"Paused-MySQL lookup returned 503 in {elapsed:.2f}s", flush=True)
+
+
+def check_project_enrichment_capacity(client_id):
+    path = f"/client/{client_id}"
+    gate = f"/tmp/snowman-smoke-enrichment-{client_id}"
+
+    def control_gate(script):
+        subprocess.run(
+            ["docker", "compose", "exec", "-T", "client-system", "sh", "-ec",
+             script, "smoke-gate", gate],
+            check=True,
+        )
+
+    control_gate('mkdir "$1"')
+    try:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            try:
+                admitted = [executor.submit(expect, "GET", path, 200) for _ in range(4)]
+                control_gate('for i in $(seq 1 200); do '
+                             'set -- "$1" "$1"/arrival-*; [ "$#" -eq 5 ] && exit 0; sleep 0.01; '
+                             'done; echo "Four client requests did not reach the stub" >&2; exit 1')
+                start = time.monotonic()
+                expect("GET", path, 503)
+                elapsed = time.monotonic() - start
+                check(elapsed < 2, f"Enrichment overflow took {elapsed:.2f}s instead of rejecting immediately")
+            finally:
+                control_gate('touch "$1/release"')
+            for response in admitted:
+                expect_stub_project(json.loads(response.result()), client_id)
+    finally:
+        control_gate('rm -f -- "$1"/arrival-* "$1/release"; rmdir "$1"')
+    expect_stub_project(json.loads(expect("GET", path, 200)), client_id)
+    print(f"Client enrichment admitted four calls, rejected the fifth in {elapsed:.2f}s, and recovered", flush=True)
 
 
 @contextmanager
@@ -245,7 +279,7 @@ def main():
     check(cache == {"statusCode": 200, "description": "Client lookup cache is disabled; nothing to clear"},
           f"Unexpected cache-clear response: {cache!r}")
 
-    check_busy_client_lookup()
+    check_database_lookup_timeout()
     client = json.loads(expect("GET", "/client/1", 200))
     check(client["clientId"] == 1 and client["projects"][0]["title"] == "project 1",
           "Client 1 did not include its seeded project")
@@ -262,6 +296,7 @@ def main():
         updated_client = json.loads(expect("GET", f"/client/{client_id}", 200))
         check(updated_client["clientName"] == updated_name, f"Client {client_id} name was not updated")
         expect_stub_project(updated_client, client_id)
+        check_project_enrichment_capacity(client_id)
         expect("DELETE", f"/client/{client_id}", 200)
         expect_deleted("client", client_id)
 
@@ -278,6 +313,7 @@ def main():
 
     project = json.loads(expect("GET", "/project/1", 200))
     check(project["projectId"] == 1 and project["title"] == "project 1", "Expected seeded project 1")
+    check(json.loads(expect("GET", "/project/0x1", 200)) == project, "Hex project ID did not resolve to project 1")
     project_id = int(sql("INSERT INTO project (project_title, date_started, client_id) "
                          "VALUES ('Smoke project', '2020-01-01', 1); SELECT LAST_INSERT_ID()"))
     with clean_up_row("project", f"id = {project_id}"):
