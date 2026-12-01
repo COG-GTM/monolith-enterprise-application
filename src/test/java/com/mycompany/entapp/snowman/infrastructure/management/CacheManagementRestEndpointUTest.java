@@ -6,10 +6,13 @@ import com.mycompany.entapp.snowman.application.cache.impl.ClientCacheServiceImp
 import com.mycompany.entapp.snowman.infrastructure.cache.impl.ClientCacheAdapter;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import org.junit.Test;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.cache.CacheManager;
+import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,12 +22,19 @@ public class CacheManagementRestEndpointUTest {
 
     @Test
     public void reportsThatDisabledCacheWasNotCleared() throws Exception {
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+        try (var context = new GenericXmlApplicationContext()) {
             IapIdentity identity = mock(IapIdentity.class);
             when(identity.authenticate("test-assertion")).thenReturn(new IapIdentity.Caller("test-admin", true));
+            context.load("classpath:META-INF/application-context-cache.xml");
             context.registerBean(IapIdentity.class, () -> identity);
-            context.register(ClientCacheAdapter.class, ClientCacheServiceImpl.class, CacheManagementRestEndpoint.class);
+            context.registerBean(ClientCacheAdapter.class);
+            context.registerBean(ClientCacheServiceImpl.class);
+            context.registerBean(CacheManagementRestEndpoint.class);
             context.refresh();
+            var cache = context.getBean(CacheManager.class).getCache("clientFindCache");
+            assertNotNull(cache);
+            cache.put(1, "not cached");
+            assertNull(cache.get(1));
             String body = MockMvcBuilders.standaloneSetup(context.getBean(CacheManagementRestEndpoint.class)).build()
                 .perform(post("/cache/clientFindCache/clear").header("X-Goog-IAP-JWT-Assertion", "test-assertion"))
                 .andExpect(status().isOk())
