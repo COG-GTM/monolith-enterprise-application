@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run from the repository root with a packaged JAR and an empty app_info table
+# in a fully migrated, disposable local MySQL container.
+fixture=${1:?Pass the local MySQL container name}
+schema=${2:?Pass the disposable schema name}
+: "${JDBC_USERNAME:?Set the fixture's JDBC username}"
+: "${JDBC_PASSWORD?Set the fixture's JDBC password}"
+[[ "$schema" =~ ^[a-zA-Z0-9_]+$ && "$JDBC_USERNAME" =~ ^[a-zA-Z0-9_]+$ ]]
+binding=$(docker port "$fixture" 3306)
+[[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+export JDBC_URL="jdbc:mysql://$binding/$schema" JDBC_MAXIMUM_POOL_SIZE=1
+export PORT=${PORT:-18114}
+base="http://127.0.0.1:$PORT"
+log=${APP_LOG:-$HOME/snowman-app-info-recovery.log}
+
+mysql() {
+    docker exec -i "$fixture" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -sN --unbuffered "$1"' mysql "$schema"
+}
+
+[[ $(mysql <<< 'SELECT COUNT(*) FROM app_info;') == 0 ]]
+./run.sh > "$log" 2>&1 &
+app=$!
+paused=0
+cleanup() {
+    if (( paused )); then docker unpause "$fixture" >/dev/null; fi
+    kill -TERM "$app" 2>/dev/null || true
+    wait "$app" || true
+}
+trap cleanup EXIT
+
+for i in $(seq 1 25); do
+    if curl -fs --max-time 2 "$base/health" >/dev/null; then break; fi
+    kill -0 "$app"
+    sleep 1
+done
+health() {
+    curl -sS --max-time 12 -w '\nHTTP %{http_code}' "$base/health"
+}
+echo '$ curl /health (MySQL running)'
+status=$(health)
+printf '%s\n' "$status"
+[[ "$status" == $'{"status":"UP"}\nHTTP 200' ]]
+sleep 1.1
+
+mysql <<< "LOCK TABLES app_info WRITE; SELECT 'lock-ready'; DO SLEEP(10); UNLOCK TABLES;" > "$log.lock" &
+locker=$!
+for i in $(seq 1 20); do
+    if rg -q '^lock-ready$' "$log.lock"; then break; fi
+    sleep .1
+done
+rg -q '^lock-ready$' "$log.lock"
+
+curl -sS --max-time 9 -o /dev/null -w 'HTTP %{http_code} in %{time_total}s\n' "$base/app/info" > "$log.request" &
+request=$!
+broken_id=''
+for i in $(seq 1 12); do
+    broken_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME' AND STATE LIKE 'Waiting%' AND INFO LIKE 'SELECT%FROM app_info';")
+    if [[ -n "$broken_id" ]]; then break; fi
+    sleep .07
+done
+[[ "$broken_id" =~ ^[0-9]+$ ]]
+printf 'MySQL connection in flight: %s\n' "$broken_id"
+docker pause "$fixture" >/dev/null
+paused=1
+wait "$request"
+echo '$ curl /app/info (query in flight, MySQL paused)'
+result=$(<"$log.request")
+printf '%s\n' "$result"
+[[ "$result" == 'HTTP 500 in '* ]]
+rg -o 'marked as broken because of SQLSTATE\(08S01\)|Application info query failed \(SQL state 08S01\)' "$log"
+rg -q 'marked as broken because of SQLSTATE\(08S01\)' "$log"
+rg -q 'Application info query failed \(SQL state 08S01\)' "$log"
+
+docker unpause "$fixture" >/dev/null
+paused=0
+wait "$locker"
+mysql <<< "INSERT INTO app_info (id, version) VALUES (1, 'recovered');"
+echo '$ curl /app/info (MySQL resumed)'
+result=$(curl -fsS --max-time 12 -w '\nHTTP %{http_code}' "$base/app/info")
+printf '%s\n' "$result"
+[[ "$result" == $'{"id":1,"version":"recovered"}\nHTTP 200' ]]
+replacement_id=$(mysql <<< "SELECT ID FROM information_schema.PROCESSLIST WHERE DB='$schema' AND USER='$JDBC_USERNAME';")
+[[ "$replacement_id" =~ ^[0-9]+$ && "$replacement_id" != "$broken_id" ]]
+printf 'Replacement MySQL connection: %s\n' "$replacement_id"
+
+docker stop "$fixture" >/dev/null
+echo '$ curl /health (MySQL stopped)'
+status=$(health)
+printf '%s\n' "$status"
+[[ "$status" == $'{"status":"DOWN"}\nHTTP 503' ]]
