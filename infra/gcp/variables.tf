@@ -379,7 +379,7 @@ variable "dc_vpn" {
 }
 
 variable "dc_failback" {
-  description = "Optional private DC app endpoint for failback. Set route_health only after older Cloud Run revisions and Quartz executions drain and the DC app passes its health check. Set verification_domain to opt into the IAP-protected DC user check."
+  description = "Optional private DC app endpoint for failback. Set route_health only after the DC app passes its health and verification checks. Set verification_domain to opt into the IAP-protected DC user check."
   type = object({
     ip_address              = string
     port                    = number
@@ -496,7 +496,7 @@ variable "enable_liquibase_job" {
 }
 
 variable "ci_deploy_service_account_email" {
-  description = "Existing ticket 0 CI deploy service account email. Grants access to the Snowman service and its runtime identity, plus the Liquibase job and its runtime identity when enabled."
+  description = "Existing ticket 0 CI deploy service account email. Grants write access to the image repository, access to the Snowman service and its runtime identity, and access to the Liquibase job and its runtime identity when enabled."
   type        = string
   default     = null
 

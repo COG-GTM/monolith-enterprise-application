@@ -475,7 +475,8 @@ before starting DMS. Do not run a full apply during migration.
 
 For CI-managed releases, set `ci_deploy_service_account_email` to the
 existing ticket 0 WIF deploy service account (the same email as #92's
-`GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Cloud Run Developer on the
+`GCP_DEPLOY_SERVICE_ACCOUNT`). Terraform grants Artifact Registry Writer on
+the Snowman image repository for both image pushes, Cloud Run Developer on the
 Snowman service for service reads and updates, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
 enabled. With `enable_liquibase_job = true`, it also grants Cloud Run Developer
@@ -521,8 +522,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 1. In the staging project and state, set `enable_liquibase_job = true` together
    with `ci_deploy_service_account_email` set to the ticket 0 WIF deploy
-   account email. Keep this first apply targeted: the job and the app and job
-   deployer grants are provisioned by the full apply in step 3. Plan and apply only
+   account email. Keep this first apply targeted: the job and CI deployer
+   grants are provisioned by the full apply in step 3. Plan and apply only
    the bootstrap targets:
    `google_artifact_registry_repository.snowman`, `google_secret_manager_secret.app`,
    `google_sql_database_instance.snowman`, `google_service_account.run`,
@@ -562,13 +563,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Follow the IAP audience setup above. Review the full
-   plan for both `app_ci` and both `liquibase_ci` IAM grants, then apply
-   without targets. Before CI runs, verify all four policies list the exact
+   plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
+   without targets. Before CI runs, verify all five policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
+   `roles/artifactregistry.writer` on the Snowman image repository,
    `roles/run.developer` on the service and job and
    `roles/iam.serviceAccountUser` on each runtime account:
 
    ```sh
+   gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
@@ -666,8 +669,11 @@ traffic switch to provision the verification hostname.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
-4. Freeze application writes to Cloud SQL and pause CI deployments. Use
-   a Snowman image that supports `QUARTZ_ENABLED=false` (#89). In Terraform
+4. Freeze application writes to Cloud SQL and pause CI deployments. Use a
+   Snowman image built from PR #89 commit `b3b6c95` or a later commit that
+   retains its Quartz switch. The image defaults `QUARTZ_ENABLED` to `true`,
+   never loads the scheduler with `false`, and rejects any other value at
+   startup. In Terraform
    set `quartz_enabled = false` and apply with `route_health` still false.
    This deploys a revision with `QUARTZ_ENABLED=false` without replacing the
    CI-owned image. Verify that setting on the new ready revision, then send
@@ -679,25 +685,29 @@ traffic switch to provision the verification hostname.
      --to-revisions=QUARTZ_OFF_REVISION=100 --project=PROJECT_ID --region=REGION
    ```
 
-   Keep the main API on Cloud Run throughout verification. Wait for all older
-   revisions to drain (zero active **and** idle instances). In Metrics Explorer, check
-   `run.googleapis.com/container/instance_count` for the project, region and
-   `snowman` service by revision; allow for monitoring lag and confirm the
-   data is from after the traffic shift.
-5. Keep `quartz_enabled = false` and `/health` on Cloud Run during drain and
-   DC startup. Verify the public and signed-in probes still pass.
-   **Do not start the DC app** until no older Cloud Run instance remains,
-   no `QRTZ_FIRED_TRIGGERS` rows remain for Cloud Run scheduler instances,
-   and Cloud Run logs show no new `ReportingSnapshotJob` executions. Missing
-   or stale telemetry is not proof of drain. Quartz cannot coordinate across
-   the databases. Verify DC MySQL has executed Cloud SQL's final GTID before
-   making it writable and starting the DC app.
+   Keep the main API and public `/health` on the Cloud Run revision with
+   `QUARTZ_ENABLED=false`. **Do not start the DC app** until both checks pass:
 
-   After DC starts and its exact `/health` passes from the ops host, set
-   `dc_failback.enable_canary_write = true`
-   and apply. From the ops host, verify that exact `/health` succeeds and a
-   non-health API request is denied. Through the verification hostname,
-   sign in with IAP, confirm the canary write succeeds and is recorded,
+   - In Metrics Explorer, confirm zero active **and** idle instances for
+     every older revision. Use `run.googleapis.com/container/instance_count`
+     for the project, region and `snowman` service, grouped by revision.
+     Allow for monitoring lag and use data sampled after the traffic shift.
+   - On Cloud SQL, confirm `QRTZ_FIRED_TRIGGERS` has no rows for Cloud Run
+     scheduler instances (`INSTANCE_NAME`). Also check the Cloud Run app
+     logs for no new `ReportingSnapshotJob` starts after the drain. The app
+     caps its shutdown wait at 8.5 seconds; that is not proof that an in-flight
+     job completed. Wait for the database and telemetry checks to pass even
+     after the cap has elapsed. Quartz cannot coordinate across Cloud SQL
+     and DC MySQL.
+
+5. Verify DC MySQL has executed Cloud SQL's final GTID before making it
+   writable and starting the DC app. Keep `dc_failback.route_health = false`.
+   From the designated ops host, verify the DC app's exact `/health` returns
+   HTTP 200 and `{"status":"UP"}`, and a non-health API request is denied.
+   If DC is unhealthy, leave the public health route on Cloud Run and stop.
+
+   Then set `dc_failback.enable_canary_write = true` and apply. Through the
+   verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,
    and confirm `GET /user/USER_ID` succeeds for a permitted account. Separately,
    use the allowed test service account to mint a Google-signed OIDC ID token
    with its email included and the `iap_programmatic_client_id` Terraform
@@ -705,11 +715,14 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   After the DC app passes its ops-host health check and the signed-in and
-   canary checks pass, set `dc_failback.route_health = true` and apply. Leave
-   public uptime paging on; the check follows the same URL to the now-ready
-   DC backend. The main API and signed-in synthetic read still use Cloud Run
-   until the separate ticket 9 API switch.
+   Once the DC health, canary and IAP checks pass, set
+   `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.
+   Only exact `/health` moves to the IAP-disabled DC hybrid NEG backend, with
+   the same Cloud Armor rate limit.
+   Leave public uptime paging enabled; the probe follows the same URL to
+   the now-ready DC backend. The signed-in synthetic read, API burn alerts,
+   and Cloud Run p95 continue to monitor the Cloud Run API.
+   The API traffic switch remains a separate ticket 9 runbook step.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback. It divides 5xx responses by all requests to that backend in
    one-minute windows and fires when the ratio stays above 5% for five minutes
@@ -750,7 +763,8 @@ gcloud run services update-traffic snowman \
   --to-revisions=QUARTZ_ON_REVISION=100 --project=PROJECT_ID --region=REGION
 ```
 
-Verify Cloud Run health and IAP, restore the main API and public health routes
-to Cloud Run (`dc_failback.route_health = false` for health), and resume
-writes and CI only after the checks pass. Restore any
-needed revision tags only after verifying which revisions they expose.
+Once the Cloud Run app itself passes its health check, restore the public
+`/health` route to Cloud Run (`dc_failback.route_health = false`) and verify
+the public uptime probe. Verify Cloud Run IAP and restore the main API route.
+Resume writes and CI only after the checks pass. Restore any needed revision
+tags only after verifying which revisions they expose.
