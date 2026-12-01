@@ -252,6 +252,14 @@ keep traffic pinned to the exact maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
 and an operator verifies a fresh Quartz check-in. The temporary `return-check`
 tag maps to the candidate at 0% with a revision-level minimum of one instance.
+For return-target and PITR adoption, follow the three separate,
+[reviewed saved-plan applies](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence):
+restore workload IAM in maintenance with Quartz off and any forced deny
+still live; install and verify the GET/HEAD-only policy while the forced
+deny stays live; then, if active, remove only the forced deny and verify
+the replacement is unchanged. Check HTTP behavior once traffic can
+exercise the Cloud Run API policy. Saved-plan review, not Terraform,
+enforces the order.
 Before preparing or verifying the candidate, run the fixed Liquibase
 status job as the operator, then approve the separate `update_dc_return`
 dispatch with the protected `APPROVED_LIQUIBASE_DIGEST`. CI runs the
