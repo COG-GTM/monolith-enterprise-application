@@ -15,7 +15,9 @@ locals {
   }
 }
 
-data "google_monitoring_uptime_check_ips" "public" {}
+data "google_monitoring_uptime_check_ips" "public" {
+  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+}
 
 resource "google_logging_metric" "liquibase_job_changes" {
   count   = var.enable_liquibase_job ? 1 : 0
