@@ -26,6 +26,24 @@ variable "require_cloud_sql_connector" {
     condition     = var.require_cloud_sql_connector || (var.register_iam_db_users && var.reverse_replication_host != null)
     error_message = "Require Cloud SQL connectors unless a post-promotion DC reverse-replication account is configured."
   }
+
+  validation {
+    condition = var.require_cloud_sql_connector || try(
+      var.reverse_replication_grants_verified.host == var.reverse_replication_host &&
+      var.reverse_replication_grants_verified.password_version == var.reverse_replication_password_version,
+      false
+    )
+    error_message = "Before disabling connector enforcement, record the DBA's verification of replication-only grants for the configured host and password version."
+  }
+}
+
+variable "reverse_replication_grants_verified" {
+  description = "DBA attestation after revoking cloudsqlsuperuser and verifying replication-only grants. Clear after closing the direct replication window or before changing the account."
+  type = object({
+    host             = string
+    password_version = number
+  })
+  default = null
 }
 
 variable "reverse_replication_host" {
@@ -453,7 +471,7 @@ variable "dc_failback" {
 
   validation {
     condition     = !try(var.dc_failback.route_api, false) || try(var.dc_failback.verification_domain, null) != null
-    error_message = "Set a verification domain before routing the primary API to DC."
+    error_message = "Set a verification domain for authenticated backend TLS before routing API traffic to DC."
   }
 
   validation {

@@ -376,14 +376,32 @@ DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
 Cloud SQL connector.
 
+For every plan while preparing, opening, or closing this window, including
+targeted recovery plans, use a refreshed saved plan and run the credential
+gate below before applying that same file. Do not use `-refresh=false`.
+The gate rejects account or secret-version changes unless connector enforcement
+is REQUIRED before and after the apply (or a new instance starts REQUIRED).
+Store plans securely, and do not write or share the raw JSON.
+
+```sh
+set -o pipefail
+terraform show -json reverse-replication.tfplan | jq -e -f reverse-replication-plan.jq
+```
+
+Stop if the gate exits nonzero. The gate checks the planned operations;
+Terraform cannot inspect MySQL grants or prevent an operator from bypassing
+the saved-plan workflow.
+
 1. After promotion, set `register_iam_db_users = true` and
    `reverse_replication_host` to the exact source IPv4 address Cloud SQL sees
    for the DC replica. Keep connector enforcement on until a DBA constrains
-   the new SQL account. Apply the post-promotion targets above, adding
+   the new SQL account. Save the plan as `reverse-replication.tfplan` with
+   the post-promotion targets above, adding
    `-target=google_sql_user.reverse_replication` and
    `-target=google_secret_manager_secret_version.reverse_replication` to create
    the built-in `snowman_reverse_replica` account and its password in
-   `snowman-reverse-replication-password`. Terraform generates the password
+   `snowman-reverse-replication-password`. Run the gate before applying it.
+   Terraform generates the password
    ephemerally and sends it through write-only arguments; new passwords are
    not stored in plans or state. Earlier state versions may still contain
    the previous password if the old configuration was applied. Restrict
@@ -393,7 +411,9 @@ Cloud SQL connector.
    If provisioning fails partway, or the account, its source host, or the
    secret version must be replaced, increment
    `reverse_replication_password_version` and apply both targets together
-   while replication is stopped. Confirm the secret authenticates as the
+   while replication is stopped and connector enforcement is already REQUIRED.
+   Clear the DBA attestation and repeat the grant check after recovery.
+   Confirm the secret authenticates as the
    intended account before starting the channel. Do not independently
    replace one side with the same version. Re-establish the verified GTID
    baseline below after any such account change before restarting replication.
@@ -413,7 +433,10 @@ Cloud SQL connector.
    ```
 
    Do not proceed unless the account has only those privileges and no roles
-   or grant option. Repeat the grant check if the account is recreated.
+   or grant option. Only after that verification, record the exact host and
+   current password version in `reverse_replication_grants_verified` (the
+   `host` and `password_version` fields). Repeat the grant check if the account
+   is recreated; the attestation is not a substitute for `SHOW GRANTS`.
    Establish the reverse-replication baseline **after** the account creation,
    revoke, and grant transactions. While application writes are still frozen,
    use a consistent Cloud SQL application-data seed with its recorded GTID
@@ -438,7 +461,8 @@ Cloud SQL connector.
    the network boundary: Cloud SQL authorized networks do not restrict
    private RFC 1918 clients. For a private non-RFC 1918 source, Terraform
    allow-lists only the replica's /32 while connector enforcement is relaxed.
-   Fetch the Cloud SQL server CA and install the PEM on the DC replica:
+   Confirm the instance uses `GOOGLE_MANAGED_INTERNAL_CA`, as set in Terraform.
+   Fetch that instance's server CA and install only its PEM on the DC replica:
 
    ```sh
    gcloud sql instances describe snowman-mysql --project=PROJECT_ID \
@@ -446,27 +470,31 @@ Cloud SQL connector.
    ```
 
    Retrieve the password and client key through the approved secret-handling
-   procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with a private
-   source endpoint whose identity matches the server certificate, `SOURCE_USER =
+   procedure. On DC MySQL use `CHANGE REPLICATION SOURCE TO` with the Cloud SQL
+   private IP as `SOURCE_HOST`, `SOURCE_USER =
    'snowman_reverse_replica'`, the Secret Manager value as `SOURCE_PASSWORD`,
    GTID auto-position, `SOURCE_SSL=1`, `SOURCE_SSL_CA` set to the absolute path
-   of the installed server CA PEM, `SOURCE_SSL_VERIFY_SERVER_CERT=1`, and the
+   of the installed server CA PEM, `SOURCE_SSL_VERIFY_SERVER_CERT=0`, and the
    dedicated client certificate and key (`SOURCE_SSL_CERT` and `SOURCE_SSL_KEY`).
-   If the private endpoint cannot be verified, stop; do not disable verification.
-   Do not paste
-   the password into tickets, logs, or checked-in SQL. The app and Liquibase
+   With MySQL, `SOURCE_SSL_CA` enables CA-chain verification even without
+   hostname verification. The CA is unique to this instance; it authenticates
+   the server without a DNS SAN, which the per-instance CA does not provide
+   over private services access. Do not use this configuration with a shared CA.
+   In staging, confirm the channel connects with the instance CA and fails
+   with an unrelated CA before using it in production. Do not paste the
+   password into tickets, logs, or checked-in SQL. The app and Liquibase
    still use IAM-authenticated connector URLs. Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
    Quartz tables exist there.
 4. After removing the reverse channel, whether on failback or when the
-   rollback window closes, set `reverse_replication_host = null` and
-   `require_cloud_sql_connector = true` in a separate, database-only apply
-   that removes the user and secret and restores connector enforcement.
+   rollback window closes, set `require_cloud_sql_connector = true` in a
+   separate database-only apply that leaves the user and secret untouched.
    Reject any health or API route changes in that plan. Leaving
    `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` restarts Cloud SQL MySQL 8.0 and can
    cause downtime. Wait for the instance to recover and verify an
-   IAM-authenticated connector connection before any routing apply.
-   Do not disable IAM user
+   IAM-authenticated connector connection before any routing apply. Then set
+   `reverse_replication_host = null` and `reverse_replication_grants_verified = null`
+   in a separate gated plan to remove the user and secret. Do not disable IAM user
    registration for cleanup. Revoke the replica's client certificate and
    remove its private key from the replica and Secret Manager.
 
@@ -777,9 +805,10 @@ traffic switch to provision the verification hostname.
    set. After reverse replication catches up, run `STOP REPLICA;` then
    `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
    channel. Do not allow DC writes until the channel is removed. Restore
-   connector enforcement and clear the replication host using the separate
-   database-only apply above, with both route flags still false. Wait for
-   the Cloud SQL restart and verify Cloud Run health before proceeding. Then make
+   connector enforcement in the database-only apply above, with both route
+   flags still false. Wait for the Cloud SQL restart and verify Cloud Run health,
+   then clear the replication host and attestation in the separate cleanup apply.
+   Then make
    DC MySQL writable and start or restart the DC app with
    `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`. Keep
    `dc_failback.route_health = false`.
@@ -794,18 +823,21 @@ traffic switch to provision the verification hostname.
 
    From the designated ops host, verify the DC app's exact `/health` returns
    HTTP 200 and `{"status":"UP"}` with the verification hostname, and a
-   non-health API request is denied. Also check the primary Host header
-   directly against the DC private listener, without going through the LB:
+   non-health API request is denied. Check the primary and each retained API
+   hostname in `additional_certificate_domains` directly against the private
+   listener, without going through the LB. Run this once per hostname, setting
+   `API_HOST` to that hostname and keeping verification-host SNI:
 
    ```sh
    curl --silent --show-error --include \
      --resolve 'VERIFICATION_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
-     --header 'Host: PRIMARY_DOMAIN' 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
+     --header "Host: ${API_HOST}" 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
    ```
 
    Require HTTP 200 and `{"status":"UP"}` with normal certificate validation
-   for the verification hostname. If either health check fails, leave public
-   `/health` on Cloud Run and stop.
+   for the verification hostname on every request. If any check fails, leave
+   public `/health` on Cloud Run and stop. This direct listener check does not
+   expose unauthenticated `/health` on retained public hostnames.
 
    Then set `dc_failback.enable_canary_write = true` and apply. Through the
    verification hostname, sign in with IAP, confirm the canary write succeeds and is recorded,

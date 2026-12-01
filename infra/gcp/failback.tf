@@ -68,6 +68,13 @@ resource "google_compute_backend_service" "dc_health" {
   security_policy       = google_compute_security_policy.app["health"].id
   health_checks         = [google_compute_health_check.dc[0].id]
 
+  lifecycle {
+    precondition {
+      condition     = !(var.dc_failback.route_health || var.dc_failback.route_api) || local.dc_verification_domain != null
+      error_message = "Set a verification domain for authenticated backend TLS before routing health or API traffic to DC."
+    }
+  }
+
   dynamic "tls_settings" {
     for_each = local.dc_verification_domain[*]
 

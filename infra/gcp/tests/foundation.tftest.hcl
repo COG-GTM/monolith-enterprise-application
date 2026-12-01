@@ -601,16 +601,21 @@ run "allow_direct_tls_for_dc_reverse_replication" {
   variables {
     require_cloud_sql_connector = false
     reverse_replication_host    = "100.64.10.20"
+    reverse_replication_grants_verified = {
+      host             = "100.64.10.20"
+      password_version = 1
+    }
   }
 
   assert {
     condition = (
       google_sql_database_instance.snowman.settings[0].connector_enforcement == "NOT_REQUIRED" &&
       !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
+      google_sql_database_instance.snowman.settings[0].ip_configuration[0].server_ca_mode == "GOOGLE_MANAGED_INTERNAL_CA" &&
       google_sql_database_instance.snowman.settings[0].ip_configuration[0].ssl_mode == "TRUSTED_CLIENT_CERTIFICATE_REQUIRED" &&
       one(google_sql_database_instance.snowman.settings[0].ip_configuration[0].authorized_networks).value == "100.64.10.20/32"
     )
-    error_message = "Reverse replication must require a trusted client certificate over private TLS when bypassing the connector."
+    error_message = "Reverse replication must use a per-instance server CA and require a trusted client certificate over private TLS."
   }
 }
 
@@ -620,6 +625,10 @@ run "do_not_rely_on_authorized_networks_for_private_rfc1918_replica" {
   variables {
     require_cloud_sql_connector = false
     reverse_replication_host    = "10.80.0.15"
+    reverse_replication_grants_verified = {
+      host             = "10.80.0.15"
+      password_version = 1
+    }
   }
 
   assert {
@@ -633,6 +642,33 @@ run "reject_cloud_sql_connector_opt_out_without_replica" {
 
   variables {
     require_cloud_sql_connector = false
+  }
+
+  expect_failures = [var.require_cloud_sql_connector]
+}
+
+run "reject_cloud_sql_connector_opt_out_without_verified_grants" {
+  command = plan
+
+  variables {
+    require_cloud_sql_connector = false
+    reverse_replication_host    = "10.80.0.15"
+  }
+
+  expect_failures = [var.require_cloud_sql_connector]
+}
+
+run "reject_cloud_sql_connector_opt_out_with_stale_grant_verification" {
+  command = plan
+
+  variables {
+    require_cloud_sql_connector          = false
+    reverse_replication_host             = "10.80.0.15"
+    reverse_replication_password_version = 2
+    reverse_replication_grants_verified = {
+      host             = "10.80.0.15"
+      password_version = 1
+    }
   }
 
   expect_failures = [var.require_cloud_sql_connector]
@@ -1239,16 +1275,23 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
-    maintenance_mode                 = true
-    quartz_enabled                   = false
-    notification_channels            = ["projects/snowman-test/notificationChannels/123"]
-    app_backend_5xx_ratio_threshold  = 0.1
-    app_backend_5xx_duration_seconds = 600
+    maintenance_mode                          = true
+    quartz_enabled                            = false
+    notification_channels                     = ["projects/snowman-test/notificationChannels/123"]
+    app_backend_5xx_ratio_threshold           = 0.1
+    app_backend_5xx_duration_seconds          = 600
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
     dc_failback = {
-      ip_address   = "10.80.2.25"
-      port         = 8090
-      zone         = "us-central1-a"
-      route_health = true
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      route_health            = true
+      verification_domain     = "verify.snowman.example.org"
+      canary_write_path       = "/project/create"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
   }
 
@@ -1259,6 +1302,12 @@ run "failback_switches_only_the_existing_uptime_route" {
       id           = "projects/snowman-test/global/backendServices/snowman"
       generated_id = 987654321
     }
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_verification[0]
+    override_during = plan
+    values          = { generated_id = 987654322 }
   }
 
   override_resource {
@@ -1281,11 +1330,12 @@ run "failback_switches_only_the_existing_uptime_route" {
     condition = (
       google_compute_backend_service.app.iap[0].enabled &&
       !google_compute_backend_service.dc_health[0].iap[0].enabled &&
+      google_compute_backend_service.dc_health[0].protocol == "HTTPS" &&
+      one(google_compute_backend_service.dc_health[0].tls_settings).sni == var.dc_failback.verification_domain &&
       google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
-      one(google_compute_url_map.app.path_matcher).default_service == google_compute_backend_service.app.id &&
-      one(one(google_compute_url_map.app.path_matcher).path_rule).service == google_compute_backend_service.dc_health[0].id &&
-      one(one(one(google_compute_url_map.app.path_matcher).path_rule).paths) == "/health" &&
-      one(one(google_compute_url_map.app.host_rule).hosts) == lower(var.domain) &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
+      one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.dc_health[0].id &&
+      one([for host in google_compute_url_map.app.host_rule : one(host.hosts) if host.path_matcher == "snowman"]) == lower(var.domain) &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_security_policy.app["health"].id &&
       google_compute_backend_service.dc_health[0].security_policy == google_compute_backend_service.health.security_policy &&
       google_monitoring_uptime_check_config.health.http_check[0].path == "/health"
@@ -1733,6 +1783,7 @@ run "route_primary_api_and_health_to_dc" {
       canary_write_path       = "/project/create"
       route_health            = true
       route_api               = true
+      enable_canary_write     = true
       configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
     }
   }
@@ -1759,6 +1810,11 @@ run "route_primary_api_and_health_to_dc" {
     target          = google_compute_security_policy.app["dc-api"]
     override_during = plan
     values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-api" }
+  }
+
+  assert {
+    condition     = !contains([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.priority], 1025)
+    error_message = "Verification must not allow the canary write when API traffic routes to DC, even if left enabled in the inputs."
   }
 
   assert {
@@ -1840,6 +1896,21 @@ run "reject_dc_api_route_without_verification_backend" {
   }
 
   expect_failures = [var.dc_failback]
+}
+
+run "reject_dc_health_route_without_verification_backend" {
+  command = plan
+
+  variables {
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
+  }
+
+  expect_failures = [google_compute_backend_service.dc_health]
 }
 
 run "reject_dc_verification_without_migration_operators" {
