@@ -179,8 +179,9 @@ body. Both phases must also fit within the total budget.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
-broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`;
-do not send production credentials over a `tcp://` connection.
+broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
+The app rejects non-loopback `tcp://` endpoints (including failover endpoints)
+when either credential is set.
 
 MySQL health is checked through the same pool used for application queries, with
 at most one active probe per instance and its result shared for one second.
