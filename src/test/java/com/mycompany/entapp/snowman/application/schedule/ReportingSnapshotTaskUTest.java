@@ -21,12 +21,15 @@ public class ReportingSnapshotTaskUTest {
         var service = mock(ReportingService.class);
         ReflectionTestUtils.setField(task, "reportingService", service);
         var logger = (Logger) LoggerFactory.getLogger(ReportingSnapshotTask.class);
+        var originalLevel = logger.getLevel();
         var appender = new ListAppender<ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
         try {
+            logger.setLevel(Level.WARN);
             task.executeTask();
         } finally {
+            logger.setLevel(originalLevel);
             logger.detachAppender(appender);
             appender.stop();
         }

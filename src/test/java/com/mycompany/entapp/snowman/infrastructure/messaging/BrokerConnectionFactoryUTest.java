@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.infrastructure.messaging;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
@@ -34,6 +35,8 @@ public class BrokerConnectionFactoryUTest {
         var retry = new CompletableFuture<byte[]>();
         var factoryLogger = (Logger) LoggerFactory.getLogger(BrokerConnectionFactory.class);
         var failoverLogger = (Logger) LoggerFactory.getLogger(FailoverTransport.class);
+        var originalFactoryLevel = factoryLogger.getLevel();
+        var originalFailoverLevel = failoverLogger.getLevel();
         var appender = new AppenderBase<ILoggingEvent>() {
             @Override
             protected void append(ILoggingEvent event) {
@@ -51,6 +54,8 @@ public class BrokerConnectionFactoryUTest {
         var broker = testBroker("before-interruption");
         var replacement = testBroker("after-interruption");
         try {
+            factoryLogger.setLevel(Level.INFO);
+            failoverLogger.setLevel(Level.WARN);
             var connector = broker.addConnector("tcp://127.0.0.1:0");
             broker.start();
             String endpoint = connector.getPublishableConnectString();
@@ -78,6 +83,8 @@ public class BrokerConnectionFactoryUTest {
                 assertTransportEvent(resumed, "activemq_transport_resumed", "INFO");
             }
         } finally {
+            factoryLogger.setLevel(originalFactoryLevel);
+            failoverLogger.setLevel(originalFailoverLevel);
             factoryLogger.detachAppender(appender);
             failoverLogger.detachAppender(appender);
             appender.stop();

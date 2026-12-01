@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.service.impl;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -149,12 +150,15 @@ public class ClientServiceImplUTest {
                 .thenAnswer(invocation -> response(503, null));
 
         Logger logger = (Logger) LoggerFactory.getLogger(ClientServiceImpl.class);
+        Level originalLevel = logger.getLevel();
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
         logs.start();
         logger.addAppender(logs);
         try {
+            logger.setLevel(Level.WARN);
             assertSame(client, classUnderTest.getClient(client.getId()));
         } finally {
+            logger.setLevel(originalLevel);
             logger.detachAppender(logs);
             logs.stop();
         }
