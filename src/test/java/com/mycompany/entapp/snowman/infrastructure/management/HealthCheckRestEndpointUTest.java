@@ -21,7 +21,8 @@ public class HealthCheckRestEndpointUTest {
 
     @Test
     public void reportsCloudRunRevisionForHealthyService() throws Exception {
-        MockHttpServletResponse response = requestHealth(HealthStatus.UP, Map.of("K_REVISION", "snowman-00001"));
+        MockHttpServletResponse response = requestHealth(HealthStatus.UP,
+            Map.of("K_SERVICE", "snowman", "K_REVISION", "snowman-00001"));
 
         assertEquals(200, response.getStatus());
         assertEquals("no-store", response.getHeader("Cache-Control"));
@@ -37,8 +38,17 @@ public class HealthCheckRestEndpointUTest {
     }
 
     @Test
+    public void omitsRevisionWhenOnlyKRevisionIsSet() throws Exception {
+        MockHttpServletResponse response = requestHealth(HealthStatus.UP, Map.of("K_REVISION", "snowman-00001"));
+
+        assertEquals(200, response.getStatus());
+        assertEquals(json("{\"status\":\"UP\"}"), json(response.getContentAsString()));
+    }
+
+    @Test
     public void stillReturnsServiceUnavailableWhenHealthIsDown() throws Exception {
-        MockHttpServletResponse response = requestHealth(HealthStatus.DOWN, Map.of("K_REVISION", "snowman-00001"));
+        MockHttpServletResponse response = requestHealth(HealthStatus.DOWN,
+            Map.of("K_SERVICE", "snowman", "K_REVISION", "snowman-00001"));
 
         assertEquals(503, response.getStatus());
         assertEquals(json("{\"status\":\"DOWN\",\"revision\":\"snowman-00001\"}"), json(response.getContentAsString()));

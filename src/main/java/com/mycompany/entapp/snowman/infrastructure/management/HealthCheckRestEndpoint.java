@@ -22,9 +22,10 @@ public class HealthCheckRestEndpoint {
     private final HealthCheck healthCheck;
     private final String revision;
 
-    public HealthCheckRestEndpoint(HealthCheck healthCheck, @Value("${K_REVISION:}") String revision) {
+    public HealthCheckRestEndpoint(HealthCheck healthCheck, @Value("${K_SERVICE:}") String service,
+                                   @Value("${K_REVISION:}") String revision) {
         this.healthCheck = healthCheck;
-        this.revision = revision;
+        this.revision = service.isBlank() ? "" : revision;
     }
 
     @RequestMapping(value = "/health", method = RequestMethod.GET)
