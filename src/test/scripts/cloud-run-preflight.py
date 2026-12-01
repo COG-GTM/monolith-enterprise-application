@@ -7,7 +7,8 @@ import unittest
 
 
 class CloudRunPreflightTest(unittest.TestCase):
-    def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2"):
+    def run_preflight(self, url, audience="/projects/1/global/backendServices/2", backend_id="2",
+                      iap_enabled=True, project="snowman-test"):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
         step = workflow.split("- name: Check Terraform-managed release settings\n", 1)[1]
@@ -22,14 +23,19 @@ class CloudRunPreflightTest(unittest.TestCase):
           case "$1 $2 $3" in
             "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
             "compute backend-services describe")
-              [[ -n "$MOCK_BACKEND_ID" ]] && printf '%s\\n' "$MOCK_BACKEND_ID" ;;
+              [[ $# == 8 && "$4" == snowman && "$5" == --global &&
+                "$6" == --project && "$7" == snowman-test && "$8" == '--format=json(id,iap.enabled)' ]] || return 1
+              [[ -n "$MOCK_BACKEND" ]] && printf '%s\\n' "$MOCK_BACKEND" ;;
+            "projects describe snowman-test")
+              [[ $# == 4 && "$4" == '--format=value(projectNumber)' ]] && printf '1\\n' ;;
             *) return 1 ;;
           esac
         }
         """
         return subprocess.run(
             ["bash", "-eo", "pipefail", "-c", mock + script],
-            env={**os.environ, "MOCK_SERVICE": json.dumps(service), "MOCK_BACKEND_ID": backend_id},
+            env={**os.environ, "GCP_PROJECT_ID": project, "MOCK_SERVICE": json.dumps(service),
+                 "MOCK_BACKEND": json.dumps({"id": backend_id, "iap": {"enabled": iap_enabled}}) if backend_id else ""},
             capture_output=True, text=True,
         )
 
@@ -56,10 +62,19 @@ class CloudRunPreflightTest(unittest.TestCase):
         url = "ssl://host:61617"
         stale = self.run_preflight(url, backend_id="3")
         self.assertEqual(stale.returncode, 1)
-        self.assertIn("current Snowman IAP backend ID", stale.stderr)
+        self.assertIn("current Snowman IAP project number and backend ID", stale.stderr)
+        wrong_project = self.run_preflight(url, audience="/projects/9/global/backendServices/2")
+        self.assertEqual(wrong_project.returncode, 1)
+        self.assertIn("current Snowman IAP project number and backend ID", wrong_project.stderr)
+        iap_disabled = self.run_preflight(url, iap_enabled=False)
+        self.assertEqual(iap_disabled.returncode, 1)
+        self.assertIn("Enable IAP on the public Snowman API backend", iap_disabled.stderr)
         unreadable = self.run_preflight(url, backend_id="")
         self.assertEqual(unreadable.returncode, 1)
         self.assertIn("compute.backendServices.get", unreadable.stderr)
+        wrong_target = self.run_preflight(url, project="other-project")
+        self.assertEqual(wrong_target.returncode, 1)
+        self.assertIn("Cannot read the Snowman IAP backend", wrong_target.stderr)
 
 
 if __name__ == "__main__":
