@@ -440,6 +440,15 @@ DNS/TLS, app, database and Slack destination are ready:
    notification delivery from **Snowman signed-in IAP read**, then restore
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
+   While `dc_failback.route_api = true` and before rehearsing the return
+   or retiring the DC resources, generate controlled, authenticated 5xx
+   responses on protected API paths served by DC through the primary
+   hostname. Sustain the configured 5xx ratio for the configured duration
+   and verify that **Snowman DC API backend 5xx** opens its own incident,
+   delivers to the configured on-call channel, and recovers when the
+   errors stop. Revoking the probe's IAP grant tests the signed-in alert,
+   not this backend policy. Keep the DC 5xx policy enabled and outside the
+   freeze snooze.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run). Before
    freezing writes, verify the live Cloud Run template already references
    the exact approved return image. If needed, stage it without shifting
@@ -551,14 +560,6 @@ DNS/TLS, app, database and Slack destination are ready:
    denied write never reaches the backend, so it does not enter either
    part of the availability ratio, the burn alerts, or the API backend
    dashboard series. Do not exclude the cutover window from the SLOs.
-   With `dc_failback.route_api = true` after the staged API switch,
-   also generate controlled, authenticated 5xx responses on protected API
-   paths served by DC through the primary hostname. Sustain the configured
-   5xx ratio for the configured duration and verify that **Snowman DC API
-   backend 5xx** opens its own incident, delivers to the configured on-call
-   channel, and recovers when the errors stop. Revoking the probe's IAP grant
-   tests the signed-in alert, not this backend policy. Keep the DC 5xx policy
-   enabled and outside the freeze snooze.
 4. Generate slow authenticated requests separately. The p95 latency alert
    requires Cloud Run container request p95 to exceed
    `request_latency_threshold_ms` (default 1,000 ms) for five minutes.
