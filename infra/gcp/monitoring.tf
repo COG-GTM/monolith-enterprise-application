@@ -336,16 +336,32 @@ resource "google_logging_metric" "integration_events" {
       logger      = "com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl"
       event       = "client_system_rest_retry"
     }
+    dual_publish_unconfirmed = {
+      description = "Pub/Sub publishes not confirmed after ActiveMQ accepted the message"
+      logger      = "com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed"
+      severity    = "ERROR"
+    }
   }
 
   name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND jsonPayload.formattedMessage = \"${each.value.event}\""
+  filter      = "${local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
+
+  label_extractors = each.key == "dual_publish_unconfirmed" ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
 
   metric_descriptor {
     metric_kind = "DELTA"
     value_type  = "INT64"
     unit        = "1"
+
+    dynamic "labels" {
+      for_each = each.key == "dual_publish_unconfirmed" ? ["port"] : []
+      content {
+        key         = labels.value
+        value_type  = "STRING"
+        description = "Messaging port"
+      }
+    }
   }
 
   depends_on = [google_project_service.foundation["logging.googleapis.com"]]
@@ -354,6 +370,36 @@ resource "google_logging_metric" "integration_events" {
 moved {
   from = google_logging_metric.retries["rest"]
   to   = google_logging_metric.integration_events["rest_retries"]
+}
+
+resource "google_monitoring_alert_policy" "dual_publish_unconfirmed" {
+  display_name          = "Snowman Pub/Sub dual publish unconfirmed"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = var.notification_channels
+
+  conditions {
+    display_name = "A Pub/Sub copy was not confirmed after ActiveMQ accepted it"
+
+    condition_threshold {
+      filter          = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\" AND ${local.run_scope}"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Do not switch production consumers to Pub/Sub. Investigate the unconfirmed copy in Cloud Logging before rerunning the rehearsal. An unconfirmed copy may still arrive; do not assume it is safe to replay."
+  }
+
+  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
 }
 
 resource "google_monitoring_alert_policy" "app_backend_5xx" {

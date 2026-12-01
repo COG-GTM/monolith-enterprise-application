@@ -58,6 +58,7 @@ locals {
       jms_transport_interrupted = "JMS transport interruptions (5m count)"
       jms_transport_resumed     = "JMS transport resumed (includes initial connects; 5m count)"
       rest_retries              = "Client-system REST retries (5m count)"
+      dual_publish_unconfirmed  = "Pub/Sub dual publishes unconfirmed (5m count)"
       } : title => {
       timeSeriesFilter = {
         filter = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events[metric].name}\" AND ${local.run_scope}"

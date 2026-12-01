@@ -100,8 +100,8 @@ The **Snowman Cloud Run observability** dashboard shows the API backend's
 request rate, 5xx fraction, and p95 latency over five-minute windows, with the
 same four-minute ingestion offset as the burn alerts. Compare them with the
 Cloud Run request count, 5xx fraction, and service-wide and per-revision p95.
-The dashboard also shows uptime and client-system retry and JMS transport
-event counts. The password-query exclusion affects request logs, not the
+The dashboard also shows uptime, client-system retries, JMS transport
+events, and unconfirmed Pub/Sub copies. The password-query exclusion affects request logs, not the
 structured application events on stdout that feed these counters. Excluding
 matching request logs regardless of status does not change those events, the native Cloud Run and
 load-balancer metrics, or the uptime and signed-in probe results.
@@ -228,12 +228,13 @@ The public health route switch alone does not change the probe's IAP grants.
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
 In addition to API backend 5xx paging, these channels receive public uptime,
-Cloud Run p95, SLO burn-rate, and the main signed-in read alerts if configured.
+Cloud Run p95, SLO burn-rate, unconfirmed Pub/Sub copy alerts, and the
+main signed-in read alerts if configured.
 The DC verification monitor does not page.
 Connect the staging Slack channel to the on-call bot out of band. With no channel
 IDs, policies can open incidents but do not notify Slack. Explicit staging
 and local deployments may leave channels empty. Production must configure
-on-call channels before attestation, fences, or API routing to DC; verify
+on-call channels before the first production plan; verify
 live paging before the freeze using the
 [production paging preflight](#production-paging-preflight).
 Never put Slack credentials or webhook URLs in Terraform inputs.
@@ -248,6 +249,27 @@ connection dropped. A broker that is unreachable from startup produces no
 interruption event; check the app logs for JMS connection or send errors when
 an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
+
+The Cloud Run counter `snowman_dual_publish_unconfirmed` tracks the
+[#96](https://github.com/COG-GTM/monolith-enterprise-application/pull/96)
+ERROR event emitted once when a Pub/Sub copy is not confirmed after
+ActiveMQ accepts the message. It labels counts by messaging port only;
+the correlation ID stays in the log, not in metric labels. The alert
+uses the configured notification channels and fires on any positive
+one-minute count. Keep it outside maintenance snoozes: a missed
+confirmation is not expected maintenance noise.
+
+Before starting the dual-publish rehearsal, deploy the counter and alert
+and verify that the running build emits the expected structured event
+in a separate controlled staging check. Before switching production
+consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
+requires **zero unconfirmed copies over the entire rehearsal**. Record
+the rehearsal start and end, evidence of exercised dual-publish traffic,
+and the counter total across every port and revision in that window
+after log ingestion catches up. No open incident or an empty chart
+without verified telemetry is not proof of zero. If any count is positive,
+keep consumers on ActiveMQ and investigate before rerunning the rehearsal.
+An unconfirmed copy may arrive later; do not assume it is safe to replay.
 The counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
 `jms_broker_url`. To exercise reconnection to the same broker, use a

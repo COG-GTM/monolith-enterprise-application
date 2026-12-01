@@ -670,6 +670,15 @@ write's password-bearing Referer unless the request URL also matches. It does no
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
+The Cloud Run dual-publish counter tracks each #96 ERROR when Pub/Sub does
+not confirm a copy after ActiveMQ accepts it. The metric labels counts by
+port, not correlation ID. The on-call alert fires on any positive count
+and stays outside maintenance snoozes. #85 gates the production Pub/Sub
+consumer switch on zero unconfirmed copies for the entire rehearsal:
+verify telemetry and exercised traffic, then total the counter across
+ports and revisions over the recorded window after ingestion catches up.
+An unconfirmed copy might still arrive and must not be blindly replayed.
+
 If post-switch verification fails, freeze DC writes and keep the database
 fence in place. End the failback snooze and confirm paging has resumed
 before applying the route rollback. Set `dc_failback.route_api = false` to

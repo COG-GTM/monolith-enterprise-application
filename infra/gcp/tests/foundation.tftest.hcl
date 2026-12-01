@@ -4186,7 +4186,7 @@ run "cloud_run_observability" {
   assert {
     condition = (
       google_project_service.foundation["logging.googleapis.com"].service == "logging.googleapis.com" &&
-      length(google_logging_metric.integration_events) == 3 &&
+      length(google_logging_metric.integration_events) == 4 &&
       alltrue([
         for key, event in {
           jms_transport_interrupted = "activemq_transport_interrupted"
@@ -4199,9 +4199,36 @@ run "cloud_run_observability" {
         one(google_logging_metric.integration_events[key].metric_descriptor).value_type == "INT64" &&
         strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${google_logging_metric.integration_events[key].name}")
       ]) &&
-      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 11
+      length(jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets) == 12
     )
-    error_message = "The dashboard must present uptime, request health and all three scoped integration event counters."
+    error_message = "The dashboard must present uptime, request health and all four scoped integration event counters."
+  }
+
+  assert {
+    condition = alltrue([
+      for metric in [google_logging_metric.integration_events["dual_publish_unconfirmed"]] :
+      metric.filter == "resource.type = \"cloud_run_revision\" AND resource.labels.project_id = \"snowman-test\" AND resource.labels.location = \"${var.region}\" AND resource.labels.service_name = \"snowman\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
+      one(metric.metric_descriptor).metric_kind == "DELTA" &&
+      one(metric.metric_descriptor).value_type == "INT64" &&
+      one(one(metric.metric_descriptor).labels).key == "port" &&
+      metric.label_extractors == tomap({ port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" }) &&
+      strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${metric.name}") &&
+      alltrue([
+        for alert in [google_monitoring_alert_policy.dual_publish_unconfirmed] :
+        alert.enabled &&
+        toset(alert.notification_channels) == toset(var.notification_channels) &&
+        !contains(output.maintenance_snooze_policy_names, alert.name) &&
+        alltrue([
+          for threshold in one(alert.conditions).condition_threshold :
+          startswith(threshold.filter, "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"cloud_run_revision\"") &&
+          threshold.comparison == "COMPARISON_GT" &&
+          threshold.threshold_value == 0 &&
+          threshold.duration == "0s" &&
+          one(threshold.aggregations).per_series_aligner == "ALIGN_SUM"
+        ])
+      ])
+    ])
+    error_message = "Count scoped unconfirmed Pub/Sub copies by port only and page on any count without snoozing the alert."
   }
 
   assert {

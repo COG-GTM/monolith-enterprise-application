@@ -524,7 +524,7 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend 5xx, Liquibase job, SLO burn-rate, latency, and optional signed-in probe alerts."
+  description = "Cloud Monitoring notification channel resource names for Snowman uptime, API backend 5xx, Liquibase job, SLO burn-rate, latency, Pub/Sub dual publish, and optional signed-in probe alerts."
   type        = list(string)
   default     = []
   nullable    = false
