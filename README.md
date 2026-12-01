@@ -95,9 +95,10 @@ the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
 To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
 
 The smoke test waits for Snowman's database health check and exercises the
-current HTTP endpoint baseline, including existing failures and fail-closed
-IAP routes. Only Compose uses the test app target: the certs service generates
-an ES256 signing key in local volumes, and the app receives only its public key.
+current HTTP endpoint baseline, including direct user access with ownership
+enforcement off, as on the pre-cutover DC. Only Compose uses the test app
+target: the certs service generates an ES256 signing key in local volumes,
+and the app receives only its public key.
 The key is reused across restarts. To rotate or recover it, bring down the
 stack without `--volumes` so Compose removes the containers but preserves MySQL
 data. Then remove only the two IAP volumes for the current Compose project and
@@ -110,12 +111,12 @@ docker volume rm "${project}_iap-private" "${project}_iap-public"
 docker compose up --build --force-recreate -d
 ```
 
-Smoke signs assertions for the Compose-only audience and verifies that a
-disposable user can be read by its IAP subject but not by another subject or
-an unauthenticated caller. It also verifies that seeded client 6 and a newly
-created client, both without local projects, receive distinct stub projects via
-their bound client-system paths. GitHub Actions runs the same smoke test on pull
-requests.
+GitHub Actions also recreates just the app with `USER_OWNERSHIP_ENFORCED=true`
+and runs `python3 scripts/dc/smoke.py --user-ownership` to verify that a
+disposable user can be read by its signed IAP subject but not by another
+subject or an unauthenticated caller. The full smoke verifies that seeded
+client 6 and a newly created client, both without local projects, receive
+distinct stub projects via their bound client-system paths.
 
 ### Cloud Run releases
 
@@ -374,10 +375,33 @@ Quartz does not wait for running jobs. If cleanup stalls, for example on an
 unresponsive database, the JVM exits with status 1 after 8.5 seconds to stay
 within Cloud Run's 10-second shutdown window.
 
+Well before the cutover write freeze, verify the DC MySQL source is ready
+for GTID replication:
+
+```sql
+SELECT @@GLOBAL.gtid_mode, @@GLOBAL.enforce_gtid_consistency;
+```
+
+Both values must be `ON`. If either is not, complete the MySQL GTID
+transition and verify DMS is healthy before scheduling cutover. For the
+reverse channel, confirm the promoted Cloud SQL instance will have GTIDs
+and binary logging enabled, with retention long enough for DC to catch up.
+Verify DC can reach Cloud SQL over TLS using the replication account and
+that the servers have distinct replication identities. Before using GTID
+auto-positioning for DC, verify that its executed GTID set matches the
+cutover baseline and that Cloud SQL retains any transactions DC needs.
+Resolve any mismatch before allowing Cloud Run writes.
+
 Before the DMS full dump starts and before deploying the hardened build on
-DC, apply the Liquibase changesets on DC MySQL, including Quartz (006) and
-`user.iap_subject` (007), and backfill `user.iap_subject` for verified owner
-mappings as described below. DMS copies the schema, Liquibase changelog, and
+DC, apply the Liquibase changesets on DC MySQL, including Quartz (006),
+`user.iap_subject` (007), and Quartz schema validation (008). Resolve any
+incompatible Quartz tables and backfill `user.iap_subject` for verified owner
+mappings as described below. Notify callers that relied on `password` in
+`/user` responses before the hardened DC deploy; responses never include it,
+even when ownership enforcement is off. Explicitly set
+`USER_OWNERSHIP_ENFORCED=false` on the pre-cutover DC deployment so existing
+callers can still reach `/user` directly on DC Jetty.
+DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:
 
@@ -413,7 +437,8 @@ application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
 Do not run the separate Liquibase job as part of starting the drained app.
 Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values are invalid.
 
-All `/user` operations require a verified Google-signed IAP assertion before JSON
+With `USER_OWNERSHIP_ENFORCED=true` (the default), all `/user` operations
+require a verified Google-signed IAP assertion before JSON
 is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
@@ -521,7 +546,11 @@ does not reschedule an already registered trigger.
 
 `QUARTZ_ENABLED` defaults to `true` and accepts only `true` or `false`.
 The flag is read when each instance starts; deploying a new revision does not
-stop Quartz on older revisions. During failback:
+stop Quartz on older revisions. On Cloud Run, if `QUARTZ_ENABLED=true`, use
+instance-based billing (CPU always allocated, `--no-cpu-throttling`) and
+configure at least one minimum instance so jobs can run without HTTP traffic.
+
+During failback:
 
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
 keep them paused through the traffic shift.
@@ -548,8 +577,9 @@ keep them paused through the traffic shift.
    check-in interval plus a 7.5-second margin.
 4. Keep DC in maintenance until Cloud Run writes are frozen, Quartz is inactive,
    and DC replication has caught up through the last Cloud Run write. Remove
-   the reverse-replication channel as directed by #86 before allowing DC
+   the reverse-replication channel as directed by #95 before allowing DC
    writes. Then restart the DC app against writable DC MySQL with `MAINTENANCE_MODE=false`,
+   `USER_OWNERSHIP_ENFORCED=true`,
    `IAP_AUDIENCE` set to Terraform's `dc_app_iap_audience` output,
    and `QUARTZ_ENABLED=true` to start the DC scheduler.
    Until those Quartz prerequisites are met, keep `QUARTZ_ENABLED=false` on DC.

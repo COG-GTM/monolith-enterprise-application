@@ -11,7 +11,6 @@ import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
@@ -23,12 +22,17 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.SocketTimeoutException;
+import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.SQLTransientConnectionException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 
 @RestController
 @RequestMapping("/client")
 public class ClientRestEndpoint {
+
+    private static final int MYSQL_MAX_EXECUTION_TIME_EXCEEDED = 3024;
 
     @Autowired
     private ClientService clientService;
@@ -38,18 +42,27 @@ public class ClientRestEndpoint {
         Client client;
         try {
             client = clientService.getClient(clientId);
-        } catch (QueryTimeoutException | TransientDataAccessResourceException e) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         } catch (RuntimeException e) {
-            Throwable cause = NestedExceptionUtils.getMostSpecificCause(e);
-            if (cause instanceof SQLTimeoutException || cause instanceof SQLTransientConnectionException
-                    || cause instanceof SocketTimeoutException) {
+            if (isLookupTimeout(e)) {
                 return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
             }
             throw e;
         }
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
         return ResponseEntity.ok(clientResource);
+    }
+
+    private static boolean isLookupTimeout(Throwable failure) {
+        var visited = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        for (Throwable cause = failure; cause != null && visited.add(cause); cause = cause.getCause()) {
+            if (cause instanceof QueryTimeoutException || cause instanceof TransientDataAccessResourceException
+                    || cause instanceof SQLTimeoutException || cause instanceof SQLTransientConnectionException
+                    || cause instanceof SocketTimeoutException
+                    || (cause instanceof SQLException sql && sql.getErrorCode() == MYSQL_MAX_EXECUTION_TIME_EXCEEDED)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @RequestMapping(value = "/new", method = RequestMethod.POST)

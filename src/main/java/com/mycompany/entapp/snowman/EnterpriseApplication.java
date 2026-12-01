@@ -7,6 +7,7 @@ package com.mycompany.entapp.snowman;
 
 import com.mycompany.entapp.snowman.infrastructure.rest.ClientSystemHttpConfiguration;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.PasswordQueryFilter;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.UserOwnership;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,6 +40,7 @@ public class EnterpriseApplication {
     }
 
     public static void main(String[] args) throws Exception {
+        UserOwnership.fromEnvironment();
         ClientSystemHttpConfiguration.disableAutomaticRetries();
 
         final Server server = new Server();

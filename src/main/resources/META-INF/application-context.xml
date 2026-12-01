@@ -23,7 +23,7 @@
     </mvc:annotation-driven>
 
     <mvc:interceptors>
-        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor">
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor" factory-method="fromEnvironment">
             <constructor-arg ref="iapIdentity"/>
         </bean>
     </mvc:interceptors>

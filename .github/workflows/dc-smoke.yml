@@ -45,6 +45,10 @@ jobs:
         run: docker compose up --no-build --force-recreate -d
       - name: Smoke-test all Snowman endpoints
         run: python3 scripts/dc/smoke.py
+      - name: Smoke-test enforced user ownership
+        run: |
+          USER_OWNERSHIP_ENFORCED=true docker compose up --no-deps --force-recreate -d app
+          python3 scripts/dc/smoke.py --user-ownership
       - name: Smoke-test maintenance mode
         run: |
           MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app

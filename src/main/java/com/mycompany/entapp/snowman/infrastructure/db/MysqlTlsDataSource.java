@@ -9,14 +9,17 @@ import java.sql.SQLException;
 public class MysqlTlsDataSource extends HikariDataSource {
 
     private static final long MAX_POOL_ACQUISITION_MS = 3000;
+    private static final long POOL_VALIDATION_MS = 1000;
 
     public MysqlTlsDataSource(String jdbcUrl) {
         setJdbcUrl(jdbcUrl);
+        setValidationTimeout(POOL_VALIDATION_MS);
     }
 
     public MysqlTlsDataSource(String jdbcUrl, String username, String password) {
         MysqlTlsPolicy.requireCredentials(jdbcUrl, username, password);
         setJdbcUrl(jdbcUrl);
+        setValidationTimeout(POOL_VALIDATION_MS);
         setUsername(username);
         setPassword(password);
     }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd">
+
+    <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql">
+        <preConditions onFail="HALT" onError="HALT"
+            onFailMessage="Incompatible Quartz JobStore: every QRTZ table must have a SCHED_NAME-leading primary key"
+            onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, JOB_NAME, JOB_GROUP, DESCRIPTION, JOB_CLASS_NAME, IS_DURABLE, IS_NONCONCURRENT,
+                    IS_UPDATE_DATA, REQUESTS_RECOVERY, JOB_DATA
+                    FROM QRTZ_JOB_DETAILS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, JOB_NAME, JOB_GROUP, DESCRIPTION, NEXT_FIRE_TIME,
+                    PREV_FIRE_TIME, PRIORITY, TRIGGER_STATE, TRIGGER_TYPE, START_TIME, END_TIME, CALENDAR_NAME,
+                    MISFIRE_INSTR, JOB_DATA
+                    FROM QRTZ_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, REPEAT_COUNT, REPEAT_INTERVAL, TIMES_TRIGGERED
+                    FROM QRTZ_SIMPLE_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, CRON_EXPRESSION, TIME_ZONE_ID
+                    FROM QRTZ_CRON_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, STR_PROP_1, STR_PROP_2, STR_PROP_3, INT_PROP_1, INT_PROP_2,
+                    LONG_PROP_1, LONG_PROP_2, DEC_PROP_1, DEC_PROP_2, BOOL_PROP_1, BOOL_PROP_2
+                    FROM QRTZ_SIMPROP_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP, BLOB_DATA
+                    FROM QRTZ_BLOB_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, CALENDAR_NAME, CALENDAR
+                    FROM QRTZ_CALENDARS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, TRIGGER_GROUP
+                    FROM QRTZ_PAUSED_TRIGGER_GRPS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, ENTRY_ID, TRIGGER_NAME, TRIGGER_GROUP, INSTANCE_NAME, FIRED_TIME, SCHED_TIME, PRIORITY,
+                    STATE, JOB_NAME, JOB_GROUP, IS_NONCONCURRENT, REQUESTS_RECOVERY
+                    FROM QRTZ_FIRED_TRIGGERS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME, CHECKIN_INTERVAL
+                    FROM QRTZ_SCHEDULER_STATE WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (SELECT
+                    SCHED_NAME, LOCK_NAME
+                    FROM QRTZ_LOCKS WHERE 1 = 0) AS required_columns
+            </sqlCheck>
+            <sqlCheck expectedResult="11">
+                SELECT COUNT(*) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'PRIMARY'
+                    AND SEQ_IN_INDEX = 1 AND COLUMN_NAME = 'SCHED_NAME'
+                    AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS',
+                        'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS',
+                        'QRTZ_PAUSED_TRIGGER_GRPS', 'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS')
+            </sqlCheck>
+        </preConditions>
+        <sql>SELECT 1</sql>
+        <rollback><sql>SELECT 1</sql></rollback>
+    </changeSet>
+</databaseChangeLog>

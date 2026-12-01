@@ -151,8 +151,8 @@ confirm the authenticated synthetic probe's
 Set Terraform's `maintenance_mode = true` and `quartz_enabled = false` and
 route Cloud Run to the resulting revision to freeze writes. After older instances and in-flight work
 drain and DC replication catches up, drop the Cloud SQL replication channel
-from DC before reopening the DC app for direct health, the
-signed-in canary, IAP checks, and the same synthetic probe on the DC verification
+from DC before reopening the DC app with `USER_OWNERSHIP_ENFORCED=true` for
+direct health, the signed-in canary, IAP checks, and the same synthetic probe on the DC verification
 host only. After these checks pass, set `dc_failback.route_health = true`
 and leave `dc_failback.route_api = false`. Require a matching DC listener
 access log entry for the public `GET /health` before setting

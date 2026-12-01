@@ -145,18 +145,19 @@ required ingress through GCP policy.
    images built in CI. Only the simulated DC smoke test uses the `dc-app`
    target; it is not part of the release artifact.
    Production must match both staging digests before making any Cloud Run
-   changes. For the first production cutover, follow [#86's promoted DMS
-   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion).
+   changes. For the first production cutover, run both checks below.
    [The migration plan](https://github.com/COG-GTM/monolith-enterprise-application/blob/6336e8a/docs/migration/gcp-migration-plan.md#3-phases-and-execution-tickets)
    applies the Quartz and `iap_subject` changesets and the `iap_subject` backfill
    on DC MySQL before the DMS full dump starts and before deploying the
-   hardened DC build. DMS copies those changes.
+   hardened DC build. Apply Quartz schema validation (008) in that same
+   window. DMS copies those changes.
    Once DC writes are frozen and DMS has caught up, run `liquibase status`
    from the candidate image against the DMS destination using a read-only
    account that can read the replicated `DATABASECHANGELOG`. Keep forward
    replication active: do not promote if status fails or shows pending
-   changesets. After promotion, repeat `liquibase status` against the
-   promoted database and require **no pending changesets** again.
+   changesets. After promotion, follow [#86's promoted DMS database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#before-the-first-liquibase-update-after-dms-promotion):
+   repeat `liquibase status` against the promoted database and require
+   **no pending changesets** again.
    If either check fails or anything is pending, stop the cutover;
    do not run `update`. Before approving the deployment, the approver records
    the digest of the exact image that produced the clean status output in
@@ -248,13 +249,14 @@ new passwords in Terraform state. Verify any in-flight Liquibase executions
 have finished before recording the final Cloud SQL GTID set and
 confirm DC has applied it. Before allowing writes on DC, follow #95's failback procedure
 to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
-Reopen the DC app with `MAINTENANCE_MODE=false` and run its direct health
+Reopen the DC app with `MAINTENANCE_MODE=false` and
+`USER_OWNERSHIP_ENFORCED=true`, and run its direct health
 check, signed-in canary write, and IAP checks. The authenticated synthetic
 probe must also receive HTTP 200 and app-info JSON without redirects from
 `GET /app/info` on the DC verification host only. Keep Cloud Run in
 maintenance during the switch.
 
-After the DC checks pass, follow #86 to set `dc_failback.route_health = true`
+After the DC checks pass, follow #95 to set `dc_failback.route_health = true`
 with `dc_failback.route_api = false`,
 restore `require_cloud_sql_connector = true`,
 and clear `reverse_replication_host` to remove the user and its secret now
@@ -266,7 +268,7 @@ a successful public `GET /health` and match its unique, non-secret
 User-Agent, primary Host, and exact path in a fresh DC listener access log
 entry. A passing uptime check alone does not prove DC served it. Then set
 `dc_failback.route_api = true` and apply through Terraform to move only the
-primary API route; follow #86 for disabling the verification canary.
+primary API route; follow #95 for disabling the verification canary.
 If post-switch verification fails, freeze DC writes and immediately apply
 `dc_failback.route_health = false` and `dc_failback.route_api = false`
 to restore both routes to Cloud Run. Verify

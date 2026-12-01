@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -79,12 +80,77 @@ public class UserHttpUTest {
     }
 
     private MockMvc userMvc(String audiences) {
+        return userMvc(audiences, UserOwnership.resolve(null, null));
+    }
+
+    private MockMvc userMvc(String audiences, boolean enforced) {
         IapIdentity identity = new IapIdentity(audiences, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         return MockMvcBuilders.standaloneSetup(new UserRestEndpoint(service), new CacheManagementRestEndpoint(cacheService, identity))
             .addFilters(new PasswordQueryFilter())
-            .addInterceptors(new UserIapInterceptor(identity))
+            .addInterceptors(new UserIapInterceptor(identity, enforced))
             .setControllerAdvice(new UserRequestBodyLimit()).build();
+    }
+
+    @Test
+    public void defaultAndExplicitEnforcementRequireIap() throws Exception {
+        mvc.perform(get("/user/1")).andExpect(status().isUnauthorized());
+        userMvc(AUDIENCE, UserOwnership.resolve("true", "cloud-service"))
+            .perform(get("/user/1")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    public void legacyDcAllowsDirectUserAccessButKeepsPasswordAndCacheProtections() throws Exception {
+        var dc = userMvc("", UserOwnership.resolve("false", null));
+        String body = dc.perform(get("/user/1")).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+        assertFalse(body.contains("password"));
+        assertFalse(body.contains("never-serialize-this"));
+        dc.perform(post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .content("userId=1&firstName=Direct&password=body-only"))
+            .andExpect(status().isOk());
+        verify(service).updateUser(org.mockito.ArgumentMatchers.argThat(user ->
+            OWNER_SUBJECT.equals(user.getIapSubject()) && "body-only".equals(user.getPassword())));
+        when(service.deleteUser(1)).thenReturn(true);
+        dc.perform(delete("/user/1/delete")).andExpect(status().isOk());
+        dc.perform(get("/user/1?password=forbidden")).andExpect(status().isBadRequest());
+        dc.perform(post("/cache/clientFindCache/clear")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    public void userReadAndWriteResponsesNeverExposePasswordsInEitherMode() throws Exception {
+        String owner = assertion(OWNER);
+        when(service.deleteUser(1)).thenReturn(true);
+        when(service.deleteUser(1, OWNER_SUBJECT)).thenReturn(true);
+        for (String setting : new String[]{"true", "false"}) {
+            boolean enforced = UserOwnership.resolve(setting, null);
+            var routes = userMvc(AUDIENCE, enforced);
+            var requests = List.of(
+                get("/user/1"),
+                post("/user/create").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"userId\":1,\"password\":\"write-body-only\"}"),
+                post("/user/update").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"userId\":1,\"password\":\"write-body-only\"}"),
+                post("/user/update").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .content("userId=1&password=write-body-only"),
+                delete("/user/1/delete"));
+            for (int i = 0; i < requests.size(); i++) {
+                var request = requests.get(i);
+                if (enforced) {
+                    request.header(ASSERTION_HEADER, owner);
+                }
+                String body = routes.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                if (i == 0) {
+                    var json = new ObjectMapper().readTree(body);
+                    assertEquals(1, json.path("userId").asInt());
+                    assertFalse(json.has("password"));
+                    assertFalse(body.contains("never-serialize-this"));
+                } else {
+                    assertTrue("User write response must be empty", body.isEmpty());
+                }
+            }
+        }
     }
 
     @Test
