@@ -553,10 +553,11 @@ DNS/TLS, app, database and Slack destination are ready:
    primary-only block leaves the approved pre-DNS programmatic writer
    canaries working. After DNS moves, rehearse authorized browser reads and
    expected HTTP 502 write-deny checks from the real origin on the final
-   hostname with `cutover_api_read_only = true`. Then lift the deny in a
-   separate apply with CI and routine writers still paused. Run only
-   authorized canaries; if any fail, restore and verify the deny before
-   proceeding. Browser admins delete a disposable row on the final hostname,
+   hostname with `cutover_api_read_only = true`. Rehearse the
+   principal-scoped control in step 7 below before any production freeze
+   with browser writers. Do not lift the deny to start the browser canaries.
+   Run only authorized canaries; if any fail, restore and verify the full
+   deny before proceeding. Browser admins delete a disposable row on the final hostname,
    not pre-DNS. Prove owner self-delete in isolated staging with a dedicated
    non-admin browser identity; for production sign-off verify an authorized
    read and a signed DELETE of a different disposable row on the final
@@ -1996,6 +1997,7 @@ Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+and [Liquibase executor preflight](#production-liquibase-executor-preflight)
 for the approved Liquibase digest, and pass the
 [API rate-limit preflight](#api-rate-limit-preflight) and
 [production paging preflight](#production-paging-preflight). Create the
@@ -2010,6 +2012,12 @@ a representative IPv6-only network that uses DNS64 and requires NAT64 to
 reach the IPv4-only staging load balancer. Record the DNS results, verified
 NAT64 peer address, and successful authorized read. Do not freeze
 production writes if any required check fails or a candidate digest changes.
+
+**Cutover with browser writers is blocked.** The primary Cloud Armor
+priority-10 rule cannot distinguish browser-canary identities from other
+IAP users. Do not start the freeze until a principal-scoped control on the
+final primary hostname is implemented and passes the staging rehearsal in
+step 7. A pre-DNS write does not substitute for that evidence.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -2643,6 +2651,25 @@ reference pinned by digest. Do not run a placeholder or a job that fails
 this check. Use the checked job's v2 `etag` and poll the returned execution
 using the operator's job-scoped permissions.
 
+#### Production Liquibase executor preflight
+
+Before freezing production writes, review the post-promotion Terraform
+plan with a non-empty `liquibase_executor_impersonators` and confirm that
+it grants a named, available operator outside CI's control impersonation
+of the production executor. Do not apply this plan before promotion.
+In staging, require that operator to impersonate the staging executor,
+fetch the stored update job through the Cloud Run v2 API, and pass
+[`liquibase-job.jq`](liquibase-job.jq) against the independently reviewed
+staging baseline and exact approved digest. This is a read-only preflight;
+do not start a job. Record the operator, digest and guard result without
+recording credentials. Do not freeze production if the planned
+impersonator list is empty or the rehearsal fails.
+
+The production jobs and executor are provisioned after promotion.
+Recheck actual production impersonation and the live guard after
+provisioning and before running the update. On failure, stop with
+writes fenced; do not grant execution back to CI.
+
 #### First production Liquibase execution
 
 1. After promotion, run the targeted apply above to register both runtime
@@ -2650,7 +2677,8 @@ using the operator's job-scoped permissions.
    the runtime DML and Liquibase DDL/DML grants described above on that instance.
    Verify workload IAM login before enabling both Liquibase jobs with
    `enable_liquibase_job = true` in the project and Terraform state that
-   created the DMS destination. If registries are separate, follow #92's
+   created the DMS destination, using the impersonator list reviewed
+   before the freeze. If registries are separate, follow #92's
    digest-verified copy from the same-run staging summary to the production
    repository before approval. Pin `liquibase_image` to that exact digest
    reference (not the copy tag) and set `liquibase_status_operator_member`
@@ -3038,12 +3066,22 @@ using the operator's job-scoped permissions.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   Only after all programmatic writer canaries on the writable pre-DNS
-   endpoint and the post-DNS checks above pass, set
-   `cutover_api_read_only = false` in a separate interactive apply with
-   routine writers and CI still paused. Verify the deny is gone and the normal WAF
-   and pre-DNS IAP isolation are unchanged. While only approved operators
-   run final primary-host checks, require each browser writer's supported operations on
+   If there are browser writers, do not clear `cutover_api_read_only` to
+   start their canaries. Before allowing a production freeze, rehearse the
+   replacement control in staging on the final hostname. With the full
+   deny in place, confirm an ordinary signed-in user's disposable write
+   receives HTTP 502 and the matching primary priority-10 deny log. Switch
+   to the scoped control without an unrestricted interval and repeat that
+   probe before and during the approved browser canaries. Require the same
+   HTTP 502, matching priority-10 deny log and no database change. Require
+   the approved browser write to succeed, with a matching backend-response
+   log and the expected disposable database change. Also verify that
+   ordinary identities cannot gain write access via canary egress, and
+   retained hostnames and default routes remain fenced. Keep the normal WAF
+   and pre-DNS IAP isolation unchanged. Neither a client-supplied identity
+   header nor an IP allowlist alone proves the writer's identity.
+
+   Under that scoped control, require each browser writer's supported operations on
    approved disposable data to pass from the same real origin and
    identity, without modifying `Sec-Fetch-Site`. HTTP 403 is not a pass for
    an authorized write; retain the separate expected denial checks for
@@ -3069,6 +3107,10 @@ using the operator's job-scoped permissions.
    Never delete or change the binding of the writer's live row.
    If any check fails, immediately restore and
    verify the primary write deny and keep routine writers and CI paused.
+   Only after all applicable production writer canaries and post-DNS
+   checks pass, set `cutover_api_read_only = false` in a separate
+   interactive apply. Verify the temporary deny is gone and the normal
+   WAF and pre-DNS IAP isolation are unchanged.
    Resume writes only through the
    verified IAP-backed replacements. Confirm each writer makes a successful
    authorized call to the primary IAP API under its production identity

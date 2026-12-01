@@ -181,10 +181,18 @@ their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
 `--noproxy '*'`. Keep the write deny active. A missing or failed read
 blocks cutover; the pre-DNS hostname is for canaries only.
-On the final hostname, verify browser reads and the expected write-deny
-502 from each writer's real origin before lifting the deny. Then verify
-authorized browser operations before resuming writers or retiring the
-legacy listener; an unexpected 403 blocks sign-off. Browser admins run a
+Cutover with browser writers is blocked until a principal-scoped control
+on the final primary hostname is implemented and passes the staging
+rehearsal in [cutover step 7](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+The existing priority-10 deny cannot distinguish canary identities from
+other IAP users. Do not start the production freeze or clear the deny to
+run browser canaries. Rehearse switching to the scoped control without
+an unrestricted interval: ordinary signed-in writes must still receive
+the logged priority-10 502 with no database change, while approved
+browser writes from the real origin must succeed with backend and
+disposable database evidence. A pre-DNS write, a client-supplied identity
+header or an IP allowlist alone cannot satisfy this gate. Lift the deny
+only after the applicable canaries and post-DNS checks pass. Browser admins run a
 separate final-host delete canary in step 7
 from the real origin on the primary hostname. Owner-only browser writers
 prove self-delete with a dedicated non-admin identity in isolated staging;
@@ -194,7 +202,14 @@ unmodified browser-generated `Sec-Fetch-Site: same-origin` header, a
 matching load balancer log showing Cloud Run returned the HTTP 403,
 and the row still intact.
 
-Before the first cutover freeze, require a passing staging
+Before the first cutover freeze, require the
+[Liquibase executor preflight](../../infra/gcp/README.md#production-liquibase-executor-preflight):
+review the post-promotion plan for an available named operator outside CI,
+and record their read-only guarded staging rehearsal with the approved digest.
+Recheck production impersonation and the stored job guard after provisioning
+and before executing the update; keep writes fenced if the check fails.
+Cloud SQL schema repairs use the same guarded forward-change flow, not CI
+execution or Liquibase rollback. Also require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
 digest. Missing or failed evidence or a changed digest blocks the freeze.
 After promotion, the cutover operator named in
