@@ -54,8 +54,9 @@ does not change ingress; enforce the required ingress through GCP policy.
 3. Each release pins the digests returned by pushing the tested images.
    Production must match both staging digests before making any Cloud Run
    changes. The release updates and executes the existing Liquibase job by
-   digest, waits for it to succeed, then updates the app by digest. The
-   post-deploy check requires HTTP 200 and JSON
+   digest, waits for it to succeed, then updates the app by digest. A release
+   routes all traffic to the new revision and verifies that it is serving
+   before probing the load balancer. The post-deploy check requires HTTP 200 and JSON
    `"status": "UP"` from the load balancer’s public `/health`. Do not run
    releases while `/health` is routed to the DC failback backend. The check
    is not a test of IAP, broker delivery or client-system connectivity.

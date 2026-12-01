@@ -125,6 +125,7 @@ jobs:
           gcloud run jobs execute "$LIQUIBASE_JOB" --wait \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
       - name: Update the existing Cloud Run service
+        id: release
         shell: bash
         env:
           APP_IMAGE: ${{ steps.publish.outputs.app }}
@@ -133,8 +134,27 @@ jobs:
           rollout="^${separator}^JMS_BROKER_URL=${JMS_BROKER_URL}"
           rollout+="${separator}CLIENT_SYSTEM_PROJECTS_URL=${CLIENT_SYSTEM_PROJECTS_URL}"
           rollout+="${separator}IAP_AUDIENCE=${IAP_AUDIENCE}"
-          gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" \
-            --update-env-vars "$rollout" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+          revision=$(gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" \
+            --update-env-vars "$rollout" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet \
+            --format='value(status.latestCreatedRevisionName)')
+          if [[ -z "$revision" ]]; then
+            echo "::error::Cloud Run did not report the release revision"
+            exit 1
+          fi
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Route traffic to the release revision
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq --exit-status --arg revision "$RELEASE_REVISION" '
+              .status.latestReadyRevisionName == $revision and
+              ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
+            ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
       - name: Smoke-test the load balancer health route
         shell: bash
         run: |
