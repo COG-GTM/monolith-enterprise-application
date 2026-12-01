@@ -149,6 +149,13 @@ Before the freeze, verify the paging probe already has the exact `/app/info`
 IAP grant on the DC API backend and confirm a fresh passing main-host read.
 If a Cloud Run outage forces failback, skip the Cloud Run read and fresh
 main-host monitor result and record why; DC preflight still must pass.
+If Cloud Run cannot deploy maintenance, use the foundation's
+[outage write fence](../../infra/gcp/README.md#outage-forced-write-fence):
+block the Cloud Run API at the edge with Cloud Armor `deny(502)`, revoke
+the specified Cloud SQL IAM and DB write grants, and verify zero app
+sessions and final GTID catch-up before
+DC promotion. Restore the revoked grants on return while client writes and
+Liquibase remain paused. The fence does not change the replication account.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains
@@ -169,15 +176,19 @@ against the primary hostname now served by DC. On the
 keep traffic pinned to maintenance while verifying the zero-traffic
 revision's startup and Quartz. Public uptime continues checking the serving
 revision; the primary-host signed-in probe can report the expected maintenance
-503 under the time-boxed snooze. Neither checks the tagged revision. After
+503 under the time-boxed snooze. The outage fence returns HTTP 502 to the
+main-host probe but does not intercept public health; revoked database
+access may still make Cloud Run readiness fail. Neither probe checks the
+tagged revision. After
 the verified revision takes 100% of traffic, require fresh public uptime,
 a direct signed-in read from each production API caller, and a fresh main-host
 probe pass if configured. End the snooze only
 after the applicable checks pass on the serving API, unless it has expired. Public
 uptime and DC API backend 5xx remain unsnoozed.
-The probe still requires HTTP 200, and intentional 503s still count against
-the availability SLO and can fire the Cloud Run backend 5xx policy outside
-the snooze. IAP grants for
+The probe still requires HTTP 200. Maintenance 503s served by Cloud Run
+count against the availability SLO and can fire the Cloud Run API backend
+5xx policy outside the snooze. Edge rejections do not reach the backend
+and do not count against its SLOs. IAP grants for
 ordinary callers exist on both backends before routing changes.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. The foundation creates a

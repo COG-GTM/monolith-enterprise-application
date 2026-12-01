@@ -224,7 +224,12 @@ DNS/TLS, app, database and Slack destination are ready:
    any fails, stop the rehearsal without starting the freeze. Rehearse an
    outage-forced failback separately: skip the pre-freeze Cloud Run
    `GET /app/info` and its fresh monitor pass, and record the outage reason.
-   Still require the DC checks to pass. Confirm the time-boxed snooze covers
+   Still require the DC checks to pass. If Cloud Run cannot deploy
+   maintenance, rehearse the [database write fence](#outage-forced-write-fence)
+   and record the API's HTTP 502, the zero-session check, and final GTID
+   catch-up before DC becomes writable.
+   Rehearse restoring the fenced grants on return without changing the
+   replication account. Confirm the time-boxed snooze covers
    Cloud Run API backend 5xx, the four burn policies and the configured
    main-host probe, not public uptime or DC API backend 5xx. Complete the
    staging-only read-only routing rehearsal, verifying that the primary and
@@ -1330,7 +1335,8 @@ image digests before resuming CI.
    creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
-   **Immediately before entering maintenance**, create a time-boxed Cloud
+   **Immediately before entering maintenance or applying the outage fence**,
+   create a time-boxed Cloud
    Monitoring snooze in the target project. The operator needs Monitoring
    Snooze Editor (`roles/monitoring.snoozeEditor`) or equivalent permissions.
    From `infra/gcp` with the applied failback state selected, set `PROJECT_ID`,
@@ -1360,7 +1366,10 @@ image digests before resuming CI.
    Do not proceed until the snooze is active. Do not disable any policies. Follow
    [End the freeze snooze](#end-the-freeze-snooze) on success or abort.
 
-   In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
+   If Cloud Run cannot deploy a maintenance revision, use the
+   [outage-forced write fence](#outage-forced-write-fence) instead of the
+   rollout and drain checks in this step. Otherwise, in Terraform set
+   `maintenance_mode = true` and `quartz_enabled = false`,
    keeping `dc_failback.route_health = false` and the DC canary disabled.
    Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
    wait for in-flight CI deploys to finish and record the service and enabled
@@ -1406,7 +1415,8 @@ image digests before resuming CI.
 5. Pause all Liquibase runs against Cloud SQL, including CI and manual job
    runs, and verify any in-flight executions have finished before recording
    Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
-   With Cloud Run drained, confirm there are no other writers to Cloud SQL
+   With Cloud Run drained or the outage write fence verified, confirm there
+   are no other writers to Cloud SQL
    and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
    set. After reverse replication catches up, run `STOP REPLICA;` then
    `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
@@ -1517,21 +1527,52 @@ image digests before resuming CI.
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
-   If any post-switch verification fails, freeze DC writes and immediately
-   set `dc_failback.route_health = false` and `dc_failback.route_api = false`.
+   If any post-switch verification fails, freeze DC writes. For a planned
+   failback, immediately set `dc_failback.route_health = false` and
+   `dc_failback.route_api = false`.
    Apply to restore public `/health` and any moved API traffic to Cloud Run.
    Confirm the public uptime probe passes on Cloud Run
    and that a restored main API route
    returns the Cloud Run maintenance response. Do not reopen Cloud Run
    writes until the return procedure below is complete.
-   Stop the cutover and investigate before retrying.
+   After an outage-forced failback, keep the Cloud Run fence in place and
+   follow #86's abort and return procedure; do not assume a maintenance
+   revision is available. Stop the cutover and investigate before retrying.
    Once all post-switch checks pass, [end the freeze snooze](#end-the-freeze-snooze).
 
 7. **Only after health and API traffic are on DC and the post-switch checks
    pass**, follow the [reverse-replication cleanup procedure](#reverse-replication-to-dc)
    to restore connector enforcement and verify connector access before
-   changing the replication account. Keep Cloud Run in maintenance and
-   Cloud SQL Liquibase runs paused while DC is authoritative.
+   changing the replication account. Keep Cloud Run in maintenance or fenced
+   and Cloud SQL Liquibase runs paused while DC is authoritative.
+
+#### Outage-forced write fence
+
+Use the [foundation failback procedure (#86)](https://github.com/COG-GTM/monolith-enterprise-application/blob/devin/task-3-terraform-gcp-foundation/infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic)
+for the operator procedure. If Cloud Run cannot deploy maintenance, the API
+edge block is not the database write fence. Before promoting DC:
+
+1. Block requests on the Cloud Run API backend only with the foundation's
+   Cloud Armor `deny(502)` procedure. Verify that the API returns HTTP 502
+   and that the rule does not apply to public `/health` or the DC API backend.
+2. Revoke the app service account's Cloud SQL Client and Instance User roles
+   and the write grants of the app IAM DB user and Liquibase user. Leave
+   the reverse-replication account and its access unchanged.
+3. Terminate remaining app sessions, confirm zero app connections in the
+   Cloud SQL processlist, and confirm no Liquibase job or other writer is
+   still active.
+4. Record Cloud SQL's final GTID after fencing and verify the read-only DC
+   replica has executed it. Do not promote on a failed check. Then follow
+   the normal replica removal and DC cutover gates above.
+
+The main-host signed-in probe can report the expected HTTP 502 while the
+API is blocked. Cloud Run API 5xx and the burn policies are also in the
+time-boxed snooze; verify
+whether an edge response appears in the API 5xx policy's load-balancer series.
+An edge rejection does not reach the backend and does not count against the
+backend SLOs. Keep public uptime and DC API 5xx paging unsnoozed: the API-only
+block does not intercept health requests, but lost database access can still
+make Cloud Run `/health` fail before health moves to DC.
 
 ### End the freeze snooze
 
@@ -1605,6 +1646,14 @@ the revision still has its minimum instance configured. Keep traffic pinned
 until the rehearsal passes.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
+After an outage-forced failback, use the foundation return procedure to
+restore the revoked Cloud SQL IAM roles and app and Liquibase DB write grants
+before verifying Cloud Run readiness. Before restoring grants, verify old
+writer revisions cannot reconnect; keep Liquibase runs paused. Keep the API
+edge block until a verified maintenance revision serves the Cloud Run API,
+and keep the reverse-replication account
+unchanged by grant restoration. If Cloud Run still cannot deploy maintenance,
+do not return traffic.
 Verify Cloud Run is configured for the intended database and is healthy with
 `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. For a planned return,
 verify a time-boxed snooze is active before returning the API to maintenance.
