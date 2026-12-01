@@ -26,6 +26,7 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
     private static final Logger LOG = LoggerFactory.getLogger(ApplicationInfoDaoImpl.class);
 
     private static final String SELECT_FROM_APP_INFO_QUERY = "SELECT * FROM app_info";
+    private static final int QUERY_TIMEOUT_SECONDS = 3;
 
     public ApplicationInfoDaoImpl(DataSource dataSource) {
         super(dataSource);
@@ -39,13 +40,15 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
         List<AppInfo> appInfos = new ArrayList<>();
 
         try (Connection connection = getConnection();
-             Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY)) {
-            while(rs.next()) {
-                AppInfo appInfo = new AppInfo();
-                appInfo.setId(rs.getInt("id"));
-                appInfo.setVersion(rs.getString("version"));
-                appInfos.add(appInfo);
+             Statement stmt = connection.createStatement()) {
+            stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            try (ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY)) {
+                while(rs.next()) {
+                    AppInfo appInfo = new AppInfo();
+                    appInfo.setId(rs.getInt("id"));
+                    appInfo.setVersion(rs.getString("version"));
+                    appInfos.add(appInfo);
+                }
             }
 
         } catch (SQLException e) {

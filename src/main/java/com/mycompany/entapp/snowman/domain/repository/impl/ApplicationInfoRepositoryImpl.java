@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
 @Component
@@ -29,7 +30,8 @@ public class ApplicationInfoRepositoryImpl implements ApplicationInfoRepository 
     private final ApplicationInfoDao applicationInfoDao;
     private final LongSupplier nanoTime;
 
-    private Map<Integer, AppInfo> appInfoMap = Map.of();
+    private final ReentrantLock refreshLock = new ReentrantLock();
+    private volatile Map<Integer, AppInfo> appInfoMap = Map.of();
     private Long emptyLoadedAt;
 
     @Autowired
@@ -59,14 +61,21 @@ public class ApplicationInfoRepositoryImpl implements ApplicationInfoRepository 
     }
 
     @Override
-    public synchronized Map<Integer, AppInfo> getAppInfoMap() {
-        if (appInfoMap.isEmpty() &&
-                (emptyLoadedAt == null || nanoTime.getAsLong() - emptyLoadedAt >= EMPTY_CACHE_NANOS)) {
-            appInfoMap = loadAppInfo();
-            if (appInfoMap.isEmpty()) {
-                emptyLoadedAt = nanoTime.getAsLong();
-            }
+    public Map<Integer, AppInfo> getAppInfoMap() {
+        if (!appInfoMap.isEmpty() || !refreshLock.tryLock()) {
+            return appInfoMap;
         }
-        return appInfoMap;
+        try {
+            if (appInfoMap.isEmpty() &&
+                    (emptyLoadedAt == null || nanoTime.getAsLong() - emptyLoadedAt >= EMPTY_CACHE_NANOS)) {
+                appInfoMap = loadAppInfo();
+                if (appInfoMap.isEmpty()) {
+                    emptyLoadedAt = nanoTime.getAsLong();
+                }
+            }
+            return appInfoMap;
+        } finally {
+            refreshLock.unlock();
+        }
     }
 }
