@@ -40,7 +40,10 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
         List<AppInfo> appInfos = new ArrayList<>();
 
         try (Connection connection = getConnection()) {
-            connection.setNetworkTimeout(Runnable::run, NETWORK_TIMEOUT_MS);
+            int currentTimeout = connection.getNetworkTimeout();
+            if (currentTimeout == 0 || currentTimeout > NETWORK_TIMEOUT_MS) {
+                connection.setNetworkTimeout(Runnable::run, NETWORK_TIMEOUT_MS);
+            }
             try (Statement stmt = connection.createStatement();
                  ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY)) {
                 while(rs.next()) {

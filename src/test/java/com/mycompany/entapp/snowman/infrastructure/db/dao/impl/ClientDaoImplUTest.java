@@ -11,11 +11,14 @@ import java.sql.Connection;
 
 import static org.junit.Assert.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -58,8 +61,17 @@ public class ClientDaoImplUTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void boundsTheJoinedLookupAndRestoresTheConnectionTimeout() throws Exception {
+        verifyJoinedLookup(30_000);
+    }
+
+    @Test
+    public void leavesAShorterNetworkTimeoutInPlaceForTheJoinedLookup() throws Exception {
+        verifyJoinedLookup(750);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void verifyJoinedLookup(int currentTimeout) throws Exception {
         var entityManager = mock(EntityManager.class);
         var session = mock(Session.class);
         var connection = mock(Connection.class);
@@ -68,7 +80,7 @@ public class ClientDaoImplUTest {
         when(entityManager.unwrap(Session.class)).thenReturn(session);
         when(session.doReturningWork(any())).thenAnswer(call ->
             call.<ReturningWork<Client>>getArgument(0).execute(connection));
-        when(connection.getNetworkTimeout()).thenReturn(30_000);
+        when(connection.getNetworkTimeout()).thenReturn(currentTimeout);
         when(session.createNativeQuery(contains("MAX_EXECUTION_TIME(1500)"), eq(Client.class), eq("c"))).thenReturn(query);
         when(query.setParameter("clientId", 42)).thenReturn(query);
         when(query.uniqueResult()).thenReturn(client);
@@ -82,9 +94,15 @@ public class ClientDaoImplUTest {
         assertSame(client, dao.getClient(42));
 
         var calls = inOrder(connection, query);
-        calls.verify(connection).setNetworkTimeout(any(), eq(1500));
+        if (currentTimeout == 30_000) {
+            calls.verify(connection).setNetworkTimeout(any(), eq(1500));
+        } else {
+            verify(connection, never()).setNetworkTimeout(any(), anyInt());
+        }
         calls.verify(query).addFetch("p", "c", "projects");
         calls.verify(query).uniqueResult();
-        calls.verify(connection).setNetworkTimeout(any(), eq(30_000));
+        if (currentTimeout == 30_000) {
+            calls.verify(connection).setNetworkTimeout(any(), eq(30_000));
+        }
     }
 }

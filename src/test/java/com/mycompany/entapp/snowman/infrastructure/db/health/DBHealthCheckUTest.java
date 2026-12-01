@@ -17,8 +17,12 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -47,16 +51,31 @@ public class DBHealthCheckUTest {
 
     @Test
     public void usesForwardOnlyResultAndClosesResources() throws SQLException {
+        verifySuccessfulProbe(0);
+    }
+
+    @Test
+    public void preservesAShorterNetworkTimeout() throws SQLException {
+        verifySuccessfulProbe(750);
+    }
+
+    private void verifySuccessfulProbe(int currentTimeout) throws SQLException {
         DataSource dataSource = mock(DataSource.class);
         Connection connection = mock(Connection.class);
         Statement statement = mock(Statement.class);
         ResultSet resultSet = mock(ResultSet.class);
         when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.getNetworkTimeout()).thenReturn(currentTimeout);
         when(connection.createStatement()).thenReturn(statement);
         when(statement.executeQuery(anyString())).thenReturn(resultSet);
         when(resultSet.next()).thenReturn(true);
 
         assertTrue(new DBHealthCheck(dataSource).getDBStatus());
+        if (currentTimeout == 0) {
+            verify(connection).setNetworkTimeout(any(), eq(2000));
+        } else {
+            verify(connection, never()).setNetworkTimeout(any(), anyInt());
+        }
         verify(resultSet).close();
         verify(statement).close();
         verify(connection).close();
