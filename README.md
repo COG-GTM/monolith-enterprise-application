@@ -42,11 +42,12 @@ backend web service.
 
 - JDK 21 and Maven 3.6.3 or newer to build and test.
 - MySQL 8.0 and ActiveMQ Classic for local runtime; neither is needed for the Maven build.
-- Docker, Bash, curl, jq and OpenSSL for the disposable container smoke test.
+- Docker with Buildx, Bash, curl, jq and OpenSSL for the disposable container smoke test.
 
 ```bash
 mvn -B -ntp clean verify
-docker buildx build --provenance=false --output=type=docker,rewrite-timestamp=true \
+docker buildx create --name snowman-builder --driver docker-container # one-time setup
+docker buildx build --builder snowman-builder --provenance=false --output=type=docker,rewrite-timestamp=true \
   --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:local .
 bash scripts/container-smoke.sh snowman:local
 ```

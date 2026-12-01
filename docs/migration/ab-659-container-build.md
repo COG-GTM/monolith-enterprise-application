@@ -9,7 +9,8 @@ The historical AB-658 harness targets its recorded baseline revision, not the JD
 
 ```bash
 mvn -B -ntp clean verify
-docker buildx build --provenance=false --output=type=docker,rewrite-timestamp=true \
+docker buildx create --name snowman-builder --driver docker-container # one-time setup
+docker buildx build --builder snowman-builder --provenance=false --output=type=docker,rewrite-timestamp=true \
   --build-arg SOURCE_DATE_EPOCH=1795996800 -t snowman:local .
 bash scripts/container-smoke.sh snowman:local
 ```
@@ -18,7 +19,7 @@ Maven creates the runnable `target/Snowman-jar-with-dependencies.jar` without a 
 or broker. Do not build the image from the thin `target/Snowman.jar`. The Docker build
 copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
 a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit
-exporter rewrites image timestamps using the same instant as Maven's
+exporter uses the same containerized builder driver as CI and rewrites image timestamps using the same instant as Maven's
 `project.build.outputTimestamp`. The local build disables embedded provenance
 so its manifest can be compared across clean builds; registry promotion and its
 attestation/scanning requirements are separate epic work. Use BuildKit 0.13+
