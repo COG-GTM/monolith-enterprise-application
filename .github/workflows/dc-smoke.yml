@@ -20,7 +20,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps --all
-          docker compose logs --no-color app liquibase activemq client-system
+          docker compose logs --no-color | sed 's/\(GENERATED ROOT PASSWORD:\).*/\1 [REDACTED]/'
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
