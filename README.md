@@ -191,6 +191,8 @@ mvn compile liquibase:update
 The Maven Liquibase plugin uses `JDBC_URL`, `JDBC_USERNAME`, and
 `JDBC_PASSWORD` when set, including an explicitly empty password. Unset values
 use the local defaults in `pom.xml` and `src/main/resources/db/liquibase.properties`.
+Keep usernames and passwords out of `JDBC_URL`; pass them separately for both
+the app and Liquibase.
 Explicit `-Dliquibase.url`, `-Dliquibase.username`, and
 `-Dliquibase.password` take precedence. The target URL selects the JDBC driver:
 MySQL always goes through the same TLS check as the app, regardless of
@@ -269,7 +271,8 @@ local client result unchanged.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
-broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.
+broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`,
+not in `JMS_BROKER_URL` userinfo or query parameters.
 When either credential is set, non-loopback endpoints must use `ssl://`.
 Credentialed failover uses only its configured endpoint list and
 ignores broker-pushed endpoint updates and reconnect commands.

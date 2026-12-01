@@ -34,10 +34,10 @@ loopback and is not supported for the DC rollout. The workflow checks the
 existing Cloud Run service for the placeholder before pushing images or
 running migrations; it does not rewrite the URL. Terraform also requires
 `jms_broker_url` (a single endpoint or fixed failover list; every remote
-endpoint must use `ssl://`). The runtime must trust the remote
-certificates. Do not put credentials in the broker URL. Supply credentials
-only through the pinned Secret Manager references for `JMS_USERNAME` and
-`JMS_PASSWORD`.
+endpoint must use `ssl://`). The runtime must trust the remote certificates.
+The workflow rejects broker URLs containing userinfo, username or password
+parameters, or percent-encoded parameter names. Supply broker credentials only
+through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWORD`.
 
 Terraform sets `IAP_AUDIENCE` from its required `iap_audience` input. Use one
 `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path or
@@ -49,7 +49,10 @@ surrounding whitespace, rejects empty entries, and does not rewrite the setting.
 Follow the Terraform bootstrap instructions if a backend ID is not yet available.
 
 Terraform supplies the Cloud SQL connector URL for both the app and
-Liquibase. That URL is exempt from the direct MySQL TLS startup rule because
+Liquibase. Do not embed an account name or password in `JDBC_URL` or the
+Liquibase connection URL; use the separate `JDBC_USERNAME` and
+`JDBC_PASSWORD` settings. With Cloud SQL IAM authentication the password
+is empty. The connector URL is exempt from the direct MySQL TLS startup rule because
 the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
 and configure Connector/J to trust the database CA.

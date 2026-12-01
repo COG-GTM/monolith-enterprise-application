@@ -91,6 +91,13 @@ jobs:
             { echo "::error::Set the Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with a literal {clientId} in its path or query before releasing."; exit 1; }
           jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
+              .name == "JMS_BROKER_URL" and
+              ((.value // "") | test("@|[?&;]([a-z0-9_.-]*\\.)?(user(name)?|password)([=&#;),]|$)|[?&;][^=&#;),]*%"; "i")))
+            | not
+          ' <<< "$service" > /dev/null ||
+            { echo "::error::Do not put credentials or percent-encoded parameter names in the Terraform-managed JMS_BROKER_URL. Use JMS_USERNAME and JMS_PASSWORD for broker credentials."; exit 1; }
+          jq --exit-status '
+            any(.spec.template.spec.containers[0].env[]?;
               .name == "IAP_AUDIENCE" and
               ((.value // "") | split(",") |
                 length > 0 and all(.[];
