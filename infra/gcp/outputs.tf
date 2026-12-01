@@ -44,6 +44,11 @@ output "ticket_8_staging_snooze_policy_names" {
   value       = var.deployment_environment == "staging" ? local.api_maintenance_snooze_policy_names : []
 }
 
+output "dual_publish_harness_service_account_email" {
+  description = "Compare authenticated log writer evidence against this approved harness service account before counting an entry."
+  value       = var.dual_publish_harness_service_account_email
+}
+
 output "cloud_sql_instance_name" {
   description = "Name of the active Cloud SQL instance for administration."
   value       = google_sql_database_instance.snowman.name

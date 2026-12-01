@@ -191,8 +191,10 @@ host and the exact read paths in `predns_read_probe_paths`. Before DNS,
 run only the approved programmatic reads there; after promotion repeat
 them against the normal revision. Browser writers canary after DNS on
 the isolated final hostname, from their real origin with unmodified
-`Sec-Fetch-Site`. Programmatic write canaries require a separately
-approved and rehearsed fail-closed path, never pre-DNS.
+`Sec-Fetch-Site`. Programmatic write canaries also run after DNS on that
+listener using their approved IAP identities and clients. Keep the
+public deny active and block cutover until that path is supported and
+rehearsed; never canary a write on pre-DNS.
 Before changing DNS, require each production employee reader to use
 their own credential for a signed `GET /employee/{id}` on the primary
 hostname, pinned to the new load balancer IP with `--resolve` and
@@ -344,7 +346,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `5479dc1` or later, with Quartz off) serves `/health` while
+revision (PR #89 `c721291` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -774,7 +776,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `a8968b9`](https://github.com/COG-GTM/monolith-enterprise-application/commit/a8968b9)
+[#96 at `866cc5f`](https://github.com/COG-GTM/monolith-enterprise-application/commit/866cc5f)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -793,10 +795,14 @@ exact `dual_publish_harness_job_name` for `cloud_run_job` or numeric
 Without a configured
 harness, Terraform omits the two counters, dashboard chart, and alert.
 Restrict rehearsal-project log write access and use the approved harness's
-exact `logName`, resource labels and, where available, writer identity
-when selecting gate evidence. A logger name is not a trust boundary.
+exact `logName` and resource labels. Reject entries unless trusted platform
+or audit evidence verifies the authenticated writer as
+`dual_publish_harness_service_account_email`. Resource labels and payload
+fields do not prove writer identity. The harness writer must differ from
+both probe identities when they share a project.
 Pass `-Dharness.send=true` for both the positive control and each rehearsal
-run. Read and export `JMS_PASSWORD` using Bash `read -rs JMS_PASSWORD`, never
+run. In the ActiveMQ-only setup, read and export `JMS_PASSWORD` using
+Bash `read -rs JMS_PASSWORD`, never
 inline. Ordinary `mvn test`, `mvn verify`, and `mvn install` skip sending
 without that flag even with the harness environment variables set, so
 those runs do not count.
@@ -815,10 +821,16 @@ publishes to its topic. A later subscription does not receive those
 earlier messages, and seeking cannot recover them.
 Instances that split the work of one JMS queue share one Pub/Sub
 subscription; separate subscriptions each receive every message.
-Retain messages from the earliest allowed seek time through the switch.
+Create each subscription with `--expiration-period=never` so it and its
+retained messages are not deleted after 31 days of inactivity. Retain
+messages from the earliest allowed seek time through the switch.
 Set subscription `--message-retention-duration` to at least the gap from
-the first bridge or direct publish to the last consumer switch, plus the
-longest cutover slip. Set `--retain-acked-messages` if harness fixtures,
+the earliest JMS read stop, first bridge publish, or first direct publish
+to the last consumer switch, plus the longest cutover slip. Set retention
+at creation or before the first bridge or direct publish, and record
+creation and settings-change times and values using audit evidence.
+Do not switch if history is missing or retention was ever shorter than
+the time elapsed since the seek point. Set `--retain-acked-messages` if harness fixtures,
 bridged-message checks, or anything else acknowledges messages before the
 switch. Subscription retention defaults to 7 days and can be set up to
 31 days. If the planned gap could exceed 31 days, move the switch earlier.
@@ -857,8 +869,9 @@ first direct publish by any publisher that switched to Pub/Sub, and
 the first publish by any bridge to that topic. Omit a publish time only
 if that type of publish never occurred. This preserves unread direct and
 bridged messages. Before seeking, use `gcloud pubsub subscriptions describe`
-to verify retention reaches back past the seek time and that
-`retainAckedMessages` is true where required. If the seek time falls outside
+to verify retention reaches back past the seek time,
+`retainAckedMessages` is true where required, and the subscription never
+expires. If the seek time falls outside
 the retained window, do not switch. Consumers must tolerate duplicates.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture

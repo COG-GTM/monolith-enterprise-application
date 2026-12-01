@@ -4898,11 +4898,12 @@ run "cloud_run_observability" {
   command = plan
 
   variables {
-    notification_channels              = ["projects/snowman-test/notificationChannels/12345"]
-    request_latency_threshold_ms       = 800
-    dual_publish_harness_resource_type = "gce_instance"
-    dual_publish_harness_instance_id   = "1234567890"
-    dual_publish_harness_location      = "us-central1-a"
+    notification_channels                      = ["projects/snowman-test/notificationChannels/12345"]
+    request_latency_threshold_ms               = 800
+    dual_publish_harness_resource_type         = "gce_instance"
+    dual_publish_harness_instance_id           = "1234567890"
+    dual_publish_harness_location              = "us-central1-a"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   override_resource {
@@ -5103,7 +5104,8 @@ run "reject_harness_resource_type_that_changes_in_monitoring" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "dataflow_step"
+    dual_publish_harness_resource_type         = "dataflow_step"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.dual_publish_harness_resource_type]
@@ -5113,9 +5115,10 @@ run "scope_dual_publish_metrics_to_cloud_run_job" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "cloud_run_job"
-    dual_publish_harness_job_name      = "snowman-harness"
-    dual_publish_harness_location      = "us-central1"
+    dual_publish_harness_resource_type         = "cloud_run_job"
+    dual_publish_harness_job_name              = "snowman-harness"
+    dual_publish_harness_location              = "us-central1"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   assert {
@@ -5134,8 +5137,9 @@ run "reject_cloud_run_harness_without_job_name" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "cloud_run_job"
-    dual_publish_harness_location      = "us-central1"
+    dual_publish_harness_resource_type         = "cloud_run_job"
+    dual_publish_harness_location              = "us-central1"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.dual_publish_harness_job_name]
@@ -5145,8 +5149,9 @@ run "reject_gce_harness_without_instance_id" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "gce_instance"
-    dual_publish_harness_location      = "us-central1-a"
+    dual_publish_harness_resource_type         = "gce_instance"
+    dual_publish_harness_location              = "us-central1-a"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.dual_publish_harness_instance_id]
@@ -5156,8 +5161,9 @@ run "reject_cloud_run_harness_without_location" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "cloud_run_job"
-    dual_publish_harness_job_name      = "snowman-harness"
+    dual_publish_harness_resource_type         = "cloud_run_job"
+    dual_publish_harness_job_name              = "snowman-harness"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.dual_publish_harness_location]
@@ -5167,11 +5173,53 @@ run "reject_gce_harness_without_zone" {
   command = plan
 
   variables {
-    dual_publish_harness_resource_type = "gce_instance"
-    dual_publish_harness_instance_id   = "1234567890"
+    dual_publish_harness_resource_type         = "gce_instance"
+    dual_publish_harness_instance_id           = "1234567890"
+    dual_publish_harness_service_account_email = "snowman-harness@snowman-test.iam.gserviceaccount.com"
   }
 
   expect_failures = [var.dual_publish_harness_location]
+}
+
+run "reject_harness_without_writer_identity" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type = "cloud_run_job"
+    dual_publish_harness_job_name      = "snowman-harness"
+    dual_publish_harness_location      = "us-central1"
+  }
+
+  expect_failures = [var.dual_publish_harness_service_account_email]
+}
+
+run "reject_probe_build_account_as_harness_writer" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type         = "cloud_run_job"
+    dual_publish_harness_job_name              = "snowman-harness"
+    dual_publish_harness_location              = "us-central1"
+    dual_publish_harness_service_account_email = "snowman-iap-probe-build@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.dual_publish_harness_service_account_email]
+}
+
+run "reject_probe_runtime_account_as_harness_writer" {
+  command = plan
+
+  variables {
+    dual_publish_harness_resource_type         = "gce_instance"
+    dual_publish_harness_instance_id           = "1234567890"
+    dual_publish_harness_location              = "us-central1-a"
+    dual_publish_harness_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                    = true
+    iap_programmatic_client_id                 = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email  = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.dual_publish_harness_service_account_email]
 }
 
 run "omit_dual_publish_monitoring_without_harness" {

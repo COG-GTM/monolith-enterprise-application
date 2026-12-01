@@ -50,6 +50,27 @@ variable "dual_publish_harness_location" {
   }
 }
 
+variable "dual_publish_harness_service_account_email" {
+  description = "Approved service account that writes harness logs. Required when a messaging harness is configured."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.dual_publish_harness_resource_type == null ? var.dual_publish_harness_service_account_email == null : (
+      can(regex("^[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$", var.dual_publish_harness_service_account_email))
+    )
+    error_message = "Set the approved harness writer service account email when configuring a messaging harness."
+  }
+
+  validation {
+    condition = var.dual_publish_harness_service_account_email == null ? true : !contains([
+      "${local.iap_probe_build_account_id}@${var.project_id}.iam.gserviceaccount.com",
+      lower(coalesce(var.iap_synthetic_probe_service_account_email, "-")),
+    ], var.dual_publish_harness_service_account_email)
+    error_message = "The harness writer service account must differ from the IAP probe build and runtime service accounts."
+  }
+}
+
 variable "startup_maintenance_pending_snooze_policies" {
   description = "Temporarily create these missing first-cutover policies disabled, then clear the set once the live policies are covered by the maintenance snooze."
   type        = set(string)
