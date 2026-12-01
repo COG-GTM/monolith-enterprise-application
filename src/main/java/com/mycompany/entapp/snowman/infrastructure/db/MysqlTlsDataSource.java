@@ -14,6 +14,10 @@ public class MysqlTlsDataSource extends HikariDataSource {
 
     private static final String CLOUD_SQL_SOCKET_FACTORY = "com.google.cloud.sql.mysql.SocketFactory";
 
+    public MysqlTlsDataSource(String jdbcUrl) {
+        setJdbcUrl(jdbcUrl);
+    }
+
     @Override
     public void setJdbcUrl(String jdbcUrl) {
         if (jdbcUrl != null && ConnectionUrl.acceptsUrl(jdbcUrl)) {

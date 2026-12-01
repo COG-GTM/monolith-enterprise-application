@@ -9,7 +9,7 @@ public class MysqlTlsDataSourceUTest {
 
     @Test
     public void rejectsRemoteMysqlWithoutCertificateVerificationBeforeOpeningThePool() {
-        try (var dataSource = new MysqlTlsDataSource()) {
+        try (var dataSource = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
             for (String url : new String[]{
                 "jdbc:mysql://db.example.test/snowman",
                 "jdbc:%6Dysql://db.example.test/snowman",
@@ -30,7 +30,7 @@ public class MysqlTlsDataSourceUTest {
 
     @Test
     public void preservesVerifiedTlsLoopbackAndCloudSqlConnectorUrls() {
-        try (var dataSource = new MysqlTlsDataSource()) {
+        try (var dataSource = new MysqlTlsDataSource("jdbc:mysql://localhost/snowman")) {
             for (String url : new String[]{
                 "jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true",
                 "jdbc:mysql://127.0.0.2/snowman",
