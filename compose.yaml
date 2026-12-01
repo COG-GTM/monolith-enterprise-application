@@ -1,5 +1,5 @@
 x-snowman-database: &snowman-database
-  JDBC_URL: &jdbc-url jdbc:mysql://mysql:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED
+  JDBC_URL: &jdbc-url jdbc:mysql://mysql:3306/snowman?sslMode=VERIFY_IDENTITY
   JDBC_USERNAME: &jdbc-user snowman
   JDBC_PASSWORD: &jdbc-password snowman-local
 
@@ -12,7 +12,7 @@ services:
       <<: *snowman-database
       JMS_BROKER_URL: tcp://activemq:61616
       CLIENT_SYSTEM_PROJECTS_URL: https://client-system:8080/client-system/client/{clientId}/projects
-      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
+      JAVA_TOOL_OPTIONS: &java-tls -Djavax.net.ssl.trustStore=/tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
@@ -27,6 +27,7 @@ services:
 
   mysql:
     image: mysql:8.0.46
+    command: ["--ssl-ca=/tls/ca.crt", "--ssl-cert=/tls/server.crt", "--ssl-key=/tls/server.key"]
     environment:
       MYSQL_DATABASE: snowman
       MYSQL_USER: *jdbc-user
@@ -34,8 +35,16 @@ services:
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
     volumes:
       - mysql-data:/var/lib/mysql
+      - mysql-tls:/tls:ro
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u$$MYSQL_USER -D$$MYSQL_DATABASE -e 'SELECT 1'"]
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD=$$MYSQL_PASSWORD mysql -hmysql -u$$MYSQL_USER -D$$MYSQL_DATABASE
+          --ssl-mode=VERIFY_IDENTITY --ssl-ca=/tls/ca.crt -e 'SELECT 1'
       interval: 2s
       timeout: 5s
       retries: 40
@@ -86,6 +95,7 @@ services:
       - ./scripts/dc/certs.sh:/certs.sh:ro
       - app-trust:/app-trust
       - client-system-tls:/client-system-tls
+      - mysql-tls:/mysql-tls
 
   liquibase:
     build:
@@ -95,6 +105,9 @@ services:
       LIQUIBASE_COMMAND_URL: *jdbc-url
       LIQUIBASE_COMMAND_USERNAME: *jdbc-user
       LIQUIBASE_COMMAND_PASSWORD: *jdbc-password
+      JAVA_TOOL_OPTIONS: *java-tls
+    volumes:
+      - app-trust:/tls:ro
     depends_on:
       mysql:
         condition: service_healthy
@@ -103,3 +116,4 @@ volumes:
   mysql-data:
   app-trust:
   client-system-tls:
+  mysql-tls:
