@@ -264,9 +264,11 @@ or staging a Quartz-enabled recovery revision, even at zero traffic.
 Healthy-DC reconciliation includes the former primary's final post-drain
 GTID set as well as DC's. An unknown boundary or unreadable transaction
 requires explicit, recorded data-owner approval of the unknown loss.
-In both rollback-window PITR branches, stop the reused adoption procedure
-at the verified maintenance pin and both workload logins, before its
-fence handoff. In the healthy-DC path, before rebuilding reverse replication,
+In both rollback-window PITR branches, complete step 1 of the
+[API fence handoff](../migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence)
+to restore workload IAM, then verify the maintenance pin and both
+workload logins. Defer only handoff steps 2 and 3 to the applicable PITR
+branch. In the healthy-DC path, before rebuilding reverse replication,
 install and verify the priority-10 write deny on the primary and any configured
 pre-DNS Cloud Run API policies. Keep the priority-0 forced deny live
 until reverse replication is re-attested.

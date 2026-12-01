@@ -850,8 +850,10 @@ reverse replication is verified, and both Quartz checks pass. Set
 `cutover_reverse_replication_instance_name` to the active
 `cloud_sql_instance_name`; clear both attestation inputs before a new
 DMS promotion or PITR adoption. In both rollback-window PITR branches,
-stop the reused adoption procedure after verifying the maintenance pin
-and both workload logins, before its fence handoff. For healthy-DC PITR,
+complete step 1 of the [API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence)
+to restore workload IAM, then verify the maintenance pin and both
+workload logins. Defer only handoff steps 2 and 3 to the applicable PITR
+branch. For healthy-DC PITR,
 install and verify the priority-10 write deny on the primary and any
 configured pre-DNS Cloud Run API policies before rebuilding reverse
 replication from the restored instance. Keep the priority-0 forced deny
