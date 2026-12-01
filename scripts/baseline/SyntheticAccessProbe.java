@@ -1,8 +1,5 @@
 package com.mycompany.entapp.snowman.infrastructure.rest;
 
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.webapp.WebAppContext;
-
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
 import javax.servlet.FilterConfig;
@@ -31,17 +28,4 @@ public final class SyntheticAccessProbe {
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        Server server = new Server(8090);
-        WebAppContext app = new WebAppContext();
-        app.setDescriptor(args[0]);
-        app.setResourceBase(SyntheticAccessProbe.class.getClassLoader().getResource("webapp").toString());
-        app.setContextPath("/");
-        app.setParentLoaderPriority(true);
-        app.setErrorHandler(new SnowmanErrorHandler());
-        server.setErrorHandler(new SnowmanErrorHandler());
-        server.setHandler(app);
-        server.start();
-        server.join();
-    }
 }

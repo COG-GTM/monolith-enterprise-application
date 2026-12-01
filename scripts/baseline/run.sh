@@ -196,14 +196,17 @@ image_built=1
 echo 'DOCKER: baseline image built'
 mkdir "$work/local-probe"
 "$JAVA_HOME/bin/javac" -cp "$shaded" -d "$work/local-probe" "$work/SyntheticAccessProbe.java"
+mkdir -p "$work/probe-descriptor/webapp/WEB-INF"
 sed 's/\.SnowmanAccessFilter</.SyntheticAccessProbe$LocalFilter</' \
-    "$work/src/main/resources/webapp/WEB-INF/web.xml" > "$work/local-probe/web.xml"
+    "$work/src/main/resources/webapp/WEB-INF/web.xml" > "$work/probe-descriptor/webapp/WEB-INF/web.xml"
+"$JAVA_HOME/bin/jar" cMf "$work/local-probe/descriptor.jar" \
+    -C "$work/probe-descriptor" webapp/WEB-INF/web.xml
 echo 'HTTP: using a synthetic verifier mounted only into the local probe container'
 docker run -d --name "$run_id-app" --cidfile "$run/app.cid" --network "container:$db" \
     -v "$work/local-probe:/local-probe:ro" --entrypoint java "$app_image" \
     -Dorg.slf4j.simpleLogger.showDateTime=true -Djms.brokerUrl=tcp://broker:61616 \
-    -cp 'Snowman.jar:slf4j-simple-1.7.25.jar:/local-probe' \
-    com.mycompany.entapp.snowman.infrastructure.rest.SyntheticAccessProbe /local-probe/web.xml >/dev/null
+    -cp '/local-probe/descriptor.jar:Snowman.jar:slf4j-simple-1.7.25.jar:/local-probe' \
+    com.mycompany.entapp.snowman.EnterpriseApplication >/dev/null
 app=$(< "$run/app.cid")
 base="http://$(docker port "$db" 8090/tcp)"
 authorization='Authorization: Bearer local.synthetic.admin'
