@@ -26,11 +26,12 @@ projects and deployer identities so staging cannot release to production.
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
 | `APPROVED_LIQUIBASE_DIGEST` | Required for the first cutover and normal releases in the protected GitHub `production` environment. Before approving the deployment, set it to the approved Liquibase digest from the same run's staging summary: `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `APPROVED_RETURN_VERIFIER_DIGEST` | Required in the protected target environment for `verify_dc_return_digest`. Set the approved digest portion of #86's `return_verification_image` (`sha256:` plus 64 lowercase hexadecimal digits), not the app digest and not a value copied from a live execution. |
 | `CLOUD_RUN_CUTOVER_COMPLETE` | Production only. Leave it unset until the first cutover passes the reverse-replication, Quartz and routing checks below. Record sign-off as `true` in the protected `production` environment, not at repository or organization scope. Ordinary production releases and DC return are blocked before sign-off. |
 | `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` | Production only. Set to the exact pinned maintenance revision after operators verify that all unsafe revisions were deleted and their instances stopped. Clear before a new promotion or whenever the revision inventory becomes unverified. |
 | `HEALTH_HOST` | For production, use Terraform's `predns_hostname` before DNS cutover. Switch to Terraform's `domain` only after verifying primary DNS points to the production load balancer. Both need working DNS and valid TLS. Exact `/health` is public on these hosts; `additional_certificate_domains` aliases route it to IAP. Before Liquibase, the probe must reach Cloud Run. |
 
-Reserve `APPROVED_LIQUIBASE_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
+Reserve `APPROVED_LIQUIBASE_DIGEST`, `APPROVED_RETURN_VERIFIER_DIGEST`, `CLOUD_RUN_CUTOVER_COMPLETE`,
 `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED`, and `CLOUD_RUN_RETURN_IAM_VERIFIED` for
 environment scope. In each protected GitHub environment (`staging` and
 `production`), set `VARIABLE_SCOPE_AUDIT_TOKEN` to an expiring fine-grained
@@ -1105,9 +1106,10 @@ overrides. The job reaches the writable revision outside Cloud Armor.
 Keep its dedicated `snowman-return-verifier` account and subject out of
 all IAP, admin and writer allowlists, including group and inherited grants,
 as required by #86. Do not grant keys or impersonation outside the platform
-access for the fixed job. CI checks the stored job and resulting execution use the
-dedicated account and the same single digest-pinned image; it cannot
-attest external allowlists or prove what code in the image executes.
+access for the fixed job. CI requires the stored job and execution to use the
+dedicated account, independently approved image digest, and exact fixed
+Python command and script from #86. It cannot attest external allowlists
+or prove what other code is present inside the approved image.
 Do not modify the tag or job while verification is running. App info
 accepts a string or null `version`.
 
@@ -1147,7 +1149,8 @@ Restore both load-balancer routes to Cloud Run
 (`dc_failback.route_health = false` and `dc_failback.route_api = false`)
 with the write block still active.
 
-Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, and `HEALTH_HOST`
+Set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`, `GCP_REGION`, `HEALTH_HOST`,
+and `APPROVED_RETURN_VERIFIER_DIGEST` (the independently approved verifier digest)
 for the target. Use an operator identity that can read the backend and policy
 (`compute.backendServices.get`, `compute.securityPolicies.get`), read the
 live verifier execution (`run.executions.get`), inspect the service and
@@ -1160,7 +1163,8 @@ bash scripts/cloud-run-promote-return.sh --operator-verified \
 
 The helper reads only the name from the file and fetches the exact Cloud Run
 v2 execution to verify the job, completion, success, target revision and
-stored URLs. The live revision must still have the approved digest,
+stored URLs, verifier identity, image digest, and exact fixed command and
+script. The live revision must still have the approved app digest,
 the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policies
 on the configured Cloud Run API backends enforce the method deny.

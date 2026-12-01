@@ -10,6 +10,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 APP_DIGEST = "sha256:" + "a" * 64
+VERIFIER_DIGEST = "sha256:" + "c" * 64
+VERIFIER_HASH_MOCK = """
+sha256sum() {
+  [[ "$(cat)" == "fixed verifier fixture" ]] || return 1
+  printf '%s  -\\n' 49f36eb0fba423482c15b22b9cd0307cb386cfb83ade2eda19d5c32a2f211f94
+}
+export -f sha256sum
+"""
 BOOTSTRAP_IMAGE = ("us-docker.pkg.dev/cloudrun/container/hello@"
                    "sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63")
 VERIFIER_JOB = "projects/snowman-test/locations/us-central1/jobs/snowman-return-verification"
@@ -252,10 +260,13 @@ class CloudRunPreflightTest(unittest.TestCase):
             "APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
             "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED",
         )
+        verifier = "APPROVED_RETURN_VERIFIER_DIGEST"
         for first, returning, values, error in (
             (True, False, {digest: APP_DIGEST, drain: "maintenance-pin"}, ""),
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
             (False, True, {complete: "true", iam: "project/region/service"}, ""),
+            (False, True, {complete: "true", iam: "project/region/service", verifier: VERIFIER_DIGEST}, ""),
+            (False, True, {complete: "true", iam: "project/region/service"}, verifier),
             (True, False, {digest: APP_DIGEST}, drain),
             (False, False, {digest: APP_DIGEST}, complete),
             (False, True, {complete: "true"}, iam),
@@ -267,9 +278,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 output, calls = Path(temp) / "environment", Path(temp) / "calls"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam), "stale-queued-value"),
+                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam, verifier), "stale-queued-value"),
                          "TARGET": "production", "GH_TOKEN": "mock-token", "GITHUB_REPOSITORY": "test/snowman",
                          "GITHUB_ENV": str(output), "CALLS": str(calls), "ENV_VALUES": json.dumps(values),
+                         "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verifier in values or error == verifier else "",
                          "FIRST_CUTOVER": str(first).lower(), "PREPARE_DC_RETURN": str(returning).lower()},
                     capture_output=True, text=True,
                 )
@@ -277,8 +289,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 if error:
                     self.assertIn(f"Cannot read {error}", result.stdout)
                 else:
-                    self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
-                                     {name: values.get(name, "") for name in (digest, complete, drain, iam)})
+                    environment = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertTrue(environment.pop("DEPLOY_STARTED_AT").isdigit())
+                    self.assertEqual(environment,
+                                     {name: values.get(name, "") for name in (digest, complete, drain, iam, verifier)})
                     self.assertEqual(set(calls.read_text().splitlines()), set(values))
 
     def run_preflight(self, url, audience=None, backend_id="2",
@@ -871,6 +885,9 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "wrong-target", 1, False),
             ("snowman-return", tag, "wrong-verifier-identity", 1, False),
             ("snowman-return", tag, "unpinned-verifier-image", 1, False),
+            ("snowman-return", tag, "wrong-verifier-digest", 1, False),
+            ("snowman-return", tag, "wrong-verifier-command", 1, False),
+            ("snowman-return", tag, "changed-execution-script", 1, True),
             ("snowman-return", tag, "changed-execution-identity", 1, True),
             ("snowman-return", tag, "wrong-tag", 1, False),
             ("snowman-return", tag, "wrong-service", 1, False),
@@ -889,7 +906,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 verifier_identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
                 task = {"serviceAccount": "unexpected@example.test" if probe == "wrong-verifier-identity" else verifier_identity,
                         "containers": [{"env": env, "image": ("verifier:latest" if probe == "unpinned-verifier-image"
-                                                              else "verifier@" + APP_DIGEST)}]}
+                                                              else "verifier@" + (APP_DIGEST if probe == "wrong-verifier-digest"
+                                                                                  else VERIFIER_DIGEST)),
+                                        "command": ["sh" if probe == "wrong-verifier-command" else "python3"],
+                                        "args": ["-c", "fixed verifier fixture"]}]}
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
                 execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
                 job = {"name": job_name, "template": {"template": task}}
@@ -899,10 +919,14 @@ class CloudRunPreflightTest(unittest.TestCase):
                                 "CONDITION_FAILED" if probe == "failure" else "CONDITION_SUCCEEDED"}]}
                 if probe == "changed-execution-identity":
                     receipt["template"] = dict(task, serviceAccount="unexpected@example.test")
+                if probe == "changed-execution-script":
+                    receipt["template"] = dict(task, containers=[dict(task["containers"][0], args=["-c", "different"])])
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c",
-                     mock + (deploy + "\n" if probe in ("prepare", "ingress-drift") else "") + verify],
+                     VERIFIER_HASH_MOCK + mock +
+                     (deploy + "\n" if probe in ("prepare", "ingress-drift") else "") + verify],
                     env={**os.environ, "PREPARE_DC_RETURN": "true", "GITHUB_RUN_ID": "12",
+                         "APPROVED_RETURN_VERIFIER_DIGEST": VERIFIER_DIGEST,
                          "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(temp) / "output"),
                          "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"), "APP_IMAGE": "test/image",
                          "GCP_PROJECT_ID": "snowman-test", "GCP_PROJECT_NUMBER": "1234", "GCP_REGION": "us-central1",
@@ -1176,6 +1200,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_tag": "https://wrong.run.app"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_service": "https://wrong.run.app"}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"verified_job": "other"}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_digest": APP_DIGEST}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"verifier_args": ["-c", "different"]}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"unavailable": True}),
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {"numeric": True}),
             ("snowman-return", "snowman-return", "", "", 1, [], {"digest": "sha256:" + "b" * 64}),
@@ -1197,7 +1223,11 @@ class CloudRunPreflightTest(unittest.TestCase):
                        "completionTime": "2026-01-01T00:00:00Z",
                        "taskCount": 1, "succeededCount": 1,
                        "conditions": [{"type": "Completed", "state": overrides.get("completed", "CONDITION_SUCCEEDED")}],
-                       "template": {"containers": [{"env": [
+                       "template": {"serviceAccount": "snowman-return-verifier@snowman-test.iam.gserviceaccount.com",
+                                    "containers": [{"image": "verifier@" + overrides.get("verifier_digest", VERIFIER_DIGEST),
+                                                    "command": ["python3"],
+                                                    "args": overrides.get("verifier_args", ["-c", "fixed verifier fixture"]),
+                                                    "env": [
                            {"name": "EXPECTED_REVISION", "value": overrides.get("verified_revision", "snowman-return")},
                            {"name": "TAG_URL", "value": overrides.get("verified_tag", tag["url"])},
                            {"name": "SERVICE_URL", "value": overrides.get("verified_service",
@@ -1208,9 +1238,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 receipt_path = Path(temp) / "receipt"
                 receipt_path.write_text(json.dumps({"name": execution_name, "succeededCount": 1}))
                 result = subprocess.run(
-                    ["bash", "-c", mock + script, "promote-return", "--operator-verified",
+                    ["bash", "-c", VERIFIER_HASH_MOCK + mock + script, "scripts/cloud-run-promote-return.sh", "--operator-verified",
                      "snowman-maintenance", "snowman-return", APP_DIGEST, str(receipt_path)],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
+                         "APPROVED_RETURN_VERIFIER_DIGEST": VERIFIER_DIGEST,
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "MOCK_SERVICE": json.dumps({"metadata": {"annotations": annotations, "namespace": "1234"},
                                                      "status": status, "spec": spec}),

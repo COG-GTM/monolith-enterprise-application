@@ -70,6 +70,7 @@ jobs:
           fi
           protected=(
             APPROVED_LIQUIBASE_DIGEST
+            APPROVED_RETURN_VERIFIER_DIGEST
             CLOUD_RUN_CUTOVER_COMPLETE
             CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
             CLOUD_RUN_RETURN_IAM_VERIFIED
@@ -111,6 +112,8 @@ jobs:
             case "$name" in
               APPROVED_LIQUIBASE_DIGEST)
                 if [[ "$TARGET" == production && "$PREPARE_DC_RETURN" != true ]]; then required=true; fi ;;
+              APPROVED_RETURN_VERIFIER_DIGEST)
+                if [[ -n "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
               CLOUD_RUN_CUTOVER_COMPLETE)
                 if [[ "$TARGET" == production && "$FIRST_CUTOVER" != true ]]; then required=true; fi ;;
               CLOUD_RUN_CUTOVER_DRAIN_VERIFIED)
@@ -140,6 +143,10 @@ jobs:
             echo "::error::This commit is no longer the tip of master. Run the release from current master."
             exit 1
           fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: inputs.verify_dc_return_digest != ''
+        with:
+          persist-credentials: false
       - name: Check rollout configuration
         shell: bash
         run: |
@@ -744,11 +751,9 @@ jobs:
           numeric_job="projects/$GCP_PROJECT_NUMBER/$job_suffix"
           job=$(run_api "$run_url/$job_resource")
           verifier_identity="snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com"
-          verifier_image=$(jq -er --arg identity "$verifier_identity" '
-            .template.template | select(.serviceAccount == $identity and (.containers | length == 1)) |
-            .containers[0].image | strings | select(test("^[^[:space:]@]+@sha256:[0-9a-f]{64}\\z"))
-          ' <<< "$job") ||
-            { echo "::error::The Terraform verifier must use the dedicated service account and a single digest-pinned container."; exit 1; }
+          verifier=(bash scripts/cloud-run-check-verifier.sh "${APPROVED_RETURN_VERIFIER_DIGEST:-}" "$verifier_identity")
+          verifier_container=$(jq -e '.template.template' <<< "$job" | "${verifier[@]}") ||
+            { echo "::error::The Terraform verifier must use the dedicated account, approved image digest and fixed command."; exit 1; }
           jq -e --arg job "$job_resource" --arg numeric "$numeric_job" '
             select(.name == $job or .name == $numeric) | .template.template.containers[0].env
           ' <<< "$job" | target_matches ||
@@ -771,10 +776,9 @@ jobs:
                 any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
               ' <<< "$receipt" > /dev/null || break
               image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
-              jq -e --arg identity "$verifier_identity" --arg image "$verifier_image" '
-                .template | select(.serviceAccount == $identity and (.containers | length == 1) and .containers[0].image == $image) |
-                .containers[0].env
-              ' <<< "$receipt" | target_matches &&
+              execution_container=$(jq -e '.template' <<< "$receipt" | "${verifier[@]}") &&
+                [[ "$(jq -r '.image' <<< "$execution_container")" == "$(jq -r '.image' <<< "$verifier_container")" ]] &&
+                jq -e '.env' <<< "$execution_container" | target_matches &&
                 [[ "$(return_target)" == "$mapping" && "${image##*@}" == "$digest" ]] ||
                 { echo "::error::The execution inputs, live tag mapping, or image digest changed during verification."; exit 1; }
               printf 'In-VPC HTTP verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \

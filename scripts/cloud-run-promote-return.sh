@@ -63,7 +63,7 @@ maintenance=$2
 revision=$3
 digest=$4
 receipt=$5
-: "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
+: "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}" "${APPROVED_RETURN_VERIFIER_DIGEST:?}"
 [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
 target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
 
@@ -96,9 +96,10 @@ tag_url=$(jq -er '.status.traffic[] | select(.tag == "return-check") | .url |
   select(type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z"))' <<< "$service")
 service_url="https://${tag_url#https://return-check---}"
 token=$(gcloud auth print-access-token)
-curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
-  <<< "Authorization: Bearer $token" |
-  jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" \
+receipt=$(curl --fail --silent --show-error --max-time 30 --header @- "https://run.googleapis.com/v2/$execution" \
+  <<< "Authorization: Bearer $token")
+unset token
+jq -e --arg job "$job" --arg numeric "$numeric_job" --arg id "${execution##*/}" \
     --arg revision "$revision" --arg tag "$tag_url" --arg service "$service_url" '
     def matches($name; $value):
       [.template.containers[0].env[]? | select(.name == $name)] |
@@ -108,8 +109,11 @@ curl --fail --silent --show-error --max-time 30 --header @- "https://run.googlea
     (.completionTime | type == "string" and length > 0) and .taskCount == 1 and .succeededCount == 1 and
     any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED") and
     matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
-  ' > /dev/null || { echo "Require a live successful verifier execution for the exact revision and URLs." >&2; exit 1; }
-unset token
+  ' <<< "$receipt" > /dev/null || { echo "Require a live successful verifier execution for the exact revision and URLs." >&2; exit 1; }
+verifier_check="$(dirname -- "${BASH_SOURCE[0]:-$0}")/cloud-run-check-verifier.sh"
+jq -e '.template' <<< "$receipt" |
+  bash "$verifier_check" "$APPROVED_RETURN_VERIFIER_DIGEST" "snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com" > /dev/null ||
+  { echo "Require the verifier execution to use the dedicated account, approved image digest and fixed command." >&2; exit 1; }
 
 image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
 [[ "${image##*@}" == "$digest" ]] ||
