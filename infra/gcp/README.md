@@ -1335,14 +1335,15 @@ window outside migration or failback.
 ### Return traffic to Cloud Run
 
 Rehearse the `return-check` sequence below in staging before production
-return. Leave the default `run.app` URL disabled, keep 100% on the named
-maintenance revision, and require a fresh Quartz check-in from the tagged
-zero-traffic revision before moving any traffic. The tag starts the
-instance because Terraform sets revision-level `min_instance_count = 1`;
-do not invoke a tag URL or enable the default URL. If the rehearsal does
-not show a check-in, confirm that the tag targets the intended revision and
-the revision still has its minimum instance configured. Keep traffic pinned
-until the rehearsal passes.
+return. Keep 100% of Cloud Run traffic on the named maintenance revision
+and keep the DC load-balancer routes in place until the tagged revision
+passes the in-VPC HTTP and Quartz checks. Use a Cloud Run image that
+includes its `K_REVISION` as `revision` in `/health`. Provision the
+`snowman-return-verification` job with `return_verification_image` set to
+an approved, digest-pinned Python 3 image with CA certificates. It uses
+the app's Direct VPC egress subnet with Private Google Access and a
+dedicated service account with service-level Cloud Run Invoker only.
+Use an approved operator with permission to execute this job with overrides.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 If the forced fence is active, keep DC routes and the API deny in place
@@ -1359,16 +1360,23 @@ the four workload IAM grants; the edge deny stays in place. Wait for IAM
 propagation. Keep Liquibase runs and client writes paused. Do not run an
 unrestricted apply until the maintenance revision has been verified.
 
-Verify Cloud Run is configured for the intended database and is healthy with
-`MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Set
-`dc_failback.route_health = false` and `dc_failback.route_api = false` and
-apply to restore public `/health` and the primary and retained API routes
-to Cloud Run. On a forced return, this apply also removes the edge deny;
-the selected Cloud Run revision must still be in maintenance. Caller
-grants can remain on the DC API backend for future failback. Confirm
-the public uptime probe reaches Cloud Run and passes. If the API routes moved,
-verify a signed-in request through the restored routes returns the Cloud Run
-maintenance response before stopping the DC app.
+Verify the Cloud Run maintenance revision targets the intended database
+and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
+DC routes in place. Before stopping DC, enable `return_api_read_only = true`
+with an interactive apply. Verify the priority-10 Cloud Run API rule is
+live: non-GET/HEAD requests receive HTTP 502. On a forced return this
+apply can replace the unconditional deny with the method-specific deny,
+but only after the maintenance revision is verified. Keep the new deny
+active through the shift and post-switch checks.
+
+The return job calls a tagged `run.app` URL; do not assume it works with
+the default URL disabled. Set `return_tag_access = "prepared"` in a
+separate interactive apply. This removes the `allUsers` invoker used by
+Cloud Run's public health route while leaving its default URL disabled.
+Verify live service IAM has no unauthenticated or broad invoker access,
+including inherited grants, and that only approved identities have
+invocation access. Keep public health routed to DC during this interval.
+Do not set `return_tag_access = "private"` until that IAM check passes.
 
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
@@ -1385,9 +1393,12 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 ```
 
 Confirm the only traffic target is the named maintenance revision at 100%,
-not a target following latest. Set `maintenance_mode = false` and
-`quartz_enabled = true` in Terraform and use an interactive apply; do
-not apply a plan that changes traffic allocation. Recheck that traffic
+not a target following latest. Set `maintenance_mode = false`,
+`quartz_enabled = true`, and `return_tag_access = "private"` in
+Terraform and use an interactive apply. This temporarily enables
+`run.app` without changing internal-and-load-balancer ingress or
+restoring the public invoker. Reject a plan that changes traffic allocation.
+Recheck that traffic
 still goes only to the maintenance revision, and that the latest created
 and latest ready revisions are the same new revision. Describe that new
 revision and check its intended app digest, `MAINTENANCE_MODE=false` and
@@ -1401,13 +1412,41 @@ gcloud run services update-traffic snowman --update-tags="return-check=${RETURN_
 ```
 
 Confirm the tag has no traffic allocation and the maintenance revision
-still has 100%. Keep the default `run.app` URL disabled and do not route
-any load-balancer hostname to the tag. Verify successful app startup and
-Quartz initialization in revision-scoped logs and confirm a fresh
-Cloud Run check-in in `QRTZ_SCHEDULER_STATE` on Cloud SQL. If any check
-fails, remove the tag, keep traffic pinned and investigate before moving it.
+still has 100%. Do not route any load-balancer hostname to the tag. Read
+`TAG_URL` from the exact `return-check` traffic target and `SERVICE_URL`
+from the live untagged service URL corresponding to that tag URL
+(the same hostname without the `return-check---` prefix).
+Confirm the tag is bound to `RETURN_REVISION`, then run:
 
-Only after those checks pass, move 100% of traffic to the verified revision
+```sh
+gcloud run jobs execute snowman-return-verification --wait \
+  --update-env-vars="TAG_URL=${TAG_URL},SERVICE_URL=${SERVICE_URL},EXPECTED_REVISION=${RETURN_REVISION}" \
+  --project=PROJECT_ID --region=REGION
+```
+
+Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
+`UP`, and the exact revision; `GET /app/info` returns HTTP 200 and the
+expected app-info JSON shape, with no redirects. Also verify startup and
+Quartz initialization in revision-scoped logs and a fresh check-in in
+Cloud SQL's `QRTZ_SCHEDULER_STATE` attributable to that revision. Verify
+in staging that a caller outside the VPC cannot invoke the direct tag or
+service URL. If any check fails, remove the tag, keep traffic pinned and
+writes frozen, and investigate.
+
+On success or failure, remove the `return-check` tag, set
+`return_tag_access = "prepared"` and apply to disable `run.app` before
+restoring any public invoker. Verify the live service has no tags and
+the default URL is disabled, then set
+`return_tag_access = "disabled"` and apply to restore the health invoker.
+After success only, set `dc_failback.route_health = false` and
+`dc_failback.route_api = false` and apply to restore the load-balancer
+routes to Cloud Run. The maintenance revision must still have 100% of
+Cloud Run traffic. Confirm the public health route and the signed-in
+maintenance response before moving Cloud Run traffic.
+
+Only after those checks pass, confirm the latest ready and latest
+created revisions still match `RETURN_REVISION`. If either changed,
+keep the maintenance pin and repeat verification. Move 100% of traffic to the verified revision
 by restoring traffic following latest. Keep CI paused so the latest ready
 revision cannot change between the verification and the switch:
 
@@ -1421,6 +1460,12 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm a single 100% traffic target following the latest ready revision
 (`latestRevision: true`), now the revision with Quartz enabled. This also
 lets later revisions, such as broker credential rotation, receive traffic.
-Verify Cloud Run health, IAP, and a signed-in read again on the new revision.
-Resume client writes and CI only after the checks pass. Restore any needed revision
-tags only after verifying which revisions they expose.
+Verify Cloud Run health reports `UP` and the exact verified revision;
+check IAP and a signed-in read again on that revision.
+Repeat the deny verification with an authenticated request using a method
+other than GET or HEAD against a harmless path. If any post-switch check
+fails, keep the rule enabled, re-pin to the maintenance revision and
+investigate. Only after all checks pass, set `return_api_read_only = false`
+and interactively apply the Cloud Run API policy change. Then resume
+client writes and CI. Restore any needed revision tags only after verifying
+which revisions they expose.

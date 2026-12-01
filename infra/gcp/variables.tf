@@ -72,6 +72,41 @@ variable "forced_failback_fence" {
   nullable    = false
 }
 
+variable "return_api_read_only" {
+  description = "Deny non-GET/HEAD requests on the Cloud Run API backend during the return from DC."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "return_verification_image" {
+  description = "A digest-pinned Python 3 image with trusted CA certificates for the optional in-VPC Cloud Run return verifier."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.return_verification_image == null || can(regex("^[^[:space:]@]+@sha256:[0-9a-f]{64}$", var.return_verification_image))
+    error_message = "The return verification image must be pinned by its sha256 digest."
+  }
+}
+
+variable "return_tag_access" {
+  description = "Temporary tag verification phase: disabled (normal public health), prepared (public invoker removed), or private (enable the run.app URL for internal verification only)."
+  type        = string
+  default     = "disabled"
+  nullable    = false
+
+  validation {
+    condition     = contains(["disabled", "prepared", "private"], var.return_tag_access)
+    error_message = "Set return_tag_access to disabled, prepared, or private."
+  }
+
+  validation {
+    condition     = var.return_tag_access == "disabled" || var.return_verification_image != null
+    error_message = "Provision the return verification job before opening tag access."
+  }
+}
+
 variable "reverse_replication_grants_verified" {
   description = "DBA attestation after revoking cloudsqlsuperuser and verifying replication-only grants. Clear after closing the direct replication window or before changing the account."
   type = object({

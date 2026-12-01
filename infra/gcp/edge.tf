@@ -45,6 +45,22 @@ resource "google_compute_security_policy" "app" {
     }
   }
 
+  dynamic "rule" {
+    for_each = each.key == "app" && var.return_api_read_only ? [1] : []
+
+    content {
+      action      = "deny(502)"
+      priority    = 10
+      description = "Keep Cloud Run API read-only while verifying the return"
+
+      match {
+        expr {
+          expression = "request.method != 'GET' && request.method != 'HEAD'"
+        }
+      }
+    }
+  }
+
   rule {
     action      = "deny(403)"
     priority    = 1000

@@ -3,7 +3,7 @@ resource "google_cloud_run_v2_service" "app" {
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   invoker_iam_disabled = false
-  default_uri_disabled = true
+  default_uri_disabled = var.return_tag_access != "private"
   provider             = google-beta
 
   lifecycle {
@@ -186,4 +186,37 @@ resource "google_cloud_run_v2_job" "liquibase" {
     google_compute_router_nat.snowman,
     google_project_iam_member.cloud_sql,
   ]
+}
+
+resource "google_cloud_run_v2_job" "return_verification" {
+  count    = var.return_verification_image == null ? 0 : 1
+  name     = "snowman-return-verification"
+  location = var.region
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      max_retries     = 0
+      timeout         = "60s"
+      service_account = google_service_account.return_verification[0].email
+
+      vpc_access {
+        egress = "ALL_TRAFFIC"
+        network_interfaces {
+          network    = google_compute_network.snowman.name
+          subnetwork = google_compute_subnetwork.run["app"].name
+        }
+      }
+
+      containers {
+        image   = var.return_verification_image
+        command = ["python3"]
+        args    = ["-c", file("${path.module}/verify-return-revision.py")]
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["run.googleapis.com"]]
 }
