@@ -825,6 +825,7 @@ pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
+`reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
 defaults). If a maintenance rollout is needed, start time-bounded snoozes
 for the Cloud Run API backend 5xx and main signed-in IAP synthetic paging
@@ -2168,11 +2169,22 @@ Retire the DC failback resources in a separate interactive apply:
    state and verify the live main API IAP and public health responses.
    Restore the two local lifecycle blocks immediately, whether the
    retirement apply succeeds or fails. Do not commit the temporary edits.
+4. Confirm the rollback window is formally closed, the DC reverse channel
+   and access are gone and cannot restart, and Cloud Run serves both API
+   and health. Clear any cutover, failback, or return fences and temporary
+   writer or tag access through their respective cleanup steps. In a
+   separate reviewed plan, set `rollback_window_open = false` and
+   `reverse_replica_retired = true` and clear
+   `cutover_reverse_replication_verified`. This permits normal Cloud Run
+   operation, including Quartz, without an attestation for a live channel.
+   Do not use retirement to bypass Quartz checks or to perform a DC
+   failback or tagged return. Reset `reverse_replica_retired = false`
+   before any new migration.
 
 Then rehearse the upgrade in staging and follow the
 [Cloud SQL in-place major upgrade procedure](https://cloud.google.com/sql/docs/mysql/upgrade-major-db-version-inplace),
 including prechecks, backup, and a maintenance window. Set
-`rollback_window_open = false` and `cloud_sql_database_version = "MYSQL_8_4"`
+`cloud_sql_database_version = "MYSQL_8_4"`
 for a separate interactive upgrade apply, not a reverse-replication saved
 plan. Verify the new version, app and Liquibase IAM database access, and
 application health after the upgrade.

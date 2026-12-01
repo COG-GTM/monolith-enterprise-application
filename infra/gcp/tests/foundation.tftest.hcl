@@ -1035,6 +1035,71 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   }
 }
 
+run "enable_cloud_run_after_reverse_replica_retirement" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    maintenance_mode        = false
+    quartz_enabled          = true
+  }
+
+  assert {
+    condition = tomap({
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["QUARTZ_ENABLED", "MAINTENANCE_MODE"], env.name)
+    }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" }) && length(google_sql_user.reverse_replication) == 0
+    error_message = "A retired replica permits normal API and Quartz operation without a reverse-replication account or verified live channel."
+  }
+}
+
+run "reject_reverse_replica_retirement_during_rollback_window" {
+  command = plan
+
+  variables {
+    reverse_replica_retired = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_replication_account" {
+  command = plan
+
+  variables {
+    rollback_window_open     = false
+    reverse_replica_retired  = true
+    reverse_replication_host = "10.80.0.15"
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_failback_fence" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    forced_failback_fence   = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "reject_reverse_replica_retirement_with_return_fence" {
+  command = plan
+
+  variables {
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    return_api_read_only    = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
   command = plan
 
