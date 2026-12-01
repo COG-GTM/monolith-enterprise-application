@@ -319,6 +319,14 @@ all Cloud Run services. Do not grant organization policy access to CI.
    wrong-audience JWTs cannot write to protected routes. Stop and drain
    legacy writes before allowing writes on the hardened app sharing its
    database. Do not reopen the legacy listener as a fallback.
+   Before freezing writes, verify #86 has provisioned a separate
+   `snowman-liquibase-status` job fixed to `status --verbose`. Verify
+   that the approved cutover operator can run that job without overrides
+   using job-scoped `run.jobs.run`, can monitor its executions and read
+   its logs, and has neither effective `run.jobs.runWithOverrides` nor
+   execution access on the update job. Stop before freezing if the job
+   is missing or these permissions do not match. [#86's foundation README](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#L1123)
+   still documents a status override on the update job; do not use it.
    Before freezing writes, run `liquibase status --verbose` from the exact
    staging-published Liquibase digest for this dispatch against a staging or
    DC-snapshot copy containing DC's
@@ -541,14 +549,9 @@ all Cloud Run services. Do not grant organization policy access to CI.
    status job for `$target_image@$DIGEST` for the check, not the copy
    tag; if both environments share the repository, use the existing
    digest reference. Record the production digest reference with approval.
-   Stop before production approval until #86 provides a separate
-   `snowman-liquibase-status` job fixed to `status --verbose` against the
-   promoted database and removes the operator's `run.jobs.runWithOverrides`
-   grant. Verify its configured command, database target and pinned digest.
-   The approved cutover operator needs only job-scoped `run.jobs.run`
-   on the status job and access to monitor its executions and read its
-   logs. Run it without overrides. Do not give the operator execution access
-   to the update job; only production CI runs the fixed `update` after
+   Verify the preflighted status job still uses the fixed command and
+   now targets the promoted database with the pinned digest. Run it
+   without overrides. Only production CI runs the fixed `update` after
    approval. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
