@@ -260,10 +260,11 @@ DNS/TLS, app, database and Slack destination are ready:
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
    Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
-   the DC listener serving public health with Quartz disabled, and keep
-   Cloud Run traffic pinned to maintenance while the in-VPC verification
-   job checks the private zero-traffic tag and
-   operators confirm a fresh Quartz check-in. Remove the tag and disable
+   DC read-only and its listener serving public health with Quartz disabled.
+   Keep Cloud Run traffic pinned to maintenance while following that procedure
+   to check the tag mapping and resolved image digest, run the in-VPC job
+   with its Terraform-configured inputs and no execution overrides, and
+   confirm a fresh Quartz check-in. Remove the tag and disable
    the default URL before restoring Cloud Run routes. Keep public uptime
    active and, if configured, require a fresh main-host probe pass on the
    verified revision at 100% traffic before lifting the temporary write deny.

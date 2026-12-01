@@ -177,12 +177,13 @@ policies, and the main signed-in probe policy if configured, using the
 `maintenance_snooze_policy_names` Terraform
 output. After moving public health and then the API routes, require HTTP 200
 and valid app-info JSON on a direct signed-in read at the main hostname as
-an ordinary API caller, plus a fresh passing result from the paging monitor, if configured,
-against the primary hostname now served by DC. On the
+an ordinary API caller, plus a fresh passing result against the primary
+hostname now served by DC if the paging monitor is configured. On the
 [return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
 keep Cloud Run traffic pinned to maintenance and keep the DC listener
-serving public traffic on a Quartz-disabled instance while the in-VPC job
-verifies the private zero-traffic revision and operators check Quartz.
+serving public traffic on a read-only, Quartz-disabled instance. The
+return procedure verifies the tag mapping and image digest separately from
+the in-VPC job's HTTP checks. Neither replaces the Quartz check.
 Public uptime and the main-host probe continue checking DC
 until the routes move; the probe can then report the expected maintenance
 503 under the time-boxed snooze. The outage fence returns HTTP 502 to the
