@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import tempfile
@@ -139,29 +140,49 @@ class CloudRunPreflightTest(unittest.TestCase):
                         result = check_jobs(*jobs)
                         self.assertEqual((result.returncode, result.stdout), (1, "false\n"), result.stderr)
 
-    def test_verifier_script_hash_requires_exact_health_revision(self):
+    def check_verifier_script(self, script):
         root = Path(__file__).resolve().parents[3]
+        identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+        container = {
+            "image": "verifier@" + VERIFIER_DIGEST, "command": ["python3"], "args": ["-c", script],
+            "env": [{"name": name, "value": val} for name, val in (
+                ("EXPECTED_REVISION", "snowman-return"), ("SERVICE_URL", "https://snowman-example.run.app"),
+                ("TAG_URL", "https://return-check---snowman-example.run.app"))],
+        }
+        result = subprocess.run(
+            ["bash", str(root / "scripts/cloud-run-check-verifier.sh"), VERIFIER_DIGEST, identity],
+            input=json.dumps({"serviceAccount": identity, "containers": [container]}),
+            capture_output=True, text=True,
+        )
+        return result, container
+
+    def test_verifier_script_hash_requires_exact_health_revision(self):
         fixtures = Path(__file__).parent / "fixtures"
         status_only = (fixtures / "verify-return-revision-a3d4f710.py").read_bytes().decode("utf-8")
         exact_revision = (fixtures / "verify-return-revision-7d5618b5.py").read_bytes().decode("utf-8")
-        identity = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
         for script, expected in ((status_only, 1), (exact_revision, 0)):
             with self.subTest(expected=expected):
-                task = {"serviceAccount": identity, "containers": [{
-                    "image": "verifier@" + VERIFIER_DIGEST, "command": ["python3"], "args": ["-c", script],
-                    "env": [{"name": name, "value": val} for name, val in (
-                        ("EXPECTED_REVISION", "snowman-return"), ("SERVICE_URL", "https://snowman-example.run.app"),
-                        ("TAG_URL", "https://return-check---snowman-example.run.app"))],
-                }]}
-                result = subprocess.run(
-                    ["bash", str(root / "scripts/cloud-run-check-verifier.sh"), VERIFIER_DIGEST, identity],
-                    input=json.dumps(task), capture_output=True, text=True,
-                )
+                result, container = self.check_verifier_script(script)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn("The status-only verifier is not accepted.", result.stderr)
                 else:
-                    self.assertEqual(json.loads(result.stdout), task["containers"][0])
+                    self.assertEqual(json.loads(result.stdout), container)
+
+    def test_terraform_verifier_source_matches_pinned_hash_and_fixture(self):
+        root = Path(__file__).resolve().parents[3]
+        run_tf = root / "infra/gcp/run.tf"
+        job = re.search(r'^resource "google_cloud_run_v2_job" "return_verification" \{\n(.*?)^\}',
+                        run_tf.read_text(), re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(job, "run.tf must define the return_verification job")
+        args = re.search(r'^\s*args\s*=\s*\[\s*"-c"\s*,\s*file\("\$\{path\.module\}/([^"\n]+)"\)\s*\]\s*$',
+                         job[1], re.MULTILINE)
+        self.assertIsNotNone(args, "return_verification must load its -c source from a module file")
+        source = (run_tf.parent / args[1]).read_bytes()
+        result, _ = self.check_verifier_script(source.decode("utf-8"))
+        self.assertEqual(result.returncode, 0, f"Terraform verifier {args[1]}: {result.stderr}")
+        fixture = Path(__file__).parent / "fixtures/verify-return-revision-7d5618b5.py"
+        self.assertEqual(source, fixture.read_bytes(), "Terraform verifier and exact-revision fixture differ")
 
     def workflow_script(self, step_name, filename="cloud-run-deploy.yml"):
         root = Path(__file__).resolve().parents[3]
