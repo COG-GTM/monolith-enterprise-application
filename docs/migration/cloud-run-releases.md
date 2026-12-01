@@ -209,7 +209,23 @@ required ingress through GCP policy.
    so subsequent Terraform revisions can receive traffic. If the tested revision
    is no longer the latest ready revision, the release fails and leaves traffic
    pinned. Avoid concurrent Terraform applies during releases.
-   Before changing production routing, follow [#86's cutover checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance):
+   While writes are still frozen after promotion, follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/b213be8fdbaf3f539439eb12fdcf205fd6f4ca0d/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Create the built-in `snowman_reverse_replica` user. A DBA must revoke
+   `cloudsqlsuperuser`, verify only the required replication privileges
+   remain, and record the host and current password version in
+   `reverse_replication_grants_verified` before the separate database-only
+   apply with `require_cloud_sql_connector = false`. Use #86's refreshed
+   saved-plan credential gate. On an existing instance, it rejects replication
+   account and secret-version changes unless connector enforcement is required
+   before and after the apply. #86 provisions the password through write-only
+   inputs without storing new passwords in Terraform state.
+   After the restart and connector check, start the reverse channel from
+   the verified Cloud SQL GTID set. The DC replica must trust the shared
+   Google-managed Cloud SQL CA bundle and use the instance's private
+   `*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
+   Verify the channel is running before switching DNS or allowing Cloud Run
+   to take writes.
+   Before changing production routing, follow #86's cutover checks:
    deploy the hardened pre-cutover DC build with `IAP_AUDIENCE` set to the
    exact production foundation output `terraform output -raw dc_app_iap_audience`.
    Before retiring direct readers, require a signed-in `GET /user/{id}`
@@ -276,23 +292,11 @@ keeps health available but returns HTTP 503 for ordinary API requests. Wait
 for in-flight writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
 
-Follow [#86's reverse-replication setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/53a2d200c84253b6448a70404fdbf085c6992d03/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance)
-to create the built-in `snowman_reverse_replica` user after promotion. A DBA
-must revoke `cloudsqlsuperuser`, verify only the required replication
-privileges remain, and record the host and current password version in
-`reverse_replication_grants_verified` before the separate database-only
-apply with `require_cloud_sql_connector = false`. Use #86's refreshed
-saved-plan credential gate: on an existing instance, replication account and secret-version changes
-are blocked unless connector enforcement is required before and after the
-apply. After the restart and connector check, start the reverse channel
-from the verified Cloud SQL GTID set. The DC replica must trust the shared
-Google-managed Cloud SQL CA bundle and use the instance's private
-`*.sql-psa.goog` DNS name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`.
-#86 provisions the password through write-only inputs without storing
-new passwords in Terraform state. Verify any in-flight Liquibase executions
-have finished before recording the final Cloud SQL GTID set and
-confirm DC has applied it. Before allowing writes on DC, follow #95's failback procedure
-to drop DC MySQL's replication channel from Cloud SQL (`RESET REPLICA ALL`).
+Use the reverse-replication channel established at cutover. Verify any
+in-flight Liquibase executions have finished before recording the final
+Cloud SQL GTID set and confirm DC has applied it. Before allowing writes
+on DC, follow #95's failback procedure to drop DC MySQL's replication channel
+from Cloud SQL (`RESET REPLICA ALL`).
 Reopen the DC app with `MAINTENANCE_MODE=false` and
 `USER_OWNERSHIP_ENFORCED=true`. Keep Cloud Run in maintenance during the switch.
 Before enabling either DC route, verify the private listener directly from
