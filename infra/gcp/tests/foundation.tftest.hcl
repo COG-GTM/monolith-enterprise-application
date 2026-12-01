@@ -3505,6 +3505,18 @@ run "fence_predns_and_primary_for_return" {
     values          = { generated_id = 987654325 }
   }
 
+  override_resource {
+    target          = google_compute_security_policy.app["app"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["predns"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-predns" }
+  }
+
   assert {
     condition = alltrue([
       for key in ["app", "predns"] :
