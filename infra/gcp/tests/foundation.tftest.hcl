@@ -7,6 +7,7 @@ variables {
   liquibase_image            = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
   domain                     = "snowman.example.org"
   iap_access_members         = ["group:snowman@example.org"]
+  iap_audience               = "/projects/123456789012/global/backendServices/987654321"
   jms_broker_url             = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&maxReconnectAttempts=3"
   client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
@@ -100,6 +101,14 @@ run "protected_foundation" {
       env.value if env.name == "CLIENT_SYSTEM_PROJECTS_URL"
     ]) == var.client_system_projects_url
     error_message = "The Cloud Run service must receive the configured client-system projects URL template."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+      env.value if env.name == "IAP_AUDIENCE"
+    ]) == var.iap_audience
+    error_message = "The Cloud Run service must receive the configured IAP backend audience."
   }
 
   assert {
@@ -216,6 +225,7 @@ run "bootstrap_dms_without_app_inputs" {
 
   variables {
     app_image                  = null
+    iap_audience               = null
     liquibase_image            = null
     broker_secret_versions     = null
     jms_broker_url             = null
@@ -308,6 +318,7 @@ run "reconcile_dms_backups_without_app_inputs" {
 
   variables {
     app_image                  = null
+    iap_audience               = null
     liquibase_image            = null
     broker_secret_versions     = null
     jms_broker_url             = null
@@ -697,6 +708,49 @@ run "reject_backend_5xx_duration_above_limit" {
   expect_failures = [var.app_backend_5xx_duration_seconds]
 }
 
+run "bootstrap_iap_backend_before_its_audience_is_known" {
+  command = plan
+
+  plan_options {
+    target = [google_compute_backend_service.app]
+  }
+
+  variables {
+    iap_audience = "/projects/0/global/backendServices/0"
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.app.iap[0].enabled &&
+      one([
+        for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
+        env.value if env.name == "IAP_AUDIENCE"
+      ]) == "/projects/0/global/backendServices/0"
+    )
+    error_message = "The targeted bootstrap must plan the IAP backend and app with a nonmatching temporary audience."
+  }
+}
+
+run "reject_iap_audience_with_backend_name" {
+  command = plan
+
+  variables {
+    iap_audience = "/projects/123456789012/global/backendServices/snowman"
+  }
+
+  expect_failures = [var.iap_audience]
+}
+
+run "reject_app_without_iap_audience" {
+  command = plan
+
+  variables {
+    iap_audience = null
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
 run "reject_public_iap_grant" {
   command = plan
 
@@ -736,6 +790,7 @@ run "bootstrap_without_broker_secret_versions" {
   }
 
   variables {
+    iap_audience               = null
     broker_secret_versions     = null
     jms_broker_url             = null
     client_system_projects_url = null

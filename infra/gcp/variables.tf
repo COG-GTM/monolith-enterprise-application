@@ -158,6 +158,17 @@ variable "client_system_projects_url" {
   }
 }
 
+variable "iap_audience" {
+  description = "IAP assertion audience for the global API backend service. Required to deploy the Cloud Run service."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.iap_audience == null || can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", var.iap_audience))
+    error_message = "iap_audience must be /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID with numeric IDs."
+  }
+}
+
 variable "domain" {
   description = "Public DNS hostname for the HTTPS load balancer's Google-managed certificate."
   type        = string

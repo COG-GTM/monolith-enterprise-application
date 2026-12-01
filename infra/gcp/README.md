@@ -57,6 +57,12 @@ or test real service behavior.
   `https://client-system.example.org/client-system/client/{clientId}/projects`).
   The path or query must contain the literal `{clientId}` placeholder. HTTP is
   permitted only on loopback and is not supported for the DC rollout.
+  Set `iap_audience` to the IAP-protected API backend's
+  `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` path.
+  Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification. Use
+  the numeric project number and backend ID, not an OAuth client ID or a
+  backend name. DMS and staging bootstrap plans that omit the app do not
+  need this input.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
@@ -125,7 +131,25 @@ or test real service behavior.
   After revocation, roll back the image by deploying it with the current pair
   instead of routing traffic to the old revision.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
-  and IAP access before admitting traffic. The load balancer uses Google's managed
+  and IAP access before admitting traffic. If the API backend does not yet exist,
+  its numeric ID is unavailable until it is created. Keep DNS unpublished,
+  temporarily set `iap_audience = "/projects/0/global/backendServices/0"` and
+  plan and apply with `-target=google_compute_backend_service.app`. This creates
+  the app and API backend without publishing the load balancer frontend. The
+  temporary audience matches no real IAP assertion, so app routes that verify
+  assertions fail closed.
+
+  Use these commands to obtain the real components:
+
+  ```sh
+  gcloud projects describe PROJECT_ID --format='value(projectNumber)'
+  gcloud compute backend-services describe snowman --global --project=PROJECT_ID \
+    --format='value(id)'
+  ```
+
+  Replace the temporary audience, review and apply a full plan, then verify
+  IAP access before admitting traffic. Recheck the audience after any backend
+  replacement. The load balancer uses Google's managed
   OAuth client for internal users. Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
@@ -254,7 +278,8 @@ before starting DMS. Do not run a full apply during migration.
    use a fresh token from `gcloud sql generate-login-token` as the MySQL password.
 3. Set `enable_liquibase_job=true` and plan and apply only
    `google_cloud_run_v2_job.liquibase`. Execute `snowman-liquibase` and confirm it succeeds.
-4. Review and apply a full plan without targets, then verify VPN, DNS, HTTPS and IAP.
+4. Follow the IAP audience setup above, review and apply a full plan without
+   targets, then verify VPN, DNS, HTTPS and IAP.
    Do not run these staging bootstrap steps against the reserved DMS destination.
 
 ### Fail back the uptime check

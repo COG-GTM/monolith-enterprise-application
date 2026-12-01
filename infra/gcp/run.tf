@@ -26,6 +26,11 @@ resource "google_cloud_run_v2_service" "app" {
       condition     = var.client_system_projects_url != null
       error_message = "Set client_system_projects_url before deploying the service."
     }
+
+    precondition {
+      condition     = var.iap_audience != null
+      error_message = "Set iap_audience before deploying the service."
+    }
   }
 
   template {
@@ -79,6 +84,11 @@ resource "google_cloud_run_v2_service" "app" {
       env {
         name  = "CLIENT_SYSTEM_PROJECTS_URL"
         value = var.client_system_projects_url
+      }
+
+      env {
+        name  = "IAP_AUDIENCE"
+        value = var.iap_audience
       }
 
       dynamic "env" {
