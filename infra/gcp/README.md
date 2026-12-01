@@ -366,7 +366,8 @@ but does not register IAM database users on the instance. Only after promotion,
 register them with the post-promotion Terraform apply above, then apply the
 MySQL grants before testing workload logins or running Liquibase.
 Verify the VPN and routes in both directions before starting DMS. Confirm
-the destination runs MySQL 8.0.30 or later and uses Terraform's
+the destination and DC run the same MySQL 8.0 line, and that the
+destination runs at least 8.0.30 and uses Terraform's
 `GOOGLE_MANAGED_CAS_CA` server CA mode. Do not run a full apply during migration.
 
 ### Before cutover to the promoted Cloud SQL instance
@@ -467,10 +468,13 @@ replication channel connects directly over private networking, not through a
 Cloud SQL connector.
 
 Before configuring reverse replication, run `SELECT VERSION();` on both
-the promoted Cloud SQL source and the DC replica. Compare the numeric
-MySQL major, minor, and patch components, not the version strings or
-vendor suffixes. Stop if DC is older than Cloud SQL or if the version pair
-is not replication-compatible. Rehearse the exact pair in staging.
+the promoted Cloud SQL source and the DC replica. Both must be on the
+MySQL 8.0 minor line throughout the rollback window. Compare the numeric
+major, minor, and patch components, not the version strings or vendor
+suffixes. Stop if either is outside 8.0, if DC's patch is older than
+Cloud SQL's, or if the version pair is not replication-compatible.
+Rehearse the exact pair in staging and recheck versions after maintenance
+that can change the Cloud SQL patch level.
 
 Use a refreshed saved plan **only** for the targeted reverse-replication
 database steps below, including recovery. Target only the replica account,
@@ -1156,6 +1160,34 @@ traffic switch to provision the verification hostname.
    plan to remove the reverse-replication user and secret and clear the
    attestation. Keep Cloud Run in maintenance and Cloud SQL Liquibase runs
    paused while DC is authoritative.
+
+### Upgrade to MySQL 8.4 LTS after the rollback window
+
+Keep `cloud_sql_database_version = "MYSQL_8_0"` and
+`rollback_window_open = true` throughout the rollback window, including
+when no reverse-replication account is configured yet. Terraform blocks
+`MYSQL_8_4` while the window is open or either DC failback or reverse
+replication is configured. It does not inspect DC's live MySQL version.
+
+After formally closing the rollback window, confirm Cloud SQL remains
+authoritative and API and health routes point to Cloud Run. Stop and
+remove the DC reverse-replication channel. If connector enforcement was
+relaxed, restore it in a database-only maintenance apply and verify that
+Cloud SQL recovers; the SSL mode change can restart the active database.
+Then remove the replication account and secret by clearing
+`reverse_replication_host` and `reverse_replication_grants_verified`, and
+revoke the replica certificate. Remove the DC failback resources
+(`dc_failback = null`) in a separate interactive apply and confirm no
+failback or reverse-replication resources remain. Keep Cloud SQL on 8.0
+through cleanup.
+
+Then rehearse the upgrade in staging and follow the
+[Cloud SQL in-place major upgrade procedure](https://cloud.google.com/sql/docs/mysql/upgrade-major-db-version-inplace),
+including prechecks, backup, and a maintenance window. Set
+`rollback_window_open = false` and `cloud_sql_database_version = "MYSQL_8_4"`
+for a separate interactive upgrade apply, not a reverse-replication saved
+plan. Verify the new version, app and Liquibase IAM database access, and
+application health after the upgrade.
 
 ### Rotate the Cloud SQL shared-CA server certificate
 

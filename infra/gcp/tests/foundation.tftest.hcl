@@ -609,13 +609,66 @@ run "allow_direct_tls_for_dc_reverse_replication" {
 
   assert {
     condition = (
+      google_sql_database_instance.snowman.database_version == "MYSQL_8_0" &&
       google_sql_database_instance.snowman.settings[0].connector_enforcement == "NOT_REQUIRED" &&
       !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
       google_sql_database_instance.snowman.settings[0].ip_configuration[0].server_ca_mode == "GOOGLE_MANAGED_CAS_CA" &&
       google_sql_database_instance.snowman.settings[0].ip_configuration[0].ssl_mode == "TRUSTED_CLIENT_CERTIFICATE_REQUIRED" &&
       one(google_sql_database_instance.snowman.settings[0].ip_configuration[0].authorized_networks).value == "100.64.10.20/32"
     )
-    error_message = "Reverse replication must use the shared CA for PSA DNS identity verification and require a trusted client certificate over private TLS."
+    error_message = "Reverse replication must stay on MySQL 8.0, use the shared CA for PSA DNS identity verification, and require a trusted client certificate over private TLS."
+  }
+}
+
+run "reject_mysql_84_during_rollback_window" {
+  command = plan
+
+  variables {
+    cloud_sql_database_version = "MYSQL_8_4"
+  }
+
+  expect_failures = [var.cloud_sql_database_version]
+}
+
+run "reject_mysql_84_with_dc_failback_configured" {
+  command = plan
+
+  variables {
+    cloud_sql_database_version = "MYSQL_8_4"
+    rollback_window_open       = false
+    dc_failback = {
+      ip_address = "10.80.2.25"
+      port       = 8090
+      zone       = "us-central1-a"
+    }
+  }
+
+  expect_failures = [var.cloud_sql_database_version]
+}
+
+run "reject_mysql_84_with_reverse_replication_configured" {
+  command = plan
+
+  variables {
+    cloud_sql_database_version = "MYSQL_8_4"
+    rollback_window_open       = false
+    reverse_replication_host   = "10.80.0.15"
+  }
+
+  expect_failures = [var.cloud_sql_database_version]
+}
+
+run "allow_mysql_84_after_rollback_cleanup" {
+  command = plan
+
+  variables {
+    cloud_sql_database_version = "MYSQL_8_4"
+    rollback_window_open       = false
+  }
+
+  assert {
+    condition     = google_sql_database_instance.snowman.database_version == "MYSQL_8_4"
+    error_message = "Cloud SQL must accept MySQL 8.4 LTS only after the rollback window is closed and failback and reverse replication are removed."
   }
 }
 

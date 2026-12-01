@@ -16,6 +16,34 @@ variable "register_iam_db_users" {
   nullable    = false
 }
 
+variable "rollback_window_open" {
+  description = "Keep true until the migration rollback window is formally closed, even before DC failback or reverse replication is configured."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "cloud_sql_database_version" {
+  description = "Cloud SQL MySQL version. Stay on the DC's MySQL 8.0 line until the rollback window is closed and DC failback and reverse replication are removed."
+  type        = string
+  default     = "MYSQL_8_0"
+  nullable    = false
+
+  validation {
+    condition     = contains(["MYSQL_8_0", "MYSQL_8_4"], var.cloud_sql_database_version)
+    error_message = "Set cloud_sql_database_version to MYSQL_8_0 or MYSQL_8_4."
+  }
+
+  validation {
+    condition = var.cloud_sql_database_version == "MYSQL_8_0" || (
+      !var.rollback_window_open &&
+      var.dc_failback == null &&
+      var.reverse_replication_host == null
+    )
+    error_message = "Cloud SQL must stay on MYSQL_8_0 while the rollback window is open or DC failback or reverse replication is configured."
+  }
+}
+
 variable "require_cloud_sql_connector" {
   description = "Require Cloud SQL connectors. Disable only while the DC MySQL external replica needs a direct TLS connection during the failback window."
   type        = bool
