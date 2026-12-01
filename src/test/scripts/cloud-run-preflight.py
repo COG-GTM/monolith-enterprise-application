@@ -204,6 +204,36 @@ class CloudRunPreflightTest(unittest.TestCase):
                                             event=event, target=target)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_bootstrap_exception_requires_the_exact_image_on_the_sole_serving_revision(self):
+        bootstrap = ("us-docker.pkg.dev/cloudrun/container/hello@"
+                     "sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63")
+        script = self.workflow_script("Check production health routes to Cloud Run before migration")
+        mock = """gcloud() {
+          case "$1 $2 $3" in
+            "run services describe") printf '%s\\n' "$MOCK_SERVICE" ;;
+            "run revisions describe")
+              [[ "$4" == bootstrap ]] || return 1
+              printf '%s\\n' "$MOCK_IMAGE" ;;
+            *) return 1 ;;
+          esac
+        }
+        curl() { printf '%s' 404; }
+        """
+        for image, status, expected in ((bootstrap, 100, 0), (bootstrap, 50, 1),
+                                        (bootstrap.replace("3507", "4507"), 100, 1)):
+            traffic = [{"revisionName": "bootstrap", "percent": status},
+                       {"revisionName": "other", "percent": 100 - status}]
+            with self.subTest(image=image, status=status):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "MOCK_IMAGE": image,
+                         "MOCK_SERVICE": json.dumps({"status": {"traffic": traffic}})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 0:
+                    self.assertIn("sole serving revision is #86's bootstrap image", result.stdout)
+
     def test_return_deploy_and_ready_check_cannot_move_traffic(self):
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()

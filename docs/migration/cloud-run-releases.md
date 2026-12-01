@@ -167,7 +167,9 @@ required ingress through GCP policy.
    Before the production Liquibase job can run, HTTPS `/health` at
    `HEALTH_HOST` must identify a revision currently serving traffic on the
    Cloud Run service. Either HTTP 200/UP or HTTP 503/DOWN from that revision
-   proves routing; the post-rollout check still requires HTTP 200/UP from
+   proves routing. If the sole serving revision uses #86's exact digest-pinned
+   bootstrap image, the workflow logs that it cannot check a Snowman revision
+   before migration. The post-rollout check still requires HTTP 200/UP from
    the newly deployed revision.
    Production must match both staging digests before making any Cloud Run
    changes. For the first production cutover, run the checks below.
