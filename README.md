@@ -173,8 +173,8 @@ to be dedicated to Snowman, in foreign-key dependency order.
 
 Client-system lookups have a six-second total HTTP budget, including backoff.
 The connect timeout applies when establishing a new connection. The read timeout
-limits receiving a response body after the headers arrive; the total budget also
-bounds waiting for headers.
+limits each wait for response headers and, separately, each read of the response
+body. Both phases must also fit within the total budget.
 
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the

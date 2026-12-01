@@ -98,6 +98,23 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void retriesWhenAnAttemptNeverReceivesHeaders() {
+        Client client = getClient();
+        ReflectionTestUtils.setField(classUnderTest, "readTimeoutMs", 20L);
+        Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+        CompletableFuture<HttpResponse<String>> stalled = new CompletableFuture<>();
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenReturn(stalled)
+            .thenAnswer(invocation -> response(200, "{\"project\":[{\"projectId\":42}]}"));
+
+        Client enriched = classUnderTest.getClient(client.getId());
+
+        assertTrue(stalled.isCancelled());
+        assertEquals(42, enriched.getProjects().iterator().next().getId());
+        Mockito.verify(clientSystemHttpClient, times(2)).sendAsync(any(HttpRequest.class), any());
+    }
+
+    @Test
     public void cancelsEachStalledBodyAfterHeadersArrive() {
         Client client = getClient();
         ReflectionTestUtils.setField(classUnderTest, "readTimeoutMs", 20L);

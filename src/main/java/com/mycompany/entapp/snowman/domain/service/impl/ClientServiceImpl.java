@@ -84,6 +84,7 @@ public class ClientServiceImpl implements ClientService {
             if (remaining <= 0) {
                 break;
             }
+            long attemptStarted = System.nanoTime();
             CompletableFuture<ResponseHeaders> headers = new CompletableFuture<>();
             CompletableFuture<HttpResponse<String>> responseFuture = clientSystemHttpClient.sendAsync(request, response -> {
                 headers.complete(new ResponseHeaders(response.statusCode(), System.nanoTime()));
@@ -93,20 +94,16 @@ public class ClientServiceImpl implements ClientService {
             });
             try {
                 CompletableFuture.anyOf(headers, responseFuture)
-                    .get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                    .get(remainingReadNanos(attemptStarted, deadline), TimeUnit.NANOSECONDS);
                 ResponseHeaders received = headers.getNow(null);
                 int status;
                 if (received != null && received.status() != HttpStatus.OK.value()) {
                     status = received.status();
                     responseFuture.cancel(true);
                 } else {
-                    long bodyDeadline = deadline;
-                    if (received != null && readTimeoutMs > 0) {
-                        bodyDeadline = received.receivedAt() + Math.min(deadline - received.receivedAt(),
-                            TimeUnit.MILLISECONDS.toNanos(readTimeoutMs));
-                    }
                     HttpResponse<String> response = responseFuture.get(
-                        Math.max(0, bodyDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                        remainingReadNanos(received == null ? attemptStarted : received.receivedAt(), deadline),
+                        TimeUnit.NANOSECONDS);
                     status = response.statusCode();
                     if (status == HttpStatus.OK.value()) {
                         return response.body();
@@ -138,6 +135,15 @@ public class ClientServiceImpl implements ClientService {
             }
         }
         return null;
+    }
+
+    private long remainingReadNanos(long phaseStarted, long deadline) {
+        long now = System.nanoTime();
+        long remaining = deadline - now;
+        if (readTimeoutMs > 0) {
+            remaining = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(readTimeoutMs) - (now - phaseStarted));
+        }
+        return Math.max(0, remaining);
     }
 
     private record ResponseHeaders(int status, long receivedAt) {
