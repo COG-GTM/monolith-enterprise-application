@@ -23,10 +23,11 @@ counters and a Cloud Monitoring dashboard to assist
 triage. When a programmatic OAuth client is configured, a Cloud Monitoring
 synthetic monitor also checks a signed-in read through IAP. The Cloud Run
 function mints a Google-signed OIDC ID token from the metadata server using its
-dedicated runtime identity supplied through the foundation's
+dedicated same-project runtime identity supplied through the foundation's
 `iap_synthetic_probe_service_account_email` input, and the foundation's
 `iap_programmatic_client_id` output as the audience. Foundation grants the
-identity access to the main IAP backend.
+identity access to the main IAP backend and the optional DC verification
+backend. The monitor continues to target the main API hostname.
 Native uptime-check OIDC cannot specify this audience.
 
 ## Alternatives considered
@@ -90,7 +91,8 @@ Existing log classification, region, encryption, audit settings and access to
 Cloud Monitoring and Logging are inherited from the migration. Terraform stores
 channel IDs, not credentials. Notifications carry service identifiers and triage
 steps, not request bodies or client data. The dedicated probe identity has
-one backend-scoped IAP grant; no new public path, log export or retention policy
+backend-scoped IAP grants on the main API and, when configured, DC verification
+backends; no new public path, log export or retention policy
 is introduced. Access to staging Slack and bot
 configuration needs confirmation before enabling delivery.
 

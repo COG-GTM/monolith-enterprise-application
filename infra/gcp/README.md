@@ -72,16 +72,13 @@ Run function uses its dedicated service account to obtain a Google-signed OIDC
 ID token from the metadata server with the same OAuth client ID exported by
 the foundation. It sends the token on HTTPS `GET /app/info` through the main
 IAP-protected backend and checks for a 200 application-info response without
-following redirects. Foundation grants the configured account IAP access to
-the main API backend only; do not add it to `iap_access_members`. There
-is no service account key or OAuth client secret. The Terraform
+following redirects. The runtime account must belong to `project_id`.
+The foundation grants it IAP access on the main API backend and, when
+enabled, the separate DC verification backend. Do not add it to either
+`iap_access_members` or `dc_verification_iap_members`. There is no service
+account key or OAuth client secret. The Terraform
 provisioning identity needs permission to deploy the function and act as its
-runtime and build service accounts. Prefer a probe runtime account in the
-function's project. To attach an account from another project, the account's
-project must not enforce `constraints/iam.disableCrossProjectServiceAccountUsage`;
-also grant the required cross-project service-agent permissions as described in
-[Cloud Run service identity](https://cloud.google.com/run/docs/configuring/services/service-identity#cross-project).
-Terraform does not change that organization policy. Without both inputs, only the existing
+runtime and build service accounts. Without both inputs, only the existing
 `/health` probe runs. Native uptime-check OIDC cannot set this custom audience.
 
 The signed-in read alert uses the existing notification channels. Compare it
@@ -101,9 +98,10 @@ The separate DC IAP verification backend is also outside the SLOs and burn
 alerts. The main API stays on Cloud Run during health-only failback. If a
 later cutback sends API traffic to a DC backend, those requests do not count;
 the absence of a Cloud Run API burn alert is not evidence of DC health. Before
-that separate switch, grant the synthetic probe account access on the new API
-backend and confirm its signed-in read there. The health-only switch does not
-require any change to the probe's IAP grant.
+that separate switch, verify the synthetic probe has IAP access on the target
+backend and confirm its signed-in read there. The DC verification grant does
+not change where the monitor sends requests. The health-only switch does not
+require any change to the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
@@ -378,9 +376,11 @@ DNS/TLS, app, database and Slack destination are ready:
   Add authorized service callers as `serviceAccount:EMAIL` in `iap_access_members`.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
-  email. Terraform grants that account `roles/iap.httpsResourceAccessor`
-  separately on the main API backend only. The DC verification caller still
-  needs its own explicit grant through `dc_verification_iap_members`.
+  email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
+  Terraform grants that account `roles/iap.httpsResourceAccessor`
+  separately on the main API backend and, when enabled, on the DC verification
+  backend. The monitor still calls the main API hostname. Do not add the probe
+  account to either backend's caller list.
   Callers use the `iap_programmatic_client_id` output as the audience of their
   Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
   backend-service audience used in the separate assertion that IAP sends to
@@ -629,9 +629,11 @@ traffic switch to provision the verification hostname.
    when enabled it can reach only `GET /user/{numeric userId}` and that exact
    POST on the separate IAP-protected DC backend when explicitly enabled.
    Set `dc_verification_iap_members` to the migration operators' user or group
-   principals and explicitly include the failback test caller as
+   principals and explicitly include any separate failback test caller as
    `serviceAccount:EMAIL`; the application IAP allowlist does not grant
-   access here. Set the shared `iap_programmatic_client_id` and
+   access here. The synthetic probe receives its own grant from
+   `iap_synthetic_probe_service_account_email` and does not replace the
+   migration-operator list. Set the shared `iap_programmatic_client_id` and
    `manage_dc_iap_settings = true` after reviewing the DC backend's existing
    settings. Terraform also requires `manage_app_iap_settings = true` for
    this shared client. If the main API backend does not already register it,
@@ -705,16 +707,28 @@ traffic switch to provision the verification hostname.
      every older revision. Use `run.googleapis.com/container/instance_count`
      for the project, region and `snowman` service, grouped by revision.
      Allow for monitoring lag and use data sampled after the traffic shift.
-   - On Cloud SQL, confirm `QRTZ_FIRED_TRIGGERS` has no rows for Cloud Run
-     scheduler instances (`INSTANCE_NAME`). Also check the Cloud Run app
-     logs for no new `ReportingSnapshotJob` starts after the drain. The app
-     caps its shutdown wait at 8.5 seconds; that is not proof that an in-flight
-     job completed. Wait for the database and telemetry checks to pass even
-     after the cap has elapsed. Quartz cannot coordinate across Cloud SQL
-     and DC MySQL.
+   - Check the Cloud Run app logs for no new `ReportingSnapshotJob` starts
+     after the drain. The app caps its shutdown wait at 8.5 seconds; elapsed
+     time alone is not proof that the instances stopped or their jobs ended.
+     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` and record the
+     `INSTANCE_NAME` and trigger key (`SCHED_NAME`, `TRIGGER_NAME`,
+     `TRIGGER_GROUP`) for any remaining Cloud Run rows. A row from a
+     confirmed stopped instance is stranded, not a live execution, and
+     does not block DC startup. If the owner is still running or cannot be
+     confirmed stopped, do not proceed. Quartz cannot coordinate across
+     Cloud SQL and DC MySQL.
 
 5. Verify DC MySQL has executed Cloud SQL's final GTID before making it
    writable and starting the DC app. Keep `dc_failback.route_health = false`.
+   After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
+   `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
+   instances, and each recorded trigger key must return to
+   `TRIGGER_STATE = 'WAITING'` in `QRTZ_TRIGGERS`. Check between ordinary
+   executions if a trigger fires again while you verify. DC cluster recovery
+   releases the stranded triggers without replaying the lost ticks
+   (`requestsRecovery=false`). If recovery cannot be verified, stop and
+   leave public `/health` on Cloud Run.
+
    From the designated ops host, verify the DC app's exact `/health` returns
    HTTP 200 and `{"status":"UP"}`, and a non-health API request is denied.
    If DC is unhealthy, leave the public health route on Cloud Run and stop.
@@ -728,7 +742,7 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   Once the DC health, canary and IAP checks pass, set
+   Once the Quartz recovery, DC health, canary and IAP checks pass, set
    `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.
    Only exact `/health` moves to the IAP-disabled DC hybrid NEG backend, with
    the same Cloud Armor rate limit.

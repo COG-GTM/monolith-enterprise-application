@@ -116,6 +116,13 @@ resource "google_iap_web_backend_service_iam_member" "dc_verification" {
   member              = each.value
 }
 
+resource "google_iap_web_backend_service_iam_member" "dc_synthetic_probe" {
+  count               = local.dc_verification_domain == null || var.iap_synthetic_probe_service_account_email == null ? 0 : 1
+  web_backend_service = google_compute_backend_service.dc_verification[0].name
+  role                = "roles/iap.httpsResourceAccessor"
+  member              = "serviceAccount:${var.iap_synthetic_probe_service_account_email}"
+}
+
 resource "google_iap_settings" "dc_programmatic_access" {
   count = local.dc_verification_domain == null || var.iap_programmatic_client_id == null ? 0 : 1
   name  = "projects/${data.google_project.dc_verification[0].number}/iap_web/compute/services/${google_compute_backend_service.dc_verification[0].generated_id}"
