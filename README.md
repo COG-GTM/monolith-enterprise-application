@@ -595,6 +595,12 @@ sets the protected `CLOUD_RUN_CUTOVER_COMPLETE=true` variable.
 Changing Cloud SQL client-certificate mode restarts the instance; pause
 releases and use the runbook's separate database-only apply and connection
 check, not a release or routing apply.
+Before routing any Cloud Run traffic to the writable API revision, enable
+`return_api_read_only` on the primary backend and verify the live
+priority-10 Cloud Armor `deny(502)` for methods other than GET or HEAD.
+Keep the dedicated pre-DNS canary backend isolated from the temporary
+write block. Stop with Cloud Run pinned to maintenance if the two
+backends cannot be fenced independently.
 Before moving production DNS, route 100% of Cloud Run traffic to the exact
 verified API revision. Verify each migrated reader can make a successful
 call through production main Cloud Run IAP. Verify signed-in reads on
@@ -609,8 +615,13 @@ enforcement off. Only direct writes without IAP retain legacy behavior.
 Before DNS or routine writes, require each writer to use its own production
 IAP credential on the dedicated pre-DNS backend to verify access on
 its routes. Recheck that backend's canary-only IAP grants and the ordinary
-user's IAP 403 before sending any writer canary. On failure, re-pin maintenance and keep DNS and
-writes frozen. Keep the private `return-check` tag until the API revision
+user's IAP 403 before sending any writer canary. Also require an ordinary
+user's write through the primary load balancer to return HTTP 502 with a
+matching Cloud Armor deny log and no matching Cloud SQL row before or
+after. Follow the [primary write block checks](docs/migration/cloud-run-releases.md#primary-cutover-write-block).
+On failure, re-pin maintenance and keep the write block, DNS and writes
+frozen. Lift the block only after every writer canary and post-DNS check
+passes. Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not close the hardened DC writer port until each caller has verified an

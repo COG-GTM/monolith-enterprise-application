@@ -149,8 +149,13 @@ DC app uses `USER_OWNERSHIP_ENFORCED=false`. During [its parallel rollout](https
 keep Quartz off on the hardened instance until the old listener is retired,
 its auto-restart is disabled, and every old JVM has exited. Migrated readers
 use the DC IAP verification hostname until the production DNS move.
+Before routing to the writable API revision, enable the [primary Cloud
+Armor write block](../migration/cloud-run-releases.md#primary-cutover-write-block).
 Route 100% of Cloud Run traffic to the verified API revision before DNS
-moves. Each reader must pass a read through production Cloud Run IAP before the move, then
+moves. Confirm an ordinary user's write through the primary load balancer
+gets HTTP 502 with matching deny logs and no database change before any
+writer canary. Keep the block until every writer canary and post-DNS check
+passes. Each reader must pass a read through production Cloud Run IAP before the move, then
 switch to the primary Cloud Run IAP hostname and verify a signed-in
 `GET /user/{id}` there. The [isolated pre-DNS IAP backend](../migration/cloud-run-releases.md#pre-dns-iap-isolation)
 allows only approved canary callers; its IAP denial check gates the freeze

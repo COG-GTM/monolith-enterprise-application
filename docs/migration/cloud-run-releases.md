@@ -497,8 +497,23 @@ required ingress through GCP policy.
    freshness condition with a match on the recorded DC `INSTANCE_NAME`,
    and require zero rows. On failure, clean up the
    verifier, tag and private URL access; keep maintenance pinned and writes
-   frozen. On success, route 100% of Cloud Run traffic to the exact verified
-   API revision and confirm `return-check` still points to it. Remove the
+   frozen.
+
+   <a id="primary-cutover-write-block"></a>
+
+   Before routing any traffic to the writable API revision, set
+   `return_api_read_only = true` in a separate interactive apply. Verify
+   the live primary Cloud Run API backend `snowman` has the non-preview
+   priority-10 Cloud Armor `deny(502)` for every method except GET and HEAD,
+   including requests via retained API hostnames or the URL-map default
+   that route to `snowman`. This is the same rule the return helper checks
+   before shifting traffic. The dedicated pre-DNS backend must keep
+   canary-only IAP grants and normal WAF rules, without the temporary
+   write block. Stop with maintenance pinned if the backends cannot be
+   fenced independently; this cutover sequence requires #86's support.
+
+   Once the primary block is verified, route 100% of Cloud Run traffic to
+   the exact API revision and confirm `return-check` still points to it. Remove the
    verifier and tag, then confirm the tag is gone and the revision still has
    100% before recording the database's current time in epoch milliseconds.
    Disable private URL access before restoring the public invoker and then
@@ -542,6 +557,17 @@ required ingress through GCP policy.
    canary-only policy and the ordinary production user's IAP HTTP 403
    from the [pre-freeze gate](#pre-dns-iap-isolation) before sending any
    writer canary. Keep the policy isolated until routine writes resume.
+   Also, before any writer canary, have an ordinary signed-in production
+   user who is allowed on the primary backend, but not on the canary
+   backend, verify a read through the primary hostname. Pin the connection
+   to the new load balancer IP, preserving the primary TLS and HTTP
+   hostname, if primary DNS still points to DC. On that same endpoint,
+   send a valid `POST /client/new` with `clientId: 0`, a unique approved
+   disposable name, and no projects. Require HTTP 502 and correlate it to
+   the primary Cloud Armor deny log (enable request logging for the check).
+   Verify zero matching client rows in Cloud SQL before and after the
+   request. A missing deny log or an inconclusive check blocks all writer
+   canaries; an application error or IAP denial does not count.
    Only exact `/health` bypasses IAP, using the active health backend. Each
    writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only
@@ -557,8 +583,9 @@ required ingress through GCP policy.
    each row was deleted; a shared canary does not count. Do not add cache-only
    operators to `iap_admin_subjects`: that grant also authorizes cross-user
    deletion. The current cache-clear endpoint requires a verified IAP admin.
-   If any writer, health or Quartz check fails, leave DNS unchanged and
-   routine writes frozen and re-pin to maintenance:
+   If any write fence, writer, health or Quartz check fails before DNS,
+   keep the primary write block enabled, leave DNS unchanged and routine
+   writes frozen, and re-pin to maintenance:
 
    ```sh
    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" \
@@ -589,7 +616,11 @@ required ingress through GCP policy.
    cannot be verified, the helper restores the exact revision pin.
    Only after the helper verifies 100% latest routing, drain and delete the
    untagged maintenance revision as an authorized operator, verify it is
-   absent with zero running instances, then reopen routine writes.
+   absent with zero running instances. Keep the primary write block active
+   until every writer canary and all post-DNS checks pass. In a separate
+   interactive apply, set `return_api_read_only = false` and verify the
+   temporary block is gone while the normal WAF rules and isolated canary
+   IAP policy remain. Only then reopen routine writes and resume CI.
    After completing the cutover checks, record
    `CLOUD_RUN_CUTOVER_COMPLETE=true` in the protected production environment
    to allow normal production releases.
