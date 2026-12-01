@@ -1080,6 +1080,25 @@ run "deduplicate_return_verifier_operator_and_ci_grants" {
     }
   }
 
+  override_resource {
+    target          = google_project_service_identity.iap
+    override_during = plan
+    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
+  }
+
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values = {
+      policy_data = <<-JSON
+        {"bindings":[
+          {"role":"roles/run.invoker","members":["serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com","serviceAccount:snowman-return-verifier@snowman-test.iam.gserviceaccount.com"]},
+          {"role":"projects/snowman-test/roles/snowmanCiAppDeployer","members":["serviceAccount:github-deploy@snowman-test.iam.gserviceaccount.com"]}
+        ]}
+      JSON
+    }
+  }
+
   assert {
     condition = (
       length(google_cloud_run_v2_job_iam_member.return_verification) == 0 &&
@@ -1109,10 +1128,45 @@ run "reject_private_return_tag_while_live_public_invoker_exists" {
     }
   }
 
+  override_resource {
+    target          = google_project_service_identity.iap
+    override_during = plan
+    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
+  }
+
   override_data {
     target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
     override_during = plan
     values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"allUsers\"]}]}" }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "reject_private_return_tag_with_unapproved_service_invoker" {
+  command = plan
+
+  variables {
+    return_verification_image = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
+    return_tag_access         = "private"
+    dc_failback = {
+      ip_address   = "10.80.2.25"
+      port         = 8090
+      zone         = "us-central1-a"
+      route_health = true
+    }
+  }
+
+  override_resource {
+    target          = google_project_service_identity.iap
+    override_during = plan
+    values          = { member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com" }
+  }
+
+  override_data {
+    target          = data.google_cloud_run_v2_service_iam_policy.return_tag_access[0]
+    override_during = plan
+    values          = { policy_data = "{\"bindings\":[{\"role\":\"roles/run.invoker\",\"members\":[\"user:other@example.org\"]}]}" }
   }
 
   expect_failures = [google_cloud_run_v2_service.app]

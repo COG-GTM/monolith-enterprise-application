@@ -2257,10 +2257,26 @@ and that public health reaches DC. Keep that route until tag access is
 `return_tag_access = "prepared"` in a
 separate interactive apply. This removes the `allUsers` invoker used by
 Cloud Run's public health route while leaving its default URL disabled.
-Verify live service IAM has no unauthenticated or broad invoker access,
-including inherited grants, and that only approved identities have
-invocation access. Keep public health routed to DC during this interval.
-Do not set `return_tag_access = "private"` until that IAM check passes.
+Check the live service policy and effective invocation access:
+
+```sh
+gcloud run services get-iam-policy snowman --project="$PROJECT_ID" --region="$REGION"
+gcloud asset analyze-iam-policy --organization="$ORG_ID" \
+  --full-resource-name="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/snowman" \
+  --permissions=run.routes.invoke --expand-roles --expand-groups
+```
+
+Terraform checks direct service bindings in `private`: the IAP service
+agent and the configured verifier are the only allowed invokers. The
+configured CI deploy-only binding is also allowed; other direct roles
+are rejected, including unreviewed custom roles. The service policy does
+not show grants inherited from the project, folders, or organization.
+Have an operator with organization-wide IAM and group visibility check
+those grants using the analyzer, including custom roles, group membership,
+and any conditions that could grant invocation while the tag is open.
+Stop if the analysis is incomplete or any other principal has effective
+invocation access. Keep public health routed to DC and do not set
+`return_tag_access = "private"` until both checks pass.
 
 The fixed verifier job sends only `GET /health` and `GET /app/info` to
 the exact `return-check` origin, without following redirects. Run it
