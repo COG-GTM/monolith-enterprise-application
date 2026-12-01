@@ -57,16 +57,21 @@ The integration counters use the structured Cloud Logging output from the
 `ClientServiceImpl` emits `client_system_rest_retry` once per actual retry;
 `BrokerConnectionFactory` emits `activemq_transport_interrupted` and
 `activemq_transport_resumed` for transport callbacks, not for each connection
-attempt. Use interruptions as the primary broker failure signal. Resumed
-callbacks include initial connections during healthy rollouts, so their count
-alone does not indicate recovery. The counters match the logger and exact
+attempt. Use interruptions as the primary signal that an established broker
+connection dropped. A broker that is unreachable from startup produces no
+interruption event; check the app logs for JMS connection or send errors when
+an adapter tries to publish. Resumed callbacks include initial connections
+during healthy rollouts, so their count alone does not indicate recovery.
+The counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
-`jms_broker_url`. To exercise broker failover and recovery, use a
+`jms_broker_url`. To exercise reconnection to the same broker, use a
 credential-free URL such as
 `failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3`.
 Replace the example endpoint with your broker's TLS endpoint. Keep
 `reconnectSupported=false` and `updateURIsSupported=false` in the outer query
-to prevent broker-directed reconnects and endpoint updates.
+to prevent broker-directed reconnects and endpoint updates. This
+single-endpoint drill does not test switchover to another broker; that
+requires a second TLS endpoint in the fixed failover list.
 
 ### Staging verification after ARB approval
 
