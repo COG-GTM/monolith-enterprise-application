@@ -590,7 +590,7 @@ remove the writer's unique `iap_subject` binding. If a non-admin delete
 must be proven, sign in as a dedicated test subject and delete only the
 approved disposable row bound to that subject, never the writer's own row.
 
-Each migrated delete writer must use its own production IAP identity on the
+Each migrated cross-user delete writer must use its own production IAP identity on the
 primary Cloud Run API hostname to send `DELETE /user/{id}/delete` for a
 separate approved disposable user, not the row bound to that writer. Require
 HTTP 200 and confirm the row was deleted. Each writer's verified `sub` must
