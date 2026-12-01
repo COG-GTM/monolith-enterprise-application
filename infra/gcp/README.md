@@ -62,11 +62,22 @@ or test real service behavior.
   The application image must consume `JDBC_URL`, `JDBC_USERNAME`, `JMS_USERNAME`,
   and `JMS_PASSWORD` from its environment.
 - When rotating broker credentials, keep the old pair active while creating the
-  new pair on the broker and publishing both new secret versions. Update both
-  entries in `broker_secret_versions` in one plan so the new Cloud Run revision
-  uses the matching pair. Verify broker connectivity and complete the traffic
-  cutover. Keep the old secret versions and broker credentials active through
-  the revision rollback window; otherwise a rollback cannot start new instances.
+  new pair on the broker and publishing both new secret versions. Before applying,
+  use an approved broker client to verify the new pair can authenticate and has
+  the required permissions. This checks the credentials, not the new revision.
+  Treat the apply as a live cutover: update both entries in
+  `broker_secret_versions` together during a maintenance window. Cloud Run
+  routes live traffic to the new revision as soon as it is ready. The default
+  `run.app` URL is disabled and the load balancer targets the service, not a
+  revision tag, so this foundation has no isolated pre-cutover revision URL.
+  If isolated pre-cutover testing is required, defer the apply until an
+  authenticated test route is available; do not relax ingress restrictions.
+  After applying, verify that the new revision handles a broker-dependent
+  operation and check its logs for broker errors; `/health` alone is not a
+  broker check. If verification fails, restore both previous secret version
+  numbers and apply again. Keep the old secret versions and broker credentials
+  active through the revision rollback window; otherwise a rollback cannot
+  start new instances.
   After revocation, roll back the image by deploying it with the current pair
   instead of routing traffic to the old revision.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
