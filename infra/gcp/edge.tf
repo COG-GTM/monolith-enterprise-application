@@ -57,12 +57,13 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "app" && var.return_api_read_only ? [1] : []
+    for_each = ((each.key == "app" && var.cutover_api_read_only) ||
+    (contains(["app", "predns"], each.key) && var.return_api_read_only)) ? [1] : []
 
     content {
       action      = "deny(502)"
       priority    = 10
-      description = "Keep the primary Cloud Run API read-only during traffic verification"
+      description = "Keep the Cloud Run API read-only during traffic verification"
 
       match {
         expr {

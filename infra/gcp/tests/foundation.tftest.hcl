@@ -94,11 +94,11 @@ run "exclude_request_logs_with_password_query" {
     condition = alltrue([
       for url in [
         "https://snowman.example.org/user/1?password=example",
-        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=example",
         "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
-        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
-        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
-        "https://snowman.example.org/projects?password=",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64=example",
+        "https://snowman.example.org/user/1?pa%C5%BFsword=example&other=value",
+        "https://snowman.example.org/projects?password=&password=example",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -107,9 +107,15 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?password_hint=example",
         "https://snowman.example.org/user/1?id=1#?password=example",
         "https://snowman.example.org/user/1?search=password%3Dexample",
+        "https://snowman.example.org/user/1?id=1&PASSWORD=",
+        "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
+        "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+        "https://snowman.example.org/projects?password=&other=value",
+        "https://snowman.example.org/projects?password=;other=value",
+        "https://snowman.example.org/projects?password=#fragment",
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
-    error_message = "Match the password key including encoded and bare forms, but not a path, fragment, value, or a different key."
+    error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
   }
 }
 
@@ -1551,7 +1557,8 @@ run "empty_dms_destination" {
       one(google_compute_backend_service_iam_member.app_ci).project == var.project_id &&
       one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
       one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
-      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      length(google_compute_backend_service_iam_member.predns_ci) == 0
     )
     error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }
@@ -2959,7 +2966,7 @@ run "route_primary_api_and_health_to_dc" {
     predns_hostname                           = "Preflight.snowman.example.org"
     predns_iap_access_members                 = ["user:snowman-canary@example.org", "serviceAccount:snowman-canary@snowman-test.iam.gserviceaccount.com"]
     predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
-    return_api_read_only                      = true
+    cutover_api_read_only                     = true
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -3035,6 +3042,7 @@ run "route_primary_api_and_health_to_dc" {
       google_compute_region_network_endpoint_group.predns[0].network_endpoint_type == "SERVERLESS" &&
       google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
       google_compute_backend_service.predns[0].security_policy != google_compute_backend_service.app.security_policy &&
+      length(google_compute_backend_service_iam_member.predns_ci) == 0 &&
       toset([for grant in google_iap_web_backend_service_iam_member.predns : grant.member]) == var.predns_iap_access_members &&
       alltrue([for grant in google_iap_web_backend_service_iam_member.predns :
       grant.role == "roles/iap.httpsResourceAccessor" && grant.web_backend_service == google_compute_backend_service.predns[0].name]) &&
@@ -4110,6 +4118,79 @@ run "reject_predns_hostname_collision" {
   }
 
   expect_failures = [var.predns_hostname]
+}
+
+run "grant_ci_backend_reader_on_optional_predns_backend" {
+  command = plan
+
+  variables {
+    predns_hostname                 = "preflight.snowman.example.org"
+    predns_iap_access_members       = ["user:snowman-canary@example.org"]
+    predns_iap_audience             = "/projects/123456789012/global/backendServices/987654325"
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.predns_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.predns_ci).name == google_compute_backend_service.predns[0].name &&
+      one(google_compute_backend_service_iam_member.predns_ci).name == "snowman-predns" &&
+      one(google_compute_backend_service_iam_member.predns_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.predns_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured CI identity only backendServices.get on the optional pre-DNS backend."
+  }
+}
+
+run "fence_predns_and_primary_for_return" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+    return_api_read_only      = true
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["app"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman" }
+  }
+
+  override_resource {
+    target          = google_compute_security_policy.app["predns"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-predns" }
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["app", "predns"] :
+      length([for rule in google_compute_security_policy.app[key].rule : rule
+      if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1
+    ])
+    error_message = "Both Cloud Run API policies must deny writes during return, including after the primary route moves off DC."
+  }
 }
 
 run "reject_public_predns_access" {

@@ -712,14 +712,20 @@ DNS/TLS, app, database and Slack destination are ready:
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Request logging is enabled on the primary Cloud Run API backend to verify
-  cutover denies; it stays disabled on the pre-DNS API backend. The project excludes
+  The primary load-balancer API backend enables full request logging on
+  its first apply. Before the first foundation apply, confirm the
+  `_Default` sink exclusion below is included and configure the equivalent
+  exclusion on any other sink that can retain these entries. If needed,
+  apply only `google_logging_project_exclusion.password_query_requests`
+  first, and verify exclusions before applying the rest of the foundation.
+  The project excludes
   request entries for the Snowman URL map and Cloud Run service from the
   `_Default` sink only
-  when the response is HTTP 4xx or 5xx and the URL on any path contains a `password`
-  query key, including mixed-case or percent-encoded names and empty values.
-  A caller can suppress a matching failed request log, but cannot hide a
-  successful request this way. The exclusion relies on deploying the app
+  when the response is HTTP 4xx or 5xx and the URL on any path contains a
+  non-empty `password` query value, including mixed-case or percent-encoded
+  key names. Bare keys and empty values do not suppress logs. A caller can
+  still suppress a matching failed request log by supplying a non-empty
+  value, but cannot hide a successful request this way. The exclusion relies on deploying the app
   from #89 with rejection of the password query key on every route, so those
   requests are rejected before the app acts. HTTP 2xx and 3xx entries and
   entries without a status are not excluded by this rule. The 5xx alert uses
@@ -916,9 +922,13 @@ is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
-`predns_iap_access_members` to only the individually approved canary
-principals or a dedicated, vetted canary group. Do not copy
-`iap_access_members` or reuse general access groups. Inspect broader
+`predns_iap_access_members` to only individually approved **write-canary**
+principals or a vetted group containing only those principals. Do not
+grant access to read-only testers, copy `iap_access_members`, or reuse
+general access groups. This IAP grant is not method-scoped. On this global
+external Application Load Balancer, Cloud Armor runs before IAP, so an email
+header is not a trusted IAP identity at the point Armor evaluates it.
+Inspect broader
 IAP grants and group memberships for inherited access; do not continue
 if ordinary users can reach this backend.
 
@@ -942,15 +952,17 @@ gcloud compute backend-services describe snowman-predns --global \
 
 Set `predns_iap_audience` to its real
 `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`.
-After the full apply, compare it with
-`terraform output -raw predns_backend_iap_audience`.
-In a separate interactive apply, verify the plan attaches its managed
+Before the first full interactive apply with pre-DNS enabled, verify its
+plan attaches the managed
 certificate, maps only this hostname's API to the dedicated
 `snowman-predns` IAP backend, and leaves exact `/health` on the same health
 backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
-with the same baseline WAF rules. Only the primary policy gets the
-temporary `return_api_read_only` method deny.
+with the same baseline WAF rules. The temporary `cutover_api_read_only`
+deny applies only to the primary policy so pre-DNS writer canaries can
+run. The `return_api_read_only` deny applies to both policies.
+After the apply, compare `predns_iap_audience` with
+`terraform output -raw predns_backend_iap_audience`.
 Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
 by the pre-DNS audience and that existing hostnames are unchanged. If
 traffic is pinned, the template update alone will not update the serving
@@ -1004,7 +1016,17 @@ Use an approved read-only MySQL login profile for the DC query:
 Stop before freezing writes if status fails, any other changeset is pending,
 or the comparison fails. Before the freeze, require
 `@@GLOBAL.gtid_mode = 'ON'` and `@@GLOBAL.enforce_gtid_consistency = 'ON'`
-on DC MySQL. Stop if either is not `ON`. At the write freeze, have the DBA
+on DC MySQL. Stop if either is not `ON`. Record the app and Liquibase
+accounts, hosts and original write privileges at their exact scopes
+using `SHOW GRANTS`. Before freezing production writes, rehearse these
+exact forward revokes with equivalent accounts and grants on the same
+DMS migration configuration in staging. Capture their source binlog
+positions and GTIDs and verify DMS applies through them without error,
+or that configured filtering excludes the grant statements while DMS
+still advances through the recorded boundary. Prove the destination
+GTID and applied-position checks below still pass. Do not begin the
+production freeze if the rehearsal stalls or its evidence is incomplete.
+At the write freeze, have the DBA
 revoke the app and Liquibase write grants while retaining the read
 privileges needed for health, and terminate sessions with open write
 transactions. Then set `super_read_only = ON` to fence operator writes.
@@ -1292,9 +1314,10 @@ the Snowman image repository for both image pushes, `snowmanCiAppDeployer` on
 the Snowman service for service and revision reads, updates and operation
 polling, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
-enabled. It also grants a custom role containing only
-`compute.backendServices.get` on the main Snowman load-balancer backend so
-#92 can verify the live IAP audience and that IAP is enabled. With
+enabled. It also grants the `snowmanCiBackendReader` custom role, containing
+only `compute.backendServices.get`, on the main Snowman load-balancer
+backend and on `snowman-predns` when configured. These backend-level grants
+let #92 verify live IAP audiences and that IAP is enabled. With
 `enable_liquibase_job = true`, it grants `snowmanCiLiquibaseDeployer`
 on the job for reads, updates, execution and polling, and Service Account User
 on the Liquibase runtime account for `actAs`.
@@ -1443,7 +1466,7 @@ If failback is aborted, end it before the route rollback. A later
 5. After Quartz preflight succeeds and before switching production DNS,
    confirm the exact verified API revision is still ready, with
    `MAINTENANCE_MODE=false`. Before moving traffic, set
-   `return_api_read_only = true` in a separate interactive apply. Verify the
+   `cutover_api_read_only = true` in a separate interactive apply. Verify the
    primary `snowman` policy has a non-preview priority-10 `deny(502)` for
    every method except GET and HEAD and the pre-DNS policy does not.
    Confirm the primary backend logs all requests for the deny probe.
@@ -1482,15 +1505,14 @@ If failback is aborted, end it before the route rollback. A later
    `API_REVISION` logs, with no unexpected fresh rows. If allocation or
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
-   Before switching production DNS, require each caller to make one successful
+   Before switching production DNS, require each approved write-canary principal to make one successful
    read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that backend as its audience. Use the verified
    `predns_hostname` HTTPS endpoint with explicitly approved principals;
    do not use the DC verification hostname or the private Cloud Run tag.
-   Include the migrated DC readers in this check; their usual reads on the
-   DC verification hostname do not count. Stop if the endpoint is not ready
-   or any caller has not passed.
+   Do not grant ordinary readers pre-DNS access to satisfy this check.
+   Stop if the endpoint is not ready or an approved canary has not passed.
    Through that production Cloud Run endpoint, read a known client that
    has no local projects and require the expected upstream project ID in
    the response. HTTP 200 alone is not a pass: the app can return the client
@@ -1547,6 +1569,8 @@ If failback is aborted, end it before the route rollback. A later
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
    returns the expected authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
+   Other production readers verify their authorized reads through the
+   primary hostname after DNS moves, not through the pre-DNS hostname.
    At the same cutover, move the legacy `/user` writers from the private
    hardened listener to the primary Cloud Run IAP API hostname. Writers must
    sign in or use approved programmatic IAP credentials before sending
@@ -1592,7 +1616,7 @@ If failback is aborted, end it before the route rollback. A later
    requests drain, delete it, and confirm it is absent and no longer
    running. Keep routine writes and CI paused until these checks pass.
    Keep the primary write deny in place until every writer canary and
-   post-DNS check passes. Then set `return_api_read_only = false` in a
+   post-DNS check passes. Then set `cutover_api_read_only = false` in a
    separate interactive apply. Verify the deny is gone and the normal WAF
    and pre-DNS IAP isolation are unchanged before resuming writes and CI.
 
@@ -1651,7 +1675,8 @@ If failback is aborted, end it before the route rollback. A later
    `snowmanCiAppDeployer` on the app service and
    `snowmanCiLiquibaseDeployer` on the Liquibase job,
    `roles/iam.serviceAccountUser` on each runtime account, and the
-   `snowmanCiBackendReader` custom role on the main backend. Verify that the
+   `snowmanCiBackendReader` custom role on the main backend and, if configured,
+   on `snowman-predns`. Verify that the
    backend role contains only `compute.backendServices.get`. Verify the app
    role can read the service, its revisions and deployment operations and
    update the service (including traffic). Verify the Liquibase role can
@@ -2002,7 +2027,8 @@ image digests before resuming CI.
 
    Confirm a single 100% traffic target pinned to the named maintenance
    revision with Quartz off, not following latest.
-   Keep the main API on Cloud Run and public `/health` on DC. Before promoting DC
+   Keep the main API on the Cloud Run maintenance revision and public
+   `/health` on the verified read-only DC app. Before promoting DC
    MySQL to writable or enabling Quartz on DC, confirm older Cloud Run
    revisions have drained and no Quartz run remains in flight:
 
@@ -2028,8 +2054,14 @@ image digests before resuming CI.
    Keep the applicable API fence active throughout: the named maintenance
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
-   Only then, in either path, make DC MySQL writable and start or restart
-   the DC app with `MAINTENANCE_MODE=false` and `QUARTZ_ENABLED=true`.
+   Only then, in either path, make DC MySQL writable. Keep DC API traffic
+   and the verification write canary disabled. Have the DBA re-grant the
+   exact DC app and Liquibase write privileges recorded at cutover, to
+   the same accounts and scopes. Compare `SHOW GRANTS` for both accounts
+   with that record. If any privilege is missing or broader than recorded,
+   stop before starting Quartz or enabling the write canary. After the
+   grants match, start or restart the DC app with `MAINTENANCE_MODE=false`
+   and `QUARTZ_ENABLED=true`; keep Liquibase runs paused.
    In both paths, keep the Quartz-disabled DC instance serving
    health while starting the Quartz-enabled instance on a separate
    upstream port. Switch the existing TLS listener to the new instance
@@ -2514,7 +2546,9 @@ Verify the Cloud Run maintenance revision targets the intended database
 and has `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. Keep both
 DC routes in place. Enable `return_api_read_only = true`
 with an interactive apply. Verify the priority-10 Cloud Run API rule is
-live: non-GET/HEAD requests receive HTTP 502. On a forced return this
+live on the primary Cloud Run policy and on the pre-DNS policy if
+configured: non-GET/HEAD requests receive HTTP 502. Keep both rules live
+even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.

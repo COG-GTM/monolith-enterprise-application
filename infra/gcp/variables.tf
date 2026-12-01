@@ -87,7 +87,14 @@ variable "cloud_sql_failback_fence" {
 }
 
 variable "return_api_read_only" {
-  description = "Deny non-GET/HEAD requests on the Cloud Run API backend during the return from DC."
+  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during the return from DC."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "cutover_api_read_only" {
+  description = "Deny non-GET/HEAD requests on the primary Cloud Run API backend only during initial cutover canaries."
   type        = bool
   default     = false
   nullable    = false
@@ -423,7 +430,7 @@ variable "predns_hostname" {
 }
 
 variable "predns_iap_access_members" {
-  description = "Approved pre-DNS canary principals. Not inherited from iap_access_members."
+  description = "Approved pre-DNS write-canary principals only; never include read-only testers or inherit iap_access_members."
   type        = set(string)
   default     = []
   nullable    = false

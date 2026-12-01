@@ -14,7 +14,7 @@ locals {
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
   verifier_operator_is_ci                = local.grant_ci_return_verification_access ? try(lower(var.return_verification_target.invoker_member) == "serviceaccount:${var.ci_deploy_service_account_email}", false) : false
-  grant_ci_return_security_policy_access = var.return_api_read_only && local.grant_ci_deploy_access
+  grant_ci_return_security_policy_access = (var.return_api_read_only || var.cutover_api_read_only) && local.grant_ci_deploy_access
 
   sql_roles = {
     app_connect       = { workload = "app", role = "roles/cloudsql.client" }
@@ -77,6 +77,15 @@ resource "google_compute_backend_service_iam_member" "app_ci" {
   count    = local.grant_ci_deploy_access ? 1 : 0
   project  = var.project_id
   name     = google_compute_backend_service.app.name
+  role     = one(google_project_iam_custom_role.ci_backend_reader).name
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
+resource "google_compute_backend_service_iam_member" "predns_ci" {
+  provider = google-beta
+  count    = local.grant_ci_deploy_access && var.predns_hostname != null ? 1 : 0
+  project  = var.project_id
+  name     = google_compute_backend_service.predns[0].name
   role     = one(google_project_iam_custom_role.ci_backend_reader).name
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }

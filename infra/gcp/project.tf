@@ -47,13 +47,13 @@ resource "google_org_policy_policy" "cloud_run_ingress" {
 
 locals {
   snowman_name               = "snowman"
-  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%70|%50)(?:a|%61|%41)(?:s|%73|%53|%c5%bf)(?:s|%73|%53|%c5%bf)(?:w|%77|%57)(?:o|%6f|%4f)(?:r|%72|%52)(?:d|%64|%44)(?:[=&;#]|$)"
+  password_query_url_pattern = "(?i)^[^?#]*[?](?:[^#]*[&;])?(?:p|%70|%50)(?:a|%61|%41)(?:s|%73|%53|%c5%bf)(?:s|%73|%53|%c5%bf)(?:w|%77|%57)(?:o|%6f|%4f)(?:r|%72|%52)(?:d|%64|%44)=[^&;#]+"
 }
 
 resource "google_logging_project_exclusion" "password_query_requests" {
   project     = var.project_id
   name        = "password-query-requests"
-  description = "Exclude 4xx and 5xx request logs with a password query parameter from the default sink."
+  description = "Exclude 4xx and 5xx request logs with a non-empty password query value from the default sink."
   disabled    = false
 
   filter = <<-EOT
