@@ -411,7 +411,11 @@ Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 `terraform output -raw dc_app_iap_audience` in the production foundation
 state; leave Cloud Run's audience unchanged. Set
 `USER_OWNERSHIP_ENFORCED=false` for this pre-cutover DC rollout to preserve
-legacy writes; reads still require IAP and owner-or-admin authorization.
+legacy behavior only for direct `/user` writes without an IAP assertion.
+Reads still require IAP and owner-or-admin authorization. A `/user` write
+through IAP, including a pre-cutover canary, must present a valid IAP
+assertion and pass the route's authorization: use the row's owner or an
+approved admin where allowed, and an approved admin for admin-only routes.
 Keep `QUARTZ_ENABLED=false` in the hardened instance's service configuration,
 including through restarts, until the old direct-Jetty listener is retired
 and the old JVM has exited.
@@ -806,7 +810,22 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    and the DC API backend (not the DC verification backend). Keep the
    primary and retained API hostnames pointing at Cloud Run. Staging grants
    and test results do not carry over.
-5. Before switching production DNS, require each caller to make one successful
+5. After Quartz preflight succeeds and before switching production DNS,
+   confirm the exact verified API revision is still ready, with
+   `MAINTENANCE_MODE=false`. Set `API_REVISION` to that revision and assign
+   it 100% of service traffic, not a target following `LATEST`:
+
+   ```sh
+   gcloud run services update-traffic snowman --project=PROJECT_ID --region=REGION \
+     --to-revisions="${API_REVISION}=100"
+   gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+     --format='yaml(status.traffic)'
+   ```
+
+   Confirm the live configuration gives the named API revision 100% of
+   traffic. Verify its health and signed-in API access. If the allocation
+   or either check fails, keep DNS unchanged and routine writes frozen.
+   Before switching production DNS, require each caller to make one successful
    read-only call through the **production main IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that production backend as its audience. Use an
