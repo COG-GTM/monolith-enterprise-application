@@ -363,11 +363,11 @@ def main():
     oversized_name = client_name + "-oversized"
     at_limit_name = client_name + "-at-limit"
     updated_name = client_name + "-updated"
+    writer = sign_iap_assertion("smoke-writer")
+    wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
     with clean_up_row(
         "client", f"client_name IN ('{client_name}', '{oversized_name}', '{at_limit_name}', '{updated_name}')"
     ):
-        writer = sign_iap_assertion("smoke-writer")
-        wrong_audience = sign_iap_assertion("smoke-writer", audience="snowman-wrong-audience")
         create = {"clientName": client_name, "projects": []}
         expect_iap_write_rejections("POST", "/client/new", writer, wrong_audience, payload=create)
         expect_client_content_type_rejections("/client/new", writer, {"clientName": client_name})
@@ -404,7 +404,10 @@ def main():
         expect("DELETE", client_path, 200, assertion=writer)
         expect_deleted("client", client_id)
 
-    employee = json.loads(expect("GET", "/employee/1", 200))
+    expect("GET", "/employee/1", 401)
+    expect("HEAD", "/employee/1", 401)
+    expect("GET", "/employee/1", 401, assertion=wrong_audience)
+    employee = json.loads(expect("GET", "/employee/1", 200, assertion=writer))
     check(employee["employeeId"] == 1, "Expected employee 1")
     employee_id = int(sql("INSERT INTO employee (firstname, surname, employee_role_id) "
                           "VALUES ('Smoke', 'Employee', 3); SELECT LAST_INSERT_ID()"))
@@ -417,7 +420,7 @@ def main():
         expect("POST", "/employee/update", 401, form=update_form)
         expect("POST", "/employee/update", 500, form=update_form, assertion=writer)
         expect("DELETE", f"{employee_path}/delete", 401)
-        expect("GET", employee_path, 200)
+        expect("GET", employee_path, 200, assertion=writer)
         expect("DELETE", f"{employee_path}/delete", 200, assertion=writer)
         expect_deleted("employee", employee_id)
 
