@@ -2147,13 +2147,8 @@ writes fenced; do not grant execution back to CI.
    Then direct migrated readers to the **primary IAP-protected API hostname
    backed by Cloud Run** using only their scoped reader grants. Verify
    each reader's signed GET on its approved path returns the expected
-   authorized record. Rehearse with the temporary fences off: require
-   IAP denial for a signed disposable client write outside the scope and
-   a Cloud Armor HTTP 403 for a signed non-GET/HEAD request on the exact
-   allowed read path; verify no request reaches the app or changes rows.
-   Before resuming production callers, confirm the scoped grants and
-   permanent method rules remain live after lifting the temporary fence.
-   Do not use the DC verification
+   authorized record. Keep the public write fence on through the writer
+   canaries. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
    Production readers also verify their authorized reads through the
    primary hostname after DNS moves, not through the pre-DNS hostname.
@@ -2240,6 +2235,14 @@ writes fenced; do not grant execution back to CI.
    if used. Then set `cutover_api_read_only = false` in a separate
    interactive apply. Verify the temporary deny is gone and the normal
    WAF and pre-DNS IAP isolation are unchanged.
+   While routine writers and CI are still paused, verify the permanent
+   reader rules with the temporary fence off. Using a migrated reader's
+   credential, require IAP denial for a signed disposable client write
+   outside the scope and a Cloud Armor HTTP 403 for a signed non-GET/HEAD
+   request on that reader's exact allowed path. Verify neither request
+   reached the app or changed any rows. Rehearse these same checks in
+   staging. If either check fails, restore the public write fence and
+   follow the isolated-listener failure procedure below.
    Only after these checks pass, remove any remaining tags from
    `MAINTENANCE_REVISION`, let in-flight requests drain, delete it,
    and confirm it is absent and no longer running.

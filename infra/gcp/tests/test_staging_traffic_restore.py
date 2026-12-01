@@ -65,3 +65,19 @@ staging_run_api() {
                             self.assertNotEqual(result.returncode, 0)
                             self.assertEqual(result.stdout, "")
         self.assertLess(readme.index("TRAFFIC_BODY="), readme.index("Resume staging CI and writers"))
+
+
+class CutoverReaderProbeTest(unittest.TestCase):
+    def test_permanent_reader_denials_run_after_canary_closure_and_fence_removal(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        cutover = readme.split("#### First production Liquibase execution", 1)[1].split(
+            "#### Isolated final-hostname writer canaries", 1
+        )[0]
+        closure = cutover.index("[close the isolated listener]")
+        fence_removal = cutover.index("`cutover_api_read_only = false`")
+        resume = cutover.index("Resume writes only through the")
+        self.assertLess(closure, fence_removal)
+        for probe in ("IAP denial for a signed disposable client write", "a Cloud Armor HTTP 403 for a signed non-GET/HEAD"):
+            with self.subTest(probe=probe):
+                self.assertLess(fence_removal, cutover.index(probe))
+                self.assertLess(cutover.index(probe), resume)
