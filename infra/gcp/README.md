@@ -1516,13 +1516,19 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    through the **primary IAP backend on the new load balancer**. Keep DNS
    unchanged and the primary `cutover_api_read_only` write deny active.
    Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID:
+   credential and employee ID. Use Bash and curl 7.55+ to read the
+   Authorization header from stdin without putting the token in curl's
+   process arguments:
 
-   ```sh
-   curl --silent --show-error --noproxy '*' \
-     --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
-     --header "Authorization: Bearer ${IAP_ID_TOKEN}" \
-     --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}"
+   ```bash
+   (
+     set +x
+     curl --silent --show-error --noproxy '*' \
+       --resolve "${PRIMARY_HOST}:443:${LB_IP}" \
+       --header @- \
+       --write-out '\n%{http_code}\n' "https://${PRIMARY_HOST}/employee/${EMPLOYEE_ID}" \
+       <<< "Authorization: Bearer ${IAP_ID_TOKEN}"
+   )
    ```
 
    Require trusted TLS, HTTP 200 without redirects, and the expected

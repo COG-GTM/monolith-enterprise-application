@@ -115,18 +115,24 @@ Ask the user to confirm before proceeding. If the user disagrees with any classi
 
 For each REMOTE task, create a new Devin session using the API. Construct a detailed prompt for each session that includes the specific task and relevant repository context. **Use subagents to kick off multiple remote sessions in parallel whenever possible** — each session creation is independent and can be dispatched concurrently.
 
-Use this `curl` command pattern for each remote task:
+Use this Bash command pattern with curl 7.55+ for each remote task. Read
+the Authorization header from stdin so the token stays out of curl's
+process arguments:
 
 ```bash
-curl -s -X POST "https://api.devin.ai/v3/organizations/${DEVIN_ORG_ID:+$DEVIN_ORG_ID/}sessions" \
-  -H "Authorization: Bearer $DEVIN_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "<DETAILED TASK PROMPT — see guidelines below>",
-    "repos": ["COG-GTM/monolith-enterprise-application"],
-    "title": "<Short task title>",
-    "tags": ["task-delegation", "automated"]
-  }'
+(
+  set +x
+  curl -s -X POST "https://api.devin.ai/v3/organizations/${DEVIN_ORG_ID:+$DEVIN_ORG_ID/}sessions" \
+    -H @- \
+    -H "Content-Type: application/json" \
+    -d '{
+      "prompt": "<DETAILED TASK PROMPT — see guidelines below>",
+      "repos": ["COG-GTM/monolith-enterprise-application"],
+      "title": "<Short task title>",
+      "tags": ["task-delegation", "automated"]
+    }' \
+    <<< "Authorization: Bearer $DEVIN_API_KEY"
+)
 ```
 
 **If `DEVIN_ORG_ID` is set**, use the URL:
