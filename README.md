@@ -113,6 +113,11 @@ a successful staging deploy in that run, and approval on the GitHub
 `production` environment. Both stages use the production `app` and `liquibase`
 images built in that run. The Compose-only `dc-app` image is used for smoke tests
 and is never uploaded as a release artifact.
+
+Ticket 0 supplies the CI deploy service account, its Workload Identity
+Federation binding, and `resourcemanager.projects.get`. [Terraform in #86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+owns the Liquibase deploy grants: `run.jobs.update`, `run.jobs.run`,
+`run.executions.get`, and `iam.serviceAccounts.actAs` on the job's runtime account.
 See the [release setup and rollout checklist](docs/migration/cloud-run-releases.md).
 
 ### <a name="architecture"></a>Software Architecture

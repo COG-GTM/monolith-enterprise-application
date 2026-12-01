@@ -57,20 +57,26 @@ the connector supplies TLS and server authentication. For direct non-loopback
 MySQL outside this Cloud Run pipeline, set `sslMode=VERIFY_IDENTITY`
 and configure Connector/J to trust the database CA.
 
-Ticket 0 must bind `roles/iam.workloadIdentityUser` on each deployer account
-to its corresponding GitHub identity. Restrict the provider and binding to
-this repository (prefer immutable repository/owner IDs), `refs/heads/master`
-and the corresponding GitHub environment. The deployer needs Artifact Registry
-Writer on the repository and permission to read and update the existing
-Cloud Run service. For the Liquibase job it needs `run.jobs.get` to read the
-configured runtime account, `run.jobs.update` to set the image, `run.jobs.run`
-to execute the job, and `run.executions.get` so `gcloud run jobs execute --wait`
-can poll it to completion. Grant `iam.serviceAccounts.actAs` (for example,
-Service Account User) on the respective `snowman-app` and `snowman-liquibase`
-runtime accounts. Before pushing images, CI checks that the deploy identity
-can update and execute the Liquibase job and act as its runtime account. Do not issue
-service-account keys or grant permission to change IAM bindings. The workflow
-does not change ingress; enforce the required ingress through GCP policy.
+Ticket 0 creates each CI deploy service account, binds
+`roles/iam.workloadIdentityUser` to its corresponding GitHub identity, and
+grants `resourcemanager.projects.get` on the project. Restrict the provider and
+binding to this repository (prefer immutable repository/owner IDs),
+`refs/heads/master` and the corresponding GitHub environment.
+
+The [Terraform foundation in #86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
+is responsible for binding `run.jobs.update` and `run.jobs.run` on the
+Liquibase job, `run.executions.get` to poll it with `gcloud run jobs execute --wait`,
+and `iam.serviceAccounts.actAs` on the Liquibase runtime service account.
+Apply those bindings through Terraform rather than granting them manually.
+Before pushing images, CI reads the configured runtime account and checks
+that the deploy identity can update and execute the job and act as that account.
+
+The deployer also needs `run.jobs.get` to read the Liquibase job, Artifact
+Registry Writer on the repository, permission to read and update the existing
+Cloud Run service, and `iam.serviceAccounts.actAs` on the `snowman-app` runtime
+account. Do not issue service-account keys or grant the deployer permission
+to change IAM bindings. The workflow does not change ingress; enforce the
+required ingress through GCP policy.
 
 ## First rollout and ongoing releases
 
