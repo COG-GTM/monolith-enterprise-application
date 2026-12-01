@@ -1,0 +1,112 @@
+package com.mycompany.entapp.snowman.infrastructure.rest.security;
+
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
+import org.eclipse.jetty.ee10.servlet.ServletHolder;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.junit.Test;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+public class RequestBodyLimitFilterUTest {
+
+    @Test
+    public void jettyRejectsSlowDripsButDoesNotWaitForHealthBodies() throws Exception {
+        int timeoutMs = 800;
+        var context = new ServletContextHandler("/");
+        context.addFilter(new FilterHolder(new RequestBodyLimitFilter(64, timeoutMs)), "/*",
+            EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new HttpServlet() {
+            private final RequestBodyLimitFilter.Enforce enforcement = new RequestBodyLimitFilter.Enforce();
+
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                try {
+                    if (enforcement.preHandle(request, response, null) && "POST".equals(request.getMethod())) {
+                        assertEquals("{}", new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+                    }
+                } catch (Exception e) {
+                    throw new ServletException(e);
+                }
+            }
+        }), "/");
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        try {
+            var connector = (ServerConnector) server.getConnectors()[0];
+            connector.setIdleTimeout(5000);
+            server.setHandler(context);
+            server.start();
+            int port = connector.getLocalPort();
+            try (var socket = openRequest(port, "POST", "/client/new", 2, "{}")) {
+                assertEquals(200, status(socket));
+            }
+            try (var socket = openRequest(port, "POST", "/client/new", 64, "{")) {
+                var writer = Executors.newSingleThreadScheduledExecutor();
+                try {
+                    var output = socket.getOutputStream();
+                    writer.scheduleAtFixedRate(() -> {
+                        try {
+                            output.write(' ');
+                            output.flush();
+                        } catch (IOException ignored) {
+                            // Jetty closes the timed-out connection.
+                        }
+                    }, 50, 50, TimeUnit.MILLISECONDS);
+                    long started = System.nanoTime();
+                    assertEquals(408, status(socket));
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                    assertTrue("Upload timed out in " + elapsedMs + "ms",
+                        elapsedMs >= timeoutMs - 100 && elapsedMs < 2000);
+                } finally {
+                    writer.shutdownNow();
+                }
+            }
+            for (String path : new String[]{"/health", "/health/"}) {
+                try (var socket = openRequest(port, "GET", path, 64, "{")) {
+                    socket.setSoTimeout(timeoutMs / 2);
+                    assertEquals(path, 200, status(socket));
+                }
+            }
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static Socket openRequest(int port, String method, String path, int length, String partialBody)
+            throws IOException {
+        var socket = new Socket("127.0.0.1", port);
+        socket.setSoTimeout(2200);
+        try {
+            socket.getOutputStream().write(("%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                + "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s")
+                .formatted(method, path, length, partialBody).getBytes(StandardCharsets.US_ASCII));
+            return socket;
+        } catch (IOException e) {
+            socket.close();
+            throw e;
+        }
+    }
+
+    private static int status(Socket socket) throws IOException {
+        var response = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+        return Integer.parseInt(response.readLine().split(" ")[1]);
+    }
+}
