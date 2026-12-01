@@ -2809,7 +2809,7 @@ Check the live service policy and effective invocation access:
 gcloud run services get-iam-policy snowman --project="$PROJECT_ID" --region="$REGION"
 gcloud asset analyze-iam-policy --organization="$ORG_ID" \
   --full-resource-name="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/snowman" \
-  --permissions=run.routes.invoke --expand-roles --expand-groups
+  --permissions=run.routes.invoke --expand-roles --expand-groups --format=json
 ```
 
 Terraform checks direct service bindings in `private`: the IAP service
@@ -2820,8 +2820,36 @@ not show grants inherited from the project, folders, or organization.
 Have an operator with organization-wide IAM and group visibility check
 those grants using the analyzer, including custom roles, group membership,
 and any conditions that could grant invocation while the tag is open.
-Stop if the analysis is incomplete or any other principal has effective
-invocation access. Keep public health routed to DC and do not set
+The only expected inherited grants are these documented Google-managed
+service agents on the **same Snowman project**, if present:
+
+| Service agent (`PROJECT_NUMBER` is the live numeric project number) | Default project role |
+| --- | --- |
+| `service-PROJECT_NUMBER@gcf-admin-robot.iam.gserviceaccount.com` | `roles/cloudfunctions.serviceAgent` |
+| `service-PROJECT_NUMBER@serverless-robot-prod.iam.gserviceaccount.com` | `roles/run.serviceAgent` |
+| `service-PROJECT_NUMBER@gcp-sa-monitoring-notification.iam.gserviceaccount.com` | `roles/monitoring.notificationServiceAgent` |
+
+These roles include `run.routes.invoke`; see Google's
+[service agents reference](https://cloud.google.com/iam/docs/service-agents).
+This exception does not grant any permissions. Do not accept other roles,
+accounts from other projects, or grants on a parent even for the listed
+agents. Keep the direct-service policy check unchanged.
+
+Archive the analyzer result. After confirming the analysis is complete,
+record **every** effective inherited invocation grant (including through
+expanded groups) in `inherited-invokers.json`: an array of objects with
+`member` (full IAM identity, including the prefix), `role` (full role
+name), and `scope` (attachment as `projects/NUMBER`, `folders/NUMBER`, or
+`organizations/NUMBER`). Do not omit unexpected grants or include direct
+service bindings in this file. Use `[]` only if a complete analysis finds
+no inherited grants. From this Terraform root, require exit zero from:
+
+```sh
+jq -e --arg project_number "$PROJECT_NUMBER" -f return-tag-inherited-invokers.jq inherited-invokers.json
+```
+
+Stop if the analysis is incomplete, any grant cannot be verified, or the
+allowlist check fails. Keep public health routed to DC and do not set
 `return_tag_access = "private"` until both checks pass.
 
 The fixed verifier job sends only `GET /health` and `GET /app/info` to
