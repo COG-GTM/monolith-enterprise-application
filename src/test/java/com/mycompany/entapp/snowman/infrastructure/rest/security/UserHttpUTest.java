@@ -7,16 +7,22 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
+import com.mycompany.entapp.snowman.domain.model.AppInfo;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
+import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.domain.service.UserService;
+import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.AppInfoRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.EmployeeRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
@@ -47,6 +53,9 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static org.junit.Assert.assertEquals;
@@ -113,19 +122,28 @@ public class UserHttpUTest {
     }
 
     private MockMvc resourceMvc(boolean enforced, boolean cloudRun) {
+        return resourceMvc(enforced, cloudRun, new UnsignedApiReadBudget(4, 10), clientService, null);
+    }
+
+    private MockMvc resourceMvc(boolean enforced, boolean cloudRun, UnsignedApiReadBudget budget,
+            ClientService clients, ApplicationInfoService appInfoService) {
         var identity = new IapIdentity(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         var clientEndpoint = new ClientRestEndpoint();
         var employeeEndpoint = new EmployeeRestEndpoint();
         var projectEndpoint = new ProjectRestEndpoint();
-        ReflectionTestUtils.setField(clientEndpoint, "clientService", clientService);
+        var appInfoEndpoint = new AppInfoRestEndpoint();
+        ReflectionTestUtils.setField(appInfoEndpoint, "applicationInfoService", appInfoService);
+        ReflectionTestUtils.setField(clientEndpoint, "clientService", clients);
         ReflectionTestUtils.setField(employeeEndpoint, "employeeService", employeeService);
         ReflectionTestUtils.setField(projectEndpoint, "projectService", projectService);
-        var builder = MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint);
+        var builder = appInfoService == null
+            ? MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint)
+            : MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint, appInfoEndpoint);
         builder.addFilters(cloudRun ? new CloudRunIapFilter(identity) : new CloudRunIapFilter());
         return builder.addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
-                new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
+                new UserIapInterceptor(identity, enforced, budget, cloudRun), new RequestBodyLimitFilter.Enforce()).build();
     }
 
     private static List<Supplier<MockHttpServletRequestBuilder>> resourceWrites() {
@@ -209,7 +227,7 @@ public class UserHttpUTest {
     public void dcClientAndProjectReadsDoNotRequireAnIapAssertion() throws Exception {
         var app = resourceMvc(true, false);
         var client = new Client();
-        client.setProjects(Set.of());
+        client.setProjects(Set.of(new Project()));
         when(clientService.getLocalClient(1)).thenReturn(client);
         when(projectService.getProject(1)).thenReturn(new Project());
         for (String path : List.of("/client/1", "/project/1")) {
@@ -225,6 +243,13 @@ public class UserHttpUTest {
         local.setId(1);
         local.setClientName("Fixture");
         local.setProjects(Set.of());
+        var localWithProject = new Client();
+        localWithProject.setId(2);
+        localWithProject.setClientName("Local");
+        var localProject = new Project();
+        localProject.setId(2);
+        localProject.setProjectTitle("Local project");
+        localWithProject.setProjects(Set.of(localProject));
         var enriched = new Client();
         enriched.setId(1);
         enriched.setClientName("Fixture");
@@ -233,15 +258,18 @@ public class UserHttpUTest {
         upstream.setProjectTitle("Upstream");
         enriched.setProjects(Set.of(upstream));
         when(clientService.getLocalClient(1)).thenReturn(local);
+        when(clientService.getLocalClient(2)).thenReturn(localWithProject);
         when(clientService.getClient(1)).thenReturn(enriched);
         String path = "/client/1";
         var app = resourceMvc(true, false);
         var mapper = new ObjectMapper();
-        var unsigned = app.perform(get(path)).andExpect(status().isOk())
+        var unsigned = app.perform(get(path)).andExpect(status().isUnauthorized())
             .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(header().string("Vary", ASSERTION_HEADER)).andReturn().getResponse();
-        assertEquals(mapper.readTree("{\"clientId\":1,\"clientName\":\"Fixture\",\"projects\":[]}"),
-            mapper.readTree(unsigned.getContentAsString()));
+        assertEquals("", unsigned.getContentAsString());
+        var localResponse = app.perform(get("/client/2")).andExpect(status().isOk())
+            .andReturn().getResponse();
+        assertEquals("Local project", mapper.readTree(localResponse.getContentAsString()).at("/projects/0/title").asText());
         verify(clientService).getLocalClient(1);
         verify(clientService, never()).getClient(1);
 
@@ -259,6 +287,53 @@ public class UserHttpUTest {
             .andReturn().getResponse();
         assertEquals("Upstream", mapper.readTree(signed.getContentAsString()).at("/projects/0/title").asText());
         verify(clientService).getClient(1);
+    }
+
+    @Test
+    public void unsignedDcProjectReadSharesTheClientAndAppInfoBudget() throws Exception {
+        var budget = new UnsignedApiReadBudget(1, 10);
+        var repository = mock(ClientRepository.class);
+        var clients = new ClientServiceImpl(budget);
+        ReflectionTestUtils.setField(clients, "clientRepository", repository);
+        var appInfo = mock(ApplicationInfoService.class);
+        var app = resourceMvc(true, false, budget, clients, appInfo);
+        var project = new Project();
+        var client = new Client();
+        client.setProjects(Set.of(project));
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(projectService.getProject(1)).thenAnswer(invocation -> {
+            held.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return project;
+        });
+        when(projectService.getProject(2)).thenReturn(project);
+        when(repository.getClient(1)).thenReturn(client);
+        var calls = Executors.newSingleThreadExecutor();
+        try {
+            var first = calls.submit(() -> app.perform(get("/project/1")).andExpect(status().isOk()));
+            assertTrue(held.await(2, TimeUnit.SECONDS));
+            for (String path : List.of("/project/2", "/client/1", "/app/info")) {
+                app.perform(get(path)).andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "1"));
+            }
+            verifyNoInteractions(repository, appInfo);
+            verify(projectService, never()).getProject(2);
+            String token = assertion(OWNER);
+            app.perform(get("/project/2").header(ASSERTION_HEADER, "invalid"))
+                .andExpect(status().isServiceUnavailable());
+            app.perform(get("/project/2").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            app.perform(get("/client/1").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            when(appInfo.getAppInfo()).thenReturn(new AppInfo());
+            app.perform(get("/app/info").header(ASSERTION_HEADER, token)).andExpect(status().isOk());
+            release.countDown();
+            first.get(2, TimeUnit.SECONDS);
+            app.perform(get("/client/1")).andExpect(status().isOk());
+        } finally {
+            release.countDown();
+            calls.shutdownNow();
+            ReflectionTestUtils.invokeMethod(clients, "stopClientLookups");
+        }
     }
 
     @Test

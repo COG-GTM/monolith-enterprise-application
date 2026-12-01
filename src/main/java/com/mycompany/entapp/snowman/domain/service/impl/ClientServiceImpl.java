@@ -14,6 +14,7 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.db.ClientLookupDeadline;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
@@ -68,9 +69,7 @@ public class ClientServiceImpl implements ClientService {
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_PROJECT_BODY_BYTES = 1024 * 1024;
     private static final int DEFAULT_DB_LOOKUP_WORKERS = 10;
-    private static final int MAX_DB_LOOKUP_WORKERS = 16;
     private static final int MAX_QUEUED_DB_LOOKUPS = 4;
-    private static final int DEFAULT_UNSIGNED_CLIENT_READS = 4;
     private static final int DEFAULT_PROJECT_ENRICHMENTS = 4;
     static final int MAX_WAITERS_PER_PROJECT_FLIGHT = 8;
     private static final long LOOKUP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(6);
@@ -89,7 +88,7 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
-    private Semaphore unsignedClientReads = new Semaphore(DEFAULT_UNSIGNED_CLIENT_READS);
+    private final UnsignedApiReadBudget unsignedApiReads;
     private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
     private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
         Thread worker = new Thread(task, "snowman-project-enrichment");
@@ -104,26 +103,23 @@ public class ClientServiceImpl implements ClientService {
         });
 
     public ClientServiceImpl() {
+        this(new UnsignedApiReadBudget(UnsignedApiReadBudget.DEFAULT_LIMIT, DEFAULT_DB_LOOKUP_WORKERS));
+    }
+
+    @Autowired
+    public ClientServiceImpl(UnsignedApiReadBudget unsignedApiReads) {
+        this.unsignedApiReads = unsignedApiReads;
         clientLookups.allowCoreThreadTimeOut(true);
     }
 
     @Value("${jdbc.maximumPoolSize:10}")
     void setLookupWorkers(int maximumPoolSize) {
-        int workers = Math.min(maximumPoolSize, MAX_DB_LOOKUP_WORKERS);
+        int workers = Math.min(maximumPoolSize, UnsignedApiReadBudget.MAX_LOOKUP_WORKERS);
         if (workers < clientLookups.getCorePoolSize()) {
             clientLookups.setCorePoolSize(workers);
         }
         clientLookups.setMaximumPoolSize(workers);
         clientLookups.setCorePoolSize(workers);
-    }
-
-    @Autowired
-    void setUnsignedClientReadLimit(@Value("${client.unsigned.maxConcurrentReads:4}") int limit,
-            @Value("${jdbc.maximumPoolSize:10}") int maximumPoolSize) {
-        if (limit < 1) {
-            throw new IllegalArgumentException("CLIENT_UNSIGNED_MAX_CONCURRENT_READS must be positive");
-        }
-        unsignedClientReads = new Semaphore(Math.min(limit, Math.min(maximumPoolSize, MAX_DB_LOOKUP_WORKERS) - 1));
     }
 
     @PreDestroy
@@ -192,11 +188,10 @@ public class ClientServiceImpl implements ClientService {
     @Override
     public Client getLocalClient(int clientId) {
         long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
-        var permits = unsignedClientReads;
-        if (!permits.tryAcquire()) {
+        if (!unsignedApiReads.tryAcquire()) {
             throw new UnsignedClientReadLimitException();
         }
-        return lookupClient(clientId, deadline, permits::release);
+        return lookupClient(clientId, deadline, unsignedApiReads::release);
     }
 
     Client getClient(int clientId, long deadline) {

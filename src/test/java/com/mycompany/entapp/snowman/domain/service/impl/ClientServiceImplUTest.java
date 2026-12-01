@@ -14,6 +14,7 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.management.CloudLoggingJsonEncoder;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
@@ -146,7 +147,7 @@ public class ClientServiceImplUTest {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("client-system-test", settings));
         context.registerBean(HttpClient.class, () -> clientSystemHttpClient);
         context.registerBean(ClientRepository.class, () -> clientRepository);
-        context.registerBean(ClientServiceImpl.class);
+        context.register(UnsignedApiReadBudget.class, ClientServiceImpl.class);
         return context;
     }
 
@@ -418,8 +419,10 @@ public class ClientServiceImplUTest {
 
     @Test
     public void unsignedOverloadDoesNotConsumeReservedLookupCapacity() throws Exception {
+        classUnderTest = new ClientServiceImpl(new UnsignedApiReadBudget(4, 2));
+        ReflectionTestUtils.setField(classUnderTest, "clientRepository", clientRepository);
+        ReflectionTestUtils.setField(classUnderTest, "clientSystemHttpClient", clientSystemHttpClient);
         classUnderTest.setLookupWorkers(2);
-        classUnderTest.setUnsignedClientReadLimit(4, 2);
         var workerEntered = new CountDownLatch(1);
         var releaseWorker = new Semaphore(0);
         var client = getClient();

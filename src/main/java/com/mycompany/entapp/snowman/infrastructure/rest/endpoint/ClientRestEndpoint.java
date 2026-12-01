@@ -11,6 +11,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ClientResourceMa
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,12 +50,16 @@ public class ClientRestEndpoint {
         try {
             client = caller == null ? clientService.getLocalClient(clientId) : clientService.getClient(clientId);
         } catch (UnsignedClientReadLimitException e) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1").build();
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, UnsignedApiReadBudget.RETRY_AFTER_SECONDS).build();
         } catch (RuntimeException e) {
             if (isLookupTimeout(e)) {
                 return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
             }
             throw e;
+        }
+        if (caller == null && client != null && (client.getProjects() == null || client.getProjects().isEmpty())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
         return ResponseEntity.ok(clientResource);

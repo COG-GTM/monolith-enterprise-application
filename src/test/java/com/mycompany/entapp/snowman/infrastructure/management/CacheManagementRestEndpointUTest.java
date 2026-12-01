@@ -6,6 +6,7 @@ import com.mycompany.entapp.snowman.application.cache.impl.ClientCacheServiceImp
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.impl.ClientRepositoryImpl;
+import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.domain.service.impl.ClientServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.cache.impl.ClientCacheAdapter;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
@@ -67,7 +68,7 @@ public class CacheManagementRestEndpointUTest {
                 Map.of("client.system.readTimeoutMs", "3000")));
             context.registerBean(ClientDao.class, () -> dao);
             context.registerBean(HttpClient.class, () -> mock(HttpClient.class));
-            context.register(ClientRepositoryImpl.class, ClientServiceImpl.class);
+            context.register(ClientRepositoryImpl.class, ClientServiceImpl.class, UnsignedApiReadBudget.class);
             context.refresh();
 
             var service = context.getBean(ClientServiceImpl.class);

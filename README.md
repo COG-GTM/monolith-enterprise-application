@@ -202,7 +202,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
-| `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` | `4`; maximum concurrent unsigned DC client lookups per instance, capped to one below the smaller of the JDBC pool and lookup worker counts |
+| `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC client, project, and app-info reads, capped to one below the smaller of the JDBC pool and lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
 | `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before Spring MVC route and method matching (including 405); DC matches first. On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
@@ -247,10 +247,11 @@ the normal timeout on reuse. Lookup workers are limited to the JDBC pool size,
 up to 16. When workers are busy, at most four requests can queue until their
 existing deadline. Further requests receive HTTP 503 immediately; admitted
 requests also receive HTTP 503 if the database lookup does not finish in time.
-Unsigned DC client lookups have a separate budget so they cannot occupy every
-lookup worker or API DB connection. Excess unsigned reads get HTTP 503 with
-`Retry-After: 1`; signed reads and other routes do not use this budget. With a
-one-connection API pool, unsigned client lookups are not admitted.
+Unsigned DC client, project, and app-info reads share one budget so they
+cannot occupy every lookup worker or API DB connection. Excess unsigned
+reads get HTTP 503 with `Retry-After: 1`. Verified IAP reads, Cloud Run
+`/app/info`, and `/health` do not use this budget. With a one-connection API
+pool, the budget admits none of those unsigned DC reads.
 When a verified IAP caller reads a client with no local projects, upstream
 enrichment has its own limit
 (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default four per instance).
@@ -286,12 +287,13 @@ assertions return HTTP 401. No owner, admin, or additional role is required.
 On Cloud Run (`K_SERVICE` set), every path except exact `/health`,
 `/health/` and `/app/info` requires a verified IAP assertion, including
 reads and even requests to unmapped paths. On DC, an unsigned
-`GET /client/{id}` returns the legacy payload: the client and any local
-projects, or `"projects":[]` when it has none. It never calls client-system.
-An assertion, if present, must verify or the request gets HTTP 401. Only
-verified IAP callers can receive client-system enrichment, which can include
+`GET /client/{id}` returns the client and its local projects when it has
+local projects. When it has none, an unsigned read returns HTTP 401 with no
+client data. Unsigned reads never call client-system. An assertion, if
+present, must verify or the request gets HTTP 401. Only verified IAP
+callers can receive client-system enrichment, which can include
 projects that the local `GET /project/{id}` cannot return. Other DC reads
-retain their existing behavior.
+retain their existing authentication rules.
 
 In either deployment mode, IAP-asserted requests other than GET or HEAD
 return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or
