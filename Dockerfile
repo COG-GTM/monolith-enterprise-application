@@ -4,8 +4,17 @@ COPY pom.xml ./
 COPY src/main/ src/main/
 RUN mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
 
+FROM build AS cloud-sql-jdbc
+RUN connector=/root/.m2/repository/com/google/cloud/sql/mysql-socket-factory-connector-j-8 \
+    && mvn --batch-mode --no-transfer-progress \
+        --file "$connector"/*/mysql-socket-factory-connector-j-8-*.pom \
+        org.apache.maven.plugins:maven-dependency-plugin:3.10.0:copy-dependencies \
+        -DincludeScope=runtime -DexcludeArtifactIds=slf4j-api -DoutputDirectory=/jdbc \
+    && cp "$connector"/*/mysql-socket-factory-connector-j-8-*.jar /jdbc/
+
 FROM liquibase/liquibase:4.29.2 AS liquibase
 COPY --from=build /root/.m2/repository/com/mysql/mysql-connector-j/*/mysql-connector-j-*.jar /liquibase/lib/
+COPY --from=cloud-sql-jdbc /jdbc/ /liquibase/lib/
 COPY src/main/resources/db/liquibase-changelog-schema.xml /liquibase/changelog/src/main/resources/db/
 COPY src/main/resources/db/changelog/ /liquibase/changelog/src/main/resources/db/changelog/
 ENV LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml
