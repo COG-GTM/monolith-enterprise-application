@@ -1,0 +1,29 @@
+package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
+
+import org.junit.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+
+import static org.junit.Assert.assertEquals;
+
+public class UserDaoImplUTest {
+
+    @Test
+    public void readsSecondNameFromLiquibaseSchemaColumns() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:user_mapping;MODE=MySQL;NON_KEYWORDS=USER")) {
+            JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            jdbc.execute("CREATE TABLE user (id INT, username VARCHAR(20), password VARCHAR(20), "
+                + "email VARCHAR(20), firstname VARCHAR(20), secondname VARCHAR(20))");
+            jdbc.update("INSERT INTO user (id, secondname) VALUES (?, ?)", 1, "Example");
+
+            UserDaoImpl dao = new UserDaoImpl();
+            ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+
+            assertEquals("Example", dao.findUser(1).getLastname());
+        }
+    }
+}
