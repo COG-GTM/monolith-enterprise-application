@@ -333,6 +333,61 @@ run "bootstrap_cloud_run_without_published_workload_images" {
   }
 }
 
+run "seed_ci_owned_workload_images" {
+  command   = apply
+  state_key = "ci_image_handoff"
+
+  variables {
+    enable_liquibase_job = true
+  }
+
+  plan_options {
+    target = [google_cloud_run_v2_service.app, google_cloud_run_v2_job.liquibase]
+  }
+
+  override_resource {
+    target = google_compute_network.snowman
+    values = { id = "projects/snowman-test/global/networks/snowman" }
+  }
+
+  override_resource {
+    target = google_service_account.run["app"]
+    values = { member = "serviceAccount:snowman-app@snowman-test.iam.gserviceaccount.com" }
+  }
+
+  override_resource {
+    target = google_service_account.run["liquibase"]
+    values = { member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com" }
+  }
+}
+
+run "preserve_ci_owned_images_when_workload_settings_change" {
+  command   = plan
+  state_key = "ci_image_handoff"
+
+  variables {
+    app_image                      = null
+    liquibase_image                = null
+    enable_liquibase_job           = true
+    app_max_instances              = 3
+    liquibase_task_timeout_seconds = 1800
+  }
+
+  plan_options {
+    target = [google_cloud_run_v2_service.app, google_cloud_run_v2_job.liquibase]
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}" &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}" &&
+      google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3 &&
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1800s"
+    )
+    error_message = "Terraform must update workload settings without reverting CI-owned images to the bootstrap image."
+  }
+}
+
 run "empty_dms_destination" {
   command = plan
 
@@ -1023,7 +1078,7 @@ run "reject_dc_verification_without_migration_operators" {
     }
   }
 
-  expect_failures = [var.dc_verification_iap_members]
+  expect_failures = [var.dc_verification_iap_members, check.dc_iap_audience]
 }
 
 run "reject_dc_verification_on_application_domain" {
