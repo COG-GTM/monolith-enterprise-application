@@ -530,10 +530,13 @@ Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. The temporary `cutover_api_read_only`
 deny applies only to the primary policy so pre-DNS writer canaries can
 run. The `return_api_read_only` deny applies to both policies.
-After the apply, compare `predns_iap_audience` with
-`terraform output -raw predns_backend_iap_audience`.
-Verify the serving revision's `IAP_AUDIENCE` is the main audience followed
-by the pre-DNS audience and that existing hostnames are unchanged. If
+After the apply, read the live global `snowman` and `snowman-predns`
+backend IDs and confirm both have IAP enabled. Construct each assertion
+audience using the live project number and backend ID. Require the main
+audience to match `iap_audience` and the pre-DNS audience to match both
+`predns_iap_audience` and `terraform output -raw predns_backend_iap_audience`.
+Verify the serving revision's `IAP_AUDIENCE` is those two audiences in
+that order, and that existing hostnames are unchanged. If
 traffic is pinned, the template update alone will not update the serving
 revision; verify the actual traffic target before continuing.
 
@@ -542,8 +545,12 @@ wait for the certificate to be active. Verify trusted HTTPS, that an
 unauthenticated API request is rejected or sent to sign-in, and that an
 ordinary signed-in production user not approved for this canary receives
 an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
-pre-DNS API. Verify that an approved production identity reaches Cloud
-Run through IAP (maintenance is acceptable before the writable revision).
+pre-DNS API. From an approved write-canary identity, send a signed-in
+`GET /user/{userId}` on pre-DNS. Require HTTP 503 and correlate the request
+with a 503 in the intended Cloud Run maintenance revision's request log.
+This proves routing, not application acceptance of the assertion.
+Require the signed-in HTTP 200 with the expected authorized row after
+promotion, before writer canaries and DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
 through the pre-DNS canaries. To retire it, remove its DNS record, wait
 for traffic and the TTL to drain, and clear `predns_iap_access_members` and
@@ -1059,7 +1066,8 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
    Before switching production DNS, require each approved write-canary principal to make one successful
-   read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
+   read-only HTTP 200 call through the **dedicated pre-DNS IAP backend**,
+   returning the expected authorized data: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that backend as its audience. Use the verified
    `predns_hostname` HTTPS endpoint with explicitly approved principals;
