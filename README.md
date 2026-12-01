@@ -418,12 +418,17 @@ path and confirm they can read their authorized rows. Keep the DC
 verification hostname read-only; do not enable the failback write canary
 or use that hostname to migrate writers during the parallel run.
 
-Inventory employee readers alongside `/user` readers. Before changing
-production DNS, require each employee reader to use its own production IAP
-credential to send a signed `GET /employee/{id}` via the pre-DNS hostname or
-its approved replacement route and verify HTTP 200 and the expected employee
-row. The `/user` canary does not qualify an employee read. An unverified
-employee reader blocks the DNS switch and legacy configuration retirement.
+Inventory employee readers alongside `/user` readers. Once the Cloud Run
+API revision is serving and before changing production DNS, require each
+employee reader to use its own production IAP credential for a signed
+`GET /employee/{id}` on the primary API hostname. As in the primary fence
+probe below, pin the connection to the production load balancer IP while
+DNS still points to DC, retaining the primary hostname for TLS and HTTP
+routing. Require HTTP 200 and the expected employee row. Do not grant
+ordinary readers access to the canary-only pre-DNS backend. The `/user`
+canary does not qualify an employee read. An unverified employee reader
+blocks the DNS switch and legacy configuration retirement; post-DNS
+checks are not a fallback for this gate.
 
 Before moving any client or project writer or sending a client or project
 canary write to a hardened instance that shares its database, move all
@@ -451,7 +456,7 @@ staging API. Use the writer's intended credentials, including a programmatic
 IAP client for noninteractive writers. Use disposable staging data to verify
 that missing or invalid assertions cannot write on protected routes and
 valid calls produce the expected database result. Verify reader replacements
-too, including the signed pre-DNS employee reader evidence above. Keep the
+too, including the signed employee reader evidence before DNS changes. Keep the
 production canary requirements below. If any caller has no
 verified replacement, block the switch.
 
@@ -869,9 +874,9 @@ the primary IAP-protected API hostname that now routes to Cloud Run. Use
 the same IAP sign-in and ensure those readers have access on the Cloud Run
 API backend before the switch. The Cloud Run API audience is already in
 the hardened DC app's allowlist. Readers not approved for write canaries
-verify signed-in reads on the primary hostname after DNS moves, not on
-the pre-DNS hostname. The DC verification hostname is not a fallback
-for reads while DC is in maintenance.
+use the primary hostname, not the pre-DNS hostname, for Cloud Run checks.
+Employee readers must pass the primary-hostname gate above before DNS moves.
+The DC verification hostname is not a fallback for reads while DC is in maintenance.
 
 After DNS and the signed-in checks pass, release the named revision pin.
 Terraform retains the live traffic assignment, so leaving it pinned

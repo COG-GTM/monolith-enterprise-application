@@ -290,6 +290,18 @@ public class EnterpriseApplicationUTest {
                 }
                 assertMaintenanceResponse(client, port, "GET", "/app/info", 503, "{\"status\":\"DRAINED\"}");
                 if (testAudiences) {
+                    String assertion = UserHttpUTest.maintenanceAssertion("primary", signingKey);
+                    for (String method : new String[]{"TRACE", "TRACK"}) {
+                        for (String path : new String[]{"/user/1", "/health", "/unknown"}) {
+                            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                                .timeout(Duration.ofSeconds(5)).method(method, HttpRequest.BodyPublishers.noBody())
+                                .header("X-Goog-IAP-JWT-Assertion", assertion).build();
+                            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                            assertEquals(method + " " + path, 405, response.statusCode());
+                            assertEquals("", response.body());
+                            assertTrue(response.headers().firstValue("X-Goog-IAP-JWT-Assertion").isEmpty());
+                        }
+                    }
                     for (String audience : new String[]{"primary", "pre-dns", "wrong"}) {
                         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/user/1"))
                             .timeout(Duration.ofSeconds(5))

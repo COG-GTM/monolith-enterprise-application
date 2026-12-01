@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Date;
@@ -157,9 +158,12 @@ class ActiveMqCompatibilitySmoke {
     }
 
     private static Process startBroker(Path home, Path work, Path config, int port, String attempt) throws Exception {
+        // ActiveMQ treats file:// as remote; use the local file:/ form.
+        String configUri = config.toUri().toASCIIString().replaceFirst("^file:///", "file:/");
+        String brokerUri = new URI("xbean", configUri, null).toASCIIString();
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Dactivemq.home=" + home, "-Dactivemq.base=" + home, "-Dactivemq.conf=" + home.resolve("conf"),
-            "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", "xbean:" + config);
+            "-Dactivemq.data=" + work, "-jar", home.resolve("bin/activemq.jar").toString(), "start", brokerUri);
         Process process = builder.redirectErrorStream(true).redirectOutput(work.resolve(attempt + ".log").toFile()).start();
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         try {
