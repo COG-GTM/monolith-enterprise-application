@@ -5,6 +5,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.springframework.context.ApplicationContext;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -12,8 +13,8 @@ import java.util.Set;
 
 /**
  * Sends one fixture through each of the payroll and invoice ports, as the migration plan's
- * consumer checks require. Project collections use the ArrayList and HashSet the production converters send, and dates are the java.sql.Date
- * that database-loaded projects carry. Returns the correlation IDs the consumers must confirm they consumed.
+ * consumer checks require. Project collections use the ArrayList and HashSet the production converters send, and dates are the date-only
+ * java.sql.Date that database-loaded projects carry. Returns the correlation IDs the consumers must confirm they consumed.
  */
 final class MessagingHarness {
 
@@ -32,8 +33,8 @@ final class MessagingHarness {
         employee.setFirstName("Grace");
         employee.setSurname("Hopper");
         employee.setRole("Engineer");
-        employee.setProjectDTOList(new ArrayList<>(List.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null))));
+        employee.setProjectDTOList(new ArrayList<>(List.of(project(11, "COBOL", LocalDate.of(2023, 11, 14), LocalDate.of(2024, 3, 9)),
+            project(12, "UNIVAC", LocalDate.of(2024, 7, 3), null))));
         return employee;
     }
 
@@ -41,17 +42,17 @@ final class MessagingHarness {
         ClientDTO client = new ClientDTO();
         client.setClientId(id);
         client.setClientName("Acme");
-        client.setProjectDTOS(new HashSet<>(Set.of(project(11, "COBOL", 1_700_000_000_123L, 1_710_000_000_456L),
-            project(12, "UNIVAC", 1_720_000_000_789L, null))));
+        client.setProjectDTOS(new HashSet<>(Set.of(project(11, "COBOL", LocalDate.of(2023, 11, 14), LocalDate.of(2024, 3, 9)),
+            project(12, "UNIVAC", LocalDate.of(2024, 7, 3), null))));
         return client;
     }
 
-    private static ProjectDTO project(int id, String title, long started, Long ended) {
+    private static ProjectDTO project(int id, String title, LocalDate started, LocalDate ended) {
         ProjectDTO project = new ProjectDTO();
         project.setProjectId(id);
         project.setProjectTitle(title);
-        project.setDateStarted(new java.sql.Date(started));
-        project.setDateEnded(ended == null ? null : new java.sql.Date(ended));
+        project.setDateStarted(java.sql.Date.valueOf(started));
+        project.setDateEnded(ended == null ? null : java.sql.Date.valueOf(ended));
         return project;
     }
 }
