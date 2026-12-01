@@ -3,7 +3,7 @@ import re
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import get_ident
+from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 
 
@@ -16,8 +16,9 @@ class ClientSystem(BaseHTTPRequestHandler):
         client_id = int(match[1])
         gate = Path(f"/tmp/snowman-smoke-enrichment-{client_id}")
         if gate.is_dir():
-            (gate / f"arrival-{get_ident()}").touch()
-            deadline = monotonic() + 3
+            with NamedTemporaryFile(dir=gate, prefix="arrival-", delete=False):
+                pass
+            deadline = monotonic() + 2.5
             while not (gate / "release").exists():
                 if monotonic() >= deadline:
                     self.send_error(504, "Smoke enrichment gate did not open")
