@@ -222,7 +222,9 @@ all Cloud Run services. Do not grant organization policy access to CI.
    **Cloud Run CI/CD** dispatch from `master` with only `staging_bootstrap`
    selected, not a push. Leave `promote_to_production` and `first_cutover`
    unchecked, and leave the DC return inputs unset. The dispatch has no
-   `target` input; the workflow selects staging from these inputs.
+   `target` input; the workflow selects staging from these inputs. Follow
+   these inputs rather than the older `target: staging` wording in #86's
+   foundation runbook.
    The staging template must have maintenance on
    and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
@@ -1200,8 +1202,9 @@ pin and the write block until the operator verifies the new revision.
 The Cloud Run health backend throttles aggregate `/health` traffic at
 60 requests per minute. CI backs off 10 seconds on HTTP 429, with at most
 six pre-Liquibase attempts and twelve post-rollout attempts. A throttled
-response never proves health. The promotion helper also spaces its retry
-loop 10 seconds apart. #86 exempts Cloud Monitoring uptime-check source
+response never proves health. The promotion helper also waits 10 seconds
+between attempts, with up to twelve during handoff and six on HTTP 429
+after DNS. #86 exempts Cloud Monitoring uptime-check source
 ranges; GitHub release probes are not exempt and share the quota with
 other non-exempt callers. Avoid running them in parallel or retrying faster.
 After successful restoration, drain and stop the DC app and verify its JVM

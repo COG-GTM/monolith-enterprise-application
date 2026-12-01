@@ -1386,7 +1386,16 @@ class CloudRunPreflightTest(unittest.TestCase):
     def test_operator_restores_latest_only_for_the_dns_verified_pin(self):
         script = (Path(__file__).resolve().parents[3] / "scripts/cloud-run-promote-return.sh").read_text()
         mock = """
-        curl() { printf '{"status":"UP","revision":"%s"}\\n' "$DNS_REVISION"; }
+        curl() {
+          while [[ "$1" != --output ]]; do shift; done
+          case "$QUOTA" in
+            exhausted) printf 429 ;;
+            transient) if [[ ! -f "$SHIFTED.retry" ]]; then touch "$SHIFTED.retry"; printf 429; else printf 200; fi ;;
+            *) printf 200 ;;
+          esac
+          printf '{"status":"UP","revision":"%s"}\\n' "$DNS_REVISION" > "$2"
+        }
+        sleep() { printf '%s\\n' "$1" >> "$SHIFTED.waits"; }
         gcloud() {
           case "$1 $2 $3 ${!#}" in
             'run services update-traffic --to-latest') touch "$SHIFTED" ;;
@@ -1404,14 +1413,16 @@ class CloudRunPreflightTest(unittest.TestCase):
           esac
         }
         """
-        for dns, ready, created, created_after, allowed, verified, failed_repin in (
-            ("api", "api", "api", "api", True, True, False),
-            ("api", "api", "api", "api", True, False, False),
-            ("api", "api", "api", "replacement", True, True, False),
-            ("api", "api", "api", "replacement", True, True, True),
-            ("maintenance", "api", "api", "api", False, True, False),
-            ("api", "replacement", "replacement", "replacement", False, True, False),
-            ("api", "api", "replacement", "replacement", False, True, False),
+        for dns, ready, created, created_after, allowed, verified, failed_repin, quota in (
+            ("api", "api", "api", "api", True, True, False, ""),
+            ("api", "api", "api", "api", True, False, False, ""),
+            ("api", "api", "api", "replacement", True, True, False, ""),
+            ("api", "api", "api", "replacement", True, True, True, ""),
+            ("maintenance", "api", "api", "api", False, True, False, ""),
+            ("api", "replacement", "replacement", "replacement", False, True, False, ""),
+            ("api", "api", "replacement", "replacement", False, True, False, ""),
+            ("api", "api", "api", "api", True, True, False, "transient"),
+            ("api", "api", "api", "api", False, True, False, "exhausted"),
         ):
             with self.subTest(dns=dns, ready=ready, created=created, created_after=created_after,
                               verified=verified), tempfile.TemporaryDirectory() as temp:
@@ -1422,7 +1433,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
                          "DNS_REVISION": dns, "READY": ready, "CREATED": created, "SHIFTED": str(shifted),
                          "VERIFY_LATEST": str(verified).lower(), "CREATED_AFTER": created_after,
-                         "FAIL_REPIN": str(failed_repin).lower()},
+                         "FAIL_REPIN": str(failed_repin).lower(), "QUOTA": quota},
                     capture_output=True, text=True,
                 )
                 success = allowed and verified and created_after == "api"
@@ -1432,6 +1443,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual("Skip the marker checks only after the rollback window has closed and replication is retired."
                                  in result.stdout, success)
                 self.assertEqual(shifted.exists(), allowed)
+                if quota:
+                    self.assertEqual(shifted.with_suffix(".waits").read_text().splitlines(),
+                                     ["10"] * (1 if quota == "transient" else 5))
                 self.assertEqual(shifted.with_suffix(".restored").exists(), allowed and not success)
                 if failed_repin:
                     self.assertIn("pin NOT confirmed", result.stderr)

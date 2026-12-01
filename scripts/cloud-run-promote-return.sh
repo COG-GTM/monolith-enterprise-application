@@ -1,6 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+release_health() {
+  local revision=$1 attempts=$2 retry_only_throttle=$3 code attempt
+  health=$(mktemp) || return
+  for ((attempt=1; attempt<=attempts; attempt++)); do
+    code=
+    if code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+      --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") &&
+      [[ "$code" == 200 ]] &&
+      jq -es --arg revision "$revision" \
+        'length == 1 and (.[0] | .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
+      rm -f "$health"
+      health=
+      return 0
+    fi
+    if ((attempt == attempts)) || [[ "$retry_only_throttle" == true && "$code" != 429 ]]; then break; fi
+    if [[ "$code" == 429 ]]; then
+      echo "HEALTH_HOST /health rate limited (HTTP 429); backing off 10 seconds before retrying." >&2
+    fi
+    sleep 10
+  done
+  rm -f "$health"
+  health=
+  return 1
+}
+
 restore_pin() {
   local revision=$1 updated=false traffic
   if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
@@ -27,8 +52,7 @@ if [[ ${1:-} == --restore-latest-after-dns && $# == 2 ]]; then
   : "${CLOUD_RUN_SERVICE:?}" "${GCP_PROJECT_ID:?}" "${GCP_REGION:?}" "${HEALTH_HOST:?}"
   [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "HEALTH_HOST must be a hostname." >&2; exit 1; }
   target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
-  curl --fail --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' "https://$HEALTH_HOST/health" |
-    jq -e --arg revision "$revision" '.status == "UP" and .revision == $revision' > /dev/null ||
+  release_health "$revision" 6 true ||
     { echo "Keep the exact revision pinned: the verified DNS endpoint must serve healthy $revision." >&2; exit 1; }
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e --arg revision "$revision" '
@@ -171,7 +195,7 @@ check_route() {
         else length == 1 and .[0].tag == $tag and .[0].revisionName == $revision end)
     ' > /dev/null
 }
-health=$(mktemp)
+health=
 handoff_passed=false
 finish() {
   local status=$?
@@ -181,7 +205,7 @@ finish() {
     echo "Return handoff did not pass; restoring $maintenance. Keep writes frozen." >&2
     restore_pin "$maintenance" || status=1
   fi
-  rm -f "$health"
+  if [[ -n "$health" ]]; then rm -f "$health"; fi
   exit "$status"
 }
 trap finish EXIT
@@ -198,23 +222,16 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
   [[ "$answer" == routes-ready ]] || exit 1
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e '.metadata.annotations["run.googleapis.com/default-url-disabled"] == "true"' > /dev/null
-  for attempt in {1..12}; do
-    if code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-      --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") &&
-      [[ "$code" == 200 ]] &&
-      jq --slurp --exit-status --arg revision "$revision" \
-        'length == 1 and (.[0] | .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
-      echo "HTTPS health passed for $revision."
-      read -r -p "Verify signed-in reads, the write deny, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
-      [[ "$answer" == checks-passed ]] || exit 1
-      check_route ""
-      handoff_passed=true
-      printf 'Keep maintenance available until --restore-latest-after-dns succeeds for %q. Only then drain and delete it: gcloud run revisions delete %q --project %q --region %q\n' \
-        "$revision" "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
-      exit 0
-    fi
-    if [[ "$attempt" != 12 ]]; then sleep 10; fi
-  done
+  if release_health "$revision" 12 false; then
+    echo "HTTPS health passed for $revision."
+    read -r -p "Verify signed-in reads, the write deny, and serving Quartz check-ins newer than the checkpoint and within 22.5s. Enter checks-passed: " answer
+    [[ "$answer" == checks-passed ]] || exit 1
+    check_route ""
+    handoff_passed=true
+    printf 'Keep maintenance available until --restore-latest-after-dns succeeds for %q. Only then drain and delete it: gcloud run revisions delete %q --project %q --region %q\n' \
+      "$revision" "$maintenance" "$GCP_PROJECT_ID" "$GCP_REGION"
+    exit 0
+  fi
 fi
 
 exit 1
