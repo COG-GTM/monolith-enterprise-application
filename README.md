@@ -396,7 +396,8 @@ production writer canary gate below on the exact early destination,
 using its own production IAP identity and every method and route it
 will use. A pass on Cloud Run pre-DNS does not qualify a different
 destination. If the exact-destination canary cannot be run or does not
-pass, do not open the early writer path; switch at the production cutover.
+pass, follow the early-handoff abort procedure below and switch at the
+production cutover instead.
 
 The legacy app remains the only Quartz scheduler until its JVMs have
 drained and exited. If all callers move early and the legacy app is
@@ -839,7 +840,15 @@ data for write canaries and confirm the expected result. A direct
   disposable row bound to it. Require HTTP 200 and confirm the disposable
   row was deleted; do not grant admin access for this check.
 
-If the pre-cutover endpoint or either write fence check fails, routine
+**Early-handoff abort:** If the early destination or any canary fails,
+keep the replacement closed to routine writes. Stop and drain canaries
+and reconcile any disposable writes on that destination before lifting
+the legacy writer pause. Do not start hardened DC Quartz, change DNS,
+or put legacy DC into maintenance. Once the replacement is confirmed
+closed to writes, resume legacy DC as the only production writer until
+the production cutover.
+
+**Production cutover abort:** If the pre-cutover endpoint or either write fence check fails, routine
 traffic cannot be kept paused, or any writer's check fails, stop the
 handoff. Keep the primary write block enabled, routine writes frozen,
 and DNS unchanged; pin Cloud Run traffic back to the named
