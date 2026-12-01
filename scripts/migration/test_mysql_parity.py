@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from mysql.connector import Error, errorcode
 
 from mysql_parity import column_expression, compare, is_loopback, replica_lag, summarize
+from mysql_parity import wait_for_position
 
 
 class CliTest(unittest.TestCase):
@@ -190,6 +191,18 @@ class DriftConfirmationTest(unittest.TestCase):
         self.assertEqual({entry["table"]: entry["status"] for entry in report["tables"]},
                          {"first": "MATCH", "second": "UNCONFIRMED"})
         self.assertEqual(report["drift_confirmation"]["new_mismatches"], ["second"])
+
+    def test_late_checkpoint_does_not_pass_and_poll_uses_remaining_budget(self):
+        channel = {"Source_UUID": "left", "Relay_Source_Log_File": "binlog.000001",
+                   "Exec_Source_Log_Pos": 100}
+        target = MagicMock()
+        with (
+            patch("mysql_parity.time.monotonic", side_effect=[0, 2, 6]),
+            patch("mysql_parity.replication_status", return_value=[channel]) as status,
+        ):
+            result = wait_for_position(target, "left", ("binlog.000001", 100), 5, False)
+        self.assertEqual(result, "timed_out")
+        status.assert_called_once_with(target, timeout=3)
 
 
 if __name__ == "__main__":

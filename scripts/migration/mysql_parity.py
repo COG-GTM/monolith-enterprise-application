@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 try:
     import mysql.connector
     from mysql.connector import Error, errorcode
+    from mysql.connector.errors import ReadTimeoutError, WriteTimeoutError
 except ImportError:
     CONNECTOR_AVAILABLE = False
 else:
@@ -53,21 +54,29 @@ def connect(prefix):
         time_zone="+00:00",
         connection_timeout=10,
         read_timeout=60,
+        use_pure=True,
         ssl_ca=ca,
         ssl_verify_cert=bool(ca),
         ssl_verify_identity=bool(ca),
     )
 
 
-def replication_status(target):
-    with target.cursor(dictionary=True) as cursor:
-        try:
-            cursor.execute("SHOW REPLICA STATUS")
-        except Error as exc:
-            if exc.errno != errorcode.ER_PARSE_ERROR:
-                raise
-            cursor.execute("SHOW SLAVE STATUS")
-        return cursor.fetchall()
+def replication_status(target, timeout=None):
+    read_timeout, write_timeout = target.read_timeout, target.write_timeout
+    if timeout is not None:
+        target.read_timeout = target.write_timeout = timeout
+    try:
+        with target.cursor(dictionary=True) as cursor:
+            try:
+                cursor.execute("SHOW REPLICA STATUS")
+            except Error as exc:
+                if exc.errno != errorcode.ER_PARSE_ERROR:
+                    raise
+                cursor.execute("SHOW SLAVE STATUS")
+            return cursor.fetchall()
+    finally:
+        if timeout is not None:
+            target.read_timeout, target.write_timeout = read_timeout, write_timeout
 
 
 def replica_lag(target):
@@ -123,10 +132,19 @@ def binlog_file(name):
 def wait_for_position(target, source_uuid, position, timeout, standalone):
     deadline = time.monotonic() + timeout
     while True:
+        remaining = deadline - time.monotonic()
+        if timeout and remaining <= 0:
+            return "timed_out"
+        poll_timeout = max(1, min(60, int(remaining)))
         try:
-            channels = replication_status(target)
+            channels = replication_status(target, timeout=poll_timeout)
+        except (ReadTimeoutError, WriteTimeoutError):
+            return "timed_out"
         except Error:
             return "position_unavailable"
+        remaining = deadline - time.monotonic()
+        if timeout and remaining < 0:
+            return "timed_out"
         if standalone and not channels:
             return "not_a_replica"
         matching = [
@@ -144,7 +162,6 @@ def wait_for_position(target, source_uuid, position, timeout, standalone):
                 return "applied"
         elif applied_file or not required_file:
             return "position_unavailable"
-        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return "timed_out"
         time.sleep(min(1, remaining))
