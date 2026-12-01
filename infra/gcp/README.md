@@ -2625,7 +2625,14 @@ granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend.
 Start with `dc_failback.route_health = false` and
 `dc_failback.route_api = false`, and record those routes, the normal Cloud Run
-revision, traffic policy, image digest, and Quartz setting. Pause routine writers and use the planned
+revision, image digest, and Quartz setting. Save the Cloud Run service's live
+`spec.traffic` and `status.traffic` from
+`gcloud run services describe snowman --project=PROJECT_ID --region=REGION --format=json`.
+Record every percentage and tag, identifying which targets pin a named
+revision and which follow latest. Verify the original targets and tags
+can be restored safely; retain the recorded named revisions and do not
+start the rehearsal if any target cannot be restored. Pause routine
+writers and use the planned
 maintenance pin in step 4 (`maintenance_mode = true`, `quartz_enabled = false`).
 Keep `cloud_sql_failback_fence = false`, `forced_failback_fence = false`,
 `dc_failback.api_read_only = true`, `dc_failback.write_canary_verified = false`,
@@ -3162,11 +3169,21 @@ backend and stop if anyone other than the canary principal has access.
    `UP` for the normal Cloud Run revision, the primary and retained API
    hosts serve signed reads from Cloud Run, and the primary paging probe
    passes. Recheck that the DC reverse channel is running, both DC MySQL
-   read-only settings remain ON, and DC Quartz is still off. If staging
-   originally followed latest, verify that the normal revision is still the
-   latest ready revision, run
-   `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`,
-   and confirm 100% follows latest and still resolves to that revision.
+   read-only settings remain ON, and DC Quartz is still off.
+   With CI paused, restore the exact recorded traffic policy, not just
+   the temporary 100% normal-revision pin. For 100% following latest, use
+   `gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION`.
+   Otherwise use `--to-revisions` with every recorded positive percentage:
+   use each original named revision, and use `LATEST` for any share that
+   followed latest (for example, `--to-revisions=REVISION_A=70,LATEST=30`).
+   Restore the recorded tag mappings, including tags with no traffic
+   share. Before restoring any latest target, verify the intended normal
+   revision is still the latest ready revision. Re-read `spec.traffic`
+   and `status.traffic`; require the recorded percentages, target types,
+   named revisions, and tags, with any latest target resolving to the
+   verified normal revision. Recheck public health, signed reads, and the
+   primary paging probe on the restored policy. If anything differs or
+   a probe fails, keep writers and CI paused and investigate.
    End both snoozes if still active and verify the Cloud Run API 5xx and
    main signed-in synthetic paging policies are enabled and unsnoozed,
    with a fresh passing public uptime check. Resume staging CI and writers
