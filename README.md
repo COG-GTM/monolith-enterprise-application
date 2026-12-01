@@ -408,7 +408,16 @@ omit `JDBC_PASSWORD` or set it to an empty string. IAM database authentication
 uses the workload service account, not a database password.
 
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
-Java connector. Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and
+Java connector. Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
+to `src/main/resources/db/liquibase-changelog-schema.xml` and set
+`LIQUIBASE_SEARCH_PATH=/liquibase/changelog`. The image must preserve the
+`src/main/resources/db/` directory and its `changelog/` subdirectory under
+that search root. This preserves the same changeset filenames Maven records
+in `DATABASECHANGELOG`: Maven's `liquibase.properties` uses the same root
+changelog with a leading slash, which Liquibase normalizes away. Loading
+the files relative to a different root (for example, `db/` on the classpath)
+can make replicated changesets appear pending even if their IDs and authors match.
+Provide `LIQUIBASE_COMMAND_URL` (with `enableIamAuth=true`) and
 `LIQUIBASE_COMMAND_USERNAME` for the job's IAM database user. Leave
 `LIQUIBASE_COMMAND_PASSWORD` unset: the connector's
 [MySQL IAM integration test](https://github.com/GoogleCloudPlatform/cloud-sql-jdbc-socket-factory/blob/v1.31.1/jdbc/mysql-j-8/src/test/java/com/google/cloud/sql/mysql/JdbcMysqlJ8IamAuthIntegrationTests.java)
