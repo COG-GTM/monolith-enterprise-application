@@ -1088,10 +1088,15 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
    Require a successful execution, including repeatable 008's JobStore
    validation, before enabling Quartz. Confirm reverse replication has
-   passed the canary gate above. Confirm the DC JVM that ran Quartz has
-   exited and cannot restart with Quartz enabled. Record its Quartz
-   `INSTANCE_NAME` from its startup logs or the scheduler table. On the
-   promoted primary, require zero fresh scheduler rows:
+   passed the canary gate above. Confirm every DC JVM that ran Quartz has
+   drained and exited and cannot restart with Quartz enabled. Record the
+   legacy scheduler's configured JobStore. The legacy RAMJobStore does not
+   write a `QRTZ_SCHEDULER_STATE` row; its shutdown is proven by the drain
+   and JVM exit, not by a database row. If DC used a JDBC JobStore, record
+   its Quartz `INSTANCE_NAME` from startup logs or the scheduler table and
+   note whether a stale row for it is present on the promoted primary.
+   Regardless of DC's store, require zero fresh scheduler rows on the
+   promoted primary before starting Cloud Run Quartz:
 
    ```sql
    SELECT SCHED_NAME, INSTANCE_NAME, LAST_CHECKIN_TIME
@@ -1154,7 +1159,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    require `return-check` to point to `API_REVISION` at 0% with its
    revision-level minimum instance. Verify only its running instances
    have fresh Quartz rows, matching their scheduler IDs to its startup
-   logs, and confirm recovery removed the recorded DC scheduler row.
+   logs. The #89 Cloud Run build uses a clustered JDBC JobStore when
+   Quartz is enabled, so its fresh rows are required even if legacy DC used
+   RAMJobStore. For a DC JDBC scheduler, confirm any recorded stale row is
+   absent after recovery, using the same query without the freshness filter.
+   Do not require a DC row or row recovery for RAMJobStore.
    On failure, keep maintenance pinned and do not move DNS. Clean up
    the tag and verifier grants, disable the default URL, restore the
    public invoker, then restore Cloud Run health in that order as in
