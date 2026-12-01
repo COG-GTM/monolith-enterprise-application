@@ -11,9 +11,12 @@ services:
     environment:
       <<: *snowman-database
       JMS_BROKER_URL: tcp://activemq:61616
-      CLIENT_SYSTEM_PROJECTS_URL: http://client-system:8080/client-system/client/{clientId}/projects
+      CLIENT_SYSTEM_PROJECTS_URL: https://client-system:8080/client-system/client/{clientId}/projects
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
     ports:
       - "127.0.0.1:8090:8090"
+    volumes:
+      - app-trust:/tls:ro
     depends_on:
       liquibase:
         condition: service_completed_successfully
@@ -53,12 +56,36 @@ services:
     user: "10001:10001"
     volumes:
       - ./scripts/dc/client_system.py:/stub/client_system.py:ro
+      - client-system-tls:/tls:ro
     command: ["python", "-u", "/stub/client_system.py"]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), timeout=2).close()"]
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import socket, ssl;
+          ssl.create_default_context(cafile='/tls/ca.crt').wrap_socket(
+          socket.create_connection(('127.0.0.1', 8080), timeout=2),
+          server_hostname='client-system').close()
       interval: 2s
       timeout: 5s
       retries: 15
+
+  certs:
+    image: eclipse-temurin:17-jre-jammy
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "/certs.sh"]
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./scripts/dc/certs.sh:/certs.sh:ro
+      - app-trust:/app-trust
+      - client-system-tls:/client-system-tls
 
   liquibase:
     build:
@@ -74,3 +101,5 @@ services:
 
 volumes:
   mysql-data:
+  app-trust:
+  client-system-tls:
