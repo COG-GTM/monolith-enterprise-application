@@ -73,7 +73,7 @@ variables {
     bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
     peer_asn       = 64515
     route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
-    broker_version = "5.18.7"
+    broker_version = "5.19.11"
   }
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
@@ -2491,7 +2491,7 @@ run "reject_dc_broker_5_18_6" {
   expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_5_18_7" {
+run "reject_dc_broker_5_18_7" {
   command = plan
 
   variables {
@@ -2503,9 +2503,11 @@ run "accept_dc_broker_5_18_7" {
       broker_version = "5.18.7"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_5_19_0" {
+run "reject_dc_broker_5_19_0" {
   command = plan
 
   variables {
@@ -2517,6 +2519,8 @@ run "accept_dc_broker_5_19_0" {
       broker_version = "5.19.0"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
 run "reject_dc_broker_6_0_1" {
@@ -2551,7 +2555,7 @@ run "reject_dc_broker_6_1_5" {
   expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_6_1_6" {
+run "reject_dc_broker_6_1_6" {
   command = plan
 
   variables {
@@ -2563,9 +2567,11 @@ run "accept_dc_broker_6_1_6" {
       broker_version = "6.1.6"
     }
   }
+
+  expect_failures = [var.dc_vpn]
 }
 
-run "accept_dc_broker_6_2_0" {
+run "reject_dc_broker_6_2_0" {
   command = plan
 
   variables {
@@ -2575,6 +2581,84 @@ run "accept_dc_broker_6_2_0" {
       peer_asn       = 64515
       route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
       broker_version = "6.2.0"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_5_19_10" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.19.10"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_5_19_11" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.19.11"
+    }
+  }
+}
+
+run "reject_dc_broker_6_2_7" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.2.7"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_6_3_1" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.3.1"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_6_3_2" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.3.2"
     }
   }
 }
@@ -2595,7 +2679,7 @@ run "reject_dc_broker_7_0_0" {
   expect_failures = [var.dc_vpn]
 }
 
-run "reject_dc_broker_6_1_6_snapshot" {
+run "reject_dc_broker_6_3_2_snapshot" {
   command = plan
 
   variables {
@@ -2604,7 +2688,7 @@ run "reject_dc_broker_6_1_6_snapshot" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
-      broker_version = "6.1.6-SNAPSHOT"
+      broker_version = "6.3.2-SNAPSHOT"
     }
   }
 
@@ -2620,7 +2704,7 @@ run "reject_dc_route_equal_to_app_subnet" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.72.0.0/24"]
-      broker_version = "5.18.7"
+      broker_version = "5.19.11"
     }
   }
 
@@ -2636,7 +2720,7 @@ run "reject_dc_route_inside_liquibase_subnet" {
       bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
       peer_asn       = 64515
       route_cidrs    = ["10.72.1.128/25"]
-      broker_version = "5.18.7"
+      broker_version = "5.19.11"
     }
   }
 

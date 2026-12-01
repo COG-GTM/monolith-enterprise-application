@@ -553,10 +553,16 @@ never use those values to bypass the production gate.
   delete the detached certificate. The uptime check always targets the
   primary hostname.
 - Before allowing broker access over HA VPN, verify that every configured DC
-  ActiveMQ Classic broker runs a final release patched for both
+  ActiveMQ Classic broker runs a final release patched for
   [CVE-2023-46604](https://activemq.apache.org/security-advisories.data/CVE-2023-46604-announcement.txt)
-  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt):
-  5.18.7 or later in 5.x (including 5.19.0), or 6.1.6 or later in 6.x.
+  and [CVE-2025-27533](https://activemq.apache.org/security-advisories.data/CVE-2025-27533-announcement.txt),
+  the OpenWire advisories
+  [CVE-2026-50734](https://activemq.apache.org/security-advisories.data/CVE-2026-50734-announcement.txt)
+  and [CVE-2026-50750](https://activemq.apache.org/security-advisories.data/CVE-2026-50750-announcement.txt),
+  and [CVE-2026-74761](https://activemq.apache.org/security-advisories.data/CVE-2026-74761-announcement.txt).
+  The latest of these fixes sets the minimum: 5.19.11 in 5.x or 6.3.2 in
+  6.x. Check [Apache's current advisories](https://activemq.apache.org/components/classic/security)
+  for newer fixes before opening broker access.
   Set `dc_vpn.broker_version` to the verified release (the oldest if multiple
   brokers are configured). Terraform validates the declared value; it does not
   inspect the brokers. Also verify that the deployed app image uses a client

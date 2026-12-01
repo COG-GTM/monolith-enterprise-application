@@ -434,7 +434,7 @@ variable "broker_secret_versions" {
 }
 
 locals {
-  client_system_uri_path_unit       = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
+  client_system_uri_path_unit      = "(?:[-a-zA-Z0-9_.!~*'();/:@&=+$,]|%[0-9a-fA-F]{2}|[^\\x00-\\x9f\\p{Z}])"
   client_system_uri_query_fragment = "(?:${local.client_system_uri_path_unit}|[?\\[\\]])*"
 }
 
@@ -783,13 +783,13 @@ variable "dc_vpn" {
     condition = try(one([
       for parts in [regex("^([56])\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", var.dc_vpn.broker_version)] : (
         parts[0] == "5" ? (
-          tonumber(parts[1]) >= 19 || (parts[1] == "18" && tonumber(parts[2]) >= 7)
+          tonumber(parts[1]) > 19 || (parts[1] == "19" && tonumber(parts[2]) >= 11)
           ) : (
-          tonumber(parts[1]) >= 2 || (parts[1] == "1" && tonumber(parts[2]) >= 6)
+          tonumber(parts[1]) > 3 || (parts[1] == "3" && tonumber(parts[2]) >= 2)
         )
       )
     ]), false)
-    error_message = "Set dc_vpn.broker_version to a final ActiveMQ Classic release patched for CVE-2023-46604 and CVE-2025-27533: 5.18.7 or later in 5.x, or 6.1.6 or later in 6.x."
+    error_message = "Set dc_vpn.broker_version to a final ActiveMQ Classic release at least 5.19.11 in 5.x or 6.3.2 in 6.x, including the fix for CVE-2026-74761."
   }
 
   validation {
