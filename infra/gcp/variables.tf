@@ -78,6 +78,7 @@ variable "jms_broker_url" {
       !startswith(var.jms_broker_url, "failover:") || try(one([
         for options in [split("&", regex("^failover:\\([^()]*\\)\\?([^#]*)(?:#.*)?$", var.jms_broker_url)[0])] : (
           one([for option in options : option if split("=", option)[0] == "updateURIsSupported"]) == "updateURIsSupported=false" &&
+          one([for option in options : option if split("=", option)[0] == "reconnectSupported"]) == "reconnectSupported=false" &&
           alltrue([
             for option in options : option == "rebalanceUpdateURIs=false"
             if split("=", option)[0] == "rebalanceUpdateURIs"
@@ -85,7 +86,7 @@ variable "jms_broker_url" {
         )
       ]), false)
     )
-    error_message = "Failover URLs must set updateURIsSupported=false once in the outer query, and must omit rebalanceUpdateURIs or set it to false."
+    error_message = "Failover URLs must set updateURIsSupported=false and reconnectSupported=false once each in the outer query, and must omit rebalanceUpdateURIs or set it to false."
   }
 
   validation {

@@ -8,7 +8,7 @@ variables {
   domain                     = "snowman.example.org"
   iap_access_members         = ["group:snowman@example.org"]
   iap_audience               = "/projects/123456789012/global/backendServices/987654321"
-  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&maxReconnectAttempts=3"
+  jms_broker_url             = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&maxReconnectAttempts=3"
   client_system_projects_url = "https://client-system.example.org/client-system/client/{clientId}/projects"
   broker_secret_versions = {
     JMS_USERNAME = "2"
@@ -863,7 +863,7 @@ run "reject_broker_url_userinfo" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)?updateURIsSupported=false"
+    jms_broker_url = "failover:(ssl://fixture-user:fixture-password@broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -873,7 +873,7 @@ run "reject_broker_url_password_parameter" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&jms.Password=fixture"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&jms.Password=fixture"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -893,7 +893,7 @@ run "reject_broker_url_encoded_parameter" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&%70assword=fixture"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&%70assword=fixture"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -929,7 +929,7 @@ run "reject_uppercase_broker_failover_scheme" {
   command = plan
 
   variables {
-    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)?updateURIsSupported=false"
+    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -939,7 +939,7 @@ run "reject_uppercase_broker_failover_member_scheme" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)?updateURIsSupported=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -959,7 +959,7 @@ run "reject_broker_failover_member_hostname_verification_disabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)?updateURIsSupported=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -969,7 +969,7 @@ run "reject_broker_nested_hostname_verification_disabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&nested.socket.verifyHostName=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&nested.socket.verifyHostName=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -979,7 +979,7 @@ run "reject_broker_failover_member_hostname_verification_non_boolean" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617?transport.verifyHostName=truex)?updateURIsSupported=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?transport.verifyHostName=truex)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -989,7 +989,7 @@ run "reject_broker_nested_hostname_verification_empty" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&nested.transport.VERIFYHOSTNAME="
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&nested.transport.VERIFYHOSTNAME="
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1019,7 +1019,7 @@ run "accept_broker_hostname_verification_enabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?updateURIsSupported=false&rebalanceUpdateURIs=false&nested.verifyHostName=true"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?reconnectSupported=false&updateURIsSupported=false&rebalanceUpdateURIs=false&nested.verifyHostName=true"
   }
 }
 
@@ -1037,7 +1037,7 @@ run "reject_broker_mixed_failover_transports" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617,tcp://backup.example.org:61616)?updateURIsSupported=false"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,tcp://backup.example.org:61616)?reconnectSupported=false&updateURIsSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1047,7 +1047,7 @@ run "reject_broker_dynamic_failover_endpoints" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&updateURIsURL=file:/broker-list"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&updateURIsURL=file:/broker-list"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1057,7 +1057,7 @@ run "reject_broker_failover_without_uri_updates_disabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1067,7 +1067,7 @@ run "reject_broker_failover_member_option_instead_of_disabling_uri_updates" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617?updateURIsSupported=false)"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?updateURIsSupported=false)?reconnectSupported=false"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1077,7 +1077,7 @@ run "reject_broker_failover_with_uri_updates_enabled" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&updateURIsSupported=true"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&updateURIsSupported=true"
   }
 
   expect_failures = [var.jms_broker_url]
@@ -1087,7 +1087,27 @@ run "reject_broker_failover_with_uri_update_rebalancing" {
   command = plan
 
   variables {
-    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&rebalanceUpdateURIs=TrUe"
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?reconnectSupported=false&updateURIsSupported=false&rebalanceUpdateURIs=TrUe"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_without_reconnect_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_with_reconnect_enabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&reconnectSupported=true"
   }
 
   expect_failures = [var.jms_broker_url]
