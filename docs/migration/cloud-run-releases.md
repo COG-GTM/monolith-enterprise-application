@@ -1101,7 +1101,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/1f9dfcf9f69a6f32958549ef5d108112f6594a49/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1188,6 +1188,29 @@ the live priority-10 `deny(502)` for non-GET/HEAD requests on both Cloud Run
 API backends (`snowman` and `snowman-predns` when enabled). The primary-only
 `cutover_api_read_only` setting is not sufficient for return.
 Keep it active through all post-switch checks.
+
+Before enabling the return candidate or starting Quartz, follow
+[#85 at `84907556`](https://github.com/COG-GTM/monolith-enterprise-application/blob/849075562b95be3a1348abc0c8401cdf171816dd/docs/adr/0001-migrate-snowman-to-gcp.md):
+check changelog identities and [verify the fixed jobs and effective IAM](#liquibase-status-pre-freeze)
+against the promoted instance. Pin the already-approved Liquibase image
+in the target registry by digest (copy the exact staging manifest and
+verify its digest if registries differ). As the named operator run only
+`snowman-liquibase-status` without overrides. Require no pending
+changesets other than repeatable 008. Record the digest as
+`APPROVED_LIQUIBASE_DIGEST` in the protected target environment.
+
+From `master`, dispatch **Cloud Run CI/CD** with only `update_dc_return`
+selected for staging, or with `promote_to_production` as well for the
+same protected production approval as a normal release. Keep routine CI
+paused, traffic on the promoted-instance maintenance pin, Quartz off,
+and the return write block on. Do not make concurrent Terraform changes.
+CI checks the live fences and database, then runs only the fixed
+`snowman-liquibase` update without overrides using the approved digest
+already in the target registry. It does not deploy the app or move
+traffic. Require the successful CI execution and confirm
+`snowman:008-validate-quartz-jobstore` ran and passed in its logs before
+proceeding. Stop if any check fails. The later prepare and verify
+dispatches do not rerun Liquibase.
 
 CI and the promotion helper look up `snowman-predns` by name even if
 the template lists only one audience. Rehearse return in a staging
@@ -1276,9 +1299,9 @@ registry and still run Maven and Compose smoke. Keep the prior
 live staging release and return rehearsal evidence with the approval. CI verifies
 the Terraform settings and maintenance pin, deploys the app digest with
 `--no-traffic --tag return-check`, then records the Ready revision, exact
-tag URL, and resolved image digest. No return CI phase runs Liquibase,
-changes Terraform settings, or moves traffic. Use only a schema-compatible
-image.
+tag URL, and resolved image digest. Preparation and verification do not
+run Liquibase, change Terraform settings, or move traffic. Use only a
+schema-compatible image.
 
 With the live tag mapped at zero traffic to the approved revision, set
 `return_verification_target` (exact tag URL, corresponding untagged service

@@ -166,6 +166,10 @@ class CloudRunPreflightTest(unittest.TestCase):
              "first_cutover cannot be combined with DC return"),
             ({"PREPARE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},
              "Prepare and verify DC return in separate dispatches"),
+            ({"UPDATE_DC_RETURN": "true", "VERIFY_DC_RETURN_DIGEST": APP_DIGEST},
+             "update_dc_return must run as a separate Liquibase-only dispatch"),
+            ({"UPDATE_DC_RETURN": "true", "GITHUB_REF": "refs/heads/other"}, "Dispatch deployment from master"),
+            ({"UPDATE_DC_RETURN": "true", "PROMOTE_TO_PRODUCTION": "true"}, ""),
             ({"PREPARE_DC_RETURN": "true", "PREPARE_DC_RETURN_DIGEST": APP_DIGEST}, ""),
             ({"PREPARE_DC_RETURN": "true"}, "Set prepare_dc_return_digest"),
             ({"PREPARE_DC_RETURN": "true", "PREPARE_DC_RETURN_DIGEST": "latest"}, "Set prepare_dc_return_digest"),
@@ -427,7 +431,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                       event="workflow_dispatch", target="production", first_cutover=False, quartz=None,
                       drain_verified="snowman-maintenance", staging_bootstrap=False, serving_image=None,
                       serving_quartz="false", predns_id="3", predns_iap=True, predns_fence=True,
-                      return_predns="absent"):
+                      return_predns="absent", update=False, serving_instance=SQL_INSTANCE):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -453,7 +457,7 @@ class CloudRunPreflightTest(unittest.TestCase):
             name: {"metadata": {"name": name}, "spec": {"containers": [{"env": [
                 {"name": "MAINTENANCE_MODE", "value": mode},
                 {"name": "QUARTZ_ENABLED", "value": serving_quartz},
-            ] + database_env()}]}}
+            ] + database_env(serving_instance)}]}}
             for name, mode in serving_modes.items()
         }
         for revision in revisions.values():
@@ -499,6 +503,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": "",
+                     "UPDATE_DC_RETURN": str(update).lower(),
                      "STAGING_BOOTSTRAP": str(staging_bootstrap).lower(), "BOOTSTRAP_IMAGE": BOOTSTRAP_IMAGE,
                      "ARTIFACT_REGISTRY_REPOSITORY": "us-central1-docker.pkg.dev/snowman-test/snowman",
                      "MOCK_PREDNS": json.dumps({"id": predns_id, "iap": {"enabled": predns_iap}}) if predns_id else "",
@@ -605,6 +610,26 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(error)), result.stderr)
                 self.assertIn(error, result.stderr)
 
+    def test_return_update_requires_live_fences_and_promoted_maintenance_pin(self):
+        audience = "/projects/1/global/backendServices/2,/projects/1/global/backendServices/3"
+        for fence, latest, mode, quartz, instance, error in (
+            (True, False, "true", "false", SQL_INSTANCE, ""),
+            (False, False, "true", "false", SQL_INSTANCE, "write block on snowman-predns"),
+            (True, True, "true", "false", SQL_INSTANCE, "Require a maintenance pin"),
+            (True, False, "false", "false", SQL_INSTANCE, "does not match the requested release mode"),
+            (True, False, "true", "true", SQL_INSTANCE, "does not match the requested release mode"),
+            (True, False, "true", "false", "former-primary", "pin a maintenance revision against the promoted"),
+        ):
+            with self.subTest(fence=fence, latest=latest, mode=mode, quartz=quartz, instance=instance):
+                result = self.run_preflight("ssl://host:61617", update=True, audience=audience, maintenance="true",
+                                            quartz="false", return_predns="present", predns_fence=fence,
+                                            traffic=[{"revisionName": "snowman-maintenance", "percent": 100,
+                                                      "latestRevision": latest}],
+                                            serving_modes={"snowman-maintenance": mode}, serving_quartz=quartz,
+                                            serving_instance=instance)
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                self.assertIn(error, result.stdout + result.stderr)
+
     def test_maintenance_mode_blocks_releases(self):
         url = "ssl://host:61617"
         drained = self.run_preflight(url, maintenance="true")
@@ -657,10 +682,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                      "- name: Push the release images to Artifact Registry"):
             with self.subTest(step=step):
                 block = deploy.split(step, 1)[1].split("\n      - ", 1)[0]
-                self.assertIn('if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
+                self.assertIn('if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"', block)
         for step in ("Build the production application image", "Smoke-test the production application entrypoint"):
             block = caller.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
-            self.assertIn("if: '!inputs.prepare_dc_return'", block)
+            self.assertIn("if: '!inputs.prepare_dc_return && !inputs.update_dc_return'", block)
         for step in ("- name: Export the release images", "- uses: actions/upload-artifact@"):
             block = caller.split(step, 1)[1].split("\n      - ", 1)[0]
             self.assertRegex(block, r"(?m)^ *if: .*&& !inputs\.prepare_dc_return &&")
@@ -1074,7 +1099,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for name in ("Route traffic to the release revision", "Smoke-test the load balancer health route",
                      "Restore latest-revision routing after a healthy release"):
             step = workflow.split(f"- name: {name}\n", 1)[1]
-            self.assertTrue(step.startswith('        if: "!inputs.first_cutover && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == \'\'"\n'))
+            self.assertTrue(step.startswith('        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == \'\'"\n'))
         deploy = self.workflow_script("Update the existing Cloud Run service")
         verify = self.workflow_script("Verify the return revision is ready and traffic is still pinned")
         mock = """gcloud() {
@@ -1402,6 +1427,66 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(summary.exists(), success)
                     if success:
                         self.assertIn("Keep Quartz off until the operator verifies repeatable 008", summary.read_text())
+
+    def test_return_update_runs_only_the_fixed_job_with_approved_registry_image(self):
+        script = self.workflow_script("Run the Liquibase job before deploying the app")
+        mock = """
+        curl() {
+          case "${!#}" in
+            */manifests/"$APPROVED_LIQUIBASE_DIGEST") [[ "$MOCK_REGISTRY" == true ]] ;;
+            */executions) printf '%s\n' "$MOCK_EXECUTIONS" ;;
+            */jobs/snowman-liquibase)
+              if [[ -f "$MOCK_IMAGE" && "$MOCK_STALE" != true ]]; then
+                jq --arg image "$( < "$MOCK_IMAGE" )" '.template.template.containers[0].image = $image' <<< "$MOCK_JOB"
+              else printf '%s\n' "$MOCK_JOB"; fi ;;
+            *) return 1 ;;
+          esac
+        }
+        gcloud() {
+          case "$1 $2 $3" in
+            "auth print-access-token ") printf '%s\n' token ;;
+            "run jobs update") printf '%s' "$6" > "$MOCK_IMAGE"; printf '%s\n' "$*" ;;
+            "run jobs execute") printf '%s\n' "$*" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        repository = "us-central1-docker.pkg.dev/snowman-test/snowman"
+        for case, error in (
+            ("ok", ""), ("unapproved", "APPROVED_LIQUIBASE_DIGEST"), ("missing-image", "Cannot read"),
+            ("wrong-db", "promoted database"), ("wrong-command", "fixed Liquibase update"),
+            ("unfinished", "unfinished execution"), ("stale-image", "approved image"),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
+                job = {"template": {"taskCount": 1, "template": {"maxRetries": 0, "timeout": "1200s", "containers": [
+                    {"image": "previous", "args": ["status"] if case == "wrong-command" else ["update"],
+                     "env": database_env("former-primary" if case == "wrong-db" else SQL_INSTANCE, liquibase=True)}
+                ]}}}
+                summary = Path(temp) / "summary"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, "TARGET": "production", "FIRST_CUTOVER": "false", "UPDATE_DC_RETURN": "true",
+                         "APPROVED_LIQUIBASE_DIGEST": "" if case == "unapproved" else APP_DIGEST,
+                         "ARTIFACT_REGISTRY_REPOSITORY": repository, "LIQUIBASE_JOB": "snowman-liquibase",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1", "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE,
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "DEPLOY_STARTED_AT": str(int(time.time())),
+                         "GITHUB_STEP_SUMMARY": str(summary), "MOCK_JOB": json.dumps(job),
+                         "MOCK_IMAGE": str(Path(temp) / "image"), "MOCK_STALE": str(case == "stale-image").lower(),
+                         "MOCK_REGISTRY": str(case != "missing-image").lower(),
+                         "MOCK_EXECUTIONS": '{"executions":[{}]}' if case == "unfinished" else "{}"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                self.assertIn(error, result.stdout + result.stderr)
+                self.assertEqual(summary.exists(), not error)
+                if error:
+                    self.assertNotIn("run jobs execute", result.stdout)
+                else:
+                    self.assertEqual(result.stdout.splitlines(), [
+                        f"run jobs update snowman-liquibase --image {repository}/snowman-liquibase@{APP_DIGEST}"
+                        " --project snowman-test --region us-central1 --quiet",
+                        "run jobs execute snowman-liquibase --wait --project snowman-test --region us-central1 --quiet",
+                    ])
 
     def test_operator_return_promotes_only_ready_revision_and_rolls_back_on_failed_health(self):
         root = Path(__file__).resolve().parents[3]

@@ -30,6 +30,10 @@ on:
         description: Verify an already tagged DC return revision using its approved sha256 digest
         type: string
         default: ''
+      update_dc_return:
+        description: Run only the approved Liquibase update under the DC return fences
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
           PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return }}
           PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}
           VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
+          UPDATE_DC_RETURN: ${{ inputs.update_dc_return }}
         run: |
           if [[ "$FIRST_CUTOVER" == true && "$PROMOTE_TO_PRODUCTION" != true ]]; then
             echo "::error::first_cutover requires promote_to_production."
@@ -64,12 +69,19 @@ jobs:
             echo "::error::Prepare and verify DC return in separate dispatches."
             exit 1
           fi
+          if [[ "${UPDATE_DC_RETURN:-}" == true &&
+            ( "$FIRST_CUTOVER" == true || "$STAGING_BOOTSTRAP" == true ||
+              "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ) ]]; then
+            echo "::error::update_dc_return must run as a separate Liquibase-only dispatch."
+            exit 1
+          fi
           if [[ "$STAGING_BOOTSTRAP" == true &&
             ( "$PROMOTE_TO_PRODUCTION" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ) ]]; then
             echo "::error::staging_bootstrap must run as a separate staging-only dispatch."
             exit 1
           fi
-          if [[ "$PROMOTE_TO_PRODUCTION" == true || "$STAGING_BOOTSTRAP" == true || "$PREPARE_DC_RETURN" == true || -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+          if [[ "$PROMOTE_TO_PRODUCTION" == true || "$STAGING_BOOTSTRAP" == true || "$PREPARE_DC_RETURN" == true ||
+            -n "$VERIFY_DC_RETURN_DIGEST" || "${UPDATE_DC_RETURN:-}" == true ]]; then
             if [[ "$GITHUB_REF" != refs/heads/master || "${ENABLE_GCP_DEPLOY,,}" != true ]]; then
               echo "::error::Dispatch deployment from master with ENABLE_GCP_DEPLOY=true."
               exit 1
@@ -102,7 +114,7 @@ jobs:
       - name: Build simulated DC and Liquibase images
         run: docker compose build
       - name: Build the production application image
-        if: '!inputs.prepare_dc_return'
+        if: '!inputs.prepare_dc_return && !inputs.update_dc_return'
         run: docker build --target app --tag snowman-ci-release-app .
       - name: Start the simulated DC
         run: docker compose up --no-build --force-recreate -d
@@ -117,7 +129,7 @@ jobs:
           MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
           python3 scripts/dc/smoke.py --maintenance
       - name: Smoke-test the production application entrypoint
-        if: '!inputs.prepare_dc_return'
+        if: '!inputs.prepare_dc_return && !inputs.update_dc_return'
         shell: bash
         run: |
           set -euo pipefail
@@ -153,11 +165,11 @@ jobs:
         if: always()
         run: docker compose down --volumes
       - name: Export the release images
-        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''
+        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
         shell: bash
         run: docker save snowman-ci-release-app snowman-ci-liquibase | gzip > snowman-images.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''
+        if: github.ref == 'refs/heads/master' && vars.ENABLE_GCP_DEPLOY == 'true' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
         with:
           name: snowman-images
           path: snowman-images.tar.gz
@@ -171,7 +183,7 @@ jobs:
       github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true' &&
       (github.event_name != 'workflow_dispatch' || !inputs.first_cutover || inputs.promote_to_production) &&
       !(github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
-        (inputs.prepare_dc_return || inputs.verify_dc_return_digest != ''))
+        (inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' || inputs.update_dc_return))
     needs: [test, smoke]
     permissions:
       contents: read
@@ -183,12 +195,13 @@ jobs:
       prepare_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_dc_return && !inputs.promote_to_production }}
       prepare_dc_return_digest: ${{ !inputs.promote_to_production && inputs.prepare_dc_return_digest || '' }}
       verify_dc_return_digest: ${{ !inputs.promote_to_production && inputs.verify_dc_return_digest || '' }}
+      update_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.update_dc_return && !inputs.promote_to_production }}
 
   production:
     if: |
       !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
-      ((!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && needs.staging.result == 'success') ||
-       ((inputs.prepare_dc_return || inputs.verify_dc_return_digest != '') &&
+      ((!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && !inputs.update_dc_return && needs.staging.result == 'success') ||
+       ((inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' || inputs.update_dc_return) &&
         needs.test.result == 'success' && needs.smoke.result == 'success'))
     needs: [staging, test, smoke]
     permissions:
@@ -201,6 +214,7 @@ jobs:
       prepare_dc_return: ${{ inputs.prepare_dc_return }}
       prepare_dc_return_digest: ${{ inputs.prepare_dc_return_digest }}
       verify_dc_return_digest: ${{ inputs.verify_dc_return_digest }}
+      update_dc_return: ${{ inputs.update_dc_return }}
       staging_app_digest: ${{ needs.staging.outputs.app_digest }}
       staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}
       staging_health_verified_digest: ${{ needs.staging.outputs.health_verified_digest }}

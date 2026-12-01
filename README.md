@@ -135,7 +135,8 @@ after both checks pass. Normal production releases require a manual run
 from `master` with **promote_to_production** selected, a successful staging
 deploy in that run, and approval on the GitHub `production` environment.
 Both stages use the production `app` and `liquibase` images built in that
-run. Production `prepare_dc_return` and `verify_dc_return_digest` dispatches
+run. Production `update_dc_return`, `prepare_dc_return` and
+`verify_dc_return_digest` dispatches
 go to the same production approval after Maven and smoke, but skip the
 same-run staging deploy and rely on the prior staging rehearsal and
 return digest checks. The Compose-only `dc-app` image is used for smoke
@@ -240,6 +241,12 @@ keep traffic pinned to the exact maintenance revision until the zero-traffic
 revision passes #86's authenticated in-VPC `/health` and `/app/info` checks
 and an operator verifies a fresh Quartz check-in. The temporary `return-check`
 tag maps to the candidate at 0% with a revision-level minimum of one instance.
+Before preparing or verifying the candidate, run the fixed Liquibase
+status job as the operator, then approve the separate `update_dc_return`
+dispatch with the protected `APPROVED_LIQUIBASE_DIGEST`. CI runs the
+fixed update on the promoted instance with the maintenance pin, Quartz
+off and the live return write block in place. Confirm changeset 008
+passed before continuing; the later dispatches do not rerun it.
 If a new digest is needed, set `prepare_dc_return_digest` to the
 already-rehearsed digest recorded in the protected target environment as
 `APPROVED_RETURN_APP_DIGEST`. `prepare_dc_return` deploys that existing
