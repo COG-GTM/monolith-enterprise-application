@@ -505,10 +505,11 @@ DNS/TLS, app, database and Slack destination are ready:
    [outage-forced failback procedure](#outage-forced-failback-fence).
    For each, pause staging writers and verify the drain before writing the
    last acknowledged marker on the Cloud SQL primary. For the healthy-DC
-   rehearsal, stop DC apply before writing that marker and keep it stopped.
-   Inject the outage
-   immediately after acknowledgment. Measure RPO from the restore point to
-   that acknowledgment plus the measured delay to outage injection.
+   rehearsal, stop the whole DC reverse-replication channel before writing
+   that marker. Verify the receiver and applier are stopped and no relay
+   work is queued. Keep the channel stopped through reconciliation.
+   Inject the outage immediately after acknowledgment. Measure RPO from the
+   restore point to that acknowledgment plus the measured delay to outage injection.
    Time from the simulated outage until the primary canaries
    and `LATEST` handoff pass and Cloud Run serves normal traffic. An RPO
    over five minutes, an RTO over one hour, or missing evidence blocks cutover.
@@ -4203,8 +4204,11 @@ for every policy in `maintenance_snooze_policy_names`: Cloud Run API
 backend 5xx, all four SLO burn policies, and the main signed-in IAP
 paging policy if configured. Keep public uptime and DC alerts active,
 and continue checking signed-in reads while the main hostname still
-serves DC. End the maintenance snooze if return is abandoned, before
-any route rollback. Complete step 1 of the
+serves DC. If return is abandoned while both routes still serve DC,
+end the snooze after verifying DC health and signed-in reads. If traffic
+already follows `LATEST`, follow step 4 below: keep the snooze active
+through rollback propagation and end it only after read-only DC routing,
+health, and signed-in reads are verified. Complete step 1 of the
 API fence handoff below before applying the connector and revision changes
 that depend on workload IAM.
 In both planned and forced return, keep both DC routes and any active

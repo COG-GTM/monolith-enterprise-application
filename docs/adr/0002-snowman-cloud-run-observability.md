@@ -136,9 +136,14 @@ instance with CPU always allocated so Quartz can run between requests.
 
 The Snowman service owner and on-call rotation are TBD as in ADR 0001. The
 [Terraform README](../../infra/gcp/README.md#cloud-run-observability) documents
-signals and staging verification using the cloud-ready build's log events. To stop
-delivery without changing application traffic or the existing probe, remove the
-channel IDs and review the resulting policy-only plan.
+signals and staging verification using the cloud-ready build's log events. To
+pause delivery without changing traffic or the probe, snooze the affected
+policies in Cloud Monitoring. If delivery must stop at the channel level,
+disable the channel in Cloud Monitoring outside Terraform; this also stops
+delivery for other policies that use it. Do not clear `notification_channels`
+while production cutover is attested or another control still requires channels.
+Once those controls are cleared, reconcile the channel change in Terraform
+and review the resulting policy plan.
 After deploying or re-enabling the signed-in probe, require a fresh first
 passing result before relying on paging: missing-data evaluation cannot
 detect a check that has never emitted a result.
@@ -259,9 +264,11 @@ Cloud Run serves normal traffic. Pause and drain other staging writers
 before writing the Cloud SQL primary marker and verify there was no later
 acknowledged write. Inject the outage immediately after acknowledgment.
 Measure RPO from the restore point to that acknowledgment plus the
-measured delay to outage injection. For the healthy-DC rehearsal, stop DC
-apply before writing the final marker. Verify its GTID is present in the
-former primary's final boundary and absent on DC and the restored
+measured delay to outage injection. For the healthy-DC rehearsal, stop
+both DC replication threads, verify no relay work is queued, and keep
+the channel stopped from before the final marker through reconciliation.
+Verify the marker's GTID is present in the former primary's final boundary
+and absent on DC and the restored
 instance. Reconcile it from former-primary evidence or record explicit
 data-owner approval for its loss before reseeding.
 Missing evidence, an RPO over five minutes, or an RTO over one hour blocks
