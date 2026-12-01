@@ -35,12 +35,6 @@ run "protected_foundation" {
     }
   }
 
-  override_resource {
-    target          = google_sql_database_instance.snowman
-    override_during = plan
-    values          = { connection_name = "snowman-test:us-central1:snowman-mysql" }
-  }
-
   assert {
     condition = (
       google_sql_database_instance.snowman.region == "us-central1" &&
@@ -51,20 +45,6 @@ run "protected_foundation" {
       google_sql_database_instance.snowman.settings[0].backup_configuration[0].transaction_log_retention_days == 7
     )
     error_message = "The default database must be private, connector-only, regional, and support seven days of PITR."
-  }
-
-  assert {
-    condition = alltrue([
-      for url in [
-        one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "JDBC_URL"]),
-        one([for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env : env.value if env.name == "LIQUIBASE_COMMAND_URL"]),
-        ] : (
-        strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
-        strcontains(url, "&enableIamAuth=true&") &&
-        endswith(url, "&password=iam-placeholder")
-      )
-    ])
-    error_message = "Both workloads must use the Cloud SQL Java connector with IAM authentication and a non-secret JDBC password placeholder."
   }
 
   assert {

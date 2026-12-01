@@ -41,9 +41,7 @@ or test real service behavior.
   The Liquibase image's entrypoint must support the `update` command with bundled
   changelogs.
 - The workloads authenticate to private Cloud SQL with their respective service accounts;
-  the Java connector supplies short-lived credentials and TLS. The JDBC URL's
-  `password=iam-placeholder` satisfies Connector/J's nonempty password requirement;
-  it is not a database credential. Terraform provisions
+  the Java connector supplies short-lived credentials and TLS. Terraform provisions
   neither SQL users nor the application database, and `enable_liquibase_job` defaults
   to false. Leave the **fresh DMS destination** untouched until migration and promotion
   (ticket 6): no application database, IAM database users, or Liquibase executions.
