@@ -11,8 +11,12 @@ umask 077
 : "${SNOWMAN_NON_INVOKER_SA:?set an identity without Cloud Run invoker}"
 : "${SNOWMAN_FIXTURE_ID:?set the expected synthetic user id}"
 : "${SNOWMAN_FIXTURE_USERNAME:?set the expected synthetic username}"
+: "${SNOWMAN_MISSING_USER_ID:?set a positive user id confirmed absent from the staging database}"
 
 [[ $SNOWMAN_URL =~ ^https://[a-zA-Z0-9.-]+$ && $SNOWMAN_FIXTURE_ID =~ ^[0-9]+$ ]]
+[[ $SNOWMAN_MISSING_USER_ID =~ ^[1-9][0-9]{0,9}$ ]]
+(( SNOWMAN_MISSING_USER_ID <= 2147483647 ))
+[[ $SNOWMAN_MISSING_USER_ID != "$SNOWMAN_FIXTURE_ID" ]]
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
@@ -63,6 +67,7 @@ admin_app=$(token "$SNOWMAN_ADMIN_SA" "$SNOWMAN_TOKEN_AUDIENCE")
 check admin_user 200 GET "/user/$SNOWMAN_FIXTURE_ID" "$admin_ingress" "$admin_app"
 jq -e --argjson id "$SNOWMAN_FIXTURE_ID" --arg username "$SNOWMAN_FIXTURE_USERNAME" \
     '. == {userId: $id, username: $username}' "$body" >/dev/null
+check admin_missing_user 404 GET "/user/$SNOWMAN_MISSING_USER_ID" "$admin_ingress" "$admin_app"
 check admin_invalid_user_id 400 GET /user/ab660-malformed "$admin_ingress" "$admin_app"
 check admin_existing_save_stub 500 POST /user/create "$admin_ingress" "$admin_app"
 if grep -Eqi 'Not Yet Implemented|Exception|stacktrace|password|authorization|canary' "$body"; then

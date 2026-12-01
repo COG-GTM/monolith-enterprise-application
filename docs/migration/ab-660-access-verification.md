@@ -112,12 +112,14 @@ After ARB and platform configuration, from an approved internal runner:
    demo users/employees/clients/projects and no demo changesets. With the
    authorized DB fixture operator insert a unique numeric id, pseudonymous
    username and sanitized canaries as described above. Record only the ID and
-   row counts. Ensure reporting is exercised in the appropriate worker role,
+   row counts. Pick a different positive 32-bit user ID and confirm no row
+   exists for it; reserve it for the missing-user probe. Ensure reporting is exercised in the appropriate worker role,
    not by enabling the scheduler on the shared API.
 3. Set `SNOWMAN_URL`, `SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SA`,
    `SNOWMAN_ADMIN_SA`, `SNOWMAN_UNASSIGNED_SA`,
-   `SNOWMAN_NON_INVOKER_SA`, `SNOWMAN_FIXTURE_ID` and
-   `SNOWMAN_FIXTURE_USERNAME`. Run `bash scripts/check-staging-access.sh` with
+   `SNOWMAN_NON_INVOKER_SA`, `SNOWMAN_FIXTURE_ID`, `SNOWMAN_FIXTURE_USERNAME`
+   and `SNOWMAN_MISSING_USER_ID` (the confirmed absent ID). Run
+   `bash scripts/check-staging-access.sh` with
    `gcloud`, `curl` and `jq` installed. It captures response bodies only in a
    private temporary file (deleted on exit) and emits HTTP status evidence.
 4. Inspect only that time window and candidate revision/worker in Cloud
