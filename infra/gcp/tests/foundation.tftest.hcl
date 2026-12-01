@@ -1295,6 +1295,43 @@ run "reject_undersized_workload_subnet" {
   expect_failures = [var.subnet_cidrs]
 }
 
+run "accept_supported_non_rfc1918_workload_subnets" {
+  command = plan
+
+  variables {
+    subnet_cidrs = {
+      app       = "100.64.0.0/26"
+      liquibase = "240.0.0.0/26"
+    }
+  }
+}
+
+run "reject_unsupported_workload_subnet" {
+  command = plan
+
+  variables {
+    subnet_cidrs = {
+      app       = "8.8.8.0/24"
+      liquibase = "10.72.1.0/26"
+    }
+  }
+
+  expect_failures = [var.subnet_cidrs]
+}
+
+run "reject_workload_subnet_spanning_unsupported_addresses" {
+  command = plan
+
+  variables {
+    subnet_cidrs = {
+      app       = "100.64.0.0/9"
+      liquibase = "10.72.1.0/26"
+    }
+  }
+
+  expect_failures = [var.subnet_cidrs]
+}
+
 run "reject_private_services_range_overlapping_workload_subnets" {
   command = plan
 
@@ -2221,6 +2258,7 @@ run "grant_primary_api_callers_access_to_dc" {
       "user:snowman-caller@example.org",
       "serviceAccount:snowman-api-caller@snowman-test.iam.gserviceaccount.com",
     ]
+    dc_verification_reader_iap_members = ["user:snowman-reader@example.org"]
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -2255,7 +2293,7 @@ run "grant_primary_api_callers_access_to_dc" {
         grant.role == "roles/iap.httpsResourceAccessor" &&
         length(grant.condition) == 0
       ]) &&
-      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == var.dc_verification_iap_members &&
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_verification : grant.member]) == setunion(var.dc_verification_iap_members, var.dc_verification_reader_iap_members) &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.app.id &&
       { for test in google_compute_url_map.app.test : test.path => test.service if test.host == var.domain && test.path != "/health" } == {
         "/user/1"       = google_compute_backend_service.app.id
@@ -2480,6 +2518,28 @@ run "reject_dc_verification_without_migration_operators" {
   }
 
   expect_failures = [var.dc_verification_iap_members, check.dc_iap_audience]
+}
+
+run "reject_write_canary_with_dc_verification_readers" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_verification_reader_iap_members        = ["user:snowman-reader@example.org"]
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      canary_write_path   = "/project/create"
+      enable_canary_write = true
+    }
+  }
+
+  expect_failures = [var.dc_verification_reader_iap_members, check.dc_iap_audience]
 }
 
 run "reject_dc_verification_on_application_domain" {

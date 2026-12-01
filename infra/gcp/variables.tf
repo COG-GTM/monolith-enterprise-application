@@ -385,11 +385,15 @@ variable "subnet_cidrs" {
   validation {
     condition = alltrue([
       for cidr in values(var.subnet_cidrs) : try(
-        can(cidrnetmask(cidr)) && tonumber(split("/", cidr)[1]) <= 26,
+        can(cidrnetmask(cidr)) && tonumber(split("/", cidr)[1]) <= 26 && anytrue([
+          for supported in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "240.0.0.0/4"] :
+          tonumber(split("/", cidr)[1]) >= tonumber(split("/", supported)[1]) &&
+          cidrhost("${cidrhost(cidr, 0)}/${split("/", supported)[1]}", 0) == cidrhost(supported, 0)
+        ]),
         false
       )
     ])
-    error_message = "Each workload subnet must be an IPv4 CIDR of /26 or larger for Cloud Run Direct VPC egress."
+    error_message = "Each workload subnet must be an IPv4 CIDR of /26 or larger within an RFC 1918, RFC 6598, or Class E range supported by Cloud Run Direct VPC egress."
   }
 }
 
@@ -543,6 +547,36 @@ variable "dc_verification_iap_members" {
   validation {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}")
     error_message = "Do not also include the synthetic probe service account in dc_verification_iap_members; Terraform grants it access separately."
+  }
+}
+
+variable "dc_verification_reader_iap_members" {
+  description = "Temporary IAP principals for migrated direct readers on the DC verification backend. Remove before enabling the failback write canary."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for member in var.dc_verification_reader_iap_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))
+    ])
+    error_message = "Use user:, group:, or serviceAccount: emails for DC verification readers."
+  }
+
+  validation {
+    condition = length(var.dc_verification_reader_iap_members) == 0 || (
+      try(var.dc_failback.verification_domain, null) != null &&
+      !try(var.dc_failback.enable_canary_write && !var.dc_failback.route_api, false)
+    )
+    error_message = "DC verification readers require a verification hostname and must be removed before enabling the write canary."
+  }
+
+  validation {
+    condition = (
+      length(setintersection(var.dc_verification_reader_iap_members, var.dc_verification_iap_members)) == 0 &&
+      (var.iap_synthetic_probe_service_account_email == null ? true : !contains(var.dc_verification_reader_iap_members, "serviceAccount:${var.iap_synthetic_probe_service_account_email}"))
+    )
+    error_message = "Do not include migration operators or the synthetic probe in the temporary DC verification reader grants."
   }
 }
 

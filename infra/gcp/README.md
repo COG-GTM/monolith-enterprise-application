@@ -230,8 +230,10 @@ DNS/TLS, app, database and Slack destination are ready:
    staging-only read-only routing rehearsal, verifying that the primary and
    retained hostnames reach the DC API backend. Return traffic to Cloud Run
    before the maintenance rehearsal. In production, repeat the DC API reads
-   immediately after the API switch. Verify the verification canary POST
-   is disabled after the full API switch. Restore
+   immediately after the API switch. Before the write canary, rehearse the
+   separate removal of temporary verification readers and confirm the live
+   policy as described in the failback procedure. Verify the verification
+   canary POST is disabled after the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -305,7 +307,9 @@ DNS/TLS, app, database and Slack destination are ready:
   user or group in `iap_access_members`. Verify the egress subnets and private-service
   address allocation do not overlap DC ranges before connecting the networks.
   Both workload subnets in `subnet_cidrs` need an IPv4 range of `/26` or larger
-  for Cloud Run Direct VPC egress.
+  contained within a [Cloud Run Direct VPC egress range](https://cloud.google.com/run/docs/configuring/vpc-direct-vpc#supported-ipv4-ranges):
+  RFC 1918, RFC 6598 (`100.64.0.0/10`), or Class E (`240.0.0.0/4`).
+  Rehearse non-RFC 1918 ranges with the DC network before production.
 - Ticket 0 supplies the GCS state bucket and deployment identity. Use a dedicated,
   nonpublic, versioned bucket per environment; pass its name with
   `terraform init -backend-config="bucket=BUCKET_NAME"`. This root enables the project APIs
@@ -658,8 +662,8 @@ DMS must copy the Quartz tables, the
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
 
 **Harden the DC listener before the write freeze.** After the schema changes
-and backfill, identify and notify direct Jetty readers. Start the hardened
-#89 instance on a separate private port or host against the same DC MySQL
+and backfill, identify and notify direct Jetty readers and writers. Start the
+hardened #89 instance on a separate private port or host against the same DC MySQL
 database, in parallel with the old instance. Using the DC verification
 preparation below, point the single shared hybrid NEG endpoint at the
 private DC TLS listener on `dc_failback.tls_port`. Configure that listener
@@ -683,9 +687,18 @@ and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
 rows there. They use that hostname until the production DNS move.
-Keep the old listener up until **both** the canary and the reader checks
-pass. Then retire the old listener, stop the old app on every host, disable
-its service or supervisor from restarting it, and verify each old JVM has
+Before retiring the old listener, move legacy `/user` writers to the
+hardened Jetty instance's private hostname and port, not the IAP
+verification hostname. While `USER_OWNERSHIP_ENFORCED=false`, these private
+legacy writes do not require IAP. On that private endpoint, test
+`DELETE /user/{id}/delete` with an existing disposable user: require HTTP
+200 and confirm the row was actually deleted from DC MySQL. #89 observed
+that result on the hardened build; the live caller handoff was not tested.
+Confirm writers have moved to the private endpoint.
+
+Keep the old listener up until the read canary, reader access checks, and
+writer handoff all pass. Then retire the old listener, stop the old app on
+every host, disable its service or supervisor from restarting it, and verify each old JVM has
 exited. A Quartz table check does not prove the old in-memory scheduler has
 stopped. Only then, if DC needs Quartz before the write freeze, restart the
 hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
@@ -736,6 +749,12 @@ Immediately after promotion, while both apps still have writes frozen, set up
 DC MySQL as the external replica of Cloud SQL per ticket 9. Its native MySQL
 replication channel connects directly over private networking, not through a
 Cloud SQL connector.
+
+Before configuring reverse replication, run `SELECT VERSION();` on both
+the promoted Cloud SQL source and the DC replica. Compare the numeric
+MySQL major, minor, and patch components, not the version strings or
+vendor suffixes. Stop if DC is older than Cloud SQL or if the version pair
+is not replication-compatible. Rehearse the exact pair in staging.
 
 Use a refreshed saved plan **only** for the targeted reverse-replication
 database steps below, including recovery. Target only the replica account,
@@ -873,7 +892,32 @@ an operator from bypassing the saved-plan workflow.
    IP) and an unrelated CA. Stop on a verification error; do not bypass it.
    Do not paste the
    password into tickets, logs, or checked-in SQL. The app and Liquibase
-   still use IAM-authenticated connector URLs. Before unfreezing writes,
+   still use IAM-authenticated connector URLs.
+
+   Before `START REPLICA`, configure and verify a filter on the stopped
+   reverse-replication channel to exclude MySQL and Cloud SQL system
+   schemas. Confirm the source's system schemas with the DBA and extend
+   the list for any additional Cloud SQL-managed schemas. Use the
+   configured channel name in both commands; `''` is the default channel.
+
+   ```sql
+   CHANGE REPLICATION FILTER
+     REPLICATE_IGNORE_DB = (mysql, cloudsqladmin, information_schema, performance_schema, sys)
+     FOR CHANNEL '';
+   SHOW REPLICA STATUS FOR CHANNEL '';
+   ```
+
+   Require `Replicate_Ignore_DB` to list all intended exclusions before
+   starting the channel. Do not use the filter as a substitute for the
+   post-grant GTID baseline; statement filters depend on the default
+   database, so do not make account changes while reverse replication is
+   active. The runtime filter does not persist across a MySQL server restart.
+   Configure `skip_replica_start=ON` on the DC replica to disable automatic
+   startup, and reapply and verify the filter before starting the channel
+   again after any restart. Once verified, run `START REPLICA FOR CHANNEL '';`
+   (substitute the channel name if configured).
+
+   Before unfreezing writes,
    confirm a controlled Cloud SQL canary write replicates to DC and the
    Quartz tables exist there.
 4. On failback, after removing the reverse channel **and** confirming public
@@ -989,6 +1033,11 @@ the snooze once the applicable checks pass, unless it has already expired.
    by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
    returns the expected authorized record. Do not use the DC verification
    hostname as a fallback for reads while DC is in maintenance.
+   At the same cutover, move the legacy `/user` writers from the private
+   hardened listener to the primary Cloud Run IAP API hostname. Writers must
+   sign in or use approved programmatic IAP credentials before sending
+   writes. Cloud Run enforces the endpoint's owner-or-admin or admin
+   authorization; unauthenticated legacy writes cannot continue there.
 
 ### First staging rollout after ARB approval
 
@@ -1129,10 +1178,11 @@ image digests before resuming CI.
    `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
    The canary cannot use the probe's `/app/info` path.
-   Set `dc_verification_iap_members` to the migration operators' user or group
-   principals and the approved pre-cutover direct-reader principals that need
-   the verification hostname. Explicitly include any separate failback test caller as
-   `serviceAccount:EMAIL`; grants for `iap_access_members` are on the
+   Set `dc_verification_iap_members` only to migration operators, including
+   any dedicated operator test service account as `serviceAccount:EMAIL`.
+   Put approved pre-cutover direct readers in the separate
+   `dc_verification_reader_iap_members` set, never in the operator set.
+   Grants for `iap_access_members` are on the
    separate DC API backend, not the verification backend. Terraform requires
    both `iap_synthetic_probe_service_account_email`
    (the dedicated same-project probe account) and `iap_programmatic_client_id`
@@ -1372,7 +1422,21 @@ image digests before resuming CI.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    leave public `/health` on Cloud Run.
 
-   Then set `dc_failback.enable_canary_write = true` and apply interactively. Through the
+   Before enabling the write canary, set `dc_verification_reader_iap_members = []`
+   and remove any former reader grants still in `dc_verification_iap_members`.
+   Apply those removals separately with the canary still off and read the
+   live policy:
+
+   ```sh
+   gcloud iap web get-iam-policy --resource-type=backend-services \
+     --service=snowman-dc-verification --project=PROJECT_ID
+   ```
+
+   Require only approved migration operators and the dedicated probe
+   (still restricted to exact `/app/info`). Check that former readers
+   cannot inherit access through operator groups or broader IAP grants
+   listed above. Stop if any unexpected access remains.
+   Then set `dc_failback.enable_canary_write = true` and apply. Through the
    verification hostname, sign in with IAP and confirm the canary write
    succeeds and is recorded on DC. If it fails, stop and leave public
    `/health` on Cloud Run.
@@ -1383,8 +1447,9 @@ image digests before resuming CI.
    `version` from `GET /app/info` as the dedicated probe service account,
    using the same token requirements as the pre-freeze check. Repeat the
    [signed-in `GET /user/{id}` canary](#signed-in-dc-user-read-canary)
-   as the owner or an allowed admin and require the expected row without
-   a `password` field. Do not follow redirects. If either read fails, stop
+   as an approved migration operator who is the owner or an allowed admin,
+   and require the expected row without a `password` field. Do not follow
+   redirects. If either read fails, stop
    and leave both public routes on Cloud Run.
 
 6. **Only after all the above gates pass**, set
@@ -1526,6 +1591,16 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
    Update the next rotation deadline after verification.
 
 ### Return traffic to Cloud Run
+
+Rehearse the `return-check` sequence below in staging before production
+return. Leave the default `run.app` URL disabled, keep 100% on the named
+maintenance revision, and require a fresh Quartz check-in from the tagged
+zero-traffic revision before moving any traffic. The tag starts the
+instance because Terraform sets revision-level `min_instance_count = 1`;
+do not invoke a tag URL or enable the default URL. If the rehearsal does
+not show a check-in, confirm that the tag targets the intended revision and
+the revision still has its minimum instance configured. Keep traffic pinned
+until the rehearsal passes.
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
 Verify Cloud Run is configured for the intended database and is healthy with

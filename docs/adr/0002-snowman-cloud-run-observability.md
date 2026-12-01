@@ -152,8 +152,10 @@ main-host monitor result and record why; DC preflight still must pass.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
 on DC. Stop before the freeze if any check fails. The canary write remains
-disabled until DC is writable. Do not expect `GET /app/info` to succeed on
-either app in maintenance; the non-paging DC monitor is not a separate
+disabled until DC is writable and the runbook verifies that temporary
+reader access has been removed from the DC verification backend. Do not
+expect `GET /app/info` to succeed on either app in maintenance; the
+non-paging DC monitor is not a separate
 cutover gate. Keep all alert policies enabled. Immediately before entering
 maintenance, create a time-boxed Cloud
 Monitoring snooze for Cloud Run API backend 5xx, all four SLO burn-rate
