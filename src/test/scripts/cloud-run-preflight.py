@@ -319,28 +319,32 @@ class CloudRunPreflightTest(unittest.TestCase):
         }
         curl() {
           [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
+          if [[ -n "$MOCK_SIGNAL" ]]; then kill -s "$MOCK_SIGNAL" "$$"; fi
           while [[ "$1" != --output ]]; do shift; done
           printf '%s\\n' "$MOCK_HEALTH" > "$2"
           printf '%s' 200
         }
         sleep() { :; }
         """
-        for ready, health_revision, expected, changes in (
-            ("snowman-return", "snowman-return", 0, ["--to-revisions=snowman-return=100"]),
-            ("snowman-return", "snowman-other", 1, ["--to-revisions=snowman-return=100",
-                                                  "--to-revisions=snowman-maintenance=100 --remove-tags=return-check"]),
-            ("snowman-maintenance", "snowman-return", 1, []),
+        shift = "--to-revisions=snowman-return=100"
+        restore = "--to-revisions=snowman-maintenance=100 --remove-tags=return-check"
+        for ready, health_revision, signal, expected, changes in (
+            ("snowman-return", "snowman-return", "", 0, [shift]),
+            ("snowman-return", "snowman-other", "", 1, [shift, restore]),
+            ("snowman-return", "snowman-return", "INT", 130, [shift, restore]),
+            ("snowman-return", "snowman-return", "TERM", 143, [shift, restore]),
+            ("snowman-maintenance", "snowman-return", "", 1, []),
         ):
             status = {"latestCreatedRevisionName": "snowman-return", "latestReadyRevisionName": ready,
                       "traffic": [{"revisionName": "snowman-maintenance", "percent": 100},
                                   {"revisionName": "snowman-return", "tag": "return-check"}]}
-            with self.subTest(ready=ready, health_revision=health_revision):
+            with self.subTest(ready=ready, health_revision=health_revision, signal=signal):
                 result = subprocess.run(
                     ["bash", "-c", mock + script, "promote-return", "--operator-verified",
                      "snowman-maintenance", "snowman-return"],
                     env={**os.environ, "CLOUD_RUN_SERVICE": "snowman", "GCP_PROJECT_ID": "snowman-test",
                          "GCP_REGION": "us-central1", "HEALTH_HOST": "release.example.test",
-                         "MOCK_SERVICE": json.dumps({"status": status}),
+                         "MOCK_SERVICE": json.dumps({"status": status}), "MOCK_SIGNAL": signal,
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
                     capture_output=True, text=True,
                 )

@@ -23,7 +23,23 @@ gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
   ' > /dev/null || { echo "Return revision is not Ready, tagged, and behind the maintenance pin." >&2; exit 1; }
 
 health=$(mktemp)
-trap 'rm -f "$health"' EXIT
+health_passed=false
+finish() {
+  local status=$?
+  trap - EXIT
+  trap '' INT TERM
+  if [[ "$health_passed" != true ]]; then
+    echo "Return traffic or health verification failed; restoring $maintenance." >&2
+    gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet \
+      --to-revisions="$maintenance=100" --remove-tags=return-check ||
+      { echo "Could not restore maintenance traffic. Re-pin $maintenance immediately; do not resume writes." >&2; status=1; }
+  fi
+  rm -f "$health"
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet --to-revisions="$revision=100"; then
   for attempt in {1..12}; do
     if code=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
@@ -31,6 +47,7 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
       [[ "$code" == 200 ]] &&
       jq --slurp --exit-status --arg revision "$revision" \
         'length == 1 and (.[0] | .status == "UP" and .revision == $revision)' "$health" > /dev/null; then
+      health_passed=true
       echo "HTTPS health passed for $revision. Keep writes paused until the remaining return checks pass."
       exit 0
     fi
@@ -38,8 +55,4 @@ if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quie
   done
 fi
 
-echo "Return traffic or health verification failed; restoring $maintenance." >&2
-gcloud run services update-traffic "$CLOUD_RUN_SERVICE" "${target[@]}" --quiet \
-  --to-revisions="$maintenance=100" --remove-tags=return-check ||
-  { echo "Could not restore maintenance traffic. Re-pin $maintenance immediately; do not resume writes." >&2; exit 1; }
 exit 1
