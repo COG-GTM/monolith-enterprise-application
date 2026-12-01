@@ -199,7 +199,12 @@ DNS/TLS, app, database and Slack destination are ready:
    paging cannot detect a check that has never reported. In staging, run the
    paging drill with the alert unsnoozed. With `dc_failback.route_api = false`,
    temporarily revoke only the probe account's `roles/iap.httpsResourceAccessor`
-   grant on the **main Cloud Run API backend**. Before the staged write freeze,
+   grant on the **main Cloud Run API backend**. Confirm failure and
+   notification delivery from **Snowman signed-in IAP read**, then restore
+   that grant. Before starting the failback rehearsal, require a successful
+   signed-in `GET /app/info` as the probe account on the main hostname and a
+   fresh passing monitor result sampled after the grant was restored.
+   Before the staged write freeze,
    verify the probe's exact `/app/info` grant and shared OAuth client are already
    configured on the DC API backend while `dc_failback.route_api = false`.
    Rehearse the [reverse-replication safeguards](#reverse-replication-to-dc)
@@ -210,9 +215,9 @@ DNS/TLS, app, database and Slack destination are ready:
    pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
-   not the Cloud Run or DC verification grant. In each case, confirm failure and
+   not the Cloud Run or DC verification grant. Confirm failure and
    notification delivery from **Snowman signed-in IAP read**, then restore
-   the same grant and confirm recovery. The separate DC verification check
+   the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
    If either input is unset, skip the signed-in drill. Verify that no signed-in
    synthetic monitor or alert policy is provisioned and that the public
