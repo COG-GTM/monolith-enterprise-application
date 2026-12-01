@@ -157,7 +157,9 @@ leave the production job awaiting approval, and use its staging Liquibase
 image for the cutover checks. Approve only after the same digest passes
 `liquibase status --verbose` against the promoted DMS database with no pending
 changesets except repeatable Quartz validation (008), which is expected to be
-listed. Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
+listed. For this one-off job argument override, use an approved cutover
+operator with job-scoped `run.jobs.runWithOverrides`, not the CI deployer.
+Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `DATABASECHANGELOG`. If either check fails, stop the cutover without running
 `update`. Status does not validate the Quartz schema. This gate requires the #90
 container changes carrying #89 `45938be`, which makes 008 run on every
@@ -183,9 +185,10 @@ When the Liquibase job is enabled, Terraform grants `snowmanCiLiquibaseDeployer`
 and the corresponding runtime account role
 through `google_cloud_run_v2_job_iam_member.liquibase_ci`
 and `google_service_account_iam_member.liquibase_ci`.
-[#86's job-scoped role](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/identity.tf)
+[#86's job-scoped role](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/identity.tf)
 includes `run.executions.list`. CI stops before Liquibase if this permission
-is missing; do not substitute a project-wide grant.
+is missing; do not substitute a project-wide grant. CI executes the
+configured `update` without overrides and does not receive override permission.
 #86's `google_artifact_registry_repository_iam_member.ci_writer` grants
 `roles/artifactregistry.writer` on the Snowman image repository to the same
 account so CI can push both release images.

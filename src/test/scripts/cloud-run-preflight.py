@@ -1133,6 +1133,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                     update, execute = result.stdout.splitlines()
                     self.assertIn(f"run jobs update snowman-liquibase --image {image}", update)
                     self.assertIn("run jobs execute snowman-liquibase --wait", execute)
+                    self.assertEqual(execute.split(), ["run", "jobs", "execute", "snowman-liquibase", "--wait",
+                                                       "--project", "snowman-test", "--region", "us-central1", "--quiet"])
 
     def test_liquibase_refuses_to_run_with_an_unfinished_execution_or_excessive_timeout(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
@@ -1263,6 +1265,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                "url": "https://return-check---snowman-example-uc.a.run.app"}
         for ready, health_revision, signal, signal_stage, expected, changes, overrides in (
             ("snowman-return", "snowman-return", "", "", 0, [shift, remove_tag], {}),
+            ("snowman-return", "snowman-return", "", "", 1, [], {"return_gates": "not-verified"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"checks": "failed"}),
             ("snowman-return", "snowman-return", "", "", 1, [shift, remove_tag, restore], {"tag_remains": True}),
             ("snowman-return", "snowman-other", "", "", 1, [shift, remove_tag, restore], {}),
@@ -1363,7 +1366,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                          "MOCK_SIGNAL_STAGE": signal_stage,
                          "MOCK_TAG_REMAINS": str(overrides.get("tag_remains", False)).lower(),
                          "MOCK_HEALTH": json.dumps({"status": "UP", "revision": health_revision})},
-                    input="verifier-removed\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
+                    input=overrides.get("return_gates", "return-gates-verified") +
+                          "\nverifier-removed\nroutes-ready\n" + overrides.get("checks", "checks-passed") + "\n",
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)

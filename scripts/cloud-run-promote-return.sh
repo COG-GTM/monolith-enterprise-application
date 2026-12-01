@@ -185,6 +185,9 @@ for backend in "${backends[@]}"; do
     ' > /dev/null || { echo "Enable the live priority-10 return API write block on $backend through Terraform before shifting traffic." >&2; exit 1; }
 done
 
+read -r -p "Confirm the rebuilt DC reverse channel passed GTID and zero-lag checks, pre-start Quartz checks passed, and Terraform applied cutover_reverse_replication_verified=true for the promoted instance. Enter return-gates-verified: " answer
+[[ "$answer" == return-gates-verified ]] || exit 1
+
 check_route() {
   gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
     jq -e --arg revision "$revision" --arg tag "$1" '

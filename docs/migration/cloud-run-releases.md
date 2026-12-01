@@ -169,10 +169,12 @@ When the Liquibase job is also enabled, the same input adds these bindings:
 - `google_cloud_run_v2_job_iam_member.liquibase_ci` grants
   `snowmanCiLiquibaseDeployer` on the job: `run.jobs.get`, `run.jobs.update`,
   `run.jobs.run`, `run.operations.get`, `run.executions.get`, and
-  `run.executions.list` in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/identity.tf).
+  `run.executions.list` in [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/identity.tf).
   CI uses the job-scoped v2
   executions endpoint and refuses to start if any execution is unfinished
-  or the full list cannot be read. Keep manual executions paused during CI.
+  or the full list cannot be read. CI executes the configured `update`
+  without overrides and does not get `run.jobs.runWithOverrides`.
+  Keep manual executions paused during CI.
   The foundation defaults `liquibase_task_timeout_seconds` to 1,200 seconds
   in a 25-minute deploy. CI checks the live single-task, no-retry job against
   the remaining time with a 90-second margin before executing it. With the
@@ -224,7 +226,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    selected, not a push. Leave `promote_to_production` and `first_cutover`
    unchecked, and leave the DC return inputs unset. The dispatch has no
    `target` input; the workflow selects staging from these inputs, as in
-   [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
+   [#86's staging procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#first-staging-rollout-after-arb-approval).
    The staging template must have maintenance on
    and Quartz off. CI runs Liquibase, deploys Snowman with no traffic,
    checks the revision's digest and settings, then routes to it and checks
@@ -345,9 +347,10 @@ all Cloud Run services. Do not grant organization policy access to CI.
 
    Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/9612c4c38d8b95b25143f9246984e074887a49fc/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
-   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md)
+   [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
-   primary-host SAN case-insensitively; still prove trusted TLS against the
+   primary-host SAN case-insensitively without stripping a trailing dot;
+   still prove trusted TLS against the
    new load balancer before moving DNS. After moving DNS, wait at least
    30 minutes after the Google-managed certificate and its domain are both
    `ACTIVE` before detaching the temporary certificate, then verify trusted
@@ -481,7 +484,11 @@ all Cloud Run services. Do not grant organization policy access to CI.
    first-cutover CI. If the pin still points to another database or the
    health check fails, stop. A bootstrap pin still serves its placeholder
    page, so it cannot prove database readiness. Then follow [#86's promoted
-   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/9c3de7ee058f6c442f2084906ff295f8140c3cee/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance): require no pending changesets apart from
+   database checks](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Run the one-off `status --verbose` override under an approved cutover
+   operator identity with `run.jobs.runWithOverrides` scoped to this job
+   and access to monitor the execution and read its logs. Do not use the
+   CI identity. Require no pending changesets apart from
    repeatable 008, verify all 14 promoted rows
    match the pre-freeze manifest, and confirm 008 is recorded as
    `EXECUTED` or `RERAN`. Status lists 008 even if already applied;
@@ -986,7 +993,7 @@ Then clear `reverse_replication_host` and `reverse_replication_grants_verified`
 in a separate gated cleanup plan to remove the user and secret. Keep Cloud Run
 in maintenance and Liquibase runs against Cloud SQL paused while DC is authoritative.
 
-Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/b23e913a7abd2833710325d73076f6d32ae4be1d/infra/gcp/README.md#return-traffic-to-cloud-run)
+Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md#return-traffic-to-cloud-run)
 and rehearse the full return in staging before production. Provision a
 fresh Cloud SQL destination and a new continuous DMS job from DC outside
 the foundation Terraform. Let the job finish its initial load and enter
@@ -1041,7 +1048,9 @@ with `SHOW GRANTS`. Clear both `cloud_sql_failback_fence` and
 `forced_failback_fence` for the interactive
 `terraform apply -target=google_project_iam_member.cloud_sql`. Verify the
 plan restores only the four workload IAM grants, all conditioned on the
-exact promoted instance, and leaves the routes and any edge deny in place.
+exact promoted instance, and leaves the instance, routes, and any edge deny
+unchanged. #86 builds the IAM condition from `cloud_sql_instance_name`
+so the targeted grant restore does not pull the instance into the plan.
 After IAM propagates, verify both workloads can connect and log in to the
 promoted instance and neither can reach the former primary through any
 direct, inherited, or group grant. Confirm the maintenance revision can
@@ -1113,8 +1122,11 @@ and while it is still stopped, reinstall its system-schema
 Verify the intended exclusions in `Replicate_Ignore_DB` before starting
 the channel. Record DC's pre-start `@@GLOBAL.gtid_executed` and its
 `@@GLOBAL.server_uuid`, then verify the channel applies through the
-return boundary.
-Apply `maintenance_mode = false`, `quartz_enabled = true` and
+return boundary and has zero lag.
+After the rebuilt channel passes those checks and the pre-start Quartz
+checks pass, set `cutover_reverse_replication_verified = true` again for
+the promoted return instance. In the same interactive Terraform apply set
+`maintenance_mode = false`, `quartz_enabled = true` and
 `return_tag_access = "private"` without changing traffic. The tag URL will
 now work from the VPC with an authorized identity, while ingress remains
 internal plus load balancer. Keep the candidate behind the temporary
@@ -1225,7 +1237,10 @@ stored URLs, verifier identity, image digest, and exact fixed command and
 script. The live revision must still have the approved app digest,
 the revision is still Ready and latest-created, the service is still pinned
 with the private `return-check` tag, and the attached Cloud Armor policies
-on the configured Cloud Run API backends enforce the method deny.
+on the configured Cloud Run API backends enforce the method deny. Before
+shifting traffic, the helper requires the operator to confirm the
+reverse-replication and pre-start Quartz checks and the renewed Terraform
+attestation; it does not verify those itself.
 It then moves 100% to the exact verified
 revision. The helper checks exact-revision HTTPS health and waits for the
 operator to confirm signed-in IAP/read checks, the authenticated non-GET/HEAD
@@ -1245,9 +1260,11 @@ The Cloud Run health backend throttles aggregate `/health` traffic at
 six pre-Liquibase attempts and twelve post-rollout attempts. A throttled
 response never proves health. The promotion helper also waits 10 seconds
 between attempts, with up to twelve during handoff and six on HTTP 429
-after DNS. #86 exempts Cloud Monitoring uptime-check source
-ranges; GitHub release probes are not exempt and share the quota with
-other non-exempt callers. Avoid running them in parallel or retrying faster.
+after DNS. Cloud Monitoring uptime-check source ranges have a separate
+10 requests/minute throttle per source IP, shared with other Google Cloud
+customers using the same IP. GitHub release probes and other sources
+share the aggregate 60 requests/minute quota per backend. Avoid running
+release probes in parallel or retrying faster.
 After successful restoration, drain and stop the DC app and verify its JVM
 has exited. Keep the deny on. Delete the drained
 maintenance revision using the command the helper prints and verify it is
