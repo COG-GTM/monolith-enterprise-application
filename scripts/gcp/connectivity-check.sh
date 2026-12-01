@@ -33,19 +33,21 @@ gc logging read "logName:compute.googleapis.com%2Ffirewall AND jsonPayload.rule_
 echo "5. IAM denial: the unauthorized probe identity cannot read a runtime secret"
 UNAUTHORIZED_SA="snowman-probe-unauthorized@${PROJECT}.iam.gserviceaccount.com"
 if ! gc auth print-access-token --impersonate-service-account "$UNAUTHORIZED_SA" >/dev/null 2>"$OUT/impersonation.txt"; then
-  echo "FAIL: cannot impersonate $UNAUTHORIZED_SA"; exit 1
-fi
-if gc secrets versions access latest --secret snowman-db-runtime-password \
+  echo "FAIL: cannot impersonate $UNAUTHORIZED_SA"; failures=$((failures + 1))
+elif gc secrets versions access latest --secret snowman-db-runtime-password \
      --impersonate-service-account "$UNAUTHORIZED_SA" >/dev/null 2>"$OUT/secret-deny.txt"; then
-  echo "FAIL: unauthorized identity read a runtime secret"; exit 1
+  echo "FAIL: unauthorized identity read a runtime secret"; failures=$((failures + 1))
+elif ! grep -q PERMISSION_DENIED "$OUT/secret-deny.txt" || ! grep -qF secretmanager.versions.access "$OUT/secret-deny.txt"; then
+  echo "FAIL: expected Secret Manager PERMISSION_DENIED; see $OUT/secret-deny.txt"; failures=$((failures + 1))
+else
+  echo "PASS: PERMISSION_DENIED"
 fi
-if ! grep -q PERMISSION_DENIED "$OUT/secret-deny.txt" || ! grep -qF secretmanager.versions.access "$OUT/secret-deny.txt"; then
-  echo "FAIL: expected Secret Manager PERMISSION_DENIED; see $OUT/secret-deny.txt"; exit 1
-fi
-echo "PASS: PERMISSION_DENIED"
 
 echo "6. Ingress: internal-only services are not reachable from the internet"
 urls="$(gc run services list --region "$REGION" --format 'value(status.url)')"
+if [[ -z "$urls" ]]; then
+  echo "NOT TESTED: no Cloud Run services deployed yet; ingress evidence is collected once the AB-664 service exists" | tee "$OUT/public-ingress.txt"
+fi
 while IFS= read -r url; do
   [[ -n "$url" ]] || continue
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$url")"
