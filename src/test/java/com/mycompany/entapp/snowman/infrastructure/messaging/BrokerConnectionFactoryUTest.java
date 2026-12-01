@@ -145,6 +145,24 @@ public class BrokerConnectionFactoryUTest {
     }
 
     @Test
+    public void rejectsCredentialsInBrokerUrlsEvenWithoutSeparateCredentials() {
+        for (String url : new String[]{
+            "tcp://broker.example.test:61616?jms.userName=example-user",
+            "tcp://broker.example.test:61616?%6ams.password=example-pass",
+            "ssl://example-user:example-pass@broker.example.test:61617",
+            "tcp://example-user@localhost:61616",
+            "failover:(ssl://broker.example.test:61617)?jms.password=example-pass",
+            "failover:(ssl://broker.example.test:61617?jms.userName=example-user)",
+            "failover:(ssl://primary.example.test:61617,tcp://example-user:example-pass@backup.example.test:61616)",
+            "failover:tcp://example-user:example-pass@backup.example.test:61616"}) {
+            var failure = assertThrows(IllegalArgumentException.class,
+                () -> BrokerConnectionFactory.create(url, "", ""));
+            assertEquals("Do not put credentials in JMS_BROKER_URL; use JMS_USERNAME and JMS_PASSWORD",
+                failure.getMessage());
+        }
+    }
+
+    @Test
     public void disablesDynamicEndpointUpdatesAndReconnectCommandsForCredentialedFailover() throws Exception {
         String url = BrokerConnectionFactory.create(
             "failover:(ssl://primary.example.test:61617,ssl://backup.example.test:61617)"
