@@ -147,9 +147,11 @@ delivery for other policies that use it. Do not clear `notification_channels`
 while production cutover is attested or another control still requires channels.
 Once those controls are cleared, reconcile the channel change in Terraform
 and review the resulting policy plan.
-After deploying or re-enabling the signed-in probe, require a fresh first
-passing result before relying on paging: missing-data evaluation cannot
-detect a check that has never emitted a result.
+Close Ticket 8 (observability) in maintenance once the main signed-in
+probe is configured and an intentional staging rejection delivers a page.
+Do not wait for a successful primary-host `GET /app/info` to close Ticket 8.
+Require a fresh successful primary-host probe in Ticket 9 after DNS handoff
+and normal traffic resumes, before enabling normal probe paging.
 
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC
