@@ -521,8 +521,27 @@ gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION 
 ```
 
 Confirm the tag is gone and undo temporary verifier access using #86's
-cleanup procedure. On failure leave traffic pinned to maintenance. Do not
-switch DNS or reopen routine writes until these checks pass.
+cleanup procedure. On failure leave traffic pinned to maintenance and do
+not switch DNS.
+
+After Quartz verification succeeds and before changing DNS, verify the
+named `API_REVISION` is still the exact ready revision from the preflight
+and has `MAINTENANCE_MODE=false`. Assign 100% of production traffic to that
+revision, not to `LATEST`:
+
+```sh
+gcloud run services update-traffic SERVICE --project=PROJECT_ID --region=REGION \
+  --to-revisions="${API_REVISION}=100"
+gcloud run services describe SERVICE --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.traffic)'
+```
+
+Confirm the live traffic allocation shows that exact API revision at
+100%, and verify its health and signed-in API access. Remove any remaining
+tags from the maintenance revision, wait for in-flight requests to drain,
+then delete that revision and confirm it is absent from the live revision
+list and has no running instances. Only then move DNS and reopen routine
+writes.
 
 For the pre-cutover rollout, migrated `GET /user/{id}` readers use #86's
 DC IAP verification hostname. At the DNS move, switch those readers to
