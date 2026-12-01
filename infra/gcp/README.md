@@ -173,6 +173,9 @@ The public health route switch alone does not change the probe's IAP grants.
 
 Set `notification_channels` to full resource names for the target
 project's existing channels, for example `projects/PROJECT/notificationChannels/12345`.
+In addition to API backend 5xx paging, these channels receive public uptime,
+Cloud Run p95, SLO burn-rate, and the main signed-in read alerts if configured.
+The DC verification monitor does not page.
 Connect the staging Slack channel to the on-call bot out of band. With no channel
 IDs, policies can open incidents but do not notify Slack. Never put Slack credentials
 or webhook URLs in Terraform inputs.
