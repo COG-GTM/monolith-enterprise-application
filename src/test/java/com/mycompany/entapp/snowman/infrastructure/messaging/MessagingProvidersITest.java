@@ -268,12 +268,15 @@ public class MessagingProvidersITest {
         throw new AssertionError("No message on " + subscription);
     }
 
-    private static void assertNoMoreMessages(SubscriptionAdminClient subscriptionAdmin, String topic) {
+    private static void assertNoMoreMessages(SubscriptionAdminClient subscriptionAdmin, String topic)
+            throws InterruptedException {
         String subscription = SubscriptionName.of(PROJECT, topic + "-sub").toString();
-        for (int attempt = 0; attempt < 5; attempt++) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        do {
             assertEquals("one Pub/Sub message per correlation ID on " + topic,
                 0, subscriptionAdmin.pull(subscription, true, 10).getReceivedMessagesCount());
-        }
+            Thread.sleep(200);
+        } while (System.nanoTime() < deadline);
     }
 
     private static EmployeeDTO employee() {
