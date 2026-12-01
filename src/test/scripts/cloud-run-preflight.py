@@ -1867,11 +1867,16 @@ class CloudRunPreflightTest(unittest.TestCase):
               echo 'unexpected CI execution request' >&2; return 1 ;;
             */executions/checked)
               jq -nc --arg name "${MOCK_EXECUTION_RESOURCE:-$job_name/executions/checked}" \
+                --arg job "${MOCK_EXECUTION_JOB:-$job_name}" \
+                --arg command "${MOCK_EXECUTION_COMMAND:-}" \
+                --arg args "${MOCK_EXECUTION_ARGS:-}" \
                 --arg image "${MOCK_EXECUTION_IMAGE:-$LIQUIBASE_IMAGE}" \
                 --arg start "${MOCK_EXECUTION_START:-2026-01-01T00:00:01Z}" \
                 --arg success "${MOCK_EXECUTE_SUCCESS:-true}" '
-                {name:$name,taskCount:1,succeededCount:(if $success == "true" then 1 else 0 end),
-                  template:{containers:[{image:$image}]},createTime:$start,startTime:$start,
+                {name:$name,job:$job,taskCount:1,succeededCount:(if $success == "true" then 1 else 0 end),
+                  template:{containers:[{image:$image,
+                    command:(if $command == "" then ["/liquibase/docker-entrypoint.sh"] else ($command|fromjson) end),
+                    args:(if $args == "" then ["update"] else ($args|fromjson) end)}]},createTime:$start,startTime:$start,
                   completionTime:"2026-01-01T00:05:00Z",
                   conditions:[{type:"Completed",state:"CONDITION_SUCCEEDED"}]}' ;;
             *) return 1 ;;
@@ -1961,6 +1966,10 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("1234", "us-central1", "snowman-liquibase-status", {}, "expected Liquibase job"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTE_SUCCESS": "false"}, "did not succeed"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_IMAGE": "other@" + APP_DIGEST}, "image differs"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_ARGS": '["status","--verbose"]'}, "pinned Liquibase update"),
+            ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_COMMAND": '["other"]'}, "pinned Liquibase update"),
+            ("1234", "us-central1", "snowman-liquibase",
+             {"MOCK_EXECUTION_JOB": "projects/1234/locations/us-central1/jobs/snowman-liquibase-status"}, "different execution"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_EXECUTION_START": "2026-01-01T00:00:00Z"}, "not start after"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_CAN_LIST_EXECUTIONS": "false"}, "job-scoped run.executions.list"),
             ("1234", "us-central1", "snowman-liquibase", {"MOCK_LIQUIBASE_PAGE": '{"executions":[{"name":"unfinished"}]}'}, "unfinished execution"),

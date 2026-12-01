@@ -21,8 +21,10 @@ def timestamp(value):
 
 
 def verify_execution(requested, job, numeric_job, image, published, response, executions):
+    if not job.endswith("/jobs/snowman-liquibase") or not numeric_job.endswith("/jobs/snowman-liquibase"):
+        raise ValueError("Resume requires the Liquibase update job")
     requested_id = execution_id(requested, job, numeric_job)
-    if execution_id(response["name"], job, numeric_job) != requested_id:
+    if response.get("job") not in (job, numeric_job) or execution_id(response["name"], job, numeric_job) != requested_id:
         raise ValueError("Cloud Run returned a different execution")
     published_at = timestamp(published)
     created_at = timestamp(response["createTime"])
@@ -49,8 +51,11 @@ def verify_execution(requested, job, numeric_job, image, published, response, ex
             if condition["type"] == "Completed"] != ["CONDITION_SUCCEEDED"]
     ):
         raise ValueError("The exact Liquibase execution did not succeed")
-    if [container["image"] for container in response["template"]["containers"]] != [image]:
+    containers = response["template"]["containers"]
+    if [container["image"] for container in containers] != [image]:
         raise ValueError("The execution image differs from the published Liquibase digest")
+    if containers[0].get("command") != ["/liquibase/docker-entrypoint.sh"] or containers[0].get("args") != ["update"]:
+        raise ValueError("The execution did not use the pinned Liquibase update command and arguments")
     return response["name"]
 
 
