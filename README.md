@@ -461,11 +461,11 @@ messages from that earliest time until the consumer switches: create it with
 `--message-retention-duration` at least the planned gap from the first bridge or direct publish
 to the last consumer switch, plus the longest delay a cutover may slip, and with
 `--retain-acked-messages` if anything acknowledges messages on it before the switch (such as
-pulling the harness fixture or a bridged message for the checks above). Subscription retention
-tops out at 7 days; if the gap may be longer, also set the topic's `--message-retention-duration`
-(up to 31 days) to cover it. Before seeking, confirm the seek time is inside the retention window
-(`gcloud pubsub subscriptions describe <subscription>`); if it is not, the consumer does not
-switch.
+pulling the harness fixture or a bridged message for the checks above). The default is 7 days and
+the maximum 31; if the gap may exceed 31 days, the consumer must not wait that long to switch.
+Before seeking, confirm with `gcloud pubsub subscriptions describe <subscription>` that
+`messageRetentionDuration` reaches back past the seek time and, where needed,
+`retainAckedMessages` is true; if not, the consumer does not switch.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
 only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
