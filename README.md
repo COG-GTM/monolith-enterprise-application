@@ -196,6 +196,13 @@ For first cutover, verify before freezing writes that the named
 maintenance pin is Ready at the exact same-run staging-verified production
 image. CI also checks this pin and requires HTTP 200/UP naming it before
 Liquibase; neither a placeholder page nor a status-only response passes.
+Before the production write freeze, rehearse the
+[first-cutover maintenance pin preflight](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+against a live Terraform-created staging revision. Record the revision,
+100% named traffic pin, Ready status and digest, maintenance and Quartz
+settings, Cloud SQL connector and database-user check results, and HTTP
+200/UP naming the pin. CI covers the revision check only with mocked
+`gcloud` output. Do not freeze if the rehearsal fails or evidence is missing.
 
 Set `GCP_DEPLOY_SERVICE_ACCOUNT` and [#86's Terraform](https://github.com/COG-GTM/monolith-enterprise-application/pull/86)
 input `ci_deploy_service_account_email` to the same ticket 0 deploy service

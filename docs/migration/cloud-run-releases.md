@@ -411,6 +411,22 @@ probes, never evidence of health.
    digest changed; repeat the rehearsal for that digest. After approval, CI
    also refuses to run Liquibase or roll out without a matching same-run
    staging health digest.
+   Before freezing production writes, rehearse the workflow's
+   first-cutover maintenance pin preflight against a live Cloud Run
+   revision created by Terraform in staging. Use the staging deploy
+   identity and the workflow's `gcloud run services describe` and
+   `gcloud run revisions describe` queries and predicates with staging
+   values. Pin the revision at 100% by name, not LATEST. Require Ready at
+   the approved staging digest, maintenance on, Quartz off, and the
+   JDBC connector and database user matching the staging Cloud SQL
+   configuration. If the revision has a Cloud SQL instance annotation,
+   require it to name that same instance. Probe staging HTTPS `/health`
+   and require HTTP 200/UP naming the pin. Record the run link or timestamp,
+   revision, traffic, readiness, expected and observed digest, mode flags,
+   database check results and health result; do not record credentials
+   or dump the revision environment. CI covers the revision check only
+   with mocked `gcloud` output. Do not freeze if any check fails or
+   its evidence is missing.
    Before dispatching, put a merge hold on `master` (for example, a branch
    protection rule or ruleset that also prevents direct updates). Keep the hold
    through production completion. The production job checks that its commit
