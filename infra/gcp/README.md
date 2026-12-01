@@ -3202,7 +3202,9 @@ backend and stop if anyone other than the canary principal has access.
    or null `version`, without following redirects. Also require a fresh passing
    **Snowman signed-in IAP read** result on the main hostname. Verify the
    live main signed-in probe policy is enabled and lists every approved
-   on-call channel. If a Cloud Run
+   on-call channel. In production, verify
+   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars
+   before either failback path proceeds. If a Cloud Run
    outage forces failback, skip only the Cloud Run read and fresh main-host
    result, and record why. The outage does not waive the live paging policy
    check. Do not probe the maintenance revision, which
@@ -3671,8 +3673,10 @@ probe. If the deny is already live, verify or start the snooze before
 continuing. Keep public uptime and DC API paging unsnoozed. If PITR is
 aborted, follow the [snooze cleanup](#end-the-freeze-snooze) without lifting the fences.
 If the deny is not already live, apply just the Cloud Armor policy change
-in [step 1 below](#apply-the-forced-api-deny). Verify the priority-0 deny
-on every configured Cloud Run API policy. Do not run the shared database
+in [step 1 below](#apply-the-forced-api-deny). This PITR-only use does not
+require a completed probe DNS handoff; leave the DC API route off.
+Verify the priority-0 deny on every configured Cloud Run API policy.
+Do not run the shared database
 fence or switch the API to DC. With that deny live, set
 `cloud_sql_instance_name` and import the restored instance into the existing
 Terraform resource address. Recreate or import the app and Liquibase IAM
@@ -3978,12 +3982,13 @@ pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
+Before fencing Cloud Run for DC failback, confirm the step 3 preflight.
+If the production signed-in probe is configured, stop unless
+`iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
+
 #### Apply the forced API deny
 
-1. Before planning or applying the outage fence, if the production
-   signed-in probe is configured, verify
-   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
-   Stop if the attestation is missing or false. Set `forced_failback_fence = true` and
+1. Set `forced_failback_fence = true` and
    `restore_workload_iam_under_forced_deny = false` in the environment's
    Terraform inputs.
    With both routes unchanged, save a refreshed plan targeting only the

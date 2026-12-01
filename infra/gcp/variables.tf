@@ -139,15 +139,10 @@ variable "require_cloud_sql_connector" {
 }
 
 variable "forced_failback_fence" {
-  description = "Block Cloud Run API traffic and remove Cloud SQL access for the app and Liquibase service accounts during outage-forced failback."
+  description = "Block Cloud Run API traffic and remove Cloud SQL access for the app and Liquibase service accounts during outage-forced failback or PITR."
   type        = bool
   default     = false
   nullable    = false
-
-  validation {
-    condition     = !var.forced_failback_fence || local.production_iap_probe_handoff_ready
-    error_message = "Set iap_synthetic_probe_dns_handoff_verified before applying the production outage fence when the signed-in IAP probe is configured."
-  }
 }
 
 variable "cloud_sql_failback_fence" {
@@ -713,7 +708,7 @@ variable "iap_synthetic_probe_dns_handoff_verified" {
 
   validation {
     condition     = var.deployment_environment != "production" || length(local.iap_probe) == 0 || !local.iap_probe_post_handoff || var.iap_synthetic_probe_dns_handoff_verified
-    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars during failback, return, recovery, and after closing the rollback window."
+    error_message = "Keep the signed-in IAP probe DNS handoff attestation true in production tfvars when routing the API to DC, applying the return write fence, or after closing the rollback window."
   }
 }
 
@@ -722,7 +717,7 @@ locals {
 
   iap_probe_post_handoff = (
     try(var.dc_failback.route_api, false) || var.return_api_read_only ||
-    var.pitr_cloud_run_only || !var.rollback_window_open
+    !var.rollback_window_open
   )
 }
 

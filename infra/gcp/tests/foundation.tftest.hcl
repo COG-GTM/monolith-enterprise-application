@@ -1993,7 +1993,7 @@ run "reject_targeted_production_fence_without_paging_channels" {
   expect_failures = [var.api_rate_limit]
 }
 
-run "reject_targeted_production_outage_fence_without_probe_handoff" {
+run "allow_targeted_production_pitr_deny_without_probe_handoff" {
   command = plan
 
   variables {
@@ -2002,15 +2002,27 @@ run "reject_targeted_production_outage_fence_without_probe_handoff" {
     manage_app_iap_settings                   = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
     iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    iap_synthetic_probe_dns_handoff_verified  = false
+    iap_synthetic_probe_paging_enabled        = false
     notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
     forced_failback_fence                     = true
+    pitr_cloud_run_only                       = true
   }
 
   plan_options {
     target = [google_compute_security_policy.app["app"]]
   }
 
-  expect_failures = [var.forced_failback_fence]
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["app"].rule :
+      rule.action == "deny(502)" &&
+      one(rule.match).versioned_expr == "SRC_IPS_V1" &&
+      toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"])
+      if rule.priority == 0
+    ])
+    error_message = "A targeted PITR plan must install the unconditional Cloud Run API deny before the probe DNS handoff."
+  }
 }
 
 run "reject_targeted_production_database_fence_without_probe_handoff" {
