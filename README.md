@@ -326,6 +326,13 @@ prove that. Resolve any discrepancy before proceeding; do not apply pending
 changesets to Cloud SQL during cutover. Only then complete the migration
 and promote Cloud SQL.
 
+Once the promoted Cloud SQL primary is writable, but before reopening
+application traffic, run `mvn compile liquibase:update` against it. First
+confirm that no unrecorded changesets are pending as above; the update
+must run only 008. Unlike `status`, the update runs 008's engine, column,
+and primary-key checks without changing the Quartz schema. Stop the cutover
+if the check fails.
+
 Before switching DNS or allowing Cloud Run to take writes, establish reverse
 replication: configure DC MySQL as an external replica of the promoted Cloud
 SQL instance. Verify binary logging is enabled on Cloud SQL and that the
