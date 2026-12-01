@@ -786,7 +786,7 @@ run "reject_missing_signed_in_probe_channels_after_dns_handoff" {
     notification_channels                     = []
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [var.project_id]
 }
 
 run "attach_signed_in_probe_channels_after_dns_handoff" {
