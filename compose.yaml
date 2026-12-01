@@ -13,6 +13,7 @@ services:
       JMS_BROKER_URL: tcp://activemq:61616
       CLIENT_SYSTEM_PROJECTS_URL: https://client-system:8080/client-system/client/{clientId}/projects
       IAP_AUDIENCE: snowman-compose-smoke
+      IAP_ADMIN_SUBJECTS: smoke-admin
       JAVA_TOOL_OPTIONS: &java-tls -Djavax.net.ssl.trustStore=/tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
     ports:
       - "127.0.0.1:8090:8090"
