@@ -1253,6 +1253,12 @@ cutover set. Reuse the version-specific channel setup, GTID
 auto-positioning, and verified TLS above. Start the channel and verify
 it applies through the return boundary.
 
+If the rollback window is closed and the DC reverse replica has been
+retired, do not rebuild it for this return. The final DC-to-Cloud SQL
+GTID and applied-position checks still gate Cloud Run Quartz and the
+return fence lift, along with all other applicable return checks. Skip
+only the DC reverse channel, zero-lag, and marker checks below.
+
 Before clearing `return_api_read_only` on an in-window return, have the DBA
 prove that the rebuilt channel applies new writes. Use a dedicated probe
 table outside the app schema that exists on both databases and is not
