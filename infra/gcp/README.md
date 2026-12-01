@@ -351,7 +351,10 @@ existing ticket 0 WIF deploy service account (the same email as #92's
 the Snowman image repository for both image pushes, Cloud Run Developer on the
 Snowman service for service reads and updates, and Service Account User on
 the app runtime account for `actAs`, regardless of whether Liquibase is
-enabled. With `enable_liquibase_job = true`, it also grants Cloud Run Developer
+enabled. It also grants a custom role containing only
+`compute.backendServices.get` on the main Snowman load-balancer backend so
+#92 can verify the live IAP audience and that IAP is enabled. With
+`enable_liquibase_job = true`, it grants Cloud Run Developer
 on the job for update, run, and execution reads, and Service Account User
 on the Liquibase runtime account for `actAs`.
 Terraform does not create or configure WIF for the deploy identity. Use
@@ -440,14 +443,18 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 3. Keep both Liquibase inputs from step 1 set and leave the optional initial
    image inputs unset. Follow the IAP audience setup above. Review the full
    plan for the `ci_writer`, `app_ci`, and `liquibase_ci` IAM grants, then apply
-   without targets. Before CI runs, verify all five policies list the exact
+   without targets. Before CI runs, verify the policies list the exact
    ticket 0 account as `serviceAccount:CI_DEPLOY_EMAIL`, with
    `roles/artifactregistry.writer` on the Snowman image repository,
-   `roles/run.developer` on the service and job and
-   `roles/iam.serviceAccountUser` on each runtime account:
+   `roles/run.developer` on the service and job,
+   `roles/iam.serviceAccountUser` on each runtime account, and the
+   `snowmanCiBackendReader` custom role on the main backend. Verify that the
+   custom role contains only `compute.backendServices.get`:
 
    ```sh
    gcloud artifacts repositories get-iam-policy snowman --project=PROJECT_ID --location=REGION
+   gcloud compute backend-services get-iam-policy snowman --global --project=PROJECT_ID
+   gcloud iam roles describe snowmanCiBackendReader --project=PROJECT_ID
    gcloud run services get-iam-policy snowman --project=PROJECT_ID --region=REGION
    gcloud iam service-accounts get-iam-policy \
      snowman-app@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
@@ -569,7 +576,9 @@ traffic switch to provision the verification hostname.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
    as audience. Send it as an Authorization bearer token on `GET /app/info`
-   to the live main API hostname backed by Cloud Run. Require HTTP 200 and
+   to the live main API hostname backed by Cloud Run. Probe the main host only
+   before the write freeze: the maintenance revision returns HTTP 503 on
+   `/app/info`. Require HTTP 200 and
    app-info JSON with an integer `id` and string `version`, without following
    redirects. Do not freeze writes unless this end-to-end read succeeds.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
@@ -654,13 +663,10 @@ traffic switch to provision the verification hostname.
    Separately, mint a Google-signed OIDC ID token as the dedicated
    `iap_synthetic_probe_service_account_email` account, with its email included
    and the `iap_programmatic_client_id` Terraform output as the audience.
-   Use it as an Authorization bearer token to send `GET /app/info` through
-   both the main API hostname and the DC verification hostname without
-   following redirects. The main hostname must now return HTTP 503 with
-   `{"status":"DRAINED"}`, not the HTTP 200 app-info JSON required there
-   before the freeze. Require HTTP 200 and app-info JSON with an integer
-   `id` and string `version` from the DC verification hostname. If either
-   response is unexpected, stop and leave public `/health` on Cloud Run.
+   Only after the DC app reopens, use it as an Authorization bearer token to
+   send `GET /app/info` to the DC verification hostname only, without following
+   redirects. Require HTTP 200 and app-info JSON with an integer `id` and string
+   `version`. If this check fails, stop and leave public `/health` on Cloud Run.
 
 6. **Only after all the above gates pass**, shift the API routes using the
    ticket 9 runbook and set `dc_failback.route_health = true` and apply to

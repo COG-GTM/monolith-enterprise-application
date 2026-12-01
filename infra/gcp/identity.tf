@@ -44,6 +44,25 @@ resource "google_cloud_run_v2_service_iam_member" "app_ci" {
   member   = "serviceAccount:${var.ci_deploy_service_account_email}"
 }
 
+resource "google_project_iam_custom_role" "ci_backend_reader" {
+  count       = local.grant_ci_deploy_access ? 1 : 0
+  project     = var.project_id
+  role_id     = "snowmanCiBackendReader"
+  title       = "Snowman CI backend reader"
+  permissions = ["compute.backendServices.get"]
+
+  depends_on = [google_project_service.foundation["iam.googleapis.com"]]
+}
+
+resource "google_compute_backend_service_iam_member" "app_ci" {
+  provider = google-beta
+  count    = local.grant_ci_deploy_access ? 1 : 0
+  project  = var.project_id
+  name     = google_compute_backend_service.app.name
+  role     = one(google_project_iam_custom_role.ci_backend_reader).name
+  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+}
+
 resource "google_service_account_iam_member" "app_ci" {
   count              = local.grant_ci_deploy_access ? 1 : 0
   service_account_id = google_service_account.run["app"].name

@@ -238,6 +238,14 @@ run "protected_foundation" {
   }
 
   assert {
+    condition = one([
+      for flag in google_sql_database_instance.snowman.settings[0].database_flags :
+      flag.value if flag.name == "cloudsql_iam_authentication"
+    ]) == "on"
+    error_message = "The Cloud SQL instance must enable IAM database authentication."
+  }
+
+  assert {
     condition = (
       one([
         for env in google_cloud_run_v2_service.app.template[0].containers[0].env :
@@ -484,6 +492,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     condition     = length(google_artifact_registry_repository_iam_member.ci_writer) == 0
     error_message = "Without a configured CI identity, do not grant deployer access to the image repository."
   }
+
+  assert {
+    condition     = length(google_project_iam_custom_role.ci_backend_reader) == 0 && length(google_compute_backend_service_iam_member.app_ci) == 0
+    error_message = "Without a configured CI identity, do not create the backend reader role or grant."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -596,6 +609,24 @@ run "empty_dms_destination" {
       one(google_artifact_registry_repository_iam_member.ci_writer).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
     error_message = "Grant the configured deployer write access to the shared image repository even when Liquibase is disabled."
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.ci_backend_reader[0]
+    override_during = plan
+    values          = { name = "projects/snowman-test/roles/snowmanCiBackendReader" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_custom_role.ci_backend_reader).project == var.project_id &&
+      one(google_project_iam_custom_role.ci_backend_reader).permissions == toset(["compute.backendServices.get"]) &&
+      one(google_compute_backend_service_iam_member.app_ci).project == var.project_id &&
+      one(google_compute_backend_service_iam_member.app_ci).name == google_compute_backend_service.app.name &&
+      one(google_compute_backend_service_iam_member.app_ci).role == one(google_project_iam_custom_role.ci_backend_reader).name &&
+      one(google_compute_backend_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "Grant the configured deployer only backendServices.get on the main backend even when Liquibase is disabled."
   }
 }
 
