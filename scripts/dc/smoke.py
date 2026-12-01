@@ -156,8 +156,9 @@ def check_legacy_user_access():
         expect("POST", "/user/update", 500, payload=update)
         expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
+        expect("DELETE", f"{path}/delete", 200)
     print("Pre-cutover DC user smoke passed (unsigned read 401, signed owner read 200 without password, "
-          "unsigned create/update 500 and delete 200)", flush=True)
+          "unsigned create/update 500, first and repeat delete 200)", flush=True)
 
 
 def check_user_ownership():
@@ -210,13 +211,31 @@ def check_maintenance():
           "app info 503 with Retry-After: 60)", flush=True)
 
 
-def main():
-    wait_for_snowman()
-    check_health()
+def check_migrations():
     migrations = sql("SELECT COUNT(*), COUNT(CASE WHEN ID = '008-validate-quartz-jobstore' "
                      "AND EXECTYPE IN ('EXECUTED', 'RERAN') THEN 1 END) FROM DATABASECHANGELOG")
     check(migrations.split() == ["14", "1"], f"Expected 14 Liquibase changesets including applied 008; got {migrations!r}")
-    print("Liquibase applied 14 changesets, including Quartz validation (008)", flush=True)
+    filenames = dict(line.rsplit("\t", 1) for line in sql(
+        "SELECT CAST(FILENAME AS BINARY), COUNT(*) FROM DATABASECHANGELOG GROUP BY CAST(FILENAME AS BINARY)").splitlines())
+    expected = {
+        "001_Create_Schema.xml": "3",
+        "002_Insert_Initial_Data.xml": "5",
+        "003_Insert_App_Info.xml": "1",
+        "004_Insert_Dummy_Users.xml": "1",
+        "005_Client_Id_Auto_Increment.xml": "1",
+        "006_Quartz_JobStore.sql": "1",
+        "007_User_Iap_Subject.sql": "1",
+        "008_Validate_Quartz_JobStore.xml": "1",
+    }
+    expected = {f"src/main/resources/db/changelog/{name}": count for name, count in expected.items()}
+    check(filenames == expected, f"Liquibase filenames differ from the Maven changelog layout: {filenames!r}")
+    print("Liquibase applied 14 changesets with Maven-compatible filenames, including Quartz validation (008)", flush=True)
+
+
+def main():
+    wait_for_snowman()
+    check_health()
+    check_migrations()
     app_info = json.loads(expect("GET", "/app/info", 200))
     check(app_info["version"] == "1.0.0", f"Unexpected app version: {app_info['version']!r}")
     cache_path = "/cache/clientFindCache/clear"
