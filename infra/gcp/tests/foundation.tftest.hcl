@@ -1538,9 +1538,9 @@ run "configure_signed_in_dc_verification" {
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
         ]) == toset([
-        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/user/[0-9]+$')",
         "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'POST' && request.path == '/project/create'",
-        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+        "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path == '/app/info'",
       ])
     )
     error_message = "Only the signed-in reads and exact POST canary may reach the DC verification service; the public health route must remain exact."
@@ -1700,8 +1700,8 @@ run "warn_when_dc_verification_audience_is_stale" {
       for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
       if rule.action == "allow"
       ]) == toset([
-      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path.matches('^/user/[0-9]+$')",
-      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && request.method == 'GET' && request.path == '/app/info'",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/user/[0-9]+$')",
+      "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path == '/app/info'",
     ])
     error_message = "The default verification policy must not permit any POST before the write freeze."
   }
@@ -1859,10 +1859,10 @@ run "route_primary_api_and_health_to_dc" {
       one([
         for rule in google_compute_security_policy.app["dc-api"].rule : one(one(rule.match).expr).expression
         if rule.action == "deny(403)" && rule.priority == 1020
-      ]) == "request.path == '/app/info' && request.method != 'GET'" &&
+      ]) == "request.path == '/app/info' && request.method != 'GET' && request.method != 'HEAD'" &&
       one([for rule in google_compute_security_policy.app["dc-api"].rule : rule.action if rule.priority == 2147483647]) == "allow"
     )
-    error_message = "The paging probe must have exact /app/info access on the routed DC API backend, with Cloud Armor denying other methods on that path."
+    error_message = "The paging probe must have exact /app/info access on the routed DC API backend, with Cloud Armor allowing only GET and HEAD on that path."
   }
 
   assert {

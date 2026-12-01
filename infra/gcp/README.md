@@ -804,8 +804,8 @@ traffic switch to provision the verification hostname.
    `failback-check.snowman.example.org`) and `dc_failback.canary_write_path` to
    the literal path of the agreed canary POST on the DC app. The migration
    plan does not prescribe a canary endpoint. The hostname is off by default;
-   when enabled it can reach only `GET /user/{numeric userId}`,
-   `GET /app/info`, and that exact POST on the separate IAP-protected DC backend
+   when enabled it can reach only `GET` or `HEAD` on
+   `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
    when explicitly enabled.
    The canary cannot use the probe's `/app/info` path.
    Set `dc_verification_iap_members` to the migration operators' user or group
@@ -1033,7 +1033,7 @@ traffic switch to provision the verification hostname.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Keep the separate Cloud
    Armor policies attached: the DC API backend uses the production WAF,
-   with a GET-only `/app/info` rule, and the verification backend retains its
+   with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
    method and canary limits.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback, and its policy does not change when routing switches. While
@@ -1083,6 +1083,41 @@ traffic switch to provision the verification hostname.
    attestation. Keep Cloud Run in maintenance and Cloud SQL Liquibase runs
    paused while DC is authoritative.
 
+### Rotate the Cloud SQL shared-CA server certificate
+
+The shared-CA server certificate is valid for one year. The pinned Google
+and Google Beta providers (7.5.0) do not expose Cloud SQL's automatic
+server certificate rotation setting, so plan for manual rotation.
+
+At instance provisioning, assign the Cloud SQL on-call a monthly reminder
+to check the active server certificate's expiration in **Connections >
+Security > Manage certificates**. Record the expiration of the active
+server certificate, not that of its CA, and schedule rotation at least
+60 days before expiry. Rehearse in staging and schedule a maintenance
+window outside migration or failback.
+
+1. Create a replacement certificate if Cloud SQL does not already have
+   one available:
+
+   ```sh
+   gcloud sql ssl server-certs create --instance=snowman-mysql --project=PROJECT_ID
+   ```
+
+2. Before rotating, verify client trust for the new certificate. Refresh
+   the root and regional shared CA bundle on the DC replica if needed.
+   Keep hostname verification enabled and use the instance's PSA DNS name.
+3. Activate the replacement and check the new active expiration:
+
+   ```sh
+   gcloud sql ssl server-certs rotate --instance=snowman-mysql --project=PROJECT_ID
+   ```
+
+   Verify IAM Connector access for the app and Liquibase and, if a DC
+   replica is active, reconnect and confirm replication using the PSA DNS
+   name with `SOURCE_SSL_VERIFY_SERVER_CERT=1`. If clients cannot connect,
+   follow Google's [shared-CA rollback procedure](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance#rollback-certificate-rotation-cas).
+   Update the next rotation deadline after verification.
+
 ### Return traffic to Cloud Run
 
 Follow the migration runbook to freeze writes on DC and reconcile the databases.
@@ -1097,13 +1132,48 @@ maintenance response before stopping the DC app.
 
 Stop the DC app and confirm its process has exited and its Quartz reporting job
 is no longer running **before** restoring a Cloud Run revision with Quartz
-enabled. Set `maintenance_mode = false` and `quartz_enabled = true` in
-Terraform, and apply to deploy a revision with `MAINTENANCE_MODE=false`
-and `QUARTZ_ENABLED=true`. Verify it is the latest ready revision, then restore
-traffic following the latest revision:
+enabled. Keep CI and client writes paused. Cloud Run traffic allocation is
+not configured by Terraform. Before the Terraform apply, pin 100% of
+traffic to the exact, verified maintenance revision (not `LATEST`) and
+clear revision tags so the next revision is deployed with no serving traffic:
 
 ```sh
-gcloud run services update-traffic snowman --to-latest --project=PROJECT_ID --region=REGION
+gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISION}=100" \
+  --clear-tags --project=PROJECT_ID --region=REGION
+gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
+  --format='yaml(status.latestCreatedRevisionName,status.latestReadyRevisionName,status.traffic)'
+```
+
+Confirm the only traffic target is the named maintenance revision at 100%,
+not a target following latest. Set `maintenance_mode = false` and
+`quartz_enabled = true` in Terraform and use an interactive apply; do
+not apply a plan that changes traffic allocation. Recheck that traffic
+still goes only to the maintenance revision, and that the latest created
+and latest ready revisions are the same new revision. Describe that new
+revision and check its intended app digest, `MAINTENANCE_MODE=false` and
+`QUARTZ_ENABLED=true`. With `RETURN_REVISION` set to that exact revision,
+add a temporary tag so its revision-level minimum instance starts without
+receiving production traffic:
+
+```sh
+gcloud run services update-traffic snowman --update-tags="return-check=${RETURN_REVISION}" \
+  --project=PROJECT_ID --region=REGION
+```
+
+Confirm the tag has no traffic allocation and the maintenance revision
+still has 100%. Keep the default `run.app` URL disabled and do not route
+any load-balancer hostname to the tag. Verify successful app startup and
+Quartz initialization in revision-scoped logs and confirm a fresh
+Cloud Run check-in in `QRTZ_SCHEDULER_STATE` on Cloud SQL. If any check
+fails, remove the tag, keep traffic pinned and investigate before moving it.
+
+Only after those checks pass, move 100% of traffic to the verified revision
+by restoring traffic following latest. Keep CI paused so the latest ready
+revision cannot change between the verification and the switch:
+
+```sh
+gcloud run services update-traffic snowman --to-latest --clear-tags \
+  --project=PROJECT_ID --region=REGION
 gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
   --format='yaml(status.latestReadyRevisionName,status.traffic)'
 ```
