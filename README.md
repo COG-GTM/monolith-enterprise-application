@@ -450,8 +450,8 @@ subscription also collects Pub/Sub copies of messages the consumer already proce
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
 (`gcloud pubsub subscriptions seek <subscription> --time=<time>`), which acknowledges those older
 copies. If a bridge has published to the topic (a bridged publisher or the queue's backlog), seek
-no later than the bridge's first publish there instead, since no consumer read those messages over
-JMS and the seek would acknowledge them unread. Copies published after the seek time arrive again,
+no later than the earlier of that time and the bridge's first publish there, since no consumer read
+bridged messages over JMS and the seek would acknowledge them unread. Copies published after the seek time arrive again,
 which consumers already tolerate.
 
 `PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
