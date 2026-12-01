@@ -255,17 +255,21 @@ Before production cutover, demonstrate the one-hour PITR RTO with a
 restore point behind DC's applied transactions. Keep DC fenced and
 read-only, and measure from the simulated outage until Cloud Run again
 serves normal traffic.
-When the read-only DC listener is healthy, move public health to DC in a separate saved plan without Cloud
-Run changes and verify the listener before changing maintenance inputs.
+When the read-only DC listener is healthy, move public health to DC in a
+separate saved plan without Cloud Run changes and verify the listener before
+changing maintenance inputs.
 Set maintenance on and Quartz off in Terraform, then clear both
 attestation inputs before adopting the restored Cloud SQL instance.
 Activate the maintenance snooze from `maintenance_snooze_policy_names`
 before applying the forced deny. Verify the live deny on the Cloud Run API
-policies before adoption, even when Cloud Run can roll revisions. Keep the API off DC
-and keep health on DC until return tag access is disabled and the public
-Cloud Run invoker is restored. Verify the DC reverse channel is stopped and idle before
-capturing its executed GTIDs. Preserve and reconcile later DC commits before any reseed; stop
-with DC untouched if any difference cannot be accounted for. Verify the
+policies before adoption, even when Cloud Run can roll revisions. Keep the
+API off DC.
+
+On the healthy-DC path only, keep public health on DC until return tag access
+is disabled and the public Cloud Run invoker is restored. Verify the DC reverse
+channel is stopped and idle before capturing its executed GTIDs. Preserve
+and reconcile later DC commits before any reseed; stop with DC untouched if
+any difference cannot be accounted for. Verify the
 rebuilt reverse channel, new GTID boundary, zero lag, both marker GTIDs on
 DC, and Quartz before reattesting for that instance. DC failback stays
 blocked until then. Follow the foundation recovery checks to replace the
@@ -274,7 +278,8 @@ signed-in reads, and Quartz checks; lift the write deny and pass writer
 canaries and their cleanup through the primary IAP hostname while still
 pinned. Then verify that following latest still serves the verified
 revision and repeat health and the signed read before declaring recovery.
-If DC cannot serve health, follow the
+If DC cannot serve health, the DC health move and tag steps do not apply.
+Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
 Keep both public routes on Cloud Run, skip private tag access and use the
 same API snooze. Verify primary-host health, the serving revision and

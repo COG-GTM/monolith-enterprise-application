@@ -513,8 +513,9 @@ DNS/TLS, app, database and Slack destination are ready:
    `maintenance_snooze_policy_names`.
    Apply and verify the unconditional Cloud Armor deny on each configured
    Cloud Run API policy before adoption, even if revision rollout works.
-   Keep public health on DC while return-tag access is prepared or private;
-   restore the public Cloud Run invoker before routing health back.
+   On the healthy-DC path only, keep public health on DC while return-tag
+   access is prepared or private; restore the public Cloud Run invoker
+   before routing health back.
    Stop the DC reverse channel and verify it is idle before
    capturing executed GTID sets. Preserve and reconcile DC commits newer
    than the restore point before reseeding; stop with DC untouched if any
@@ -555,9 +556,10 @@ DNS/TLS, app, database and Slack destination are ready:
 
    Separately rehearse the
    [Cloud Run-only PITR branch](#recover-when-dc-cannot-serve-health)
-   with an unhealthy DC listener. Keep both public routes on Cloud Run and
-   skip private tag access. Use the same snooze before the forced deny;
-   leave public uptime unsnoozed. Verify primary-host health and the exact
+   with an unhealthy DC listener. Do not move health to DC: keep both
+   public routes on Cloud Run and skip private tag access. Use the same
+   snooze before the forced deny; leave public uptime unsnoozed. Verify
+   primary-host health and the exact
    serving revision under the forced deny, with signed API reads still
    returning 502. Verify the normal-mode revision is serving and Quartz
    is healthy before removing the forced deny, leaving the method-specific
