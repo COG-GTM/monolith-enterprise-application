@@ -1257,6 +1257,11 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
      snowman-liquibase@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
    ```
 
+   If pre-DNS is configured, also run
+   `gcloud compute backend-services get-iam-policy snowman-predns --global --project=PROJECT_ID`
+   and verify that `projects/PROJECT_ID/roles/snowmanCiBackendReader` is
+   bound to the exact `serviceAccount:CI_DEPLOY_EMAIL`.
+
    Set #92's `GCP_DEPLOY_SERVICE_ACCOUNT` and `LIQUIBASE_JOB` to that account
    and job name. Stop if any grant is missing.
 
