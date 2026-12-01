@@ -204,7 +204,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
-| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Spring MVC first matches the route and method (including 405). On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
+| `REQUEST_BODY_MAX_BYTES` | `65536`; body-consuming handlers reject larger bodies with HTTP 413. Cloud Run checks IAP before Spring MVC route and method matching (including 405); DC matches first. On matched `POST /client/new` and `POST /client/update` requests, IAP authentication runs before body validation and JSON conversion: a missing or invalid assertion returns 401 even for form or plain-text bodies; with a valid assertion, an unsupported media type returns 415 for an otherwise in-limit request. |
 | `REQUEST_BODY_READ_TIMEOUT_MS` | `10000`; total read time for body-consuming handlers before HTTP 408, in addition to Jetty's idle timeout. Handlers that do not consume a body reject positive `Content-Length` or chunked requests immediately with HTTP 400 and close the connection without reading the body. `/health` and `/health/` are exempt. |
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
@@ -271,13 +271,15 @@ Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 
 On IAP-protected API hostnames, the approved IAP group is the only access
-gate for `/client` and `/project` in this rollout. In all deployment modes,
+gate for `/client`, `/project` and `/employee` in this rollout. In all deployment modes,
 writes on these routes require a verified `X-Goog-IAP-JWT-Assertion`
 for one of the comma-separated `IAP_AUDIENCE` values, including the pre-DNS
 backend audience when configured. Missing, invalid, and wrong-audience
 assertions return HTTP 401. No owner, admin, or additional role is required.
-Reads do not validate an assertion in the app; the edge IAP policy still
-applies on IAP-protected hostnames. This is a scope decision:
+On Cloud Run (`K_SERVICE` set), every path except exact `/health`,
+`/health/` and `/app/info` requires a verified IAP assertion, including
+reads and even requests to unmapped paths. DC reads retain their existing
+behavior. This is a scope decision:
 `GET /client/{id}` can return projects from client-system that the local
 `GET /project/{id}` cannot return.
 
@@ -639,6 +641,9 @@ it any production traffic. Keep internal/load-balancer ingress and restrict
 direct tag invocation to an approved authenticated in-VPC verifier. Do not
 route any public load-balancer hostname to the tag. The verifier uses only
 `GET /health` and `GET /app/info`; it does not get writer or IAP group access.
+Other paths return HTTP 401 without a verified IAP assertion. In maintenance
+mode, `/app/info` still returns HTTP 503 and authenticated API calls are
+still drained.
 Use the IAP-protected backend, not the tag, for signed-in writer canaries.
 Cloud Run invocation credentials alone are not an IAP assertion.
 

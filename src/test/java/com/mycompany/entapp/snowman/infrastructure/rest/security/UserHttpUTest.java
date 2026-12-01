@@ -8,13 +8,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.application.cache.ClientCacheService;
 import com.mycompany.entapp.snowman.domain.model.Client;
+import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.EmployeeRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint;
 import com.nimbusds.jose.JOSEException;
@@ -78,6 +81,7 @@ public class UserHttpUTest {
     private final UserService service = mock(UserService.class);
     private final ClientCacheService cacheService = mock(ClientCacheService.class);
     private final ClientService clientService = mock(ClientService.class);
+    private final EmployeeService employeeService = mock(EmployeeService.class);
     private final ProjectService projectService = mock(ProjectService.class);
     private MockMvc mvc;
     private ECKey signingKey;
@@ -106,20 +110,25 @@ public class UserHttpUTest {
             .addInterceptors(new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
     }
 
-    private MockMvc clientProjectMvc(boolean enforced) {
+    private MockMvc resourceMvc(boolean enforced, boolean cloudRun) {
         var identity = new IapIdentity(AUDIENCE + ", " + DC_VERIFICATION_AUDIENCE, ADMIN_SUBJECT,
             new ImmutableJWKSet<>(new JWKSet(signingKey.toPublicJWK())));
         var clientEndpoint = new ClientRestEndpoint();
+        var employeeEndpoint = new EmployeeRestEndpoint();
         var projectEndpoint = new ProjectRestEndpoint();
         ReflectionTestUtils.setField(clientEndpoint, "clientService", clientService);
+        ReflectionTestUtils.setField(employeeEndpoint, "employeeService", employeeService);
         ReflectionTestUtils.setField(projectEndpoint, "projectService", projectService);
-        return MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint)
-            .addFilters(new RequestBodyLimitFilter())
+        var builder = MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint);
+        if (cloudRun) {
+            builder.addFilters(new CloudRunIapFilter(identity));
+        }
+        return builder.addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
                 new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
     }
 
-    private static List<Supplier<MockHttpServletRequestBuilder>> clientProjectWrites() {
+    private static List<Supplier<MockHttpServletRequestBuilder>> resourceWrites() {
         String client = "{\"clientId\":1,\"clientName\":\"fixture\",\"projects\":[]}";
         return List.of(
             () -> post("/client/new").contentType(MediaType.APPLICATION_JSON).content(client),
@@ -127,30 +136,33 @@ public class UserHttpUTest {
             () -> delete("/client/1"),
             () -> post("/project/create").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("title=fixture"),
             () -> post("/project/update").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("projectId=1&title=fixture"),
-            () -> delete("/project/1/delete"));
+            () -> delete("/project/1/delete"),
+            () -> post("/employee/create").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("firstName=fixture"),
+            () -> post("/employee/update").contentType(MediaType.APPLICATION_FORM_URLENCODED).content("employeeId=1&firstName=fixture"),
+            () -> delete("/employee/1/delete"));
     }
 
     @Test
-    public void clientAndProjectWritesRequireValidIapForEitherConfiguredAudienceInEveryMode() throws Exception {
-        var cloudRun = clientProjectMvc(UserOwnership.resolve("true", "cloud-service"));
-        var dc = clientProjectMvc(UserOwnership.resolve("false", null));
+    public void clientProjectAndEmployeeWritesRequireValidIapForEitherAudienceInEveryMode() throws Exception {
+        var cloudRun = resourceMvc(UserOwnership.resolve("true", "cloud-service"), true);
+        var dc = resourceMvc(UserOwnership.resolve("false", null), false);
         var wrongKey = new ECKeyGenerator(Curve.P_256).keyID(signingKey.getKeyID()).generate();
         String wrongSignature = assertion(OWNER, AUDIENCE, ISSUER, Instant.now(), wrongKey);
         String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
         for (var app : List.of(cloudRun, dc)) {
-            for (var write : clientProjectWrites()) {
+            for (var write : resourceWrites()) {
                 app.perform(write.get()).andExpect(status().isUnauthorized());
                 for (String token : List.of("invalid", wrongSignature, wrongAudience)) {
                     app.perform(write.get().header(ASSERTION_HEADER, token)).andExpect(status().isUnauthorized());
                 }
             }
         }
-        verifyNoInteractions(clientService, projectService);
+        verifyNoInteractions(clientService, projectService, employeeService);
 
         for (String audience : List.of(AUDIENCE, DC_VERIFICATION_AUDIENCE)) {
             String nonAdmin = assertion(OTHER_SUBJECT, "writer@example.test", audience, ISSUER, Instant.now(), signingKey);
             for (var app : List.of(cloudRun, dc)) {
-                for (var write : clientProjectWrites()) {
+                for (var write : resourceWrites()) {
                     app.perform(write.get().header(ASSERTION_HEADER, nonAdmin)).andExpect(status().isOk());
                 }
             }
@@ -161,11 +173,14 @@ public class UserHttpUTest {
         verify(projectService, times(4)).createProject(any(Project.class));
         verify(projectService, times(4)).updateProject(any(Project.class));
         verify(projectService, times(4)).deleteProject(1);
+        verify(employeeService, times(4)).createEmployee(any(Employee.class));
+        verify(employeeService, times(4)).updateEmployee(any(Employee.class));
+        verify(employeeService, times(4)).deleteEmployee(1);
     }
 
     @Test
-    public void clientAndProjectReadsDoNotRequireAnIapAssertion() throws Exception {
-        var app = clientProjectMvc(true);
+    public void dcClientAndProjectReadsDoNotRequireAnIapAssertion() throws Exception {
+        var app = resourceMvc(true, false);
         var client = new Client();
         client.setProjects(Set.of());
         when(clientService.getClient(1)).thenReturn(client);
@@ -175,6 +190,31 @@ public class UserHttpUTest {
             app.perform(head(path)).andExpect(status().isOk());
             app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isOk());
         }
+    }
+
+    @Test
+    public void cloudRunReadsRequireIapExceptOnExactPublicPaths() throws Exception {
+        var app = resourceMvc(true, true);
+        for (String path : List.of("/client/1", "/project/1", "/employee/1", "/unknown", "/app/info/", "/health/other")) {
+            app.perform(get(path)).andExpect(status().isUnauthorized());
+            app.perform(head(path)).andExpect(status().isUnauthorized());
+            app.perform(get(path).header(ASSERTION_HEADER, "invalid")).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(clientService, projectService, employeeService);
+        // This fixture has no public controllers; 404 means the request reached MVC.
+        for (String path : List.of("/health", "/health/", "/app/info")) {
+            app.perform(get(path)).andExpect(status().isNotFound());
+        }
+        String wrongAudience = assertion(OWNER, DC_AUDIENCE, ISSUER, Instant.now(), signingKey);
+        app.perform(get("/client/1").header(ASSERTION_HEADER, wrongAudience)).andExpect(status().isUnauthorized());
+        var client = new Client();
+        client.setProjects(Set.of());
+        when(clientService.getClient(1)).thenReturn(client);
+        when(projectService.getProject(1)).thenReturn(new Project());
+        String valid = assertion(OWNER);
+        app.perform(get("/client/1").header(ASSERTION_HEADER, valid)).andExpect(status().isOk());
+        app.perform(head("/project/1").header(ASSERTION_HEADER, valid)).andExpect(status().isOk());
+        app.perform(get("/unknown").header(ASSERTION_HEADER, valid)).andExpect(status().isNotFound());
     }
 
     @Test

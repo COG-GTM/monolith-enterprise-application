@@ -1,0 +1,64 @@
+package com.mycompany.entapp.snowman.infrastructure.rest.security;
+
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.FilterConfig;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.net.MalformedURLException;
+
+public class CloudRunIapFilter implements Filter {
+
+    static final String ASSERTION_HEADER = "X-Goog-IAP-JWT-Assertion";
+    private static final String VERIFIED_CALLER = CloudRunIapFilter.class.getName() + ".verifiedCaller";
+
+    private IapIdentity identity;
+
+    public CloudRunIapFilter() {
+    }
+
+    CloudRunIapFilter(IapIdentity identity) {
+        this.identity = identity;
+    }
+
+    @Override
+    public void init(FilterConfig filterConfig) throws ServletException {
+        if (identity == null && System.getenv("K_SERVICE") != null) {
+            try {
+                identity = new IapIdentity(System.getenv().getOrDefault("IAP_AUDIENCE", ""),
+                    System.getenv().getOrDefault("IAP_ADMIN_SUBJECTS", ""));
+            } catch (MalformedURLException e) {
+                throw new ServletException(e);
+            }
+        }
+    }
+
+    static IapIdentity.Caller verifiedCaller(HttpServletRequest request) {
+        return (IapIdentity.Caller) request.getAttribute(VERIFIED_CALLER);
+    }
+
+    @Override
+    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+            throws IOException, ServletException {
+        if (identity != null && request instanceof HttpServletRequest httpRequest
+                && !isPublicPath(httpRequest.getRequestURI())) {
+            try {
+                request.setAttribute(VERIFIED_CALLER, identity.authenticate(httpRequest.getHeader(ASSERTION_HEADER)));
+            } catch (ResponseStatusException e) {
+                ((HttpServletResponse) response).setStatus(e.getStatusCode().value());
+                return;
+            }
+        }
+        chain.doFilter(request, response);
+    }
+
+    private static boolean isPublicPath(String path) {
+        return "/health".equals(path) || "/health/".equals(path) || "/app/info".equals(path);
+    }
+}
