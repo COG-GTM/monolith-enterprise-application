@@ -20,12 +20,13 @@ def change(address, *actions, resource_type=None):
     }
 
 
-def state(connector_mode, database_version):
+def state(connector_mode, database_version, name):
     resources = []
     if connector_mode is not None:
         resources.append({
             "address": DATABASE,
             "values": {
+                "name": name,
                 "database_version": database_version,
                 "settings": [{"connector_enforcement": connector_mode}],
             },
@@ -34,10 +35,13 @@ def state(connector_mode, database_version):
 
 
 class ReverseReplicationPlanTest(unittest.TestCase):
-    def check_gate(self, before, after, changes, rejection=None, after_version="MYSQL_8_0"):
+    def check_gate(
+        self, before, after, changes, rejection=None, after_version="MYSQL_8_0",
+        after_name="snowman-return",
+    ):
         plan = {
-            "prior_state": {"values": state(before, "MYSQL_8_0")},
-            "planned_values": state(after, after_version),
+            "prior_state": {"values": state(before, "MYSQL_8_0", "snowman-return")},
+            "planned_values": state(after, after_version, after_name),
             "resource_changes": changes,
         }
         result = subprocess.run(
@@ -107,6 +111,13 @@ class ReverseReplicationPlanTest(unittest.TestCase):
                             REQUIRED, REQUIRED, [change(address, *actions)],
                             "Do not delete or replace workload Cloud SQL grants or IAM database users",
                         )
+
+    def test_rejects_database_name_change(self):
+        self.check_gate(
+            REQUIRED, REQUIRED, [change(DATABASE, "delete", "create")],
+            "Do not change the Cloud SQL instance name",
+            after_name="snowman-mysql",
+        )
 
     def test_rejects_database_version_change(self):
         self.check_gate(

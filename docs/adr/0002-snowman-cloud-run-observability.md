@@ -174,20 +174,20 @@ and Liquibase write grants revoked at cutover and compare `SHOW GRANTS`
 with the cutover record.
 Restore the workload grants on return while the applicable API fence is
 still in place. The fence does not change the replication account. Rehearse the
-binlog audit and the [DC private writer firewall checks](../../infra/gcp/README.md#signed-in-dc-user-read-canary)
-in staging before relying on them in production.
+binlog audit in staging before relying on it in production. An opt-in DC
+writer replacement uses a dedicated IAP backend and cannot be enabled
+during cutover.
 For cutover and return, follow the foundation's pre-freeze MySQL version
 and maintenance deny-period gates and verify live versions again after
 promotion. The optional Terraform deny period (at most 90 days) protects
 the planned rollback window; it does not replace version checks or paging.
 While DC is still read-only and before Cloud Run enters maintenance, require
 passing private HTTPS listener, direct health, and signed-in IAP read checks
-on DC. Stop before the freeze if any check fails. The canary write remains
-disabled until DC is writable and the runbook verifies that temporary
-reader access has been removed from the DC verification backend. Before
-moving API traffic, require an IAP-authenticated `POST /client/new` with
-a disposable client name and no projects, and verify the expected row
-in DC MySQL. Do not
+on DC. Stop before the freeze if any check fails. Keep the DC
+verification backend read-only and verify that temporary reader access
+has been removed before moving API traffic. After verifying the primary
+API route on DC, run the authenticated write canary and verify its
+cleanup before resuming routine writes. Do not
 expect `GET /app/info` to succeed on either app in maintenance; the
 non-paging DC monitor is not a separate
 cutover gate. Before the foundation cutover attestation, Cloud Run defaults
@@ -239,8 +239,11 @@ ordinary callers exist on both backends before routing changes.
 The public uptime matcher deliberately ignores the origin header so either
 backend can pass. For manual verification, only the Cloud Run health backend
 sets `X-Snowman-Health-Origin: cloud-run`; correlate DC health with the
-DC listener logs. Its aggregate Cloud Run health throttle can return 429
-and fail uptime, but that response is not an API backend SLO error.
+DC listener logs. Published Cloud Monitoring uptime checker addresses
+bypass the aggregate health throttle on both backends. HTTP 429 on
+non-checker traffic does not imply uptime is failing and is not an API
+backend SLO error. If uptime receives 429, check the deployed exemption
+and current checker addresses.
 `dc_failback.route_api` moves the primary and retained API hostnames to DC,
 outside the Cloud Run SLOs and burn alerts. The foundation creates a
 separate unsnoozed DC API 5xx policy only while DC serves the API. The paging monitor stays on the

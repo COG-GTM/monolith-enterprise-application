@@ -2,6 +2,11 @@ locals {
   synthetic_probe_path       = "/app/info"
   synthetic_probe_iap_path   = "request.path == ${jsonencode(local.synthetic_probe_path)}"
   dc_verification_armor_host = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(local.dc_verification_domain)}"
+  health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
+  uptime_check_ip_batches = chunklist(distinct(sort([
+    for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
+    "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
+  ])), 10)
 }
 
 resource "google_compute_region_network_endpoint_group" "app" {
@@ -36,8 +41,13 @@ resource "google_compute_region_network_endpoint_group" "predns" {
 }
 
 resource "google_compute_security_policy" "app" {
-  for_each = setunion(["app", "health"], local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"], var.predns_hostname == null ? [] : ["predns"])
-  name     = each.key == "app" ? "snowman" : "snowman-${each.key}"
+  for_each = setunion(
+    ["app", "health"],
+    local.dc_verification_domain == null ? [] : ["dc-api", "dc-verification"],
+    local.dc_writer_domain == null ? [] : ["dc-writer"],
+    var.predns_hostname == null ? [] : ["predns"],
+  )
+  name = each.key == "app" ? "snowman" : "snowman-${each.key}"
 
   dynamic "rule" {
     for_each = contains(["app", "predns"], each.key) && var.forced_failback_fence ? [1] : []
@@ -96,7 +106,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = contains(["app", "dc-api", "predns"], each.key) ? "allow" : "deny(403)"
+    action   = contains(["app", "dc-api", "dc-writer", "predns"], each.key) ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -121,22 +131,6 @@ resource "google_compute_security_policy" "app" {
       }
     }
 
-  }
-
-  dynamic "rule" {
-    for_each = each.key == "dc-verification" && try(var.dc_failback.enable_canary_write && !var.dc_failback.route_api, false) ? [local.dc_canary_write_path] : []
-
-    content {
-      action      = "allow"
-      priority    = 1025
-      description = "Allow the designated DC canary write on the verification host"
-
-      match {
-        expr {
-          expression = "${local.dc_verification_armor_host} && request.method == 'POST' && request.path == '${rule.value}'"
-        }
-      }
-    }
   }
 
   dynamic "rule" {
@@ -173,16 +167,49 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "health" ? [local.health_path] : []
+    for_each = each.key == "health" ? [1] : []
+
+    content {
+      action      = "deny(403)"
+      priority    = 1011
+      description = "Allow only GET and HEAD on the exact health path"
+
+      match {
+        expr {
+          expression = "!(${local.health_read})"
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "health" ? local.uptime_check_ip_batches : []
+
+    content {
+      action      = "allow"
+      priority    = 1012 + rule.key
+      description = "Reserve health access for public Cloud Monitoring uptime checkers"
+
+      match {
+        versioned_expr = "SRC_IPS_V1"
+        config {
+          src_ip_ranges = rule.value
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = each.key == "health" ? [1] : []
 
     content {
       action      = "throttle"
-      priority    = 1020
+      priority    = 2000
       description = "Limit aggregate unauthenticated health requests"
 
       match {
         expr {
-          expression = "request.path == '${rule.value}' && (request.method == 'GET' || request.method == 'HEAD')"
+          expression = local.health_read
         }
       }
 
@@ -361,7 +388,7 @@ locals {
   active_health_backend        = try(var.dc_failback.route_health, false) ? google_compute_backend_service.dc_health[0].id : google_compute_backend_service.health.id
   retained_api_domains         = setsubtract(toset([for domain in var.additional_certificate_domains : lower(domain)]), [lower(var.domain)])
   predns_domains               = [for domain in var.predns_hostname[*] : lower(domain)]
-  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*], local.predns_domains) : lower(domain)])
+  attached_certificate_domains = toset([for domain in setunion([var.domain], var.additional_certificate_domains, local.dc_verification_domain[*], local.dc_writer_domain[*], local.predns_domains) : lower(domain)])
 }
 
 resource "google_compute_url_map" "app" {
@@ -457,17 +484,8 @@ resource "google_compute_url_map" "app" {
     for_each = local.dc_verification_domain[*]
 
     content {
-      name = "dc-verification"
-
-      default_url_redirect {
-        host_redirect = lower(var.domain)
-        strip_query   = true
-      }
-
-      path_rule {
-        paths   = concat(["/user/*", local.dc_canary_write_path], var.iap_synthetic_probe_service_account_email == null ? [] : [local.synthetic_probe_path])
-        service = google_compute_backend_service.dc_verification[0].id
-      }
+      name            = "dc-verification"
+      default_service = google_compute_backend_service.dc_verification[0].id
     }
   }
 
@@ -478,6 +496,34 @@ resource "google_compute_url_map" "app" {
       host    = test.value
       path    = "/user/1"
       service = google_compute_backend_service.dc_verification[0].id
+    }
+  }
+
+  dynamic "host_rule" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      hosts        = [host_rule.value]
+      path_matcher = "dc-writer"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      name            = "dc-writer"
+      default_service = google_compute_backend_service.dc_writer[0].id
+    }
+  }
+
+  dynamic "test" {
+    for_each = local.dc_writer_domain[*]
+
+    content {
+      host    = test.value
+      path    = "/client/new"
+      service = google_compute_backend_service.dc_writer[0].id
     }
   }
 
@@ -511,14 +557,36 @@ resource "google_compute_managed_ssl_certificate" "app" {
   depends_on = [google_project_service.foundation["compute.googleapis.com"]]
 }
 
+data "google_compute_ssl_certificate" "primary_cutover" {
+  count = var.primary_cutover_certificate_name == null ? 0 : 1
+  name  = var.primary_cutover_certificate_name
+}
+
+data "external" "primary_cutover_certificate" {
+  count   = length(data.google_compute_ssl_certificate.primary_cutover)
+  program = ["python3", "${path.module}/check-cutover-certificate.py"]
+  query = {
+    certificate = data.google_compute_ssl_certificate.primary_cutover[0].certificate
+    domain      = lower(var.domain)
+  }
+}
+
 resource "google_compute_target_https_proxy" "app" {
   name    = "snowman"
   url_map = google_compute_url_map.app.id
   ssl_certificates = concat(
     [google_compute_managed_ssl_certificate.app[lower(var.domain)].id],
-    [for domain in local.attached_certificate_domains : google_compute_managed_ssl_certificate.app[domain].id if domain != lower(var.domain)]
+    [for domain in local.attached_certificate_domains : google_compute_managed_ssl_certificate.app[domain].id if domain != lower(var.domain)],
+    data.google_compute_ssl_certificate.primary_cutover[*].id
   )
   ssl_policy = google_compute_ssl_policy.app.id
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for check in data.external.primary_cutover_certificate : check.result.valid == "true"])
+      error_message = "The cutover certificate must have exactly one SAN for the primary hostname and no other common name."
+    }
+  }
 }
 
 resource "google_compute_ssl_policy" "app" {

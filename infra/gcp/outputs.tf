@@ -32,6 +32,11 @@ output "maintenance_snooze_policy_names" {
     [for key, policy in google_monitoring_alert_policy.iap_probe : policy.name if key == "read"],
   )
 }
+
+output "cloud_sql_instance_name" {
+  description = "Name of the active Cloud SQL instance for administration."
+  value       = google_sql_database_instance.snowman.name
+}
 output "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name for administration through a connector."
   value       = google_sql_database_instance.snowman.connection_name
@@ -50,11 +55,6 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.app.address
 }
 
-output "dc_writer_source_cidrs" {
-  description = "Source allowlist to enforce on the DC legacy writer listener; an empty list means deny all. Terraform does not manage this firewall."
-  value       = sort(tolist(var.dc_writer_source_cidrs))
-}
-
 output "dc_verification_endpoint" {
   description = "DNS A record to create and managed certificate to verify for the DC verification hostname, or null when disabled."
   value = local.dc_verification_domain == null ? null : {
@@ -68,8 +68,21 @@ output "dc_verification_endpoint" {
 }
 
 output "dc_app_iap_audience" {
-  description = "IAP_AUDIENCE for the DC app: Cloud Run API, DC verification, then DC API audiences, or null if DC verification is disabled."
+  description = "DC app IAP_AUDIENCE: Cloud Run API, DC verification, DC API, and temporary DC writer (if enabled), or null when DC verification is disabled."
   value       = local.dc_iap_audiences == null ? null : join(",", local.dc_iap_audiences)
+}
+
+output "dc_writer_replacement_endpoint" {
+  description = "DNS, certificate, and IAP JWT audience for the temporary DC writer backend; null when disabled."
+  value = local.dc_writer_domain == null ? null : {
+    dns_record = {
+      name  = local.dc_writer_domain
+      type  = "A"
+      value = google_compute_global_address.app.address
+    }
+    certificate_name = google_compute_managed_ssl_certificate.app[local.dc_writer_domain].name
+    iap_audience     = local.dc_writer_audience
+  }
 }
 
 output "vpn_gateway_interfaces" {

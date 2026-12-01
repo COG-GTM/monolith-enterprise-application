@@ -272,11 +272,10 @@ DNS/TLS, app, database and Slack destination are ready:
    and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
    for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
    with the [parallel hardened DC rollout](#before-cutover-to-the-promoted-cloud-sql-instance)
-   and the staging `dc_app_iap_audience` output. Rehearse the
-   [private DC writer firewall check](#signed-in-dc-user-read-canary): DC
-   operators apply and verify the exact-host `dc_writer_source_cidrs`
-   allowlist (empty denies all). The listener is unauthenticated until
-   its port closes at cutover. Rehearse the cutover procedure's port-closure
+   and the staging `dc_app_iap_audience` output. For an opt-in DC writer
+   replacement, rehearse the separate IAP route with approved staging
+   writers and verify that Terraform rejects it during cutover. Rehearse
+   the cutover procedure's port-closure
    gate: verify every required method and route using the staging counterpart
    of each caller's identity and staging IAP grants. Do not carry staging
    grants or results into production. Require the evidence and notification
@@ -346,8 +345,8 @@ DNS/TLS, app, database and Slack destination are ready:
    For both paths, rehearse restoring the exact DC app and Liquibase
    write grants recorded at cutover. Compare `SHOW GRANTS` with that
    record before starting DC Quartz or running the write canary. Do not
-   move API traffic until Quartz recovery, the write canary, and the
-   signed-in verification reads pass.
+   move API traffic until Quartz recovery and the signed-in verification
+   reads pass.
    In both cases, rehearse the
    [shared Cloud SQL database fence and binlog audit](#cloud-sql-database-fence-for-both-failback-paths)
    with DC read-only. A late commit or missing audit evidence blocks promotion.
@@ -358,22 +357,13 @@ DNS/TLS, app, database and Slack destination are ready:
    staging-only read-only routing rehearsal, verifying that the primary and
    retained hostnames reach the DC API backend. Return traffic to Cloud Run
    before the maintenance rehearsal. In production, repeat the DC API reads
-   immediately after the API switch. Before the write canary, rehearse the
+   immediately after the API switch. Before switching API traffic, rehearse the
    separate removal of temporary verification reader grants and confirm the
    live policy retains only approved operators and the dedicated probe,
-   as described in the failback procedure. For the rehearsal, configure
-   `dc_failback.canary_write_path = "/client/new"`. Record a unique
-   disposable client name before the write. As an approved operator,
-   send `POST /client/new` through IAP once with that name and no projects.
-   Do not retry it. Require HTTP 200 and verify the expected row in DC MySQL
-   before the API switch. Verify the canary POST is disabled after the switch.
-   Once the DC API route is verified, confirm the recorded client ID still
-   matches that name and has no projects, then delete it with
-   `DELETE /client/{id}` as an approved signed-in API caller and confirm the
-   row is gone. On a lost response, abort, or unavailable API cleanup, have
-   the DC DBA use the recorded name to remove only the exact disposable row
-   if present, after verifying it has no projects, and confirm no row with
-   that name remains. Restore
+   as described in the failback procedure. Keep the verification backend
+   read-only. After verifying the primary API route on DC, rehearse the
+   authenticated write canary, exact-row cleanup, and abort path in step 7
+   of that procedure before resuming routine writes. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -389,7 +379,13 @@ DNS/TLS, app, database and Slack destination are ready:
    the freeze, and recheck versions after promotion before rebuilding
    reverse replication. Require fresh zero lag, no errors, containment
    of the full fenced DC GTID set, and proof the destination applier
-   reached the fenced DC binlog position before promotion.
+   reached the fenced DC binlog position before promotion. After the
+   state handoff, verify the `cloud_sql_instance_name` and
+   `cloud_sql_connection_name` outputs name the promoted instance.
+   Rehearse deploying and pinning the new maintenance revision in both
+   return paths; verify its live JDBC URL targets the promoted instance
+   and its maintenance and Quartz settings match the return procedure
+   before restoring workload IAM.
    Verify `return_api_read_only = true` blocks writes on the primary and,
    when configured, the pre-DNS Cloud Run API backends.
    Keep Cloud Run traffic pinned to maintenance while following that procedure
@@ -424,13 +420,13 @@ DNS/TLS, app, database and Slack destination are ready:
    so it works on either backend. During each handoff, check exact
    `/health` on the primary and any configured pre-DNS hostname: require
    exactly one `X-Snowman-Health-Origin: cloud-run` header for Cloud Run
-   and correlate DC responses with the DC listener log instead. The Cloud
-   Run health backend throttles aggregate GET/HEAD traffic at 60 requests
-   per 60 seconds. Count all checker locations and manual requests when
-   verifying headroom; the one-minute uptime check is low-volume and
-   the signed-in monitors call `/app/info`, not `/health`. A health
-   throttle 429 can fail uptime but does not enter the API backend SLOs
-   or the API 5xx numerator.
+   and correlate DC responses with the DC listener log instead. Rehearse
+   both health backends under controlled non-checker traffic: confirm
+   that it can reach the aggregate quota and receive HTTP 429 while fresh
+   Cloud Monitoring uptime results still pass via the published checker
+   IP exemptions. A manual 429 does not imply uptime is failing and does
+   not enter the API backend SLOs or the API 5xx numerator. The signed-in
+   monitors call `/app/info`, not `/health`.
    Separately, rehearse [Cloud SQL server certificate rotation](#rotate-the-cloud-sql-shared-ca-server-certificate)
    outside the failback window and confirm the on-call reminder and next
    rotation deadline.
@@ -754,10 +750,16 @@ DNS/TLS, app, database and Slack destination are ready:
   load-balancer traffic and the default `run.app` URL disabled to prevent
   bypassing the edge. Only exact `/health` on the primary or configured
   pre-DNS hostname bypasses IAP. On both the Cloud Run and DC health
-  backends, Cloud Armor allows only GET and HEAD on exact `/health`, with
-  an aggregate throttle of 60 requests per minute per backend instead of
-  a separate quota per source IP. Excess requests receive HTTP 429;
-  other paths or methods receive HTTP 403. Verify the uptime check and
+  backends, Cloud Armor allows only GET and HEAD on exact `/health`. After
+  the WAF and method/path checks, the published Cloud Monitoring public uptime
+  checker IPs bypass the aggregate throttle. Other sources share a quota of
+  60 requests per minute per backend; excess requests receive HTTP 429.
+  Other paths or methods receive HTTP 403. The checker IPs are shared, not
+  per-project identities; review changes to the published list and reapply
+  the policy when it changes. Enable `monitoring.googleapis.com` in the
+  project before the first full plan if it is not already enabled, using
+  `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
+  Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
   The primary load-balancer API backend enables full request logging on
   its first apply. Before that apply, verify that
@@ -847,6 +849,44 @@ the destination and DC run the same MySQL 8.0 line, and that the
 destination runs at least 8.0.30 and uses Terraform's
 `GOOGLE_MANAGED_CAS_CA` server CA mode. Do not run a full apply during migration.
 
+### Prepare trusted primary HTTPS before the freeze
+
+If the primary hostname still points to DC, obtain a publicly trusted
+certificate using the CA's DNS challenge. Issue it for exactly `domain`:
+one DNS SAN, no wildcard or additional SAN, and no common name other than
+that hostname. Do not point the primary A/AAAA records at the new load
+balancer just to validate the certificate.
+
+Using the approved key-handling workflow, upload the certificate and
+intermediate chain with its private key as a global, self-managed Compute
+SSL certificate in the foundation project. Keep the private key out of
+Terraform inputs, state, logs, and source control. Set
+`primary_cutover_certificate_name` to the uploaded resource name and
+review and apply the change before freezing writes. Terraform reads the
+public certificate and validates its names using Python 3 and OpenSSL; the
+plan should only add this certificate to the existing proxy attachments
+without removing any managed certificates or changing routes.
+
+Verify the new load balancer can complete trusted TLS for the primary
+hostname without moving DNS. Use the configured `domain` for
+`PRIMARY_HOST` and do not use `-k`:
+
+```sh
+LB_IP=$(terraform output -raw load_balancer_ip)
+curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
+  --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
+```
+
+Require a successful TLS connection and the expected HTTP response for
+the current health route. Stop before the freeze if this fails. This TLS
+check does not replace the later primary write-deny probe.
+
+After production DNS points at the load balancer and the primary
+Google-managed certificate and its domain are both `ACTIVE`, clear
+`primary_cutover_certificate_name`, review the proxy-only detachment and
+apply it. Verify trusted HTTPS again on the primary hostname; only then
+retire the temporary Compute certificate through the key-handling workflow.
+
 ### Before cutover to the promoted Cloud SQL instance
 
 Before the DMS job starts its full dump and before deploying the hardened DC
@@ -893,16 +933,14 @@ preparation below, point the single shared hybrid NEG endpoint at the
 private DC TLS listener on `dc_failback.tls_port`. Configure that listener
 to forward the verification hostname to the hardened instance. Do not add
 another NEG endpoint or change the old direct-Jetty listener. Keep both DC
-route flags and the verification write canary off.
+route flags off and the verification hostname read-only.
 
 Set the hardened instance's `IAP_AUDIENCE` to the exact value from
 `terraform output -raw dc_app_iap_audience` in the production foundation
-state; leave Cloud Run's audience unchanged. Set
-`USER_OWNERSHIP_ENFORCED=false` for this pre-cutover DC rollout to preserve
-legacy behavior only for direct `/user` writes without an IAP assertion.
-Reads still require IAP and owner-or-admin authorization. A `/user` write
-through IAP, including a pre-cutover canary, must present a valid IAP
-assertion and pass the route's authorization. For operations on an existing
+state; leave Cloud Run's audience unchanged. Use a hardened build that
+requires a valid IAP JWT on every write route and keep
+`USER_OWNERSHIP_ENFORCED=true`. Reads still require IAP and the route's
+authorization. For operations on an existing
 row, use its owner or an approved admin. Among supported `/user` writes,
 only a cross-user delete requires admin access; user creation and update
 do not persist because `UserDaoImpl.saveUser` is unimplemented. The
@@ -918,54 +956,63 @@ and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
 `password` field. After the canary passes, move the notified readers to the
 **DC IAP verification hostname** and confirm they can read their authorized
 rows there. They use that hostname until the production DNS move.
-Before opening the hardened Jetty instance's private writer port to callers,
-set `dc_writer_source_cidrs` to the approved source IPs as seen by the DC
-firewall (including any NAT), using one host CIDR per address. Read
-`terraform output -json dc_writer_source_cidrs` from the environment's
-applied foundation state. On the DC side, enforce exactly this source list
-on the private writer listener, denying every other source on both IPv4
-and IPv6. An empty list denies all writers. Terraform exports the list but
-does not manage the DC firewall. Keep the IAP verification proxy on a
-separate ingress path that cannot reach unauthenticated writer routes.
-Verify the effective rules against the output, confirm connectivity from
-the approved sources and rejection from an unlisted source, and stop if
-the rules or checks do not match.
-
-Before moving writers, inventory client and project readers on the old
+Before retiring the legacy listener, inventory client and project readers on the old
 listener and verify that each has moved to an approved replacement
 serving its routes. The verification hostname does not serve these routes.
 The old JVM's EhCache `clientFindCache` is local to that JVM: a write to the
 hardened app does not evict the old instance's cached clients and projects.
-Block the writer move until those readers have left the old listener.
-Stop legacy `/client` and `/project` writes at the old listener and
-verify outstanding requests and their database transactions have
-drained before allowing any hardened write, including a canary. Do not
-allow concurrent writes through the old and hardened listeners.
+Keep unauthenticated writers on the legacy DC app until their
+IAP replacements are ready; never open an unauthenticated writer listener
+on the hardened app. To prepare the replacement route, set
+`dc_writer_replacement = { hostname = "writers.example.org", iap_members = [...] }`
+using only explicit programmatic IAP principals from the caller inventory.
+Leave Cloud Run in maintenance and both DC failback route flags off.
+Review the plan for a distinct `snowman-dc-writer` HTTPS backend over the
+existing authenticated hybrid NEG and verify that the DC TLS listener
+forwards that hostname only to the hardened app. Do not open private
+Jetty ingress to callers. Confirm the programmatic OAuth client and the
+exact IAP member list on the new backend; check that there are no broader
+inherited IAP grants. Use the dedicated DNS record and certificate name
+from `dc_writer_replacement_endpoint`, wait for the managed certificate
+to become active, and set the hardened DC app's `IAP_AUDIENCE` to the
+updated `dc_app_iap_audience` output. Record it in
+`dc_failback.configured_iap_audience`. Leave Cloud Run's audience unchanged.
+Compare the output's writer JWT audience with the live numeric backend
+ID; callers use the programmatic OAuth client ID for their caller token,
+not that backend JWT audience. Prove an unapproved caller is denied by
+IAP and that the hardened app rejects writes without a valid IAP JWT in
+staging before admitting production writers.
 
-Before retiring the old listener, move legacy `/user` writers to that
-private hostname and port, not the IAP verification hostname. This legacy
-writer listener is unauthenticated until cutover; the firewall is not user
-authentication. On that private endpoint, test
-`DELETE /user/{id}/delete` with an existing disposable user: require HTTP
-200 and confirm the row was actually deleted from DC MySQL. #89 observed
-that result on the hardened build; the live caller handoff was not tested.
-Confirm writers have moved to the private endpoint.
+Before any hardened writer canary, stop and drain legacy writes and
+their database transactions on the old DC app. Require all client and
+project readers to have left the old instance first. Then verify each
+production replacement through the temporary IAP hostname on approved
+disposable data, confirming the expected database result. Never have
+the old and hardened apps accept writes concurrently.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
 `/app/info`, `/health`, and `/cache/{cacheName}/clear`. For each
-caller and route, verify a replacement that actually serves it, using
-the private writer source controls where applicable. The IAP verification
-hostname does not serve all API paths. Require representative reads and
-writes through the replacements and confirm no caller still depends on
-the old listener. Keep it up if any replacement, read canary, reader
-access check, or writer handoff is unverified. Then retire it, stop the old app on
-every host, disable its service or supervisor from restarting it, and verify each old JVM has
-exited. A Quartz table check does not prove the old in-memory scheduler has
-stopped. Only then, if DC needs Quartz before the write freeze, restart the
-hardened instance with `QUARTZ_ENABLED=true` and confirm only its scheduler
-is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
-`SCHED_NAME = 'snowman'`.
+caller and route verify a replacement that actually serves it. Every
+writer must have a verified programmatic IAP client that authenticates as
+its production identity and is authorized for each supported write route.
+Rehearse all replacements in staging before the freeze, then require the
+production writer canaries below before moving DNS or retiring the legacy
+listener. An unverified replacement blocks both. Do not send writes to the
+read-only DC verification hostname. During the freeze stop the old app
+on every host, disable automatic restarts, and verify each old JVM has
+exited. A Quartz table check alone does not prove the old scheduler stopped.
+Stopping it for the freeze does not retire the listener.
+
+At the cutover freeze, pause the temporary IAP writers and drain their
+requests and DB transactions too. Set `dc_writer_replacement = null`,
+review and apply removal of the dedicated host mapping, backend and IAP
+grants, and remove its DNS record. Remove the temporary writer JWT
+audience from the live hardened DC app and
+`dc_failback.configured_iap_audience`. Verify the former writer hostname
+can no longer reach DC, including with pinned DNS, before capturing the
+database boundary. Terraform rejects the temporary route with the
+cutover or failback fences or after reverse-replication sign-off.
 
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
@@ -1295,7 +1342,8 @@ an operator from bypassing the saved-plan workflow.
    Get the instance's private services access (PSA) DNS name and private IP:
 
    ```sh
-   gcloud sql instances describe snowman-mysql --project=PROJECT_ID \
+   SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name)
+   gcloud sql instances describe "$SQL_INSTANCE" --project=PROJECT_ID \
      --format='yaml(settings.ipConfiguration.serverCaMode,dnsNames,ipAddresses)'
    ```
 
@@ -1641,22 +1689,11 @@ If failback is aborted, end it before the route rollback. A later
    writes frozen, and do not reopen the private DC listener for writes.
    The live writer canaries have not been exercised.
 
-6. At the production DNS move, switch migrated readers from the DC IAP
-   verification hostname to the **primary IAP-protected API hostname backed
-   by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
-   returns the expected authorized record. Do not use the DC verification
-   hostname as a fallback for reads while DC is in maintenance.
-   Other production readers verify their authorized reads through the
-   primary hostname after DNS moves, not through the pre-DNS hostname.
-   At the same cutover, move the legacy `/user` writers from the private
-   hardened listener to the primary Cloud Run IAP API hostname. Writers must
-   sign in or use approved programmatic IAP credentials before sending
-   writes. Cloud Run enforces the endpoint's owner-or-admin or admin
-   authorization; unauthenticated legacy writes cannot continue there.
-   Before closing the unauthenticated DC writer port, require every caller
-   using the hardened private listener to have verified an authorized call
-   under its production identity on the Cloud Run IAP API for every
-   supported method and route it uses, not just `/user`. The pre-DNS
+6. Legacy writers remain stopped on the legacy DC app until their
+   programmatic IAP replacements are verified. Before moving DNS, require
+   every writer in the inventory to have verified an authorized call under
+   its production identity on the Cloud Run IAP API for every supported
+   method and route it uses, not just `/user`. The pre-DNS
    writer canaries count for the operations they cover. Mark an operation
    not applicable only when the record above proves both builds lack
    support and documents the limitation and notification.
@@ -1664,10 +1701,20 @@ If failback is aborted, end it before the route rollback. A later
    the pre-DNS owner-only checks satisfy the production gate; the writer
    must never delete its live row. Exercise the delete route with cross-user
    admin canaries on approved disposable rows and in the staging rehearsal.
-   Any failed or missing required check blocks port closure and cutover sign-off. Keep DC
-   in maintenance with writes blocked while resolving failures; do not
-   use the private listener as a write fallback. Close the port only after
-   all callers satisfy this gate and the old DNS TTL has expired.
+   Any failed or missing check blocks DNS cutover and retirement. Keep DC
+   in maintenance with writes blocked while resolving failures.
+
+   At the production DNS move, switch migrated readers from the DC IAP
+   verification hostname to the **primary IAP-protected API hostname backed
+   by Cloud Run**. Verify a signed-in `GET /user/{id}` on the primary hostname
+   returns the expected authorized record. Do not use the DC verification
+   hostname as a fallback for reads while DC is in maintenance.
+   Other production readers verify their authorized reads through the
+   primary hostname after DNS moves, not through the pre-DNS hostname.
+   Switch writers to their verified programmatic IAP clients on the
+   primary hostname; do not reopen the legacy writer listener.
+   Retire the old listener only after all callers satisfy this gate and
+   the old DNS TTL has expired.
 
 7. After DNS and the signed-in checks pass, release the temporary named
    revision pin so later Terraform revisions (including changes to
@@ -1860,7 +1907,7 @@ described below. After the
 staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
 In staging only, also rehearse routing to the read-only DC API backend
-with Quartz and the write canary off. Require a signed-in API read through
+with Quartz off and writers paused. Require a signed-in API read through
 the primary and each retained hostname, and the primary-host paging probe,
 all reaching the DC app with HTTP 200. Restore staging API routing to Cloud
 Run after that check, before rehearsing the maintenance and write transition.
@@ -1885,7 +1932,7 @@ image digests before resuming CI.
    side, outside Terraform. Install a publicly trusted certificate and its
    chain with the stable `dc_failback.verification_domain` in its DNS SANs.
    Make it the default certificate on the DC listener so it is served
-   without SNI. All three backends use that hostname for SNI and certificate
+   without SNI. The DC backends use that hostname for SNI and certificate
    validation, independently of the public API hostname. Keep the
    verification hostname stable while DC serves traffic, and configure the
    DC listener to accept the primary and retained HTTP Host headers over
@@ -1899,12 +1946,10 @@ image digests before resuming CI.
    designated ops host. On the DC HTTP layer (outside Terraform), allow that
    host to access only exact `/health`; deny API requests and writes.
 2. Set `dc_failback.verification_domain` to a dedicated hostname (for example,
-   `failback-check.snowman.example.org`) and set
-   `dc_failback.canary_write_path = "/client/new"`. The hostname is off by default;
+   `failback-check.snowman.example.org`). The hostname is off by default;
    when enabled it can reach only `GET` or `HEAD` on
-   `/user/{numeric userId}` and `/app/info`, and that exact POST on the separate IAP-protected DC backend
-   when explicitly enabled.
-   The canary cannot use the probe's `/app/info` path.
+   `/user/{numeric userId}` and `/app/info` on the separate IAP-protected DC
+   backend. Other requests receive HTTP 403, not a redirect to the primary API.
    Set `dc_verification_iap_members` only to migration operators, including
    any dedicated operator test service account as `serviceAccount:EMAIL`.
    Put approved pre-cutover direct readers in the separate
@@ -1925,7 +1970,7 @@ image digests before resuming CI.
    that must survive in `google_iap_settings.dc_programmatic_access` and
    `google_iap_settings.dc_api_programmatic_access` instead of editing them
    out of band. The same destruction guard applies.
-   Before publishing DNS or enabling the canary, list project-level
+   Before publishing DNS, list project-level
    IAP-Secured Web App User bindings:
 
    ```sh
@@ -1941,11 +1986,12 @@ image digests before resuming CI.
    backend-specific operator list; move them to the intended individual
    backends before proceeding. Terraform does not inspect these policies.
 
-   Leave `dc_failback.enable_canary_write = false` during preparation.
    Do not publish verification
    DNS yet. Apply to provision both DC IAP backends and read
    `terraform output -raw dc_app_iap_audience`. The output contains the
    Cloud Run API, DC verification, and DC API audiences in that order.
+   If the temporary pre-cutover DC writer backend is configured, its
+   assertion audience is appended.
    Use the #89 build with comma-separated audience
    support (at least `72e3419`) on the DC app. Cloud Run's single value remains
    compatible with #92's deploy preflight.
@@ -1979,7 +2025,11 @@ image digests before resuming CI.
      project_number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
      [[ $project_number =~ ^[0-9]+$ ]]
      expected=()
-     for backend in snowman snowman-dc-verification snowman-dc-api; do
+     backends=(snowman snowman-dc-verification snowman-dc-api)
+     if terraform output -json | jq -e '.dc_writer_replacement_endpoint.value != null' >/dev/null; then
+       backends+=(snowman-dc-writer)
+     fi
+     for backend in "${backends[@]}"; do
        id=$(gcloud compute backend-services describe "$backend" --global \
          --project="$PROJECT_ID" --format='value(id)')
        [[ $id =~ ^[0-9]+$ ]]
@@ -2003,7 +2053,7 @@ image digests before resuming CI.
    an empty input means an empty value. Verify the running DC process has
    that exact value, not just the launch configuration. Before routing,
    repeat the comparison if the DC process or the approved list changes.
-   Keep both production route flags and the verification write canary off.
+   Keep both production route flags off and the verification hostname read-only.
    From the designated ops host, check the private listener directly once
    for the verification, primary, and each retained API hostname. Set
    `API_HOST` to each hostname in turn, keeping verification-host SNI:
@@ -2095,7 +2145,7 @@ image digests before resuming CI.
    follows latest, the apply itself can start serving HTTP 503 as soon as
    the maintenance revision is ready, before the explicit pin.
    In Terraform set `maintenance_mode = true` and `quartz_enabled = false`,
-   keeping `dc_failback.route_health = true` and the DC canary disabled.
+   keeping `dc_failback.route_health = true`.
    Follow the [Cloud Run rollout precautions](#before-a-future-staging-deployment):
    wait for in-flight CI deploys to finish and record the service and enabled
    Liquibase job image digests before planning. Run `terraform apply` without
@@ -2155,7 +2205,7 @@ image digests before resuming CI.
    pin for planned failback, or the verified Cloud Armor deny for forced.
    Leave connector enforcement and SSL mode unchanged during route cutover.
    Confirm Cloud SQL remains fenced and the stopped DC reverse channel
-   was reset. Keep DC API traffic and the write canary disabled. Only then
+   was reset. Keep DC API traffic off and routine writers paused. Only then
    set DC MySQL `super_read_only = OFF` and `read_only = OFF`, and verify
    `@@GLOBAL.super_read_only = 0` and `@@GLOBAL.read_only = 0`. Stop if
    either check fails. Start or restart the DC app with `MAINTENANCE_MODE=false`
@@ -2175,12 +2225,12 @@ image digests before resuming CI.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    keep the existing health route; do not move API traffic.
 
-   Before enabling the write canary, set `dc_verification_reader_iap_members = []`
+   Before moving API traffic, set `dc_verification_reader_iap_members = []`
    and remove any former reader grants still in `dc_verification_iap_members`.
    Before applying the removals, use an authorized test credential for
    each reader grant being removed to confirm a signed-in HTTP 200 on the
    verification hostname's `GET /user/USER_ID` for an approved record.
-   Apply those removals separately with the canary still off and read the
+   Apply those removals separately and read the
    live policy:
 
    ```sh
@@ -2197,26 +2247,8 @@ image digests before resuming CI.
    IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`), not an
    application 403, 401, or redirect. Also require that an approved
    migration operator still gets HTTP 200. If the negative probes do not
-   pass within the change window, keep the write canary disabled and stop.
-   Confirm `dc_failback.canary_write_path = "/client/new"` before setting
-   `dc_failback.enable_canary_write = true` and applying with
-   `dc_failback.route_api = false`. Generate an approved, run-specific name
-   of at most 30 characters, record it in the failback log, and verify no
-   row in DC MySQL already has that name. As an approved IAP migration operator,
-   send `POST /client/new` once with `Content-Type: application/json`
-   through the verification hostname:
-
-   ```json
-   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
-   ```
-
-   Use the exact recorded name in the request. Require HTTP 200, then
-   verify exactly one matching `client` row by `client_name` in DC MySQL
-   and record its generated `id` for cleanup. If the response is lost or
-   either check fails, never resend the POST. Disable the write canary,
-   keep the existing health route, do not move API traffic, and use the
-   DBA cleanup in step 7. Do not use `POST /project/create`: it leaves
-   the required `project.client_id` unset.
+   pass within the change window, stop. The verification hostname remains
+   read-only throughout.
 
    Before changing API routing, repeat the signed-in reads through the
    verification hostname against the restarted, writable DC app. Require
@@ -2239,21 +2271,20 @@ image digests before resuming CI.
    `quartz_enabled = false` on Cloud Run. For a forced failback, leave the
    Cloud Run template unchanged and keep `forced_failback_fence = true`.
    Recheck the admin subjects if the list or process changed since the
-   health switch. Then set `dc_failback.route_api = true`, disable the verification canary
-   with `dc_failback.enable_canary_write = false`, and apply in Terraform.
+   health switch. Keep routine writers paused, then set
+   `dc_failback.route_api = true` and apply in Terraform.
    At approval, reject changes to Cloud SQL settings or replication credentials.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary and configured
-   pre-DNS hostname, and disables
-   the verification canary POST. Leave
+   pre-DNS hostname, and leaves the verification hostname read-only. Leave
    the URL map's top-level default on Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Keep the separate Cloud
    Armor policies attached: the DC API backend uses the production WAF,
    with a GET/HEAD-only `/app/info` rule, and the verification backend retains its
-   method and canary limits.
+   read-only method and path limits.
    The Cloud Run API backend's 5xx alert is always enabled, including during
    failback, and its policy does not change when routing switches. While
    `route_api` is on, a separate policy covers the DC API backend. Each
@@ -2301,9 +2332,25 @@ image digests before resuming CI.
    Do not reopen Cloud Run writes until the return procedure below is complete.
    Stop the cutover and investigate before retrying.
 
-7. Once the primary API route is verified on DC, clean up as an approved
-   signed-in caller through that API host, not the POST-only verification
-   route. Verify that the recorded ID still matches the disposable client
+7. Once the primary API route is verified on DC, keep routine writers
+   paused and run the write canary through the primary API using an
+   approved programmatic IAP client authorized to create and delete the
+   disposable row. Do not use the verification hostname. Generate and
+   record an approved, run-specific name of at most 30 characters; verify
+   no row in DC MySQL has that name. Send one `POST /client/new` with
+   `Content-Type: application/json` and the exact recorded name:
+
+   ```json
+   {"clientId":0,"clientName":"failback-20261201T120000Z","projects":[]}
+   ```
+
+   Require HTTP 200 and exactly one matching row in DC MySQL. Record the
+   generated ID. If the response is lost or either check fails, never
+   resend the POST. Keep writes paused, roll back the API route as in step
+   6, and use the DBA cleanup below. Do not use `POST /project/create`:
+   it leaves the required `project.client_id` unset.
+
+   Verify that the recorded ID still matches the disposable client
    by name and that no projects reference it; client deletion cascades to
    projects. Send `DELETE /client/{id}` for that ID, require HTTP 200, and
    verify that the row is gone in DC MySQL. If the response was lost,
@@ -2313,7 +2360,8 @@ image digests before resuming CI.
    matches, verify its name exactly and confirm no projects reference it,
    then delete only that row by its verified ID and name. If multiple
    rows match or the name differs, stop and reconcile without deleting
-   any rows. Repeat the lookup and require zero rows.
+   any rows. Repeat the lookup and require zero rows. Do not resume routine
+   writes unless the authenticated canary and cleanup both pass.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
@@ -2538,7 +2586,7 @@ revoke the replica certificate. Keep Cloud SQL on 8.0 through cleanup.
 
 Retire the DC failback resources in a separate interactive apply:
 
-1. Confirm both DC route flags and the verification write canary are off,
+1. Confirm both DC route flags are off,
    then clear both `dc_verification_reader_iap_members` and
    `dc_verification_iap_members`. Set `dc_failback = null` and
    `manage_dc_iap_settings = false`. Keep the app's IAP client and
@@ -2589,7 +2637,8 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
    one available:
 
    ```sh
-   gcloud sql ssl server-certs create --instance=snowman-mysql --project=PROJECT_ID
+   SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name)
+   gcloud sql ssl server-certs create --instance="$SQL_INSTANCE" --project=PROJECT_ID
    ```
 
 2. Before rotating, verify client trust for the new certificate. Refresh
@@ -2598,7 +2647,7 @@ are supplemental; this stack does not deploy a custom collector or expiry alert.
 3. Activate the replacement and check the new active expiration:
 
    ```sh
-   gcloud sql ssl server-certs rotate --instance=snowman-mysql --project=PROJECT_ID
+   gcloud sql ssl server-certs rotate --instance="$SQL_INSTANCE" --project=PROJECT_ID
    ```
 
    Verify IAM Connector access for the app and Liquibase and, if a DC
@@ -2631,12 +2680,10 @@ new job complete the initial load and enter CDC. Apply the same pre-freeze
 MySQL version, maintenance and probe-table checks from the cutover above.
 The foundation manages one active instance and does not provision the
 second target or the DMS job. Before the return, agree on and rehearse
-the Terraform state handoff with the database owner: preserve the former
-instance and use the promoted target's actual instance identity for the
-managed resource and its dependents. Do not approve any plan to replace or
-delete either database. Verify that the app and Liquibase IAM users,
-connector URLs and all new Cloud Run revisions will target the new
-instance before restoring workload access. Keep the old target fenced.
+the Terraform state handoff with the database owner. The
+`cloud_sql_instance_name` input defaults to `snowman-mysql`; changing it
+while the former instance is still bound in state would plan a replacement.
+Keep the old target fenced.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a
@@ -2680,6 +2727,28 @@ Recheck that the DC source boundary has not moved before promoting the
 new DMS destination. If any check fails, the evidence is unavailable,
 or the DC boundary has changed, keep writes frozen and do not proceed.
 
+After promoting the fresh destination, pause concurrent Terraform runs and
+back up state via the approved backend workflow. Detach the former instance
+from state without deleting it. Reconcile its instance-scoped SQL user
+state too: do not let Terraform delete users from the fenced former
+instance. Import users already present on the new primary at their intended
+addresses; review any missing user creation separately while writes remain
+frozen. Set `cloud_sql_instance_name` to the promoted instance name in the
+environment's Terraform inputs and import that instance into the existing
+resource address:
+
+```sh
+terraform state rm 'google_sql_database_instance.snowman'
+terraform import 'google_sql_database_instance.snowman' "projects/${PROJECT_ID}/instances/${PROMOTED_INSTANCE}"
+```
+
+Use the same environment inputs on import and plan. Before any apply,
+require the reviewed plan to show no replacement or deletion of either
+instance. Verify that the instance and connection name outputs, both
+workload IAM database users, and both connector URLs name the promoted
+instance. Keep the former primary fenced and stop if the handoff or
+workload target cannot be verified.
+
 A logical copy alone cannot satisfy the applied-position gate. If a logical
 copy is used to prepare a new replication baseline, verify destination
 GTID containment and capture a fresh fenced DC boundary for the replication
@@ -2693,13 +2762,20 @@ paging policy if configured. Keep public uptime and DC alerts active,
 and continue checking signed-in reads while the main hostname still
 serves DC. End the maintenance snooze if return is abandoned, before
 any route rollback.
-If the forced fence is active, keep DC routes and the API deny in place
-while rolling a Cloud Run maintenance revision with `maintenance_mode = true`
-and `quartz_enabled = false`. Review the interactive plan and reject unrelated
-changes. Pin all Cloud Run traffic to that revision, clear older tags, and verify
-older revisions and Quartz work have drained as in the planned failback.
-Stop if Cloud Run still cannot roll maintenance. In both paths, verify the
-maintenance revision is pinned at 100%, with no older tags. With DC writes
+
+In both planned and forced return, keep both DC routes and any active
+API deny in place while deploying a **new** Cloud Run maintenance revision
+with `maintenance_mode = true` and `quartz_enabled = false`. The revision
+previously pinned during planned failback still points to the former
+database, even after the state import. Review the interactive plan and
+reject unrelated changes or changes to the fences. Confirm the new revision
+is ready and inspect its live `JDBC_URL` against the promoted instance's
+`cloud_sql_connection_name`; require `MAINTENANCE_MODE=true` and
+`QUARTZ_ENABLED=false`. Replace `MAINTENANCE_REVISION` with that revision's
+name, pin it to 100% of Cloud Run traffic, clear older tags, and verify the
+live pin and that older revisions and Quartz work have drained as in the
+planned failback. Stop if the new revision cannot be deployed, verified or
+pinned. With DC writes
 frozen and the databases reconciled, have the DBA restore the recorded workload
 MySQL grants at their original scopes and verify them with `SHOW GRANTS`.
 Then clear both `cloud_sql_failback_fence` and `forced_failback_fence` and use an interactive

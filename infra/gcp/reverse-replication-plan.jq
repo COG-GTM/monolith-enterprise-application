@@ -51,6 +51,8 @@ elif any(.resource_changes[]?; deletes_workload_sql_access) then
   error("Do not delete or replace workload Cloud SQL grants or IAM database users in a reverse-replication plan.")
 elif ($after != "REQUIRED" and $after != "NOT_REQUIRED") then
   error("The plan must show the intended Cloud SQL connector mode.")
+elif ($prior_db != null and $prior_db.name != $planned_db.name) then
+  error("Do not change the Cloud SQL instance name in a reverse-replication plan.")
 elif ($prior_db != null and $prior_db.database_version != $planned_db.database_version) then
   error("Do not change the Cloud SQL database version in a reverse-replication plan.")
 elif changes_replication_credentials and

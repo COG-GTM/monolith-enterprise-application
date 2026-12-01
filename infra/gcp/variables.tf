@@ -30,6 +30,18 @@ variable "rollback_window_open" {
   nullable    = false
 }
 
+variable "cloud_sql_instance_name" {
+  description = "Name of the active Cloud SQL instance managed by this foundation. Change it only as part of the reviewed return state handoff."
+  type        = string
+  default     = "snowman-mysql"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,97}$", var.cloud_sql_instance_name))
+    error_message = "Use a Cloud SQL instance name of 1–98 lowercase letters, digits, and hyphens, starting with a letter."
+  }
+}
+
 variable "cloud_sql_database_version" {
   description = "Cloud SQL MySQL version. Stay on the DC's MySQL 8.0 line until the rollback window is closed and DC failback and reverse replication are removed."
   type        = string
@@ -401,6 +413,17 @@ variable "domain" {
   type        = string
 }
 
+variable "primary_cutover_certificate_name" {
+  description = "Optional name of a pre-created global Compute SSL certificate in this project, issued only for the primary hostname."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.primary_cutover_certificate_name == null ? true : can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.primary_cutover_certificate_name))
+    error_message = "Use a valid global Compute SSL certificate name."
+  }
+}
+
 variable "notification_channels" {
   description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
   type        = list(string)
@@ -691,24 +714,6 @@ variable "dc_vpn" {
   }
 }
 
-variable "dc_writer_source_cidrs" {
-  description = "Exact writer source IPs for the DC-managed legacy writer firewall, as IPv4 /32 or IPv6 /128 host CIDRs. Empty means deny all."
-  type        = set(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition = alltrue([
-      for cidr in var.dc_writer_source_cidrs : try(
-        can(regex("^([0-9.]+/32|[0-9a-f:]+/128)$", cidr)) &&
-        split("/", cidr)[0] == cidrhost(cidr, 0) &&
-        !contains(["0.0.0.0/32", "::/128"], cidr), false
-      )
-    ])
-    error_message = "Use explicit canonical IPv4 /32 or IPv6 /128 writer addresses, not ranges or unspecified addresses."
-  }
-}
-
 variable "dc_failback" {
   description = "Optional private DC app endpoint for failback. Set route_health after DC verification, then route_api after confirming public health reaches DC. Set verification_domain to provision the IAP-protected DC backend."
   type = object({
@@ -719,8 +724,6 @@ variable "dc_failback" {
     route_health            = optional(bool, false)
     route_api               = optional(bool, false)
     verification_domain     = optional(string)
-    canary_write_path       = optional(string)
-    enable_canary_write     = optional(bool, false)
     configured_iap_audience = optional(string)
   })
   default = null
@@ -753,25 +756,60 @@ variable "dc_failback" {
   }
 
   validation {
-    condition = try(var.dc_failback.verification_domain, null) == null ? (
-      try(var.dc_failback.canary_write_path, null) == null && try(var.dc_failback.configured_iap_audience, null) == null &&
-      !try(var.dc_failback.enable_canary_write, false)
-      ) : (
-      can(regex("^(/[a-zA-Z0-9_-]+)+$", var.dc_failback.canary_write_path)) &&
-      var.dc_failback.canary_write_path != "/health" &&
-      var.dc_failback.canary_write_path != local.synthetic_probe_path &&
-      var.dc_failback.canary_write_path != "/user" &&
-      !startswith(coalesce(var.dc_failback.canary_write_path, "/"), "/user/")
+    condition = try(var.dc_failback.configured_iap_audience, null) == null ? true : (
+      try(var.dc_failback.verification_domain, null) != null &&
+      alltrue([
+        for audience in split(",", var.dc_failback.configured_iap_audience) :
+        can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", audience))
+      ])
     )
-    error_message = "Set a literal canary POST path distinct from /health, /app/info, and /user or its subpaths when enabling DC verification."
+    error_message = "A configured DC IAP audience requires a verification hostname and each audience must be a numeric global backend audience path."
+  }
+}
+
+variable "dc_writer_replacement" {
+  description = "Temporary pre-cutover DC IAP hostname and explicit writer principals from the caller inventory. Leave null once legacy writes are frozen."
+  type = object({
+    hostname    = string
+    iap_members = set(string)
+  })
+  default = null
+
+  validation {
+    condition = var.dc_writer_replacement == null ? true : try(
+      length(var.dc_writer_replacement.hostname) <= 253 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(var.dc_writer_replacement.hostname))) &&
+      !contains([for domain in concat(
+        [var.domain],
+        tolist(var.additional_certificate_domains),
+        tolist(var.detached_certificate_domains),
+        var.predns_hostname[*],
+        try(var.dc_failback.verification_domain, null)[*]
+      ) : lower(domain)], lower(var.dc_writer_replacement.hostname)), false
+    )
+    error_message = "Use a distinct DNS hostname for DC writer replacements, with DC verification configured."
   }
 
   validation {
-    condition = try(var.dc_failback.configured_iap_audience, null) == null ? true : alltrue([
-      for audience in split(",", var.dc_failback.configured_iap_audience) :
-      can(regex("^/projects/[0-9]+/global/backendServices/[0-9]+$", audience))
-    ])
-    error_message = "Each configured DC IAP audience must be a numeric global backend audience path."
+    condition = var.dc_writer_replacement == null ? true : try(
+      length(var.dc_writer_replacement.iap_members) > 0 &&
+      alltrue([
+        for member in var.dc_writer_replacement.iap_members :
+        can(regex("^user:[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member)) &&
+        !contains([local.return_verifier_member, "serviceaccount:${lower(coalesce(var.iap_synthetic_probe_service_account_email, "-"))}"], lower(member))
+      ]), false
+    )
+    error_message = "Set explicit user or service account principals from the writer inventory, excluding the verifier and synthetic probe."
+  }
+
+  validation {
+    condition = var.dc_writer_replacement == null ? true : try(
+      var.dc_failback.verification_domain != null && var.iap_programmatic_client_id != null &&
+      var.manage_dc_iap_settings && var.maintenance_mode && !var.cutover_reverse_replication_verified && !var.cutover_api_read_only &&
+      !var.return_api_read_only && !var.cloud_sql_failback_fence && !var.forced_failback_fence &&
+      !var.dc_failback.route_api && !var.dc_failback.route_health, false
+    )
+    error_message = "Use the DC writer replacement only during pre-cutover Cloud Run maintenance with DC verification and programmatic IAP configured. Remove it before cutover or failback."
   }
 }
 
@@ -803,12 +841,12 @@ variable "dc_verification_iap_members" {
 
   validation {
     condition     = !contains([for member in var.dc_verification_iap_members : lower(member)], local.return_verifier_member)
-    error_message = "Do not grant the dedicated return verifier DC write-canary access."
+    error_message = "Do not grant the dedicated return verifier DC verification operator access."
   }
 }
 
 variable "dc_verification_reader_iap_members" {
-  description = "Temporary IAP principals for migrated direct readers on the DC verification backend. Remove before enabling the failback write canary."
+  description = "Temporary IAP principals for migrated direct readers on the read-only DC verification backend."
   type        = set(string)
   default     = []
   nullable    = false
@@ -821,11 +859,8 @@ variable "dc_verification_reader_iap_members" {
   }
 
   validation {
-    condition = length(var.dc_verification_reader_iap_members) == 0 || (
-      try(var.dc_failback.verification_domain, null) != null &&
-      !try(var.dc_failback.enable_canary_write && !var.dc_failback.route_api, false)
-    )
-    error_message = "DC verification readers require a verification hostname and must be removed before enabling the write canary."
+    condition     = length(var.dc_verification_reader_iap_members) == 0 || try(var.dc_failback.verification_domain, null) != null
+    error_message = "DC verification readers require a verification hostname."
   }
 
   validation {
