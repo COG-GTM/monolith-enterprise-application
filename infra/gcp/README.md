@@ -1689,15 +1689,16 @@ run_api() {
 }
 RUN_API=https://run.googleapis.com/v2
 JOB_CONFIG=$(run_api "$RUN_API/projects/$PROJECT_ID/locations/$REGION/jobs/snowman-return-verification") &&
-  jq -e --arg revision "$RETURN_REVISION" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
+  jq -e --arg revision "$RETURN_REVISION" --arg tag_url "$TAG_URL" \
+    --arg service_url "$SERVICE_URL" -f return-verification-job.jq <<< "$JOB_CONFIG" &&
   JOB_RESOURCE=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$JOB_CONFIG")
 ```
 
 Run this from the Terraform directory. Require the job configuration gate
-to pass: its stored literal `EXPECTED_REVISION` must equal the intended
-`RETURN_REVISION` confirmed by the live tag mapping above. If the job
-read or comparison fails, do not execute it; fix the target and repeat
-both checks. After the gate passes:
+to pass: its stored literal `EXPECTED_REVISION`, `TAG_URL` and `SERVICE_URL`
+must match the intended revision and the two URLs read from the live
+service above. If the job read or comparison fails, do not execute it;
+fix the target and repeat both checks. After the gate passes:
 
 ```sh
 EXECUTION=$(run_api --json '{}' "$RUN_API/$JOB_RESOURCE:run" |
