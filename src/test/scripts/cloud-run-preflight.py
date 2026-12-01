@@ -1574,8 +1574,9 @@ class CloudRunPreflightTest(unittest.TestCase):
           case "${!#}" in
             "https://run.googleapis.com/v2/$MOCK_JOB_NAME") printf '%s\\n' "$MOCK_JOB" ;;
             "https://run.googleapis.com/v2/$MOCK_JOB_NAME:run")
-              [[ "$8" == --json && "$9" == '{}' && $# == 10 ]] || return 1
+              [[ "$8" == --json && "$9" == '{"etag":"checked-verifier"}' && $# == 10 ]] || return 1
               printf '%s\\n' probe-called >&2
+              if [[ "$MOCK_PROBE" == stale-etag ]]; then return 22; fi
               if [[ "$MOCK_PROBE" == moved ]]; then touch "$MOCK_MOVED"; fi
               if [[ "$MOCK_PROBE" == wrong-execution ]]; then printf '%s\\n' '{"metadata":{"name":"wrong"}}'
               else jq -n --arg name "$MOCK_EXECUTION_NAME" '{metadata:{name:$name}}'; fi ;;
@@ -1596,6 +1597,8 @@ class CloudRunPreflightTest(unittest.TestCase):
             ("snowman-return", tag, "ingress-drift", 1, False),
             ("snowman-return", tag, "success", 0, True),
             ("snowman-return", tag, "numeric-project", 0, True),
+            ("snowman-return", tag, "missing-etag", 1, False),
+            ("snowman-return", tag, "stale-etag", 1, True),
             ("snowman-return", tag, "propagation", 0, True),
             ("snowman-return", tag, "wrong-execution", 1, True),
             ("snowman-return", tag, "failure", 1, True),
@@ -1639,6 +1642,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 job_name = VERIFIER_JOB.replace("/snowman-test/", "/1234/") if probe == "numeric-project" else VERIFIER_JOB
                 execution = job_name + "/executions/" + VERIFIER_EXECUTION.rsplit("/", 1)[1]
                 job = {"name": job_name, "template": {"template": task}}
+                if probe != "missing-etag":
+                    job["etag"] = "checked-verifier"
                 failed = probe in ("failure", "app-info-503")
                 receipt = {"name": execution, "template": task, "completionTime": "2026-01-01T00:00:00Z",
                            "taskCount": 1, "succeededCount": int(not failed), "conditions": [
@@ -1677,6 +1682,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual("probe-called" in result.stderr, called, result.stderr)
+                if probe in ("missing-etag", "stale-etag"):
+                    self.assertIn("etag", result.stdout)
+                    self.assertFalse((Path(temp) / "summary").exists())
                 if probe == "status-only-verifier":
                     self.assertIn("revision == EXPECTED_REVISION", result.stderr)
                 if probe == "ingress-drift":
