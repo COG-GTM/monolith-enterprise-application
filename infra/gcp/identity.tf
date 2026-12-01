@@ -11,7 +11,7 @@ resource "google_service_account" "run" {
 
 locals {
   grant_ci_deploy_access                 = var.ci_deploy_service_account_email != null
-  grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
+  grant_ci_liquibase_access              = var.enable_liquibase_job && var.ci_liquibase_publisher_service_account_email != null
   grant_liquibase_status_access          = var.enable_liquibase_job && var.liquibase_status_operator_member != null
   liquibase_executor_account_id          = "snowman-liquibase-executor"
   grant_ci_return_verification_access    = var.return_verification_target != null && local.grant_ci_deploy_access
@@ -122,14 +122,14 @@ resource "google_cloud_run_v2_job_iam_member" "liquibase_ci" {
   location = google_cloud_run_v2_job.liquibase[0].location
   name     = google_cloud_run_v2_job.liquibase[0].name
   role     = one(google_project_iam_custom_role.ci_liquibase_deployer).name
-  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+  member   = "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
 }
 
 resource "google_service_account_iam_member" "liquibase_ci" {
   count              = local.grant_ci_liquibase_access ? 1 : 0
   service_account_id = google_service_account.run["liquibase"].name
   role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${var.ci_deploy_service_account_email}"
+  member             = "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
 }
 
 resource "google_project_iam_custom_role" "ci_liquibase_execution_reader" {
@@ -148,7 +148,7 @@ resource "google_cloud_run_v2_job_iam_member" "liquibase_ci_execution_reader" {
   location = var.region
   name     = each.key == "update" ? one(google_cloud_run_v2_job.liquibase).name : one(google_cloud_run_v2_job.liquibase_status).name
   role     = one(google_project_iam_custom_role.ci_liquibase_execution_reader).name
-  member   = "serviceAccount:${var.ci_deploy_service_account_email}"
+  member   = "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
 }
 
 resource "google_service_account" "liquibase_executor" {

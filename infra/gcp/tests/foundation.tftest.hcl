@@ -2433,12 +2433,13 @@ run "grant_ci_access_to_liquibase" {
   command = plan
 
   variables {
-    enable_liquibase_job                 = true
-    ci_deploy_service_account_email      = "github-deploy@snowman-test.iam.gserviceaccount.com"
-    liquibase_terraform_deployer_email   = "terraform@example.com"
-    liquibase_status_operator_member     = "user:operator@example.com"
-    liquibase_status_log_bucket_location = "us"
-    notification_channels                = ["projects/snowman-test/notificationChannels/123"]
+    enable_liquibase_job                         = true
+    ci_deploy_service_account_email              = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    ci_liquibase_publisher_service_account_email = "github-liquibase@snowman-test.iam.gserviceaccount.com"
+    liquibase_terraform_deployer_email           = "terraform@example.com"
+    liquibase_status_operator_member             = "user:operator@example.com"
+    liquibase_status_log_bucket_location         = "us"
+    notification_channels                        = ["projects/snowman-test/notificationChannels/123"]
   }
 
   override_resource {
@@ -2575,10 +2576,12 @@ run "grant_ci_access_to_liquibase" {
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
       one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == one(google_project_iam_custom_role.ci_liquibase_deployer).name &&
-      one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_liquibase_publisher_service_account_email}" &&
       one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
       one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
-      one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+      one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_liquibase_publisher_service_account_email}" &&
+      one(google_service_account_iam_member.app_ci).service_account_id == google_service_account.run["app"].name &&
+      one(google_cloud_run_v2_service_iam_member.app_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
     )
     error_message = "CI must have only the job read, update, and polling permissions and runtime actAs needed to publish the Liquibase digest."
   }
@@ -2591,7 +2594,7 @@ run "grant_ci_access_to_liquibase" {
         for grant in google_cloud_run_v2_job_iam_member.liquibase_ci_execution_reader :
         grant.project == var.project_id && grant.location == var.region &&
         grant.role == one(google_project_iam_custom_role.ci_liquibase_execution_reader).name &&
-        grant.member == "serviceAccount:${var.ci_deploy_service_account_email}"
+        grant.member == "serviceAccount:${var.ci_liquibase_publisher_service_account_email}"
       ])
     )
     error_message = "CI must be able to read executions of only the two Liquibase jobs without changing, canceling, or starting them."
@@ -2664,6 +2667,29 @@ run "reject_ci_as_liquibase_executor_impersonator" {
     enable_liquibase_job             = true
     ci_deploy_service_account_email  = "github-deploy@snowman-test.iam.gserviceaccount.com"
     liquibase_executor_impersonators = ["serviceAccount:GITHUB-DEPLOY@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.liquibase_executor_impersonators]
+}
+
+run "reject_publisher_as_app_deployer" {
+  command = plan
+
+  variables {
+    ci_deploy_service_account_email              = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    ci_liquibase_publisher_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.ci_liquibase_publisher_service_account_email]
+}
+
+run "reject_publisher_as_liquibase_executor_impersonator" {
+  command = plan
+
+  variables {
+    enable_liquibase_job                         = true
+    ci_liquibase_publisher_service_account_email = "github-liquibase@snowman-test.iam.gserviceaccount.com"
+    liquibase_executor_impersonators             = ["serviceAccount:github-liquibase@snowman-test.iam.gserviceaccount.com"]
   }
 
   expect_failures = [var.liquibase_executor_impersonators]
