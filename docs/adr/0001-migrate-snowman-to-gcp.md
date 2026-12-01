@@ -72,7 +72,7 @@ C4Container
 | p95 latency | TBD — owner to confirm before ARB | Uptime check + latency alert |
 | RPO / RTO | RPO 5 min / RTO 1 h (proposed) | Cloud SQL PITR; switch the load balancer's API backend from Cloud Run back to the DC backend during the rollback window |
 | Peak load | TBD — owner to confirm before ARB | Cloud Run autoscaling (Quartz clustered JobStore) |
-| Scaling model | Horizontal once Quartz uses the clustered JDBC JobStore and `clientFindCache` is disabled | Both land in the cloud-ready ticket, before any scale-out |
+| Scaling model | Horizontal once Quartz uses the clustered JDBC JobStore and `clientFindCache` is registered as a no-op cache that stores no entries | Both land in the cloud-ready ticket, before any scale-out |
 | Data retention | Same as DC; 7-day PITR, 30-day backups | Cloud SQL backup policy |
 
 ## Security & compliance
