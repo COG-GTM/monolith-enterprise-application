@@ -5,7 +5,7 @@
 
     <changeSet id="008-validate-quartz-jobstore" author="snowman" dbms="mysql" runAlways="true">
         <preConditions onFail="HALT" onError="HALT"
-            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary keys, column types and widths against changeset 006"
+            onFailMessage="Incompatible Quartz JobStore: verify InnoDB, primary keys, column types, widths and nullability against changeset 006"
             onErrorMessage="Incompatible Quartz JobStore: verify the QRTZ tables and columns against changeset 006">
             <sqlCheck expectedResult="0">
                 SELECT COUNT(*) FROM (SELECT
@@ -128,6 +128,46 @@
                         ('QRTZ_JOB_DETAILS', 'JOB_DATA'), ('QRTZ_TRIGGERS', 'JOB_DATA'),
                         ('QRTZ_BLOB_TRIGGERS', 'BLOB_DATA'), ('QRTZ_CALENDARS', 'CALENDAR')
                     )
+            </sqlCheck>
+            <sqlCheck expectedResult="79">
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND (
+                    (IS_NULLABLE = 'YES' AND (
+                        (TABLE_NAME = 'QRTZ_JOB_DETAILS' AND COLUMN_NAME IN ('DESCRIPTION', 'JOB_DATA'))
+                        OR (TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME IN ('DESCRIPTION', 'NEXT_FIRE_TIME',
+                            'PREV_FIRE_TIME', 'PRIORITY', 'END_TIME', 'CALENDAR_NAME', 'MISFIRE_INSTR', 'JOB_DATA'))
+                        OR (TABLE_NAME = 'QRTZ_CRON_TRIGGERS' AND COLUMN_NAME = 'TIME_ZONE_ID')
+                        OR (TABLE_NAME = 'QRTZ_SIMPROP_TRIGGERS' AND COLUMN_NAME IN ('STR_PROP_1', 'STR_PROP_2',
+                            'STR_PROP_3', 'INT_PROP_1', 'INT_PROP_2', 'LONG_PROP_1', 'LONG_PROP_2',
+                            'DEC_PROP_1', 'DEC_PROP_2', 'BOOL_PROP_1', 'BOOL_PROP_2'))
+                        OR (TABLE_NAME = 'QRTZ_BLOB_TRIGGERS' AND COLUMN_NAME = 'BLOB_DATA')
+                        OR (TABLE_NAME = 'QRTZ_FIRED_TRIGGERS' AND COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP',
+                            'IS_NONCONCURRENT', 'REQUESTS_RECOVERY'))
+                    ))
+                    OR (IS_NULLABLE = 'NO' AND (
+                        (COLUMN_NAME = 'SCHED_NAME' AND TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS',
+                            'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS', 'QRTZ_SIMPROP_TRIGGERS',
+                            'QRTZ_BLOB_TRIGGERS', 'QRTZ_CALENDARS', 'QRTZ_PAUSED_TRIGGER_GRPS',
+                            'QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE', 'QRTZ_LOCKS'))
+                        OR (COLUMN_NAME IN ('TRIGGER_NAME', 'TRIGGER_GROUP') AND TABLE_NAME IN (
+                            'QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS',
+                            'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_FIRED_TRIGGERS'))
+                        OR (TABLE_NAME = 'QRTZ_JOB_DETAILS' AND COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP',
+                            'JOB_CLASS_NAME', 'IS_DURABLE', 'IS_NONCONCURRENT', 'IS_UPDATE_DATA', 'REQUESTS_RECOVERY'))
+                        OR (TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP',
+                            'TRIGGER_STATE', 'TRIGGER_TYPE', 'START_TIME'))
+                        OR (TABLE_NAME = 'QRTZ_SIMPLE_TRIGGERS' AND COLUMN_NAME IN ('REPEAT_COUNT',
+                            'REPEAT_INTERVAL', 'TIMES_TRIGGERED'))
+                        OR (TABLE_NAME = 'QRTZ_CRON_TRIGGERS' AND COLUMN_NAME = 'CRON_EXPRESSION')
+                        OR (TABLE_NAME = 'QRTZ_CALENDARS' AND COLUMN_NAME IN ('CALENDAR_NAME', 'CALENDAR'))
+                        OR (TABLE_NAME = 'QRTZ_PAUSED_TRIGGER_GRPS' AND COLUMN_NAME = 'TRIGGER_GROUP')
+                        OR (TABLE_NAME = 'QRTZ_FIRED_TRIGGERS' AND COLUMN_NAME IN ('ENTRY_ID', 'INSTANCE_NAME',
+                            'FIRED_TIME', 'SCHED_TIME', 'PRIORITY', 'STATE'))
+                        OR (TABLE_NAME = 'QRTZ_SCHEDULER_STATE' AND COLUMN_NAME IN ('INSTANCE_NAME',
+                            'LAST_CHECKIN_TIME', 'CHECKIN_INTERVAL'))
+                        OR (TABLE_NAME = 'QRTZ_LOCKS' AND COLUMN_NAME = 'LOCK_NAME')
+                    ))
+                )
             </sqlCheck>
             <sqlCheck expectedResult="11">
                 SELECT COUNT(*) FROM (

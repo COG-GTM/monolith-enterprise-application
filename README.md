@@ -439,7 +439,7 @@ client and project readers off the old listener. Verify their reads on
 an approved replacement that serves those routes; the DC verification
 hostname is not a general API. The old JVM's EhCache `clientFindCache`
 can still serve stale clients and their projects after writes on the
-hardened JVM, where the cache is a no-op. Block the writer handoff until
+hardened JVM, where the cache is a no-op. Block the writer switch until
 these readers have moved.
 
 **Owner-run live gate before moving writers:** The invoice-system and
@@ -463,29 +463,17 @@ too, including the signed employee reader evidence before DNS changes. Keep the
 production canary requirements below. If any caller has no
 verified replacement, block the switch.
 
-Verification does not move writers or enable production writes. Switch
-writers once, at cutover or at a separately planned early handoff freeze.
-In either case, pause and drain legacy writes before opening writes on the
-replacement path. The read-only DC verification hostname is not a writer
-destination. For an early handoff, first pause and drain legacy writes.
-Then, while routine writes remain closed, each writer must pass the applicable
-production canary checks below on the exact early destination,
-using its own production IAP identity and every method and route it
-will use. A pass on Cloud Run pre-DNS does not qualify a different
-destination, and the pre-DNS backend never qualifies a browser writer.
-If the exact-destination canary cannot be run or does not
-pass, follow the early-handoff abort procedure below and switch at the
-production cutover instead.
+Verification does not move writers or enable production writes. Start
+the writer switch only at the normal production freeze. Pause and drain
+legacy writes and stop legacy Jetty before promotion; keep routine
+writers paused until the applicable production canary gates pass. The
+read-only DC verification hostname is not a writer destination.
 
-The legacy app remains the only Quartz scheduler until its JVMs have
-drained and exited. If all callers move early and the legacy app is
-stopped, disable automatic restart and verify its JVMs have exited before
-enabling hardened DC Quartz for pre-freeze reporting. The Quartz table
-cannot confirm that a RAMJobStore scheduler has stopped. If enabling
-hardened DC Quartz early, require exactly one fresh `snowman` instance
-in the DC `QRTZ_SCHEDULER_STATE` query below and confirm its logs show
-`Running reporting snapshot`. A subsequent `reporting_snapshot_skipped`
-means the job fired but did not collect data.
+The legacy app remains the only Quartz scheduler before the production
+freeze. Keep hardened DC Quartz disabled during the parallel rollout.
+At the freeze, disable automatic restart and verify the legacy JVMs
+have exited; the Quartz table cannot confirm that a RAMJobStore
+scheduler has stopped.
 Cloud Run must leave ownership enforcement unset or set it to `true`.
 Set its `IAP_AUDIENCE` to the exact primary Cloud Run API backend audience
 and, while the dedicated pre-DNS backend is in use, its exact audience
@@ -656,6 +644,28 @@ recorded boundary. Rehearse both destination checks below: require the
 complete captured source GTID set to have executed on the destination and
 destination-side evidence of application through the captured source
 binlog file and position. Stop if either check cannot be verified.
+
+**Browser writer pre-freeze gate:** For each browser writer, verify from
+its deployed configuration or inventory that the real application origin
+(scheme, host, and effective port) equals the final primary API origin.
+From that application, use the real browser and production IAP identity
+to send a signed, read-only GET to a protected route directly on the
+primary API hostname.
+Use the primary load balancer IP before DNS moves, preserving the HTTPS
+origin and TLS validation. Verify in the browser's network inspector
+that the GET carries exactly one browser-generated
+`Sec-Fetch-Site: same-origin` value. Require the expected authenticated
+read response, or, if the Cloud Run backend is still in maintenance, its
+authenticated 503 drain response correlated with the revision's log.
+Do not substitute the pre-DNS hostname, a CLI, or a modified header.
+If this gate fails for any writer, stop before freeze until its
+replacement passes. Separate-origin browser writes are unsupported;
+`ALLOWED_WRITE_ORIGINS` does not override browser Fetch Metadata checks.
+
+If there are browser writers, require #86 to provide and rehearse the
+principal-scoped primary write fence before production freeze. If the control is
+unavailable or cannot be verified, keep the full fence and do not start
+cutover; pausing known writers is not an access control.
 
 **Production freeze (stop legacy Jetty):** Before freezing, verify every
 writer's replacement as described above (a read-only production IAP check
@@ -919,9 +929,7 @@ including non-`/user` routes, and distinguish programmatic and browser
 writers. Keep routine writers paused on both sides and DC in maintenance;
 only approved programmatic canary calls may reach the writable API on
 the separate pre-DNS HTTPS hostname. Browser writers wait for the final
-hostname after DNS. For an early handoff, run the equivalent
-per-writer production check on its exact early destination, on approved
-disposable data, and verify the result in that destination's database.
+hostname after DNS.
 Neither the DC verification hostname nor the private `return-check` tag
 counts. The primary Cloud Run fence probe below applies to Cloud Run cutover.
 Recheck the canary-only IAP policy and the ordinary production user's IAP
@@ -980,17 +988,9 @@ invocation does not prove production IAP access.
   disposable row bound to it. Require HTTP 200 and confirm the disposable
   row was deleted; do not grant admin access for this check.
 
-**Early-handoff abort:** If the early destination or any canary fails,
-keep the replacement closed to routine writes. Stop and drain canaries
-and reconcile any disposable writes on that destination before lifting
-the legacy writer pause. Do not start hardened DC Quartz, change DNS,
-or put legacy DC into maintenance. Once the replacement is confirmed
-closed to writes, resume legacy DC as the only production writer until
-the production cutover.
-
 **Production cutover abort:** If the pre-cutover endpoint or either write fence check fails, routine
 traffic cannot be kept paused, or any writer's check fails, stop the
-handoff. Keep the primary write block enabled, routine writes frozen,
+cutover. Keep the primary write block enabled, routine writes frozen,
 and DNS unchanged; pin Cloud Run traffic back to the named
 maintenance revision if already switched, and keep DC in maintenance. Do
 not reopen the legacy listener for writes as a fallback. Resolve the
@@ -1008,7 +1008,9 @@ returns HTTP 403) plus the staging-only self-delete rehearsal. No live
 self-delete or successful self-update is required. An unverified caller or route
 blocks cutover sign-off.
 
-**Browser writer canary gate (after DNS, before routine writes):** Use
+**Browser writer canary gate (after DNS, before routine writes):** If
+there are no browser writers, keep the full fence until the applicable
+post-DNS checks pass and skip the scoped-fence steps. Otherwise, use
 each writer's actual browser, real application origin, and production IAP
 identity on the final primary hostname. Check the actual write request in
 the browser's network inspector: it must go directly to that hostname
@@ -1018,24 +1020,44 @@ metadata. With the primary block still enabled, verify an authorized read
 and require a disposable write probe to receive Cloud Armor HTTP 502
 with no data change.
 
-With routine writes and CI still paused, set `cutover_api_read_only = false`
-in a separate interactive apply. Verify the temporary block is gone and
-that normal WAF controls and pre-DNS IAP isolation are unchanged. Allow
-only approved canaries during this window. Verify every browser writer's
-supported operations using the same browser, origin, and identity, and
+With routine writes and CI still paused, switch from the full primary
+write deny to #86's verified principal-scoped fence without any interval
+of unrestricted writes. Keep normal WAF controls and pre-DNS IAP isolation
+unchanged. The fence must allow writes only from explicitly approved
+browser-canary principals on the final primary hostname and retain the
+primary Cloud Armor HTTP 502 deny for ordinary users' writes, including
+via retained hostnames or default routes. Do not base an exception on
+an email or JWT header supplied by the caller: Cloud Armor evaluates
+before IAP, and the pre-DNS backend's separate IAP policy cannot scope
+writes on the primary backend. #86's current `cutover_api_read_only`
+is all-or-nothing; #86 must provide a trusted, fail-closed control with
+no bypass and proof that ordinary users still receive the edge deny.
+Do not set `cutover_api_read_only = false` as a standalone step to start canaries.
+
+Repeat the ordinary-user write fence probe above on the final hostname
+under the full deny, then under the scoped fence before sending any
+approved browser writes and again during the canary window. For each
+probe, use a fresh disposable name, require HTTP 502 with the matching
+Cloud Armor deny log, and verify zero exact matches in Cloud SQL before
+and after. A failed or inconclusive probe stops the gate.
+
+Verify every browser writer's supported operations using the same
+browser, origin, and identity, and
 the disposable-data and route checks above. HTTP 403 is not a pass for
 an authorized write. For owner-only browser deletes, also require an
 actual same-origin DELETE of a different disposable row to receive HTTP
 403 from the Cloud Run backend (not the load balancer or CSRF check), and
 confirm the row remains. Correlate the 403 with the matching load balancer
-log (`statusDetails: response_sent_by_backend`). Keep the staging-only self-delete rehearsal; do
-not delete the writer's live row.
+log (`statusDetails: response_sent_by_backend`). Keep the staging-only
+self-delete rehearsal; do not delete the writer's live row.
 
-If any post-DNS browser check fails, restore and verify the primary write
+If any post-DNS browser check fails, restore and verify the full primary write
 block immediately, stop and drain canaries, and keep routine writes and CI
 paused. Reconcile any disposable writes and follow the existing failback
-procedure; do not reopen legacy Jetty. Only after all post-DNS checks pass,
-remove remaining maintenance revision tags, wait for in-flight requests
+procedure; do not reopen legacy Jetty. Lift the temporary write fence for
+all authorized users only after all browser canaries and post-DNS checks
+pass. Verify the lift preserves normal WAF controls and pre-DNS isolation.
+Then remove remaining maintenance revision tags, wait for in-flight requests
 to drain, delete the maintenance revision and confirm it is gone. Resume
 routine writes and CI only through the verified IAP-backed paths.
 
