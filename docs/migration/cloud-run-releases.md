@@ -445,7 +445,11 @@ probes, never evidence of health.
    Before the freeze, follow [#86's revision-aware health preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/e0b6c9cb54e240355fdb6a5a57344c9f83acbb68/infra/gcp/README.md#revision-aware-health-preflight).
    Require the same dispatch's staging summary to record HTTP 200, `UP`,
    and the serving staging revision for the exact approved app digest.
-   Keep staging health routed to Cloud Run for the rehearsal. Do not freeze
+   Keep staging health routed to Cloud Run for the rehearsal. Before
+   Liquibase or any traffic change in a normal staging release, CI checks
+   that `HEALTH_HOST/health` returns exactly one
+   `X-Snowman-Health-Origin: cloud-run` header and identifies a serving
+   revision. The post-rollout exact-revision probe still runs. Do not freeze
    production if the record is missing, reports status only, or the selected
    digest changed; repeat the rehearsal for that digest. After approval, CI
    also refuses to run Liquibase or roll out without a matching same-run

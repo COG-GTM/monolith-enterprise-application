@@ -586,7 +586,7 @@ jobs:
             done
           fi
       - name: Check the release health route reaches Cloud Run
-        if: inputs.target == 'production' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        if: (inputs.target == 'production' || (inputs.target == 'staging' && !inputs.staging_bootstrap)) && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
         shell: bash
         env:
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
@@ -632,7 +632,7 @@ jobs:
           health="$health_probe/body"
           for attempt in {1..6}; do
             http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
-              --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+              --dump-header "$health_probe/headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
               { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
             [[ "$http_status" == 429 ]] || break
             if [[ "$attempt" == 6 ]]; then
@@ -648,6 +648,17 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "$TARGET" == staging ]] && ! awk '
+            /^HTTP\/[0-9.]+ / { count = valid = 0 }
+            tolower($0) ~ /^x-snowman-health-origin:/ {
+              count++
+              if (substr($0, index($0, ":") + 1) ~ /^[ \t]*cloud-run[ \t]*\r?$/) valid++
+            }
+            END { exit !(count == 1 && valid == 1) }
+          ' "$health_probe/headers"; then
+            echo "::error::Staging HEALTH_HOST /health must return exactly one X-Snowman-Health-Origin: cloud-run header before Liquibase runs." >&2
+            exit 1
+          fi
           if [[ "$FIRST_CUTOVER" == true ]]; then
             jq -se --arg pin "$MAINTENANCE_REVISION" --arg code "$http_status" '
               length == 1 and $code == "200" and .[0].status == "UP" and .[0].revision == $pin
@@ -662,7 +673,7 @@ jobs:
                 any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)))
             ' "$health" > /dev/null; then
             # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
-            if serving_revision=$(jq --exit-status --raw-output '
+            if [[ "$TARGET" != staging ]] && serving_revision=$(jq --exit-status --raw-output '
               [.status.traffic[] | select((.percent // 0) > 0)] |
               select(length == 1 and .[0].percent == 100) |
               .[0].revisionName | select(type == "string" and length > 0)

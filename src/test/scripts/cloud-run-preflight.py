@@ -1211,6 +1211,48 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   "not an IAP-protected additional_certificate_domains alias",
                                   result.stderr)
 
+    def test_normal_staging_requires_cloud_run_health_origin_before_liquibase(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / ".github/workflows/cloud-run-deploy.yml").read_text()
+        step = "Check the release health route reaches Cloud Run"
+        self.assertLess(workflow.index(f"- name: {step}"),
+                        workflow.index("- name: Run the Liquibase job before deploying the app"))
+        self.assertIn("inputs.target == 'staging' && !inputs.staging_bootstrap",
+                      workflow.split(f"- name: {step}\n", 1)[1].splitlines()[0])
+        mock = r"""
+        gcloud() { printf '%s\n' '{"status":{"traffic":[{"revisionName":"snowman-active","percent":100}]}}'; }
+        curl() {
+          [[ "${!#}" == 'https://release.example.test/health' ]] || return 1
+          while (($#)); do
+            case "$1" in
+              --dump-header) printf 'HTTP/2 200\r\n%b\r\n' "$MOCK_HEADERS" > "$2"; shift ;;
+              --output) printf '%s\n' "$MOCK_BODY" > "$2"; shift ;;
+            esac
+            shift
+          done
+          printf 200
+        }
+        """
+        valid_header = "x-Snowman-Health-Origin: cloud-run\r\n"
+        for headers, revision, expected in (
+            (valid_header, "snowman-active", 0),
+            ("", "snowman-active", 1),
+            ("X-Snowman-Health-Origin: dc\r\n", "snowman-active", 1),
+            (valid_header * 2, "snowman-active", 1),
+            (valid_header, "snowman-other", 1),
+        ):
+            with self.subTest(headers=headers, revision=revision):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + self.workflow_script(step)],
+                    env={**os.environ, "TARGET": "staging", "FIRST_CUTOVER": "false",
+                         "HEALTH_HOST": "release.example.test", "MOCK_HEADERS": headers,
+                         "MOCK_BODY": json.dumps({"status": "UP", "revision": revision})},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn("before Liquibase runs", result.stderr)
+
     def test_release_health_quota_backs_off_and_never_accepts_429(self):
         mock = """
         gcloud() {
