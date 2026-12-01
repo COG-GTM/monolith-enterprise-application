@@ -788,11 +788,14 @@ variable "iap_synthetic_probe_service_account_email" {
   }
 
   validation {
-    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains([
-      "serviceaccount:${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com",
-      lower(coalesce(var.liquibase_status_operator_member, "-")),
-    ], "serviceaccount:${var.iap_synthetic_probe_service_account_email}")
-    error_message = "Do not reuse the Liquibase executor or status operator service account as the synthetic probe."
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(
+      [for member in setunion(var.liquibase_executor_impersonators, toset([
+        "serviceAccount:${local.liquibase_executor_account_id}@${var.project_id}.iam.gserviceaccount.com",
+        coalesce(var.liquibase_status_operator_member, "-"),
+      ])) : try(lower(member), "")],
+      "serviceaccount:${var.iap_synthetic_probe_service_account_email}"
+    )
+    error_message = "Do not reuse the Liquibase executor, an executor impersonator, or a status operator service account as the synthetic probe."
   }
 }
 

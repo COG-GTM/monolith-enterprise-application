@@ -505,6 +505,20 @@ run "reject_liquibase_status_operator_as_synthetic_probe_runtime_account" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
+run "reject_liquibase_executor_impersonator_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    enable_liquibase_job                      = true
+    liquibase_executor_impersonators          = ["serviceAccount:Snowman-Probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
 run "reject_ci_deployer_as_synthetic_probe_runtime_account" {
   command = plan
 

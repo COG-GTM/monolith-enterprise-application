@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `c56ad08`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c56ad08)
+[#96 at `9823224`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9823224)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -296,6 +296,7 @@ counts only if it prints `Pub/Sub target: Google Cloud project <rehearsal projec
 with the actual rehearsal project ID, the payroll and invoice topics their
 consumers subscribe to, and both fixtures. Verify each printed topic against
 the corresponding consumer subscription; swapped topics do not qualify.
+Each consumer's subscription must already exist before the harness run.
 Emulator, skipped and JMS-only runs do not count. Record the fixtures and
 measure from the start of the first qualifying run to the end of the last.
 After ingestion catches up, query raw Cloud Logging entries using their
@@ -317,7 +318,12 @@ not sufficient. Confirm delivery of the same message on the matching Pub/Sub
 topic from every publisher, directly or via a JMS-to-Pub/Sub bridge. For
 each bridged publisher, the production consumer of that queue must decode
 a bridged message and match its full body to what the publisher sent over
-JMS. Missing publisher or parity evidence blocks the switch for that queue.
+JMS. Verify the bridge carries `JMSCorrelationID` as `correlationId`
+and every publisher-set JMS property as a same-name Pub/Sub attribute.
+Missing publisher or parity evidence blocks the switch for that queue.
+Switch a queue's last JMS consumer only when the queue is empty on every
+broker serving it, or its remaining messages have been bridged to the
+matching Pub/Sub topic.
 Each payroll and invoice consumer must also pull its harness message from
 its own subscription and decode it. Compare every printed fixture field,
 including nested projects and dates, and the `correlationId` message
@@ -557,7 +563,7 @@ DNS/TLS, app, database and Slack destination are ready:
    legacy DC production, use a reviewed forward changeset or restore
    from backup; changeset 004's rollback truncates the `user` table.
    Keep writes frozen and traffic pinned to the named maintenance
-   revision; verify repeatable 008 in the CI execution logs before
+   revision; verify repeatable 008 in the guarded `snowman-liquibase` execution logs before
    enabling Quartz. Neither identity gets execution overrides.
    Before freezing writes, verify all 13 Quartz JobStore columns in
    changeset 008 are `bigint` on both DC MySQL and Cloud SQL, as required

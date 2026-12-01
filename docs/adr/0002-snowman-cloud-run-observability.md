@@ -240,8 +240,9 @@ applicable PITR procedure.
 Reserve `liquibase:rollback` for local or disposable databases. For legacy
 DC production, use a reviewed forward changeset or restore from backup;
 changeset 004's rollback truncates the `user` table.
-Keep traffic pinned to the verified maintenance revision and check the CI
-logs for repeatable 008 before enabling Quartz.
+Keep traffic pinned to the verified maintenance revision and check the
+guarded `snowman-liquibase` execution logs for repeatable 008 before
+enabling Quartz.
 Before freezing writes, verify that both DC MySQL and Cloud SQL have all
 13 Quartz JobStore columns from changeset 008 as `bigint` rather than
 relying on Liquibase status alone.
@@ -732,7 +733,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `c56ad08`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c56ad08)
+[#96 at `9823224`](https://github.com/COG-GTM/monolith-enterprise-application/commit/9823224)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
@@ -758,7 +759,8 @@ the rehearsal cannot pass. Restore the valid topic and run with
 `MESSAGING_PROVIDER=both` and `HARNESS_JMS_BROKER_URL` configured. Count only
 runs that print the rehearsal Google Cloud project as the Pub/Sub target,
 both payroll and invoice fixtures, and the topics their consumers subscribe
-to. Check each printed topic against the corresponding subscription; a swapped
+to. Each consumer's subscription must exist before the harness run.
+Check each printed topic against the corresponding subscription; a swapped
 pair does not count. Exclude emulator, skipped or JMS-only
 runs. Measure from the start of the first qualifying run through the end
 of the last. After log ingestion catches up, query raw Cloud Logging entries
@@ -778,7 +780,12 @@ GCE rehost) and consult the queue owners. Verify each publisher delivers
 the same message to the matching Pub/Sub topic, directly or via a
 JMS-to-Pub/Sub bridge. For each bridged publisher, the production consumer
 must decode a bridged message and match its full body to what the publisher
-sent over JMS. Missing publisher or parity evidence blocks that queue's switch.
+sent over JMS. Verify that `JMSCorrelationID` becomes `correlationId` and
+every publisher-set JMS property is carried as a same-name Pub/Sub
+attribute. Missing publisher or parity evidence blocks that queue's switch.
+Switch the last JMS consumer of a queue only once it is empty on every
+broker serving it, or its remaining messages are bridged to the matching
+Pub/Sub topic.
 Each payroll and invoice consumer must pull and decode its harness message
 from its own subscription before switching. Match every printed fixture
 field, including nested projects and dates, and the `correlationId` message
