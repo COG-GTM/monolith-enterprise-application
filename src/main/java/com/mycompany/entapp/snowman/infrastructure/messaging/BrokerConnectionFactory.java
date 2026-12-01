@@ -7,8 +7,13 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
+import java.util.Locale;
+import java.util.Set;
 
 public final class BrokerConnectionFactory {
+
+    private static final Set<String> TLS_SCHEMES = Set.of("ssl", "https");
+    private static final Set<String> LOOPBACK_SCHEMES = Set.of("tcp", "nio", "nio+ssl", "http");
 
     private BrokerConnectionFactory() {
     }
@@ -16,7 +21,7 @@ public final class BrokerConnectionFactory {
     public static ActiveMQConnectionFactory create(String brokerUrl, String username, String password) {
         if (!username.isEmpty() || !password.isEmpty()) {
             try {
-                rejectRemoteTcp(new URI(brokerUrl));
+                brokerUrl = secureBrokerUrl(new URI(brokerUrl)).toString();
             } catch (URISyntaxException e) {
                 throw new IllegalArgumentException("Invalid JMS broker URL");
             }
@@ -25,15 +30,26 @@ public final class BrokerConnectionFactory {
             password.isEmpty() ? null : password, brokerUrl);
     }
 
-    private static void rejectRemoteTcp(URI url) throws URISyntaxException {
-        if ("tcp".equalsIgnoreCase(url.getScheme()) && !isLoopback(url.getHost())) {
-            throw new IllegalArgumentException("JMS credentials require ssl:// for a remote TCP broker");
-        }
-        if (URISupport.isCompositeURI(url) || "failover".equalsIgnoreCase(url.getScheme())) {
-            for (URI component : URISupport.parseComposite(url).getComponents()) {
-                rejectRemoteTcp(component);
+    private static URI secureBrokerUrl(URI url) throws URISyntaxException {
+        String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
+        if ("failover".equals(scheme)) {
+            var failover = URISupport.parseComposite(url);
+            URI[] components = failover.getComponents();
+            if (components.length == 0 || failover.getParameters().containsKey("updateURIsURL")) {
+                throw new IllegalArgumentException("Credentialed JMS failover requires a fixed endpoint list");
             }
+            for (int i = 0; i < components.length; i++) {
+                components[i] = secureBrokerUrl(components[i]);
+            }
+            failover.getParameters().put("updateURIsSupported", "false");
+            failover.getParameters().put("reconnectSupported", "false");
+            return failover.toURI();
         }
+        if (url.getHost() != null && (TLS_SCHEMES.contains(scheme)
+                || (LOOPBACK_SCHEMES.contains(scheme) && isLoopback(url.getHost())))) {
+            return url;
+        }
+        throw new IllegalArgumentException("JMS credentials require ssl:// or https:// for a remote broker");
     }
 
     private static boolean isLoopback(String host) {
