@@ -2,6 +2,8 @@ package com.mycompany.entapp.snowman.infrastructure.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.DateSerializer;
 import org.junit.Test;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
@@ -27,6 +29,7 @@ public class MessagingHarnessITest {
         "PUBSUB_PROJECT_ID", "PUBSUB_EMULATOR_HOST", "PUBSUB_PAYROLL_TOPIC", "PUBSUB_INVOICE_TOPIC", "PUBSUB_PUBLISH_TIMEOUT_MS");
 
     private static final ObjectMapper FIXTURE_JSON = new ObjectMapper()
+        .registerModule(new SimpleModule().addSerializer(java.sql.Date.class, new DateSerializer()))
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     @Test

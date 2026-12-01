@@ -6,14 +6,14 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import org.springframework.context.ApplicationContext;
 
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
  * Sends one fixture through each of the payroll and invoice ports, as the migration plan's
- * consumer checks require. Project collections use the ArrayList and HashSet the production converters send. Returns the correlation IDs the consumers must confirm they consumed.
+ * consumer checks require. Project collections use the ArrayList and HashSet the production converters send, and dates are the java.sql.Date
+ * that database-loaded projects carry. Returns the correlation IDs the consumers must confirm they consumed.
  */
 final class MessagingHarness {
 
@@ -50,8 +50,8 @@ final class MessagingHarness {
         ProjectDTO project = new ProjectDTO();
         project.setProjectId(id);
         project.setProjectTitle(title);
-        project.setDateStarted(new Date(started));
-        project.setDateEnded(ended == null ? null : new Date(ended));
+        project.setDateStarted(new java.sql.Date(started));
+        project.setDateEnded(ended == null ? null : new java.sql.Date(ended));
         return project;
     }
 }

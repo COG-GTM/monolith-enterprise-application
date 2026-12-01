@@ -411,7 +411,8 @@ and neither does a matching correlation ID alone. The check passes only when pay
 and invoice each consume their message from that broker, match its correlation ID,
 deserialize the `ObjectMessage` body and match every field of the printed fixture:
 payroll the full `EmployeeDTO` plus the `pristine=true` property, invoice the full
-`ClientDTO`, nested projects and dates included. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
+`ClientDTO`, nested projects and dates included. Project dates are `java.sql.Date`, as
+in database-loaded projects, so consumers must accept that class. `JMS_USERNAME`, `JMS_PASSWORD`, the queue names and, with
 `MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings (project ID falling back to
 `GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
 because it sends nothing to the DC broker.
