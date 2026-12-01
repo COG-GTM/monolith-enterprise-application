@@ -170,11 +170,11 @@ run "protected_foundation" {
         startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
-        length(regexall("[?&]password=", lower(url))) == 0 &&
+        length(regexall("(?i)[?&;][[:space:]]*(?:user(?:name)?|password)[[:space:]]*(?:=|[&;#]|$)", url)) == 0 &&
         join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=${timeout}"
       )
     ])
-    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set a single query-level socketTimeout of 30000 and 0, respectively."
+    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication with no userinfo or user, username, or password parameters and set a single query-level socketTimeout of 30000 and 0, respectively."
   }
 
   assert {

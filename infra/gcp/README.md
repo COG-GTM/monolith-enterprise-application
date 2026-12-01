@@ -59,7 +59,9 @@ or test real service behavior.
   `failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&reconnectSupported=false`)
   and omit `rebalanceUpdateURIs` or set it to `false`. This keeps failover on
   the configured endpoints. The app permits non-TLS brokers only on loopback.
-  ActiveMQ may log the URL on failover, so never embed credentials in it.
+  ActiveMQ may log the URL on failover. Do not put credentials in userinfo
+  or query options (including `jms.userName` and `jms.password`), either
+  on an individual endpoint or in the outer failover URL.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
   Set `client_system_projects_url` to the DC client system's HTTPS projects
@@ -82,8 +84,13 @@ or test real service behavior.
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
-  Terraform generates only the Cloud SQL connector JDBC URL, which has no
-  password parameter. The connector supplies short-lived credentials and TLS,
+  Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
+  credentials. For the app and Liquibase, do not put userinfo or `user`,
+  `username`, or `password` properties in any JDBC URL, whether in the query
+  or in individual host entries. For password-based direct MySQL, supply
+  credentials separately through `JDBC_USERNAME`/`JDBC_PASSWORD` for the app
+  or `LIQUIBASE_COMMAND_USERNAME`/`LIQUIBASE_COMMAND_PASSWORD` for Liquibase.
+  The Cloud SQL connector supplies short-lived credentials and TLS,
   so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
   exempt from the direct MySQL TLS rule. For any operator-supplied direct
   non-loopback MySQL JDBC URL, such as for DC staging, set
