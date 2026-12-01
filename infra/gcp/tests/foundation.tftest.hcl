@@ -1430,6 +1430,7 @@ run "cloud_run_only_pitr_blocks_dc_routing" {
       verification_domain = "verify.snowman.example.org"
       route_health        = true
       route_api           = true
+      api_read_only       = true
     }
   }
 
@@ -3569,8 +3570,37 @@ run "route_primary_api_and_health_to_dc" {
       verification_domain     = "verify.snowman.example.org"
       route_health            = true
       route_api               = true
-      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324"
+      api_read_only           = true
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324,/projects/123456789012/global/backendServices/987654326"
     }
+    dc_writer_replacement = {
+      hostname        = "canary.snowman.example.org"
+      iap_members     = ["serviceAccount:failback-canary@snowman-test.iam.gserviceaccount.com"]
+      failback_canary = true
+    }
+  }
+
+  assert {
+    condition = (
+      one([
+        for rule in google_compute_security_policy.app["dc-api"].rule :
+        rule.action == "deny(502)" && !rule.preview &&
+        one(one(rule.match).expr).expression == "request.method != 'GET' && request.method != 'HEAD'"
+        if rule.priority == 10
+      ]) &&
+      length([for rule in google_compute_security_policy.app["dc-writer"].rule : rule if rule.priority == 10]) == 0 &&
+      one([for rule in google_compute_url_map.app.host_rule : one(rule.hosts) if rule.path_matcher == "dc-writer"]) == "canary.snowman.example.org" &&
+      one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "dc-writer"]) == google_compute_backend_service.dc_writer[0].id &&
+      one(google_compute_backend_service.dc_writer[0].iap).enabled &&
+      toset([for grant in google_iap_web_backend_service_iam_member.dc_writer : grant.member]) == var.dc_writer_replacement.iap_members
+    )
+    error_message = "While the public DC API denies writes, only the dedicated IAP canary backend permits them."
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.dc_writer[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/backendServices/snowman-dc-writer", generated_id = 987654326 }
   }
 
   override_resource {
@@ -3822,10 +3852,33 @@ run "reject_dc_api_route_without_api_throttle" {
       verification_domain = "verify.snowman.example.org"
       route_health        = true
       route_api           = true
+      api_read_only       = true
     }
   }
 
   expect_failures = [var.api_rate_limit]
+}
+
+run "reject_dc_api_writes_before_failback_canary_verification" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      route_health        = true
+      route_api           = true
+    }
+  }
+
+  expect_failures = [var.dc_failback]
 }
 
 run "reject_dc_health_route_without_verification_backend" {
