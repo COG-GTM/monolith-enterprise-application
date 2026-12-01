@@ -224,9 +224,12 @@ At first cutover, promote Cloud SQL before registering the workload IAM
 database users and applying and verifying their grants. Verify both IAM
 logins before enabling the fixed Liquibase jobs on the promoted instance.
 The scoped operator runs `snowman-liquibase-status` before production
-publication is approved. [Verify the retained manifest’s SHA-256 and compare
+publication is approved. Require repeatable 008 to be the only pending
+changeset in the status output and confirm it is already recorded as
+`EXECUTED` or `RERAN`. [Verify the retained manifest’s SHA-256 and compare
 its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/196d360c8232179ac5885d9c9536c2d25dfb1abc/README.md#L847-L870).
-Keep writes frozen and do not proceed if either check fails. Production uses
+If any status or manifest check fails, keep writes frozen; do not approve
+publication or run the update. Production uses
 the exact smoke-tested image archive attested by the successful same-commit
 staging resume and checks both the app and Liquibase digests against that
 attestation. For first cutover, CI verifies the live priority-10 denies on
