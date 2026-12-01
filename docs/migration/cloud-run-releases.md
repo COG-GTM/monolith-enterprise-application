@@ -205,8 +205,10 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   in the 25-minute job. The Terraform cap is not a guarantee: CI refuses
   to proceed if the timeout and reserve do not fit the actual time remaining.
   CI checks the reserve again before updating the service, since a
-  no-traffic update can pin
-  the previously serving revision. First cutover and Liquibase-only DC return
+  no-traffic update can pin the previously serving revision. It also
+  rechecks before moving traffic: if the update used up the reserve, CI
+  leaves the candidate at zero traffic and operators must check the prior
+  revision's traffic pin. First cutover and Liquibase-only DC return
   do not run that health probe and keep the 90-second margin.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for

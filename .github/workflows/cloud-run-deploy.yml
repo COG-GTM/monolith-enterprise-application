@@ -948,6 +948,13 @@ jobs:
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
         run: |
+          reserve=$((ROLLOUT_MARGIN_SECONDS + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+            (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+          remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT)))
+          if (( remaining <= reserve )); then
+            echo "::error::Not enough time left for the ${reserve}s rollout reserve after the service update; refusing to route traffic to the candidate. Check the existing traffic pin."
+            exit 1
+          fi
           gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
           gcloud run services describe "$CLOUD_RUN_SERVICE" \

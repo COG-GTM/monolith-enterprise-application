@@ -1631,6 +1631,33 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertIn("leaving the service and traffic unchanged", result.stdout)
                     self.assertFalse(output.exists())
 
+    def test_release_refuses_to_route_candidate_after_slow_service_update(self):
+        script = self.workflow_script("Route traffic to the release revision")
+        mock = """
+        date() { printf '%s\\n' "$MOCK_NOW"; }
+        gcloud() {
+          case "$1 $2 $3" in
+            "run services update-traffic") echo 'moved traffic' ;;
+            "run services describe") echo '{"status":{"traffic":[{"revisionName":"candidate","percent":100}]}}' ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        for remaining in (321, 320):
+            with self.subTest(remaining=remaining):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", mock + script],
+                    env={**os.environ, **ROLLOUT_BUDGET, "DEPLOY_STARTED_AT": "1000",
+                         "DEPLOY_TIMEOUT_SECONDS": "1500", "MOCK_NOW": str(2500 - remaining),
+                         "CLOUD_RUN_SERVICE": "snowman", "RELEASE_REVISION": "candidate",
+                         "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(remaining == 320), result.stderr)
+                self.assertEqual("moved traffic" in result.stdout, remaining > 320)
+                if remaining == 320:
+                    self.assertIn("refusing to route traffic to the candidate", result.stdout)
+
     def test_first_cutover_records_liquibase_success_only_after_execution(self):
         script = self.workflow_script("Run the Liquibase job before deploying the app")
         mock = self.liquibase_slot_mock() + 'gcloud() { [[ "$3" != execute || "$MOCK_EXECUTE_SUCCESS" == true ]]; }\n'
