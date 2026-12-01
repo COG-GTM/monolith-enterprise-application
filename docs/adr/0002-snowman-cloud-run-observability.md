@@ -686,12 +686,12 @@ write's password-bearing Referer unless the request URL also matches. It does no
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
-The rehearsal project's dual-publish counter tracks each #96 ERROR when Pub/Sub does
-not confirm a copy after ActiveMQ accepts it. The logger stays at ERROR
-regardless of `LOG_LEVEL`. The metric labels counts by
-port, not correlation ID. The on-call alert fires on any positive count
-and stays outside maintenance snoozes. #85 gates the production Pub/Sub
-consumer switch on zero unconfirmed copies for the entire rehearsal.
+The rehearsal project's dual-publish counters track each #96
+`DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
+accepts the message. Both loggers stay at their respective levels regardless
+of `LOG_LEVEL`. The counters label counts by port, not correlation ID. The
+on-call alert fires on any unconfirmed count and stays outside maintenance
+snoozes; confirmed copies do not page.
 The deployed app does not call these messaging ports. Run
 `MessagingHarnessITest` where its JVM's structured stdout reaches the
 rehearsal project's Cloud Logging, and set
@@ -700,10 +700,15 @@ First, run a positive control through that same harness and log export:
 set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a nonexistent
 topic, and send one invoice harness message. Require the deployed counter to
 rise by exactly one and record the alert incident. If either check fails,
-zero cannot pass. Restore the valid topic and start the measured window
-after the control:
-verify telemetry and exercised traffic, then total the counter across
-ports and harness instances over the recorded window after ingestion catches up.
+the rehearsal cannot pass. Restore the valid topic and start the measured
+window after the control, with `MESSAGING_PROVIDER=both` and the broker URL
+configured. After log ingestion catches up, match every payroll and invoice
+message printed by the harness to exactly one `DualPublishConfirmed` entry
+in Cloud Logging by port and `correlationId`. Require exercised traffic and
+zero unconfirmed entries across every port and harness instance over the
+whole recorded window. #85 blocks the production Pub/Sub consumer switch
+if either check fails. Zero unconfirmed copies alone could mean the harness
+never dual-published, such as when the provider or broker URL is unset.
 An unconfirmed copy might still arrive and must not be blindly replayed.
 
 If post-switch verification fails, freeze DC writes and keep the database

@@ -4435,6 +4435,18 @@ run "cloud_run_observability" {
 
   assert {
     condition = alltrue([
+      for metric in [google_logging_metric.integration_events["dual_publish_confirmed"]] :
+      metric.filter == "resource.type = \"gce_instance\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishConfirmed\" AND severity = INFO" &&
+      one(metric.metric_descriptor).metric_kind == "DELTA" &&
+      one(metric.metric_descriptor).value_type == "INT64" &&
+      one(one(metric.metric_descriptor).labels).key == "port" &&
+      metric.label_extractors == tomap({ port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" })
+    ])
+    error_message = "Count confirmed Pub/Sub copies from the same harness resource with a port label only."
+  }
+
+  assert {
+    condition = alltrue([
       for scope in ["monitored_resource=\"https_lb_rule\", project_id=\"snowman-test\", backend_target_name=\"${google_compute_backend_service.app.name}\""] :
       alltrue([
         for rate in ["sum(rate({\"loadbalancing.googleapis.com/https/backend_request_count\", ${scope}}[5m] offset 4m))"] :

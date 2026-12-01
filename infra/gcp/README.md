@@ -252,21 +252,23 @@ during healthy rollouts, so their count alone does not indicate recovery.
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
 [#96](https://github.com/COG-GTM/monolith-enterprise-application/pull/96)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
-ActiveMQ accepts the message. The dedicated logger stays at ERROR
-regardless of `LOG_LEVEL`. The metric labels counts by messaging port only;
-the correlation ID stays in the log, not in metric labels. The alert
+ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
+the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
+emitted once per confirmed copy, without a separate alert. Both loggers
+stay at their respective levels regardless of `LOG_LEVEL`. The metrics label
+counts by messaging port only; the correlation ID stays in the log. The unconfirmed alert
 uses the configured notification channels and fires on any positive
 five-minute count. Keep it outside maintenance snoozes: a missed
 confirmation is not expected maintenance noise.
 
 No production path calls the payroll, invoice, or notification ports.
 The deployed app does not dual-publish; the JVM running `MessagingHarnessITest`
-emits these errors. Run it where its structured stdout reaches the
+emits these outcomes. Run it where its structured stdout reaches the
 rehearsal project's Cloud Logging. Set `dual_publish_harness_resource_type`
 to the monitored resource type on those entries (default `cloud_run_job`;
 use `gce_instance` for a VM exporting structured logs with the Ops Agent).
 
-Before starting the dual-publish rehearsal, deploy the counter and alert
+Before starting the dual-publish rehearsal, deploy the counters and alert
 in that project and run a positive control with the same harness and log
 export. Set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a
 nonexistent topic. Send exactly one invoice harness message and verify
@@ -277,12 +279,18 @@ pass. Restore the valid invoice topic and record the rehearsal start
 after the control, so the control event is outside the measured window.
 Before switching production
 consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
-requires **zero unconfirmed copies over the entire rehearsal**. Record
-the rehearsal start and end, evidence of exercised harness dual-publish traffic,
-and the counter total across every port and harness instance in that window
-after log ingestion catches up. No open incident or an empty chart
-without verified telemetry is not proof of zero. If any count is positive,
-keep consumers on ActiveMQ and investigate before rerunning the rehearsal.
+requires **exactly one confirmation per harness payroll and invoice message and
+zero unconfirmed copies over the entire rehearsal**. In the measured runs use
+`MESSAGING_PROVIDER=both` and a configured broker URL. Record the rehearsal
+start and end and the payroll and invoice messages printed by the harness; an
+empty message list does not pass. After log ingestion catches up, match each
+printed message to exactly one `DualPublishConfirmed` entry in Cloud Logging
+by port and `correlationId`, and record the unconfirmed counter total across
+all ports and harness instances in that window. Aggregate confirmation counts
+do not replace per-message matching. Zero unconfirmed copies alone can mean
+the harness never dual-published (for example, no provider or broker URL).
+If either requirement fails, keep consumers on ActiveMQ and investigate
+before rerunning the rehearsal.
 An unconfirmed copy may arrive later; do not assume it is safe to replay.
 The REST and JMS diagnostic counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input

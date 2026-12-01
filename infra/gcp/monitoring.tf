@@ -342,14 +342,21 @@ resource "google_logging_metric" "integration_events" {
       description = "Pub/Sub publishes not confirmed after ActiveMQ accepted the message"
       logger      = "com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed"
       severity    = "ERROR"
+      harness     = true
+    }
+    dual_publish_confirmed = {
+      description = "Pub/Sub publishes confirmed after ActiveMQ accepted the message"
+      logger      = "com.mycompany.entapp.snowman.messaging.DualPublishConfirmed"
+      severity    = "INFO"
+      harness     = true
     }
   }
 
   name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${each.key == "dual_publish_unconfirmed" ? local.dual_publish_harness_scope : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
+  filter      = "${try(each.value.harness, false) ? local.dual_publish_harness_scope : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
 
-  label_extractors = each.key == "dual_publish_unconfirmed" ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
+  label_extractors = try(each.value.harness, false) ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -357,7 +364,7 @@ resource "google_logging_metric" "integration_events" {
     unit        = "1"
 
     dynamic "labels" {
-      for_each = each.key == "dual_publish_unconfirmed" ? ["port"] : []
+      for_each = try(each.value.harness, false) ? ["port"] : []
       content {
         key         = labels.value
         value_type  = "STRING"
