@@ -698,6 +698,9 @@ probes, never evidence of health.
    [#89's repeatable Quartz validation (008)](https://github.com/COG-GTM/monolith-enterprise-application/blob/3d3aebf/src/main/resources/db/changelog/008_Validate_Quartz_JobStore.xml),
    including the signed `BIGINT` check. The approved digest must pass the
    Liquibase job's `update` against the promoted database to execute 008.
+   Before opening Cloud Run for production writes, record and retain the
+   Cloud SQL app and Liquibase accounts' `SHOW GRANTS` at their original
+   account, host, and privilege scopes as the cutover grant baseline.
    CI waits for the job to succeed before updating the app by digest.
    If the job fails, stop the cutover and keep writes frozen. In first-cutover
    mode, CI keeps the existing maintenance revision pinned, checks the
@@ -1148,6 +1151,10 @@ preflight plan, which must not be applied.
 
 1. **Restore workload IAM.** Have the DBA restore the recorded MySQL
    grants at their original scopes and verify them with `SHOW GRANTS`.
+   If the outage prevented a failback grant audit, use the last approved
+   Cloud SQL grant record for those workloads (the cutover baseline or a
+   later approved grants audit). If no approved baseline is available, stop;
+   Terraform's Cloud SQL IAM bindings are not a MySQL privilege baseline.
    Clear `cloud_sql_failback_fence`. If the unconditional priority-0
    deny is active, keep `forced_failback_fence = true` and set
    `restore_workload_iam_under_forced_deny = true`. Terraform allows
