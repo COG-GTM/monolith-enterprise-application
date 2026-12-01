@@ -803,6 +803,44 @@ run "reject_uppercase_broker_failover_member_scheme" {
   expect_failures = [var.jms_broker_url]
 }
 
+run "reject_broker_socket_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "ssl://broker.example.org:61617?socket.VERIFYHOSTNAME=FaLsE"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_failover_member_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,ssl://backup.example.org:61617?verifyHostName=false)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_broker_nested_hostname_verification_disabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617)?nested.socket.verifyHostName=false"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "accept_broker_hostname_verification_enabled" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617?socket.verifyHostName=true)?nested.verifyHostName=true"
+  }
+}
+
 run "reject_broker_remote_plaintext" {
   command = plan
 

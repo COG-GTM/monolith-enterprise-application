@@ -41,6 +41,9 @@ or test real service behavior.
   to their version numbers; do not put secret payloads in Terraform state.
   Set `jms_broker_url` for the app to the broker's TLS listener (for example,
   `ssl://broker.example.org:61617`) and ensure the JVM trusts its certificate.
+  The image must use an ActiveMQ client that verifies the broker hostname
+  (enabled by default in ActiveMQ Classic 5.15.6 and later). Use a hostname
+  valid for the certificate and do not disable hostname verification.
   For failover, list the endpoints explicitly and use `ssl://` for every
   remote member. The app permits non-TLS brokers only on loopback.
   ActiveMQ may log the URL on failover, so never embed credentials in it.

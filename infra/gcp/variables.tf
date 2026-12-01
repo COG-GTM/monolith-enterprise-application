@@ -72,6 +72,14 @@ variable "jms_broker_url" {
     )
     error_message = "Use lowercase broker URL schemes and ssl:// for each remote endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
   }
+
+  validation {
+    condition = var.jms_broker_url == null ? true : alltrue([
+      for option in regexall("(?i)[?&;](?:nested\\.)?(?:socket\\.)?verifyHostName=([^&#;),]*)", var.jms_broker_url) :
+      lower(option[0]) == "true"
+    ])
+    error_message = "Broker TLS hostname verification must stay enabled. Omit verifyHostName and socket.verifyHostName options or set them to true, including nested failover options."
+  }
 }
 
 variable "broker_secret_versions" {
