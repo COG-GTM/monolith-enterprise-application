@@ -151,9 +151,14 @@ detect a check that has never emitted a result.
 For [cutover to Cloud Run](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),
 keep legacy writers, including direct `/user` callers, on the legacy DC
 app until the freeze. Remove any optional DC IAP writer route before
-capturing the DMS boundary. After lifting the primary write deny, verify
-each writer's authorized primary IAP call before retiring the legacy
-listener.
+capturing the DMS boundary. Stage the staging-verified production digest
+without traffic, with maintenance on and Quartz off. Verify the Ready
+revision, digest and IAP audiences, then pin it for pre-DNS while production
+DNS still points to DC. Pre-DNS canaries cover only programmatic writers.
+On the final hostname, verify browser reads and the expected write-deny
+502 from each writer's real origin before lifting the deny. Then verify
+authorized browser operations before resuming writers or retiring the
+legacy listener; a 403 blocks sign-off.
 
 Before the first cutover freeze, require a passing staging
 `snowman-liquibase-status` execution with the exact approved Liquibase
@@ -163,7 +168,10 @@ without overrides, using `run.jobs.run` and execution-monitoring
 permissions on that job only. The operator reads execution logs through
 the status-only view using conditional `roles/logging.viewAccessor`,
 not project-wide log access. Only CI runs the fixed update job with the
-same approved digest.
+same approved digest. CI requires elapsed deploy time, task timeout and
+reserve to total strictly less than 1,500 seconds. Reserve 320 seconds for
+normal releases or staging bootstrap, and 90 seconds for `first_cutover`
+or `update_dc_return`.
 To roll back a Cloud SQL schema change, use a reviewed forward changeset
 via the fixed update job, or the applicable PITR procedure if data was lost. Reserve
 `liquibase:rollback` for local and legacy DC databases.
@@ -200,7 +208,7 @@ in-VPC exact-revision check on the production tag.
 
 Before the freeze, announce the first-cutover read outage to affected DC
 verification readers and prepare the production DNS change. Submit it as
-soon as all required post-promotion gates and writer canaries pass,
+soon as all required post-promotion gates and programmatic writer canaries pass,
 including HTTP 200 with the expected record for each production employee
 reader's signed `GET /employee/{id}` on the primary IAP hostname pinned to
 the load balancer IP. Require unsigned `GET /client/{id}` on the hardened
@@ -268,13 +276,13 @@ measured delay to outage injection. For the healthy-DC rehearsal, stop
 both DC replication threads, verify no relay work is queued, and keep
 the channel stopped from before the final marker through reconciliation.
 Verify the marker's GTID is present in the former primary's final boundary
-and absent on DC and the restored
-instance. Reconcile it from former-primary evidence or record explicit
-data-owner approval for its loss before reseeding.
+and absent on DC and the restored instance. Recover the exact synthetic
+marker from former-primary evidence and verify its identifier and contents
+before reseeding. Loss approval is for actual PITR, not the synthetic marker.
 Missing evidence, an RPO over five minutes, or an RTO over one hour blocks
 cutover.
 When the read-only DC listener is healthy, move public health to DC in a
-separate saved plan limited to exact `/health` routing and its URL-map tests.
+separate untargeted saved plan limited to exact `/health` routing and its URL-map tests.
 Pause CI, reject Cloud Run or API route changes, and verify the listener
 before changing maintenance inputs.
 Set maintenance on and Quartz off in Terraform, then clear both
@@ -307,7 +315,7 @@ If DC cannot serve health, do not move public health to DC or open private
 tag access. Follow the
 [Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when-dc-cannot-serve-health).
 Start its staging drill with health on DC; when the listener fails, move
-health back with a health-only saved plan and inspect the live URL map.
+health back with an untargeted health-only saved plan and inspect the live URL map.
 Keep the API on Cloud Run and use the same snooze. Only after the verified
 drain, stage the recovery revision with maintenance off and Quartz on.
 Verify primary-host health,
@@ -493,9 +501,14 @@ Terraform requires `dc_failback.verification_domain` for either DC route.
 Before routing changes, verify the private listener's trusted certificate
 for that hostname while varying the HTTP Host independently. The
 verification backend stays read-only regardless of API routing.
-In the write-capable staging drill, record the exact Cloud SQL fired-trigger
-row before killing its owner. Require the same row on DC before starting DC
-Quartz; rerun the drill if it is missing or differs. For the second kill,
+If failback health verification fails before the maintenance pin or fence,
+pause CI and drain deploys. Use an untargeted health-only saved plan to
+return health to Cloud Run, verify the live URL map and stop failback.
+In the write-capable staging drill, pin Quartz-off maintenance and remove
+old tags before recording the exact Cloud SQL fired-trigger row and killing
+its sole remaining Quartz-enabled owner. Verify the same row on DC before
+revoking grants, removing the reverse channel or starting DC Quartz; rerun
+the drill if the row is missing or differs. For the second kill,
 stop only a DC Quartz instance that is not the TLS listener's upstream.
 Require public `/health` to stay HTTP 200 with `status: UP`. Verify from the
 Quartz tables and DC row-based binlog that the surviving peer clears the
@@ -518,7 +531,7 @@ enable GTID auto-position with `SOURCE_AUTO_POSITION=1` (or
 `MASTER_AUTO_POSITION=1` on MySQL 8.0.17–8.0.22).
 The gate blocks replication credential changes while
 enforcement is relaxed. Cloud Run and routing changes stay interactive
-except for the reviewed PITR health-only saved plans,
+except for the reviewed untargeted health-only saved plans,
 with CI paused until the service and update job's recorded digests and the
 status job's intended Terraform digest are verified. Restore
 connector enforcement in a separate database-only apply, and verify IAM

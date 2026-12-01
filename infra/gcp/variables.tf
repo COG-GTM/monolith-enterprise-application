@@ -1155,7 +1155,7 @@ variable "liquibase_task_timeout_seconds" {
 
   validation {
     condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 25 * 60 - 320 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
-    error_message = "The Liquibase task timeout must be a whole number from 1 to 1180 seconds, reserving 320 seconds of the 25-minute CI deploy window."
+    error_message = "The Liquibase task timeout must be a whole number from 1 to 1180 seconds. CI also checks the elapsed deploy time and the reserve for the release mode."
   }
 }
 

@@ -81,10 +81,6 @@ run "seed_dc_health_before_cloud_run_only_pitr" {
   command   = apply
   state_key = "cloud_run_only_pitr_health"
 
-  plan_options {
-    target = [google_compute_url_map.app]
-  }
-
   variables {
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     forced_failback_fence                     = true
@@ -156,10 +152,6 @@ run "seed_dc_health_before_cloud_run_only_pitr" {
 run "return_health_to_cloud_run_before_enabling_cloud_run_only_pitr" {
   command   = plan
   state_key = "cloud_run_only_pitr_health"
-
-  plan_options {
-    target = [google_compute_url_map.app]
-  }
 
   variables {
     pitr_cloud_run_only                       = false
