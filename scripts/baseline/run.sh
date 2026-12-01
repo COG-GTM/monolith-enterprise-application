@@ -173,7 +173,7 @@ mysql_addr=$(docker port "$db" 3306/tcp)
     cd "$work"
     mvn "${mvn_args[@]}" liquibase:update \
         "-Dliquibase.url=jdbc:mysql://$mysql_addr/snowman?allowPublicKeyRetrieval=true&useSSL=false&nullNamePatternMatchesAll=true" \
-        -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-schema.xml
+        -Dliquibase.changeLogFile=src/main/resources/db/liquibase-changelog-local-demo.xml
 ) > "$run/liquibase.log" 2>&1
 echo 'LIQUIBASE: update complete'
 mysql_query -e "
@@ -194,22 +194,43 @@ docker build --build-arg "JRE_IMAGE=$jre_image" -t "$app_image" \
     -f scripts/baseline/Dockerfile "$work/target" >"$run/image-build.log" 2>&1
 image_built=1
 echo 'DOCKER: baseline image built'
-docker run -d --name "$run_id-app" --cidfile "$run/app.cid" --network "container:$db" "$app_image" >/dev/null
+mkdir "$work/local-probe"
+"$JAVA_HOME/bin/javac" -cp "$shaded" -d "$work/local-probe" "$work/SyntheticAccessProbe.java"
+mkdir -p "$work/probe-descriptor/webapp/WEB-INF"
+sed 's/\.SnowmanAccessFilter</.SyntheticAccessProbe$LocalFilter</' \
+    "$work/src/main/resources/webapp/WEB-INF/web.xml" > "$work/probe-descriptor/webapp/WEB-INF/web.xml"
+"$JAVA_HOME/bin/jar" cMf "$work/local-probe/descriptor.jar" \
+    -C "$work/probe-descriptor" webapp/WEB-INF/web.xml
+echo 'HTTP: using a synthetic verifier mounted only into the local probe container'
+docker run -d --name "$run_id-app" --cidfile "$run/app.cid" --network "container:$db" \
+    -v "$work/local-probe:/local-probe:ro" --entrypoint java "$app_image" \
+    -Dorg.slf4j.simpleLogger.showDateTime=true -Djms.brokerUrl=tcp://broker:61616 \
+    -cp '/local-probe/descriptor.jar:Snowman.jar:slf4j-simple-1.7.25.jar:/local-probe' \
+    com.mycompany.entapp.snowman.EnterpriseApplication >/dev/null
 app=$(< "$run/app.cid")
 base="http://$(docker port "$db" 8090/tcp)"
-ready() { curl -fsS --max-time 2 -o /dev/null "$base/health"; }
+authorization='Authorization: Bearer local.synthetic.admin'
+ready() { curl -fsS --max-time 2 -H "$authorization" -o /dev/null "$base/health"; }
 
 probe() {
     local method=$1 path=$2 expected=$3 status
     shift 3
     status=$(curl -sS --max-time 5 -o "$run/response.tmp" -w '%{http_code}' \
-        -X "$method" "$@" "$base$path") || status=000
+        -H "$authorization" -X "$method" "$@" "$base$path") || status=000
     printf 'HTTP %-6s %-25s %s\n' "$method" "$path" "$status"
     if [[ "$status" != "$expected" ]]; then
         echo "Unexpected status (baseline: $expected)"
         unexpected=1
     fi
     case "$path:$status" in
+        /user/1:200)
+            if jq -e '.userId == 1 and (.username | type) == "string" and keys == ["userId", "username"]' \
+                "$run/response.tmp" >/dev/null; then
+                echo 'JdbcTemplate read: redacted user contract verified'
+            else
+                echo 'JdbcTemplate read: unexpected user response shape'
+                unexpected=1
+            fi ;;
         /app/info:200)
             if grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.0\.0"' "$run/response.tmp"; then
                 echo 'RAW JDBC: app-info seed version verified'
@@ -233,7 +254,8 @@ if wait_for 30 ready; then
     for path in /health /app/info /cache/clientFindCache/clear; do
         probe GET "$path" 200
     done
-    for path in /user/1 /employee/1 /client/1 /client/6 /project/1; do
+    probe GET /user/1 200
+    for path in /employee/1 /client/1 /client/6 /project/1; do
         probe GET "$path" 500
     done
     for path in /user/create /user/update; do
@@ -256,11 +278,15 @@ if wait_for 30 ready; then
 
     # Capture trigger timestamps only, never reporting data or HTTP response bodies.
     sleep 11
-    if ! docker logs "$app" 2>&1 | awk '
-        /Running Quartz Scheduled task/ {
-            print "Quartz fired at " $1 " ms";
-            if (count++ && $1 - previous >= 4000 && $1 - previous <= 6000) good++;
-            previous = $1;
+    if ! docker logs --timestamps "$app" 2>&1 | awk '
+        /event=reporting_snapshot outcome=/ {
+            print "Quartz fired at " $1;
+            split(substr($1, 12, 12), clock, ":");
+            tick = 3600000 * clock[1] + 60000 * clock[2] + 1000 * substr(clock[3], 1, 2);
+            tick += substr(clock[3], 4, 3);
+            interval = (tick - previous + 86400000) % 86400000;
+            if (count++ && interval >= 4000 && interval <= 6000) good++;
+            previous = tick;
         }
         END { if (good < 2) exit 1; }
     '; then

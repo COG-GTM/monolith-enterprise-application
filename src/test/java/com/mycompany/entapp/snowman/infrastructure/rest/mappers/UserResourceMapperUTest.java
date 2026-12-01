@@ -5,6 +5,8 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.rest.mappers;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import org.junit.Test;
@@ -63,9 +65,25 @@ public class UserResourceMapperUTest {
 
         assertEquals(userId, userResource.getUserId());
         assertEquals(username, userResource.getUsername());
-        assertEquals(password, userResource.getPassword());
-        assertEquals(email, userResource.getEmail());
-        assertEquals(firstName, userResource.getFirstName());
-        assertEquals(secondName, userResource.getSecondName());
+        assertNull(userResource.getPassword());
+        assertNull(userResource.getEmail());
+        assertNull(userResource.getFirstName());
+        assertNull(userResource.getSecondName());
+    }
+
+    @Test
+    public void userResourceDoesNotSerializeSensitiveFieldsEvenWhenSet() {
+        UserResource userResource = new UserResource();
+        userResource.setUserId(1);
+        userResource.setUsername("synthetic-user");
+        userResource.setPassword("synthetic-password");
+        userResource.setEmail("synthetic@example.invalid");
+        userResource.setFirstName("Synthetic");
+        userResource.setSecondName("Person");
+
+        JsonNode response = new ObjectMapper().valueToTree(userResource);
+        assertEquals(2, response.size());
+        assertEquals(1, response.get("userId").asInt());
+        assertEquals("synthetic-user", response.get("username").asText());
     }
 }

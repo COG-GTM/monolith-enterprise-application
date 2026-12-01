@@ -49,7 +49,7 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
             }
 
         } catch (SQLException e) {
-            throw new IllegalStateException("Unable to load application information from the database", e);
+            throw new IllegalStateException("Unable to load application information from the database");
         }
 
         return appInfos;

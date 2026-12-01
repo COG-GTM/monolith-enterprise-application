@@ -5,6 +5,11 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanAccessFilter;
+import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
@@ -13,6 +18,8 @@ import org.eclipse.jetty.server.handler.GracefulHandler;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 
+import java.util.EnumSet;
+
 public class EnterpriseApplication {
 
     private EnterpriseApplication() {
@@ -20,23 +27,25 @@ public class EnterpriseApplication {
 
     public static void main(String[] args) throws Exception {
         try {
-            if (args.length == 1 && "migrate".equals(args[0])) {
-                DatabaseMigration.run(RuntimeSettings.database(System.getenv()));
+            boolean localDemo = args.length == 2 && "--local-demo".equals(args[1]);
+            if ((args.length == 1 || localDemo) && "migrate".equals(args[0])) {
+                DatabaseMigration.run(RuntimeSettings.database(System.getenv()), localDemo);
                 return;
             }
             if (args.length != 0) {
-                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman-jar-with-dependencies.jar [migrate]");
+                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman-jar-with-dependencies.jar [migrate [--local-demo]]");
             }
-            serve(RuntimeSettings.load(System.getenv(), System.getProperty("port")));
+            serve(RuntimeSettings.load(System.getenv(), System.getProperty("port")), new SnowmanAccessFilter());
         } catch (RuntimeSettings.InvalidSetting e) {
             System.err.println("Configuration error: " + e.getMessage());
             System.exit(2);
         }
     }
 
-    private static void serve(RuntimeSettings settings) throws Exception {
+    static void serve(RuntimeSettings settings, Filter accessFilter) throws Exception {
         Server server = new Server();
         server.setStopTimeout(8_000);
+        server.setErrorHandler(new SnowmanErrorHandler());
 
         ServerConnector connector = new ServerConnector(server);
         connector.setHost("0.0.0.0");
@@ -49,6 +58,8 @@ public class EnterpriseApplication {
 
         ServletContextHandler web = new ServletContextHandler();
         web.setContextPath("/");
+        web.setErrorHandler(new SnowmanErrorHandler());
+        web.addFilter(new FilterHolder(accessFilter), "/*", EnumSet.of(DispatcherType.REQUEST));
         ServletHolder dispatcher = new ServletHolder(new DispatcherServlet(spring));
         dispatcher.setInitOrder(1);
         web.addServlet(dispatcher, "/");

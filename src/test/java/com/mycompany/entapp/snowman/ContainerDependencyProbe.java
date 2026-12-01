@@ -8,6 +8,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.PayrollSyst
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
+import com.mycompany.entapp.snowman.infrastructure.rest.SmokeAccessFixture;
 import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
@@ -27,6 +28,10 @@ import java.util.Set;
 
 public class ContainerDependencyProbe {
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && "serve".equals(args[0])) {
+            EnterpriseApplication.serve(RuntimeSettings.load(System.getenv(), null), SmokeAccessFixture.filter());
+            return;
+        }
         try (var context = new GenericXmlApplicationContext()) {
             RuntimeSettings.load(System.getenv(), null).configure(context);
             context.load("classpath:META-INF/application-context-db.xml",

@@ -64,14 +64,20 @@ require_exit() {
 
 run_app() {
     local port=$1
-    shift
+    local mode=$2
+    shift 2
+    local launcher=() args=()
+    if [[ "$mode" == fixture ]]; then
+        launcher=(-v "$PWD/target/test-classes:/checks:ro" --entrypoint java)
+        args=(-cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe serve)
+    fi
     docker run -d --name "$app" --network "$network" -p "127.0.0.1::$port" \
-        "${env_args[@]}" "$@" "$image" >/dev/null
+        "${env_args[@]}" "$@" "${launcher[@]}" "$image" "${args[@]}" >/dev/null
     base="http://$(docker port "$app" "$port/tcp")"
 }
 
 probe_up() {
-    [[ "$(curl -fsS --max-time 4 "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
+    [[ "$(curl -fsS --max-time 4 -H "$operator_header" "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
 }
 
 stop_app() {
@@ -117,28 +123,44 @@ echo 'Unmigrated SQL: application exited without creating tables or serving read
 
 for attempt in 1 2; do
     timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate
-    [[ "$(db_query 'SELECT COUNT(*) FROM DATABASECHANGELOG')" == 10 ]]
+    [[ "$(db_query 'SELECT COUNT(*) FROM DATABASECHANGELOG')" == 4 ]]
 done
+[[ "$(db_query 'SELECT COUNT(*) FROM user')" == 0 ]]
+echo 'Liquibase release: 4 shared changesets; no demo users and second invocation applied none'
+timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate --local-demo
+[[ "$(db_query 'SELECT COUNT(*) FROM DATABASECHANGELOG')" == 10 ]]
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE FILENAME LIKE 'src/main/resources/db/changelog/%'")" == 10 ]]
-echo 'Liquibase release: 10 changesets; second invocation applied none'
+echo 'Liquibase local demo: explicit opt-in applied the 6 fixture changesets'
 
 history_query='SELECT ID, AUTHOR, FILENAME, DATEEXECUTED, ORDEREXECUTED, EXECTYPE FROM DATABASECHANGELOG ORDER BY ORDEREXECUTED'
 history=$(db_query "$history_query")
 db_query "$( < scripts/legacy-liquibase-checksums.sql)"
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '7:%'")" == 10 ]]
-legacy_upgrade=$(timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate)
+legacy_upgrade=$(timeout 60s docker run --rm --network "$network" "${env_args[@]}" "$image" migrate --local-demo)
 [[ "$legacy_upgrade" =~ Run:[[:space:]]+0 ]]
 [[ "$legacy_upgrade" =~ Previously[[:space:]]run:[[:space:]]+10 ]]
 [[ "$(db_query "$history_query")" == "$history" ]]
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '9:%'")" == 10 ]]
 echo 'Liquibase legacy history: 10 v7 checksums upgraded to v9; no changesets rerun'
 
-run_app 8085 -e PORT=8085
+run_app 8085 packaged -e PORT=8085
+probe_denied() {
+    [[ "$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "$base/health")" == 401 ]]
+}
+retry 45 probe_denied
+echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+stop_app
+
+operator_header='Authorization: Bearer local.synthetic.operator'
+admin_header='Authorization: Bearer local.synthetic.admin'
+run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
-echo 'Startup probe: GET /health on PORT=8085 returns 200 {"status":"UP"}'
-[[ "$(curl -fsS "$base/app/info" | jq -r .version)" == 1.0.0 ]]
-curl -fsS "$base/cache/clientFindCache/clear" >/dev/null
-curl -fsS -X DELETE "$base/user/4/delete" >/dev/null
+echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
+[[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
+[[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
+curl -fsS -H "$admin_header" "$base/cache/clientFindCache/clear" >/dev/null
+curl -fsS -H "$admin_header" -X DELETE "$base/user/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM user WHERE id=4')" == 0 ]]
 echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 
@@ -147,10 +169,10 @@ timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
 stop_app
 
-run_app 8090
+run_app 8090 fixture
 retry 45 probe_up
 echo 'Default startup port: 8090'
 docker stop "$db" >/dev/null
-[[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
+[[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
 stop_app

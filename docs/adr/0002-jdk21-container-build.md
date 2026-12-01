@@ -28,6 +28,10 @@ contracts. We will replace the removed Spring Ehcache 2 integration with a bound
 instance-local Caffeine cache, retaining the heap bound, idle expiry and TTL;
 there is no disk overflow. We will run Liquibase via an explicit `migrate`
 argument on the same immutable digest, using a distinct migration identity.
+Shared releases exclude fixture data; only disposable local databases use
+`migrate --local-demo`. [ADR 0003](0003-identity-based-pilot-access.md)
+defines caller authorization; use a TCP startup probe and authenticated HTTP
+readiness checks.
 
 ## Alternatives considered
 

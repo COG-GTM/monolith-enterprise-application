@@ -30,9 +30,11 @@ ActiveMQ Classic broker. It injects a generated synthetic database password, val
 the missing-config and invalid-port exits, confirms the API does not initialize a blank
 schema, checks fresh and legacy migration history, and exercises supported REST
 endpoints, a transactional Hibernate read and ActiveMQ notification, payroll and
-invoice contracts. It tests
-`PORT=8085`, default port 8090, a SQL outage, and SIGTERM under Docker. It does not
-reimplement the previously broken user writes, user read, Hibernate HTTP routes or
+invoice contracts. It tests `PORT=8085`, default port 8090, a SQL outage, and
+SIGTERM under Docker. It checks that the shipped launcher denies unauthenticated
+health, then mounts a verifier from Maven's test classes to check authorized
+HTTP behavior without Google credentials. The verifier is not in the image.
+The smoke does not reimplement the previously broken user writes, Hibernate HTTP routes or
 Client System payload handling; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
 Two existing ClientService tests for missing-client handling remain skipped and
 carry their baseline reasons; the service dereferences the missing client.
@@ -51,7 +53,8 @@ after confirming the mirror has that digest.
 - Two no-cache builds produced the same linux/amd64 image manifest digest:
   `sha256:2e3a96725bd856c5a3b3ebdabf254d9de7f0c9f32962996e78d5e81614124642`.
   Docker reported 795,373,474 bytes and UID/GID 10001:10001.
-- The container smoke passed against MySQL 8.0 and ActiveMQ Classic. It verified
+- Before the AB-660 integration merge, the container smoke passed against
+  MySQL 8.0 and ActiveMQ Classic. It verified
   blank-schema startup refusal, 10 changesets applied only by `migrate` and
   none on retry, REST/JDBC and transactional Hibernate reads, and an OpenWire
   notification. `/health` returned 200/UP at port 8085 and at default port
@@ -69,13 +72,15 @@ after confirming the mirror has that digest.
 | `CLIENT_SYSTEM_URL` | API | HTTP(S) base URL including the service's base path, e.g. `http://localhost:8080/client-system`. Snowman appends `/client/{clientId}/projects`. The smoke test does not exercise a live Client System. |
 | `PORT` | Supplied in Cloud Run | Integer 1–65535. Precedence: environment `PORT`, local JVM `-Dport=<port>`, then 8090. Jetty binds to `0.0.0.0`. |
 | `SNOWMAN_SCHEDULER_ENABLED` | Set to `false` on the API service | Defaults to `true` to keep standalone local behavior. The separate single-active worker and its durable lock are epic follow-up work; this is not a worker deployment. |
+| `SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, `SNOWMAN_ADMIN_SUBJECTS` | API callers | Configure the audience and approved numeric service account IDs. See [AB-660 pilot access](ab-660-access-verification.md). Unconfigured roles grant no access. |
 
 The Hibernate mappings use the lowercase table names in the changesets. The
 smoke test uses MySQL's default case-sensitive names and exercises the ADR 0001
 alternative to setting `lower_case_table_names=1`.
 Missing or malformed required settings produce exit 2 before binding, with the
 setting name rather than its value. Runtime only validates the Hibernate schema.
-Configure HTTP startup on `GET /health`; it checks SQL and returns
+Use a platform TCP startup probe and authenticated `GET /health` for readiness.
+The endpoint checks SQL and returns
 `200 {"status":"UP"}` or `503 {"status":"DOWN"}`, without connection or error
 details. This is **not** a general downstream check or a recommendation to
 restart the API on SQL outages. Jetty drains for up to 8 seconds on SIGTERM
@@ -92,8 +97,10 @@ docker run --rm --network <sql-network> \
 
 Use the **same** immutable image digest as the API release. Run `migrate` with
 DDL permissions, then start the API with its narrower runtime identity; migration
-success is required before deployment. The current changelog includes synthetic
-fixtures and is not an approved production data migration. Preserve the changelog
+success is required before deployment. The default changelog has four shared
+changesets and does not seed demo users or business data. For a disposable local
+database only, append `--local-demo` to include the six fixture changesets.
+Preserve the changelog
 paths and use a database snapshot or restore rehearsal for incompatible rollbacks.
 See ADR 0001 for go/no-go, retention and restore ownership.
 
@@ -103,7 +110,8 @@ upgrade of a MySQL database populated by that plugin preserved all 10 changeset
 IDs, authors, and filenames. Liquibase 4.33 accepted the old history, reported
 0 changesets run and 10 previously run, and rewrote the stored checksums to
 version 9. The smoke test seeds the checksums captured from that plugin into its
-disposable database and checks the same transition. Do not run the fixture
+disposable database and checks the same transition using `migrate --local-demo`,
+whose changelog includes all the legacy changesets. Do not run the fixture
 against a deployed database.
 
 ### Rollback to Liquibase 3.0.5
@@ -133,11 +141,11 @@ mvn -B -ntp org.liquibase:liquibase-maven-plugin:3.0.5:clearCheckSums \
    [AB-658](ab-658-baseline-inventory.md#staging-procedure-not-executed-requires-gcp-project).
 2. On the private staging service, select the same digest, set the platform port
    to 8080, configure the API settings above with the application identity and
-   `SNOWMAN_SCHEDULER_ENABLED=false`. Configure the HTTP startup probe at
-   `/health` on that port (e.g. one-second timeout, five-second period and
-   twelve failures maximum). Keep the revision off routed traffic until startup
-   passes. Verify active-revision health with a short-lived ID token from an
-   authorized in-network runner, recording status and body only.
+   `SNOWMAN_SCHEDULER_ENABLED=false` and the AB-660 audience and caller roles.
+   Configure a TCP startup probe on that port (e.g. one-second timeout,
+   five-second period and twelve failures maximum). Keep the revision off
+   routed traffic until startup passes and an authorized in-network runner
+   verifies `GET /health` using both AB-660 tokens. Record status and body only.
 3. In a disposable staging revision, repeat with invalid SQL configuration and
    verify the platform never marks it ready. Keep liveness independent of SQL
    availability. Roll back to the last approved digest and observe the outgoing

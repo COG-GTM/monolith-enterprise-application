@@ -54,6 +54,11 @@ bash scripts/container-smoke.sh snowman:local
 
 See the [container runbook](docs/migration/ab-659-container-build.md) for required settings,
 release and startup procedures, and the distinction between local and GCP checks.
+The disposable smoke harness uses a test-only identity verifier that is not
+included in the image. For a normal server run, configure
+`SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, and
+`SNOWMAN_ADMIN_SUBJECTS` for approved callers. See the
+[pilot access runbook](docs/migration/ab-660-access-verification.md).
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -139,6 +144,10 @@ migration database identity, before starting the API:
 ```bash
 java -jar target/Snowman-jar-with-dependencies.jar migrate
 ```
+
+This applies shared changesets only. For a disposable local database, add
+`--local-demo` after `migrate` to include fixture users and business data.
+Do not use the demo flag in staging or the pilot.
 
 Coordinate schema rollback or restore with the database owner before deploying a
 schema-incompatible digest. See [ADR 0001](docs/adr/0001-private-gcp-synthetic-pilot.md).
