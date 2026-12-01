@@ -8,7 +8,6 @@ package com.mycompany.entapp.snowman.infrastructure.db.health;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractJDBCDao;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -18,7 +17,6 @@ import java.sql.Statement;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
-@Component
 public class DBHealthCheck extends AbstractJDBCDao {
 
     private static final Logger LOG = LoggerFactory.getLogger(DBHealthCheck.class);
