@@ -29,7 +29,7 @@ public class ProjectRestEndpoint {
     @Autowired
     private ProjectService projectService;
 
-    @RequestMapping(value = "/{projectId:[+-]?\\d+}", method = RequestMethod.GET)
+    @RequestMapping(value = "/{projectId:(?!create$|update$).+}", method = RequestMethod.GET)
     public ResponseEntity<ProjectResource> getProject(@PathVariable Integer projectId) {
         Project project = projectService.getProject(projectId);
         ProjectResource projectResource = ProjectResourceMapper.mapToProjectResource(project);

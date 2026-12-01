@@ -572,6 +572,7 @@ during staging bootstrap and only after promotion on the DMS path. A DB
 administrator applies and verifies both users' MySQL grants before any
 Liquibase run.
 
+<a name="liquibase-job"></a>
 The separate Liquibase job image must include MySQL Connector/J and the same Cloud SQL
 Java connector. Pin `LIQUIBASE_COMMAND_CHANGELOG_FILE` (or `--changelog-file`)
 to `src/main/resources/db/liquibase-changelog-schema.xml` and set

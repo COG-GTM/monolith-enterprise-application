@@ -391,6 +391,48 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void rejectsExcessProjectEnrichmentsImmediatelyWhileAdmittedRequestsComplete() throws Exception {
+        var client = getClient();
+        var upstreamEntered = new CountDownLatch(4);
+        var upstreamResponse = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}").join();
+        Mockito.when(clientRepository.getClient(1)).thenReturn(client);
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                upstreamEntered.countDown();
+                return upstreamResponse;
+            });
+        var endpoint = new ClientRestEndpoint();
+        ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+        var callers = Executors.newFixedThreadPool(4);
+        try {
+            var admitted = new ArrayList<Future<Integer>>();
+            for (int i = 0; i < 4; i++) {
+                admitted.add(callers.submit(() -> mvc.perform(get("/client/1")).andReturn().getResponse().getStatus()));
+            }
+            assertTrue("Enrichments never reached the upstream", upstreamEntered.await(2, TimeUnit.SECONDS));
+
+            long started = System.nanoTime();
+            mvc.perform(get("/client/1")).andExpect(status().isServiceUnavailable());
+            assertTrue("Overload should not wait for upstream",
+                System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1));
+            Mockito.verify(clientSystemHttpClient, times(4)).sendAsync(any(HttpRequest.class), any());
+
+            upstreamResponse.complete(expected);
+            for (var request : admitted) {
+                assertEquals(200, request.get(2, TimeUnit.SECONDS).intValue());
+            }
+            mvc.perform(get("/client/1")).andExpect(status().isOk());
+            Mockito.verify(clientSystemHttpClient, times(5)).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            upstreamResponse.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    @Test
     public void skipsClientSystemWhenTheDatabaseReadConsumesTheLookupBudget() {
         Client client = getClient();
         var releaseDatabase = new CountDownLatch(1);
