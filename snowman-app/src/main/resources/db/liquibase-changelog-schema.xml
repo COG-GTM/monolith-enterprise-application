@@ -7,9 +7,11 @@
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
 
-    <include file="changelog/001_Create_Schema.xml" relativeToChangelogFile="true" />
-    <include file="changelog/002_Insert_Initial_Data.xml" relativeToChangelogFile="true" />
-    <include file="changelog/003_Insert_App_Info.xml" relativeToChangelogFile="true" />
-    <include file="changelog/004_Insert_Dummy_Users.xml" relativeToChangelogFile="true" />
+    <!-- One changelog per bounded context. Order matters only for FKs: project.client_id -> client.id -->
+    <include file="changelog/client/client.changelog.xml" relativeToChangelogFile="true" />
+    <include file="changelog/project/project.changelog.xml" relativeToChangelogFile="true" />
+    <include file="changelog/employee/employee.changelog.xml" relativeToChangelogFile="true" />
+    <include file="changelog/user/user.changelog.xml" relativeToChangelogFile="true" />
+    <include file="changelog/appinfo/appinfo.changelog.xml" relativeToChangelogFile="true" />
 
 </databaseChangeLog>

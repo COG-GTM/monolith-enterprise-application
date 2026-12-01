@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd
+        http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
+
+    <!-- Split from 001_Create_Schema.xml changeSet 1 (which created every domain table at once).
+         Databases that already ran the original changeSet have the table, so this one is marked as ran. -->
+    <changeSet id="project-schema-1" author="snowman-modularization">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="project"/></not>
+        </preConditions>
+        <comment>Create project bounded context tables</comment>
+        <sql>
+            create table project (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                project_title VARCHAR(20) NOT NULL,
+                date_started DATE NOT NULL,
+                date_ended DATE,
+                client_id INT NOT NULL,
+                FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE CASCADE
+            );
+
+        </sql>
+        <rollback>
+            drop table project;
+        </rollback>
+    </changeSet>
+
+    <changeSet id="4" author="Colin" logicalFilePath="/src/main/resources/db/changelog/002_Insert_Initial_Data.xml">
+        <comment>Insert projects</comment>
+        <sql>
+            insert into project (project_title, date_started, client_id) values ('project 1', DATE('2017-03-15'), 1);
+            insert into project (project_title, date_started, client_id) values ('government project 1', DATE('2016-02-15'), 2);
+            insert into project (project_title, date_started, date_ended, client_id) values ('financial project', DATE('2011-08-15'), DATE('2014-09-03'), 3);
+            insert into project (project_title, date_started, client_id) values ('e-commerce project', DATE('2015-12-15'), 4);
+            insert into project (project_title, date_started, client_id) values ('Project X', DATE('2017-06-15'), 5);
+        </sql>
+        <rollback>
+            <sql>
+                truncate table project;
+            </sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

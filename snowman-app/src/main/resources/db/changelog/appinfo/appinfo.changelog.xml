@@ -6,7 +6,18 @@
     xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
-    <changeSet id="1" author="Colin">
+    <changeSet id="3" author="Colin" logicalFilePath="/src/main/resources/db/changelog/001_Create_Schema.xml">
+        <comment>Create Application Table - App Info</comment>
+        <createTable tableName="app_info">
+            <column name="id" type="INT"/>
+            <column name="version" type="VARCHAR(20)"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="app_info"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="1" author="Colin" logicalFilePath="/src/main/resources/db/changelog/003_Insert_App_Info.xml">
         <comment>Insert application information</comment>
         <insert tableName="app_info">
             <column name="id" type="INT" value="1"/>

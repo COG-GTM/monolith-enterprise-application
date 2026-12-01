@@ -6,7 +6,22 @@
     xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd
         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
-    <changeSet id="1" author="Colin">
+    <changeSet id="2" author="Colin" logicalFilePath="/src/main/resources/db/changelog/001_Create_Schema.xml">
+        <comment>Create Application Table - User</comment>
+        <createTable tableName="user">
+            <column name="id" type="INT"/>
+            <column name="username" type="VARCHAR(20)"/>
+            <column name="password" type="VARCHAR(20)"/>
+            <column name="email" type="VARCHAR(20)"/>
+            <column name="firstname" type="VARCHAR(20)"/>
+            <column name="secondname" type="VARCHAR(20)"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="user"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="1" author="Colin" logicalFilePath="/src/main/resources/db/changelog/004_Insert_Dummy_Users.xml">
         <comment>Insert dummy users</comment>
         <sql>
             insert into user values (1, 'username', 'password', 'username@email.com', 'user first name', 'user second name');

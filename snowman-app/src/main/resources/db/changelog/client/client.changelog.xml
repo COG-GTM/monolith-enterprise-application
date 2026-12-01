@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd
+        http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
+
+    <!-- Split from 001_Create_Schema.xml changeSet 1 (which created every domain table at once).
+         Databases that already ran the original changeSet have the table, so this one is marked as ran. -->
+    <changeSet id="client-schema-1" author="snowman-modularization">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="client"/></not>
+        </preConditions>
+        <comment>Create client bounded context tables</comment>
+        <sql>
+            create table client (
+                id INT PRIMARY KEY,
+                client_name VARCHAR(30) NOT NULL
+            );
+
+        </sql>
+        <rollback>
+            drop table client;
+        </rollback>
+    </changeSet>
+
+    <changeSet id="3" author="Colin" logicalFilePath="/src/main/resources/db/changelog/002_Insert_Initial_Data.xml">
+        <comment>Insert clients</comment>
+        <sql>
+            insert into client (id, client_name) values (1, 'client x');
+            insert into client (id, client_name) values (2, 'client y');
+            insert into client (id, client_name) values (3, 'client z');
+            insert into client (id, client_name) values (4, 'client a');
+            insert into client (id, client_name) values (5, 'client b');
+            insert into client (id, client_name) values (6, 'client c');
+        </sql>
+        <rollback>
+            <sql>
+                truncate table client;
+            </sql>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
