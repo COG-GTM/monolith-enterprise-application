@@ -430,7 +430,7 @@ variable "predns_hostname" {
 }
 
 variable "predns_iap_access_members" {
-  description = "Approved pre-DNS canary principals. Not inherited from iap_access_members."
+  description = "Approved pre-DNS write-canary principals only; never include read-only testers or inherit iap_access_members."
   type        = set(string)
   default     = []
   nullable    = false

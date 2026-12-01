@@ -496,9 +496,13 @@ is actively checking in to `QRTZ_SCHEDULER_STATE` on DC MySQL for
 **Before the write freeze**, set `predns_hostname` in the production
 foundation to a dedicated hostname distinct from the primary, retained, and
 DC verification hostnames. Keep its DNS unpublished during setup. Set
-`predns_iap_access_members` to only the individually approved canary
-principals or a dedicated, vetted canary group. Do not copy
-`iap_access_members` or reuse general access groups. Inspect broader
+`predns_iap_access_members` to only individually approved **write-canary**
+principals or a vetted group containing only those principals. Do not
+grant access to read-only testers, copy `iap_access_members`, or reuse
+general access groups. This IAP grant is not method-scoped. On this global
+external Application Load Balancer, Cloud Armor runs before IAP, so an email
+header is not a trusted IAP identity at the point Armor evaluates it.
+Inspect broader
 IAP grants and group memberships for inherited access; do not continue
 if ordinary users can reach this backend.
 
@@ -1058,7 +1062,7 @@ the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
    `API_REVISION` logs, with no unexpected fresh rows. If allocation or
    any verification fails, restore 100% to the named maintenance
    revision, keep DNS unchanged and routine writes frozen.
-   Before switching production DNS, require each approved canary principal to make one successful
+   Before switching production DNS, require each approved write-canary principal to make one successful
    read-only call through the **dedicated pre-DNS IAP backend**: browser sign-in
    for people and a Google-signed OIDC ID token for services, with the OAuth
    client ID registered on that backend as its audience. Use the verified
