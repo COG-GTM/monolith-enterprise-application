@@ -1,5 +1,10 @@
 locals {
   health_path = "/health"
+  app_backend_requests_filter = join(" AND ", [
+    "resource.type = \"https_lb_rule\"",
+    "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+    "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+  ])
 }
 
 resource "google_monitoring_uptime_check_config" "health" {
@@ -47,21 +52,24 @@ resource "google_monitoring_alert_policy" "app_backend_5xx" {
   notification_channels = var.notification_channels
 
   conditions {
-    display_name = "5xx responses on the Cloud Run API backend"
+    display_name = "Sustained 5xx rate on the Cloud Run API backend"
 
     condition_threshold {
-      filter = join(" AND ", [
-        "resource.type = \"https_lb_rule\"",
-        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
-        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
-        "metric.label.response_code_class = \"500\"",
-      ])
-      comparison      = "COMPARISON_GT"
-      threshold_value = 0
-      duration        = "0s"
+      filter                  = "${local.app_backend_requests_filter} AND metric.label.response_code_class = \"500\""
+      denominator_filter      = local.app_backend_requests_filter
+      comparison              = "COMPARISON_GT"
+      threshold_value         = var.app_backend_5xx_ratio_threshold
+      duration                = "${var.app_backend_5xx_duration_seconds}s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
 
       aggregations {
-        alignment_period     = "300s"
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      denominator_aggregations {
+        alignment_period     = "60s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }

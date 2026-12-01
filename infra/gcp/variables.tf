@@ -157,6 +157,30 @@ variable "notification_channels" {
   default     = []
 }
 
+variable "app_backend_5xx_ratio_threshold" {
+  description = "Fraction of API backend requests returning 5xx above which the alert can fire (0.05 is 5%)."
+  type        = number
+  default     = 0.05
+  nullable    = false
+
+  validation {
+    condition     = var.app_backend_5xx_ratio_threshold > 0 && var.app_backend_5xx_ratio_threshold < 1
+    error_message = "The API backend 5xx ratio threshold must be greater than 0 and less than 1."
+  }
+}
+
+variable "app_backend_5xx_duration_seconds" {
+  description = "Seconds the API backend 5xx ratio must stay above the threshold before the alert fires."
+  type        = number
+  default     = 300
+  nullable    = false
+
+  validation {
+    condition     = var.app_backend_5xx_duration_seconds >= 60 && var.app_backend_5xx_duration_seconds % 60 == 0
+    error_message = "The API backend 5xx alert duration must be a positive multiple of 60 seconds."
+  }
+}
+
 variable "additional_certificate_domains" {
   description = "Extra hostnames to keep attached to the HTTPS proxy while preparing or draining a hostname cutover."
   type        = set(string)

@@ -257,9 +257,14 @@ before starting DMS. Do not run a full apply during migration.
    on exactly `/health`; only its backend changes. The DC backend uses the same
    Cloud Armor policy and has IAP off. All other paths remain on the IAP-protected
    application backend; the subsequent API traffic switch is a ticket 9 runbook step.
-   The Cloud Run API backend's 5xx alert remains active. It uses live load-balancer
-   traffic, so it does not detect outages with no requests. Review incidents in
-   Cloud Monitoring. Before cutover, set `notification_channels` to the on-call
+   The Cloud Run API backend's 5xx alert is always enabled, including during
+   failback. It divides 5xx responses by all requests to that backend in
+   one-minute windows and fires when the ratio stays above 5% for five minutes
+   by default. Tune `app_backend_5xx_ratio_threshold` (a fraction) and
+   `app_backend_5xx_duration_seconds` (in whole minutes) as needed. The alert
+   uses live load-balancer traffic, so it does not detect outages with no
+   requests. Review incidents in Cloud Monitoring. Before cutover, set
+   `notification_channels` to the on-call
    channel resource names (for example, `projects/PROJECT_ID/notificationChannels/CHANNEL_ID`)
    and apply the configuration; the default empty list sends no notifications.
    Once the switch has propagated, wait for both a public uptime check result and

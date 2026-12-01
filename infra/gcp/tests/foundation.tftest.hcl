@@ -45,6 +45,15 @@ run "protected_foundation" {
 
   assert {
     condition = (
+      google_monitoring_alert_policy.app_backend_5xx.enabled &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0.05 &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "300s"
+    )
+    error_message = "The API backend alert must default to a 5% error ratio sustained for five minutes."
+  }
+
+  assert {
+    condition = (
       google_sql_database_instance.snowman.region == "us-central1" &&
       google_sql_database_instance.snowman.settings[0].availability_type == "REGIONAL" &&
       !google_sql_database_instance.snowman.settings[0].ip_configuration[0].ipv4_enabled &&
@@ -576,7 +585,9 @@ run "failback_switches_only_the_existing_uptime_route" {
   command = plan
 
   variables {
-    notification_channels = ["projects/snowman-test/notificationChannels/123"]
+    notification_channels            = ["projects/snowman-test/notificationChannels/123"]
+    app_backend_5xx_ratio_threshold  = 0.1
+    app_backend_5xx_duration_seconds = 600
     dc_failback = {
       ip_address   = "10.80.2.25"
       port         = 8090
@@ -634,10 +645,27 @@ run "failback_switches_only_the_existing_uptime_route" {
         "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
         "metric.label.response_code_class = \"500\"",
       ]) &&
+      toset(split(" AND ", one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_filter)) == toset([
+        "resource.type = \"https_lb_rule\"",
+        "metric.type = \"loadbalancing.googleapis.com/https/request_count\"",
+        "resource.label.backend_target_name = \"${google_compute_backend_service.app.name}\"",
+      ]) &&
       one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).comparison == "COMPARISON_GT" &&
-      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).threshold_value == 0.1 &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).duration == "600s" &&
+      one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).evaluation_missing_data == "EVALUATION_MISSING_DATA_INACTIVE" &&
+      alltrue([
+        for aggregation in [
+          one(one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).aggregations),
+          one(one(one(google_monitoring_alert_policy.app_backend_5xx.conditions).condition_threshold).denominator_aggregations),
+          ] : (
+          aggregation.alignment_period == "60s" &&
+          aggregation.per_series_aligner == "ALIGN_SUM" &&
+          aggregation.cross_series_reducer == "REDUCE_SUM"
+        )
+      ])
     )
-    error_message = "Failback must keep the 5xx alert enabled on the Cloud Run API backend, not the DC health backend."
+    error_message = "Failback must keep the configured sustained 5xx ratio alert enabled on the Cloud Run API backend, not the DC health backend."
   }
 
   assert {
