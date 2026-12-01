@@ -40,6 +40,16 @@ public class LiquibaseJdbcDriverUTest {
     }
 
     @Test
+    public void rejectsPerHostSocketTimeoutBeforeConnecting() throws SQLException {
+        var driver = new LiquibaseJdbcDriver();
+        String url = "jdbc:mysql://address=(host=localhost)(socketTimeout=1200),127.0.0.1/snowman";
+        SQLException failure = assertThrows(SQLException.class, () -> driver.connect(url, new Properties()));
+        assertEquals("Per-host socketTimeout is not supported; set socketTimeout once in the JDBC_URL query",
+            failure.getMessage());
+        assertEquals("08001", failure.getSQLState());
+    }
+
+    @Test
     public void rejectsPaddedUrlsBeforeChoosingAProvider() throws SQLException {
         var driver = new LiquibaseJdbcDriver();
         SQLException failure = assertThrows(SQLException.class,

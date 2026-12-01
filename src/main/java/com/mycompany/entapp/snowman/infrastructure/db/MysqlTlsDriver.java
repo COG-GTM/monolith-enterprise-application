@@ -23,7 +23,7 @@ public class MysqlTlsDriver extends NonRegisteringDriver {
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
         try {
-            MysqlTlsPolicy.validate(url, info);
+            MysqlTlsPolicy.parseAndValidate(url, info);
         } catch (IllegalArgumentException e) {
             throw new SQLException(e.getMessage(), "08001", e);
         }

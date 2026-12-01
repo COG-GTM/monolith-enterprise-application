@@ -186,10 +186,10 @@ the Cloud SQL connector handles encryption and server authentication.
 The application pool defaults to a 30-second Connector/J socket read timeout
 for direct MySQL and Cloud SQL URLs, including connections used by Quartz.
 To override it, set `socketTimeout` once in the `JDBC_URL` query string, for
-example `?socketTimeout=5000`. The app rejects per-host timeout settings at
-startup because Hikari uses one network timeout baseline for the whole pool.
-The socket timeout limits waiting for a database read, separate from pool
-acquisition. Maven Liquibase runs outside the application pool and is unaffected.
+example `?socketTimeout=5000`. Both the app and Maven Liquibase reject per-host
+timeouts. Hikari uses one network timeout for the whole pool, and the 30-second
+default applies only to that pool, not to Liquibase. The socket timeout limits
+waiting for a database read, separate from pool acquisition.
 
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from
