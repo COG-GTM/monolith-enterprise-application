@@ -121,8 +121,10 @@ for targets that predate the `revision` field: verify the target serves 100% in
 Cloud Run's traffic split and confirm the load balancer is not on DC failback.
 Coordinate schema rollback with the approved cutover runbook. For DC failback,
 follow the [failback guidance](../migration/cloud-run-releases.md#dc-failback):
-pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`
-and move public `/health` to the DC backend before starting the DC app.
+pause normal releases, deploy the Cloud Run revision with `QUARTZ_ENABLED=false`,
+and wait for older instances and in-flight Quartz runs to drain before starting
+the DC app. Keep public `/health` on Cloud Run until the DC app passes its
+health check.
 
 After rollback, traffic stays pinned to the selected revision. Later
 configuration-only revisions, such as those created by Terraform applies,
