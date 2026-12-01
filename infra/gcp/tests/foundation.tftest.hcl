@@ -2748,6 +2748,7 @@ run "configure_signed_in_dc_verification" {
       one([for matcher in google_compute_url_map.app.path_matcher : length(matcher.default_url_redirect) if matcher.name == "dc-verification"]) == 0 &&
       contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
+      alltrue([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "throttle"]) &&
       toset([
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
@@ -3101,10 +3102,23 @@ run "route_primary_api_and_health_to_dc" {
         one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 30
         if rule.action == "throttle"
       ])
-      ]) && alltrue([
-      for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "throttle"
     ])
-    error_message = "Each primary, pre-DNS, and DC API policy must throttle all sources by IP after its deny rules without changing the read-only DC verification policy."
+    error_message = "Each primary, pre-DNS, and DC API policy must throttle all sources by IP after its deny rules."
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["dc-verification"].rule :
+      rule.priority == 2000 && !rule.preview &&
+      one(one(rule.match).expr).expression == "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/(user/[0-9]+|app/info)$')" &&
+      one(rule.rate_limit_options).enforce_on_key == "IP" &&
+      one(rule.rate_limit_options).conform_action == "allow" &&
+      one(rule.rate_limit_options).exceed_action == "deny(429)" &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).count == 1200 &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 30
+      if rule.action == "throttle"
+    ])
+    error_message = "Approved DC verification reads and the synthetic probe must share a single source-IP quota at the configured API threshold."
   }
 
   assert {
@@ -3127,11 +3141,7 @@ run "route_primary_api_and_health_to_dc" {
   assert {
     condition = (
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
-      alltrue([
-        for rule in google_compute_security_policy.app["dc-verification"].rule :
-        try(strcontains(one(one(rule.match).expr).expression, "(request.method == 'GET' || request.method == 'HEAD')"), false)
-        if rule.action == "allow"
-      ])
+      alltrue([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "allow"])
     )
     error_message = "The DC verification policy must remain read-only when public API traffic routes to DC."
   }

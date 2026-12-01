@@ -102,8 +102,8 @@ replace the in-VPC exact-revision check on the production tag.
 ## API rate-limit preflight
 
 `api_rate_limit` defaults to `null` (off). In staging, measure requests
-per source IP for the primary, pre-DNS and DC APIs, including the temporary
-DC writer route when used. Use representative peak traffic, bursts, and
+per source IP for the primary, pre-DNS and DC APIs, including the read-only
+DC verification route and temporary DC writer route when used. Use representative peak traffic, bursts, and
 retries from the caller inventory. Count concurrent callers behind the
 same NAT or proxy together: they share one IP quota. Choose a supported
 `interval_sec` and a request `count` above the highest expected combined
@@ -117,7 +117,8 @@ egress design rather than exempting the shared source.
 Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
 to the recorded values in production before freezing writes. In a separate
 reviewed apply, enable the rule and check the live policies on the primary,
-pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
+pre-DNS, DC failback API, DC verification, and temporary DC writer API
+wherever provisioned.
 Inspect each live policy to verify that the priority-2000 rule throttles
 by source IP with the recorded threshold and is not in preview. On
 reachable API backends, verify HTTP 429 above the threshold. The DC
@@ -126,9 +127,11 @@ API traffic until `dc_failback.route_api = true`; the read-only DC
 verification hostname uses a different policy. Verify a 429 from the
 DC API policy during a routed staging failback rehearsal or immediately
 after the switch with routine writers still paused. Existing WAF and
-write-fence denies take precedence. The health and read-only DC
-verification policies are unchanged. Budgets are per backend, not a
-shared quota across all routes.
+write-fence denies take precedence. On the DC verification hostname,
+permitted reads and the configured synthetic probe share one source-IP
+quota; the hostname, method, and path restrictions still apply. The
+health policy is unchanged. Budgets are per backend, not a shared quota
+across all routes.
 
 Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
