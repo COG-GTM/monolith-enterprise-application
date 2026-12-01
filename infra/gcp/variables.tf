@@ -52,17 +52,17 @@ variable "jms_broker_url" {
       length(regexall("[?&]updateURIsURL(?:[=&)]|$)", var.jms_broker_url)) == 0 &&
       alltrue([
         for url in try(
-          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", lower(var.jms_broker_url))[0]),
-          [lower(var.jms_broker_url)]
+          split(",", regex("^failover:\\(([^()]*)\\)(?:\\?[^[:space:]]*)?$", var.jms_broker_url)[0]),
+          [var.jms_broker_url]
           ) : try(one([
             for endpoint in [regex(
-              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9a-f:.]+\\]|[a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
+              "^(?P<scheme>[a-z+]+)://(?P<host>\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^,()[:space:]]*)?$",
               trimspace(url)
             )] :
             endpoint.scheme == "ssl" || (
               contains(["tcp", "nio", "nio+ssl", "http"], endpoint.scheme) &&
               (
-                contains(["localhost", "localhost."], endpoint.host) ||
+                contains(["localhost", "localhost."], lower(endpoint.host)) ||
                 try(cidrhost("${trim(endpoint.host, "[]")}/128", 0) == "::1", false) ||
                 can(regex("^127\\.", cidrhost("${endpoint.host}/32", 0)))
               )
@@ -70,7 +70,7 @@ variable "jms_broker_url" {
         ]), false)
       ])
     )
-    error_message = "Use ssl:// for each remote broker endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
+    error_message = "Use lowercase broker URL schemes and ssl:// for each remote endpoint. Non-TLS transports are allowed only on loopback, and failover must use a fixed endpoint list."
   }
 }
 

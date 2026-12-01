@@ -741,6 +741,36 @@ run "accept_broker_loopback_transport" {
   }
 }
 
+run "reject_uppercase_broker_transport" {
+  command = plan
+
+  variables {
+    jms_broker_url = "SSL://broker.example.org:61617"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_uppercase_broker_failover_scheme" {
+  command = plan
+
+  variables {
+    jms_broker_url = "FAILOVER:(ssl://broker.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
+run "reject_uppercase_broker_failover_member_scheme" {
+  command = plan
+
+  variables {
+    jms_broker_url = "failover:(ssl://broker.example.org:61617,SSL://backup.example.org:61617)"
+  }
+
+  expect_failures = [var.jms_broker_url]
+}
+
 run "reject_broker_remote_plaintext" {
   command = plan
 
