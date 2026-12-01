@@ -175,9 +175,10 @@ variable "api_rate_limit" {
   validation {
     condition = var.api_rate_limit != null || !(
       var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
-      var.return_api_read_only || try(var.dc_failback.route_api, false)
+      var.return_api_read_only || var.forced_failback_fence ||
+      var.cloud_sql_failback_fence || try(var.dc_failback.route_api, false)
     )
-    error_message = "Configure and verify the staging-sized API rate limit before attesting cutover readiness, applying the cutover or return write fence, or routing the API to DC."
+    error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
   }
 }
 
@@ -968,10 +969,23 @@ variable "maintenance_mode" {
 }
 
 variable "cutover_reverse_replication_verified" {
-  description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the promoted primary had no Quartz check-ins newer than 22.5 seconds. Reset before a new DMS promotion."
+  description = "Attest that reverse replication to DC was verified, the DC scheduler stopped, and the active primary had no Quartz check-ins newer than 22.5 seconds. Reset before adopting another instance."
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition = var.cutover_reverse_replication_verified ? (
+      var.cutover_reverse_replication_instance_name == var.cloud_sql_instance_name
+    ) : var.cutover_reverse_replication_instance_name == null
+    error_message = "An active reverse-replication attestation must name the active Cloud SQL instance. Clear both attestation inputs before adopting a new instance."
+  }
+}
+
+variable "cutover_reverse_replication_instance_name" {
+  description = "Cloud SQL instance name covered by the active reverse-replication attestation. Leave null while the attestation is false."
+  type        = string
+  default     = null
 }
 
 variable "reverse_replica_retired" {

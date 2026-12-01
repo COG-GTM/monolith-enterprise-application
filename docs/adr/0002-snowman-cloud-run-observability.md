@@ -167,7 +167,10 @@ before opening any pre-DNS, DC verification, or temporary DC writer host
 mapping.
 
 Complete the [API rate-limit preflight](../../infra/gcp/README.md#api-rate-limit-preflight)
-before freezing writes. Record the shared-NAT traffic test showing no
+before attesting cutover, fencing writes or routing the API to DC. Set
+the staging threshold separately from production and include the
+read-only DC verification route and its configured probe in the test.
+Record the shared-NAT traffic test showing no
 429s for representative callers, and confirm the live policies match the
 rehearsed settings. Check the DC API policy with an isolated test source
 IP while the API is routed to DC, not on the read-only verification hostname.

@@ -1121,6 +1121,7 @@ run "forced_failback_fences_cloud_run_and_preserves_replication" {
   command = plan
 
   variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
     forced_failback_fence                     = true
     enable_liquibase_job                      = true
     require_cloud_sql_connector               = false
@@ -1187,6 +1188,7 @@ run "planned_failback_fences_sql_without_forced_api_deny" {
   command = plan
 
   variables {
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
     cloud_sql_failback_fence = true
   }
 
@@ -1390,10 +1392,12 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   command = plan
 
   variables {
-    api_rate_limit                       = { count = 1200, interval_sec = 60 }
-    cutover_reverse_replication_verified = true
-    maintenance_mode                     = false
-    quartz_enabled                       = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cloud_sql_instance_name                   = "snowman-restored"
+    cutover_reverse_replication_instance_name = "snowman-restored"
+    cutover_reverse_replication_verified      = true
+    maintenance_mode                          = false
+    quartz_enabled                            = true
   }
 
   assert {
@@ -1405,11 +1409,38 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   }
 }
 
+run "reject_reverse_replication_attestation_for_former_primary" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cloud_sql_instance_name                   = "snowman-restored"
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+    cutover_reverse_replication_verified      = true
+    maintenance_mode                          = false
+    quartz_enabled                            = true
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "reject_reverse_replication_attestation_without_instance" {
+  command = plan
+
+  variables {
+    api_rate_limit                       = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified = true
+  }
+
+  expect_failures = [var.cutover_reverse_replication_verified]
+}
+
 run "reject_cutover_attestation_without_api_throttle" {
   command = plan
 
   variables {
-    cutover_reverse_replication_verified = true
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
   }
 
   expect_failures = [var.api_rate_limit]
@@ -1430,6 +1461,26 @@ run "reject_return_write_fence_without_api_throttle" {
 
   variables {
     return_api_read_only = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_forced_failback_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    forced_failback_fence = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_planned_failback_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    cloud_sql_failback_fence = true
   }
 
   expect_failures = [var.api_rate_limit]
@@ -1526,6 +1577,7 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   command = plan
 
   variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
     rollback_window_open    = false
     reverse_replica_retired = true
     forced_failback_fence   = true
@@ -3399,6 +3451,7 @@ run "configure_signed_in_dc_verification" {
       one([for matcher in google_compute_url_map.app.path_matcher : length(matcher.default_url_redirect) if matcher.name == "dc-verification"]) == 0 &&
       contains(keys(google_compute_managed_ssl_certificate.app), "verify.snowman.example.org") &&
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
+      alltrue([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "throttle"]) &&
       toset([
         for rule in google_compute_security_policy.app["dc-verification"].rule : one(one(rule.match).expr).expression
         if rule.action == "allow"
@@ -3712,6 +3765,12 @@ run "route_primary_api_and_health_to_dc" {
   }
 
   override_resource {
+    target          = google_compute_security_policy.app["dc-verification"]
+    override_during = plan
+    values          = { id = "projects/snowman-test/global/securityPolicies/snowman-dc-verification" }
+  }
+
+  override_resource {
     target          = google_compute_managed_ssl_certificate.app["preflight.snowman.example.org"]
     override_during = plan
     values          = { id = "projects/snowman-test/global/sslCertificates/predns" }
@@ -3788,10 +3847,23 @@ run "route_primary_api_and_health_to_dc" {
         one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 30
         if rule.action == "throttle"
       ])
-      ]) && alltrue([
-      for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "throttle"
     ])
-    error_message = "Each primary, pre-DNS, and DC API policy must throttle all sources by IP after its deny rules without changing the read-only DC verification policy."
+    error_message = "Each primary, pre-DNS, and DC API policy must throttle all sources by IP after its deny rules."
+  }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["dc-verification"].rule :
+      rule.priority == 2000 && !rule.preview &&
+      one(one(rule.match).expr).expression == "has(request.headers['host']) && request.headers['host'].lower() == \"verify.snowman.example.org\" && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/(user/[0-9]+|app/info)$')" &&
+      one(rule.rate_limit_options).enforce_on_key == "IP" &&
+      one(rule.rate_limit_options).conform_action == "allow" &&
+      one(rule.rate_limit_options).exceed_action == "deny(429)" &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).count == 1200 &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 30
+      if rule.action == "throttle"
+    ])
+    error_message = "Approved DC verification reads and the synthetic probe must share a single source-IP quota at the configured API threshold."
   }
 
   assert {
@@ -3825,11 +3897,7 @@ run "route_primary_api_and_health_to_dc" {
   assert {
     condition = (
       one([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action if rule.priority == 2147483647]) == "deny(403)" &&
-      alltrue([
-        for rule in google_compute_security_policy.app["dc-verification"].rule :
-        try(strcontains(one(one(rule.match).expr).expression, "(request.method == 'GET' || request.method == 'HEAD')"), false)
-        if rule.action == "allow"
-      ])
+      alltrue([for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "allow"])
     )
     error_message = "The DC verification policy must remain read-only when public API traffic routes to DC."
   }
@@ -3859,6 +3927,7 @@ run "route_primary_api_and_health_to_dc" {
     condition = (
       google_compute_backend_service.dc_api[0].iap[0].enabled &&
       google_compute_backend_service.dc_api[0].security_policy == google_compute_security_policy.app["dc-api"].id &&
+      google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
       one(one(google_compute_backend_service.dc_api[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&
       one(google_compute_backend_service.dc_api[0].tls_settings).sni == var.dc_failback.verification_domain &&
       one(one(google_compute_backend_service.dc_health[0].tls_settings).subject_alt_names).dns_name == var.dc_failback.verification_domain &&

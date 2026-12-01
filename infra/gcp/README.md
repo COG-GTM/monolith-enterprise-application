@@ -347,8 +347,11 @@ DNS/TLS, app, database and Slack destination are ready:
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
-   Complete the [API rate-limit preflight](#api-rate-limit-preflight).
-   Record peak rates, headroom, thresholds and passing no-429 results
+   Complete the [API rate-limit preflight](#api-rate-limit-preflight),
+   configuring the staging threshold separately from production before
+   any staging attestation, fence or DC API switch. Include the read-only
+   DC verification route and its configured probe. Record peak rates,
+   headroom, thresholds and passing no-429 results
    for representative callers behind shared NATs on all applicable API
    routes. Verify the live policies match the rehearsal before freezing
    writes. Use a designated test source IP separate from routine callers.
@@ -513,9 +516,11 @@ DNS/TLS, app, database and Slack destination are ready:
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
    After the rebuilt reverse channel and pre-start Quartz checks pass,
-   set `cutover_reverse_replication_verified = true` for the private revision
-   and repeat the saved-plan image check with those candidate inputs before
-   applying interactively. Then check the tag mapping and resolved image
+   set `cutover_reverse_replication_verified = true` and set
+   `cutover_reverse_replication_instance_name` to the promoted
+   `cloud_sql_instance_name`. Repeat the saved-plan image check with those
+   candidate inputs before applying interactively. Then check the tag
+   mapping and resolved image
    digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`.
@@ -695,8 +700,8 @@ replace the in-VPC exact-revision check on the production tag.
 ## API rate-limit preflight
 
 `api_rate_limit` defaults to `null` (off). In staging, measure requests
-per source IP for the primary, pre-DNS and DC APIs, including the temporary
-DC writer route when used. Use representative peak traffic, bursts, and
+per source IP for the primary, pre-DNS and DC APIs, including the read-only
+DC verification route and temporary DC writer route when used. Use representative peak traffic, bursts, and
 retries from the caller inventory. Count concurrent callers behind the
 same NAT or proxy together: they share one IP quota. Choose a supported
 `interval_sec` and a request `count` above the highest expected combined
@@ -707,10 +712,19 @@ and staging results. If there is no threshold that accommodates legitimate
 peaks while protecting the backend, stop and revisit the limit or caller
 egress design rather than exempting the shared source.
 
+Set `api_rate_limit` in the **staging** tfvars separately from production.
+Enable it in a staging apply that does not attest, fence, or switch the
+API to DC, then record the shared-NAT no-429 evidence for that staging
+threshold. Require both the configured staging threshold and its passing
+evidence before any staging apply that attests cutover readiness, applies
+a cutover, failback or return fence, or routes the API to DC. A routed
+staging rehearsal can then verify the DC API's over-limit 429.
+
 Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
 to the recorded values in production before freezing writes. In a separate
 reviewed apply, enable the rule and check the live policies on the primary,
-pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
+pre-DNS, DC failback API, DC verification, and temporary DC writer API
+wherever provisioned.
 Inspect each live policy to verify that the priority-2000 rule throttles
 by source IP with the recorded threshold and is not in preview. On
 reachable API backends, verify HTTP 429 above the threshold. The DC
@@ -719,15 +733,17 @@ API traffic until `dc_failback.route_api = true`; the read-only DC
 verification hostname uses a different policy. Verify a 429 from the
 DC API policy during a routed staging failback rehearsal or immediately
 after the switch with routine writers still paused. Existing WAF and
-write-fence denies take precedence. The health and read-only DC
-verification policies are unchanged. Budgets are per backend, not a
-shared quota across all routes.
+write-fence denies take precedence. On the DC verification hostname,
+permitted reads and the configured synthetic probe share one source-IP
+quota; the hostname, method, and path restrictions still apply. The
+health policy is unchanged. Budgets are per backend, not a shared quota
+across all routes.
 
 Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
-from the rehearsed values. Terraform rejects cutover attestation, the
-cutover and return write fences, and switching the API to DC without a
-configured threshold. It cannot verify staging traffic or prevent a manual
+from the rehearsed values. Terraform rejects cutover attestation, cutover,
+failback and return fences, and switching the API to DC without a
+configured threshold in either environment. It cannot verify staging traffic or prevent a manual
 freeze; the operator must verify the evidence and live policies before
 pausing writers.
 
@@ -1532,6 +1548,7 @@ pending changesets apart from repeatable 008**. Do not run Liquibase on the
 unpromoted DMS destination.
 
 Before promotion, keep `cutover_reverse_replication_verified = false`,
+`cutover_reverse_replication_instance_name = null`,
 `reverse_replica_retired = false`,
 `maintenance_mode = true`, and `quartz_enabled = false` (the Terraform
 defaults). If a maintenance rollout is needed, after the write freeze and
@@ -1893,12 +1910,13 @@ If failback is aborted, end it before the route rollback. A later
    Cache-clear is limited to subjects that already need user admin; a
    separate cache-admin list is out of scope.
    Only after all these gates pass, attest
-   `cutover_reverse_replication_verified = true` and deploy the approved
+   `cutover_reverse_replication_verified = true` with
+   `cutover_reverse_replication_instance_name` set to the verified primary's
+   name (matching `cloud_sql_instance_name`), and deploy the approved
    cutover revision with `maintenance_mode = false` and
    `quartz_enabled = true`. Keep routine writes frozen through the cutover
-   checks. Retain the attestation for the lifetime of this completed cutover,
-   including failback and return. Reset it and restore safe defaults before
-   another DMS promotion.
+   checks. Retain the attestation while it covers the same primary. Clear
+   both attestation inputs before another DMS promotion or PITR adoption.
 
    Before setting `return_tag_access = "prepared"`, provision the DC
    health backend using the [DC failback
@@ -2776,10 +2794,13 @@ status job uses its intended Terraform digest.
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
    If not verified during the routed staging rehearsal, check that
-   approved read requests over the limit get HTTP 429 from the DC API
-   Cloud Armor policy. Use a designated test source IP that does not share
-   a NAT quota with routine callers and confirm the throttle in
-   load-balancer logs before resuming writers.
+   approved read requests over the limit
+   get HTTP 429 from the DC API Cloud Armor policy. Use a designated test
+   source IP that does not share a NAT quota with routine callers. Before
+   resuming writers, record the source IP, request count, interval, and
+   HTTP results both below and above the threshold: approved requests
+   succeed below it and receive HTTP 429 above it. DC API backend request
+   logging is disabled; load-balancer logs are not required as evidence.
    Once the DC API 5xx alert is active and these checks pass,
    [end the freeze snooze](#end-the-freeze-snooze).
    If any post-switch verification fails, freeze DC writes and immediately
@@ -2845,7 +2866,40 @@ final GTID/binlog audit and source recheck in the
 If Cloud SQL is unreachable, keep DC MySQL read-only and do not switch
 the API to DC. Keep any active write fences in place and recover in GCP
 using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
-instance. Promoting DC without the completed audit is outside this
+instance. HA failover preserves the same Cloud SQL instance and connection
+name, so it does not require Terraform adoption.
+
+For PITR during the rollback window, first clear
+`cutover_reverse_replication_verified` and set
+`cutover_reverse_replication_instance_name = null` before changing
+`cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
+off the restored instance until it passes the
+[return-target adoption checks](#adopt-and-verify-the-return-target).
+Use the restored instance as the target for the import, IAM and connector,
+and maintenance revision steps only; do not run the DMS promotion or DC
+route-switch steps. Set `cloud_sql_instance_name` and import the restored
+instance into the existing Terraform resource address. Recreate or import
+the app and Liquibase IAM database users and restore their recorded MySQL
+grants. Repoint both connectors and verify the workload IAM grants allow
+connector and login access to the restored instance alone, not the former
+primary. Before serving traffic, verify and pin a new Cloud Run maintenance
+revision with Quartz off that targets the restored instance, and verify
+both workloads can connect and log in to it with writers still paused.
+
+Before leaving maintenance or enabling Quartz, rebuild DC reverse
+replication from the restored instance. Reconcile DC to a consistent seed
+and fresh GTID boundary from that instance; do not reuse the former
+primary's channel or evidence. Require both replication threads healthy,
+the new boundary applied, and zero lag as in the
+[return replication checks](#rebuild-reverse-replication-for-the-return-target).
+Verify the DC scheduler is stopped and the restored instance has no Quartz
+check-ins newer than 22.5 seconds. Only then set
+`cutover_reverse_replication_verified = true` with
+`cutover_reverse_replication_instance_name` equal to the restored
+`cloud_sql_instance_name`. Do not start a DC failback or route API traffic
+to DC before this fresh attestation. Keep fences in place if any check fails.
+
+Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
 unaudited promotion procedure here.
 
@@ -3096,7 +3150,8 @@ Retire the DC failback resources in a separate interactive apply:
    writer or tag access through their respective cleanup steps. In a
    separate reviewed plan, set `rollback_window_open = false` and
    `reverse_replica_retired = true` and clear
-   `cutover_reverse_replication_verified`. This permits normal Cloud Run
+   both `cutover_reverse_replication_verified` and
+   `cutover_reverse_replication_instance_name`. This permits normal Cloud Run
    operation, including Quartz, without an attestation for a live channel.
    Do not use retirement to bypass Quartz checks or to perform a DC
    failback or tagged return. Reset `reverse_replica_retired = false`
@@ -3289,7 +3344,10 @@ Recheck that the DC source boundary has not moved before promoting the
 new DMS destination. If any check fails, the evidence is unavailable,
 or the DC boundary has changed, keep writes frozen and do not proceed.
 
-After promoting the fresh destination, pause concurrent Terraform runs and
+#### Adopt and verify the return target
+
+Before adopting the fresh destination, clear both reverse-replication
+attestation inputs. Pause concurrent Terraform runs and
 back up state via the approved backend workflow. Detach the former instance
 from state without deleting it. Reconcile its instance-scoped SQL user
 state too: do not let Terraform delete users from the fenced former
@@ -3360,6 +3418,8 @@ even after the public routes move off DC. On a forced return this
 apply can replace the unconditional deny with the method-specific deny,
 but only after the maintenance revision is verified. Keep the new deny
 active through the shift and post-switch checks.
+
+#### Rebuild reverse replication for the return target
 
 While both API write denies are live and before starting Cloud Run Quartz,
 rebuild DC reverse replication. Confirm DC local and operator writes
@@ -3451,8 +3511,9 @@ gcloud run services describe snowman --project=PROJECT_ID --region=REGION \
 Confirm the only traffic target is the named maintenance revision at 100%,
 not a target following latest. Only after the rebuilt reverse channel has
 passed the GTID and zero-lag checks and the pre-start Quartz checks above
-pass, set `cutover_reverse_replication_verified = true` for the promoted
-return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
+pass, set `cutover_reverse_replication_verified = true` with
+`cutover_reverse_replication_instance_name` equal to the promoted return
+instance's `cloud_sql_instance_name`. Set `maintenance_mode = false`, `quartz_enabled = true`,
 and `return_tag_access = "private"`. Repeat the saved-plan image check
 above with these candidate inputs, then use a fresh interactive apply
 without a plan file. Keep

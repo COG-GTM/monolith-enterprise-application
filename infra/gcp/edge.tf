@@ -2,6 +2,8 @@ locals {
   synthetic_probe_path       = "/app/info"
   synthetic_probe_iap_path   = "request.path == ${jsonencode(local.synthetic_probe_path)}"
   dc_verification_armor_host = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(local.dc_verification_domain)}"
+  dc_verification_read       = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD')"
+  dc_verification_read_path  = var.iap_synthetic_probe_service_account_email == null ? "^/user/[0-9]+$" : "^/(user/[0-9]+|${trimprefix(local.synthetic_probe_path, "/")})$"
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
   api_policy_keys            = ["app", "predns", "dc-api", "dc-writer"]
   uptime_check_ip_batches = chunklist(distinct(sort([
@@ -118,7 +120,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "dc-verification" ? [1] : []
+    for_each = each.key == "dc-verification" && var.api_rate_limit == null ? [1] : []
 
     content {
       action      = "allow"
@@ -127,7 +129,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD') && request.path.matches('^/user/[0-9]+$')"
+          expression = "${local.dc_verification_read} && request.path.matches('^/user/[0-9]+$')"
         }
       }
     }
@@ -135,7 +137,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = each.key == "dc-verification" && var.iap_synthetic_probe_service_account_email != null ? [local.synthetic_probe_path] : []
+    for_each = each.key == "dc-verification" && var.api_rate_limit == null && var.iap_synthetic_probe_service_account_email != null ? [local.synthetic_probe_path] : []
 
     content {
       action      = "allow"
@@ -144,7 +146,7 @@ resource "google_compute_security_policy" "app" {
 
       match {
         expr {
-          expression = "${local.dc_verification_armor_host} && (request.method == 'GET' || request.method == 'HEAD') && request.path == '${rule.value}'"
+          expression = "${local.dc_verification_read} && request.path == '${rule.value}'"
         }
       }
     }
@@ -212,7 +214,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   dynamic "rule" {
-    for_each = contains(local.api_policy_keys, each.key) ? var.api_rate_limit[*] : []
+    for_each = contains(local.api_policy_keys, each.key) || each.key == "dc-verification" ? var.api_rate_limit[*] : []
 
     content {
       action      = "throttle"
@@ -220,9 +222,20 @@ resource "google_compute_security_policy" "app" {
       description = "Limit API requests per source IP"
 
       match {
-        versioned_expr = "SRC_IPS_V1"
-        config {
-          src_ip_ranges = ["*"]
+        versioned_expr = each.key == "dc-verification" ? null : "SRC_IPS_V1"
+
+        dynamic "config" {
+          for_each = each.key == "dc-verification" ? [] : [1]
+          content {
+            src_ip_ranges = ["*"]
+          }
+        }
+
+        dynamic "expr" {
+          for_each = each.key == "dc-verification" ? [local.dc_verification_read_path] : []
+          content {
+            expression = "${local.dc_verification_read} && request.path.matches('${expr.value}')"
+          }
         }
       }
 
