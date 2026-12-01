@@ -20,9 +20,11 @@ locals {
     "resource.labels.location = \"${google_cloud_run_v2_service.app.location}\"",
     "resource.labels.service_name = \"${google_cloud_run_v2_service.app.name}\"",
   ])
-  requests          = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
-  request_latencies = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
-  uptime_result     = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
+  dual_publish_harness_scope  = "resource.type = \"${var.dual_publish_harness_resource_type}\""
+  dual_publish_harness_metric = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\" AND ${local.dual_publish_harness_scope} AND project = \"${var.project_id}\""
+  requests                    = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
+  request_latencies           = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
+  uptime_result               = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
 
   run_promql_scope   = "monitored_resource=\"cloud_run_revision\", project_id=\"${var.project_id}\", location=\"${google_cloud_run_v2_service.app.location}\", service_name=\"${google_cloud_run_v2_service.app.name}\""
   request_rate       = "sum(rate({\"run.googleapis.com/request_count\", ${local.run_promql_scope}}[%s]))"
@@ -345,7 +347,7 @@ resource "google_logging_metric" "integration_events" {
 
   name        = "${google_cloud_run_v2_service.app.name}_${each.key}"
   description = each.value.description
-  filter      = "${local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
+  filter      = "${each.key == "dual_publish_unconfirmed" ? local.dual_publish_harness_scope : local.run_scope} AND jsonPayload.loggerName = \"${each.value.logger}\" AND ${try("jsonPayload.formattedMessage = \"${each.value.event}\"", "severity = ${each.value.severity}")}"
 
   label_extractors = each.key == "dual_publish_unconfirmed" ? { port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" } : null
 
@@ -382,13 +384,13 @@ resource "google_monitoring_alert_policy" "dual_publish_unconfirmed" {
     display_name = "A Pub/Sub copy was not confirmed after ActiveMQ accepted it"
 
     condition_threshold {
-      filter          = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events["dual_publish_unconfirmed"].name}\" AND ${local.run_scope}"
+      filter          = local.dual_publish_harness_metric
       comparison      = "COMPARISON_GT"
       threshold_value = 0
       duration        = "0s"
 
       aggregations {
-        alignment_period   = "60s"
+        alignment_period   = "300s"
         per_series_aligner = "ALIGN_SUM"
       }
     }

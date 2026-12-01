@@ -167,11 +167,10 @@ credentials to the old listener.
 
 The signed-in read alert does not attach notification channels by default.
 Set `iap_synthetic_probe_paging_enabled = true` only after production DNS
-handoff and a fresh passing probe. In staging, enable it for the approved
-maintenance paging drill, turn it off afterward, and enable it for normal
-staging paging only after the [staging checklist's normal-mode
-checks](#first-staging-rollout-after-arb-approval) and a fresh passing
-probe against the normal serving API.
+handoff and a fresh passing probe. In staging, enable probe paging for the
+Ticket 8 maintenance drill, turn it off after the drill, and re-enable it
+only after the [normal-mode checks](#first-staging-rollout-after-arb-approval)
+and a fresh passing signed-in probe against the normal serving API.
 Without channels, the check still runs and
 the policy is still included in the snooze output. Compare it
 with `/health`: for redirects or 401/403, check the registered OAuth client
@@ -250,21 +249,28 @@ interruption event; check the app logs for JMS connection or send errors when
 an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
-The Cloud Run counter `snowman_dual_publish_unconfirmed` tracks the
+The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
 [#96](https://github.com/COG-GTM/monolith-enterprise-application/pull/96)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. The dedicated logger stays at ERROR
 regardless of `LOG_LEVEL`. The metric labels counts by messaging port only;
 the correlation ID stays in the log, not in metric labels. The alert
 uses the configured notification channels and fires on any positive
-one-minute count. Keep it outside maintenance snoozes: a missed
+five-minute count. Keep it outside maintenance snoozes: a missed
 confirmation is not expected maintenance noise.
 
+No production path calls the payroll, invoice, or notification ports.
+The deployed app does not dual-publish; the JVM running `MessagingHarnessITest`
+emits these errors. Run it where its structured stdout reaches the
+rehearsal project's Cloud Logging. Set `dual_publish_harness_resource_type`
+to the monitored resource type on those entries (default `cloud_run_job`;
+use `gce_instance` for a VM exporting structured logs with the Ops Agent).
+
 Before starting the dual-publish rehearsal, deploy the counter and alert
-and run a positive control in the rehearsal environment. Use one revision
-in `both` mode with `PUBSUB_INVOICE_TOPIC` set to a nonexistent topic.
-Send exactly one invoice harness message and verify the deployed
-counter rises by exactly one for that revision and port. Wait for the
+in that project and run a positive control with the same harness and log
+export. Set `MESSAGING_PROVIDER=both` and `PUBSUB_INVOICE_TOPIC` to a
+nonexistent topic. Send exactly one invoice harness message and verify
+the deployed counter rises by exactly one for the invoice port. Wait for the
 alert to fire and record the matching incident as control evidence. If
 the increment or incident is missing or wrong, stop; a zero count cannot
 pass. Restore the valid invoice topic and record the rehearsal start
@@ -272,13 +278,13 @@ after the control, so the control event is outside the measured window.
 Before switching production
 consumers to Pub/Sub, [#85](https://github.com/COG-GTM/monolith-enterprise-application/pull/85)
 requires **zero unconfirmed copies over the entire rehearsal**. Record
-the rehearsal start and end, evidence of exercised dual-publish traffic,
-and the counter total across every port and revision in that window
+the rehearsal start and end, evidence of exercised harness dual-publish traffic,
+and the counter total across every port and harness instance in that window
 after log ingestion catches up. No open incident or an empty chart
 without verified telemetry is not proof of zero. If any count is positive,
 keep consumers on ActiveMQ and investigate before rerunning the rehearsal.
 An unconfirmed copy may arrive later; do not assume it is safe to replay.
-The counters match the logger and exact
+The REST and JMS diagnostic counters match the logger and exact
 `formattedMessage`. The foundation sets `JMS_BROKER_URL` from the required input
 `jms_broker_url`. To exercise reconnection to the same broker, use a
 credential-free URL such as
@@ -1185,8 +1191,13 @@ Proceed only if the gate confirms creation of a new main probe policy.
 Existing alert policies may receive in-place updates to documentation,
 display name, or user labels only (for example, new runbook text on
 `health_uptime`). Their notification channels and enabled state must be
-unchanged. Review the rest of the plan for only the probe and its
-prerequisites, with no traffic changes, then apply that exact saved plan.
+unchanged. Review the rest of the plan: when upgrading directly from the
+foundation it may also create the observability dashboard, log-based
+metrics, Monitoring service and SLOs, and the SLO burn, latency and
+dual-publish alerts. Use the approved channels for the new alerts and keep
+public uptime and the dual-publish alert unsnoozed. If the primary enters maintenance before apply,
+stop and re-plan once it serves normal traffic again. Reject any traffic
+changes or unrelated upgrades, then apply that exact saved plan.
 Require a fresh passing main-host
 result. In the next saved plan, clear the bootstrap flag and set both
 attestation and paging to `true` with the approved notification channels.
@@ -3135,16 +3146,14 @@ using the operator's job-scoped permissions.
    enable normal mode or Quartz, or run the post-migration smoke, against
    the reserved DMS destination during bootstrap.
    For normal observability paging, wait until after the staging migration
-   and the [normal-mode smoke](#reverse-replication-to-dc). Enable signed-in
-   probe paging for the [Ticket 8 maintenance paging drill](#staging-verification-after-arb-approval),
-   then turn it off until the normal-mode checks and a fresh signed-in
-   probe against the normal serving API pass.
+   and the [normal-mode smoke](#reverse-replication-to-dc).
    After the real app returns HTTP 200 with `{"status":"UP"}` at public HTTPS
    `/health` and the uptime monitor has a fresh passing result, populate
-   `notification_channels` and apply to enable paging. If the signed-in probe
-   is configured, also wait until the serving API leaves maintenance and the
-   probe records its first passing result before setting
-   `iap_synthetic_probe_paging_enabled = true` for normal staging paging.
+   `notification_channels` and apply to enable paging. In staging, enable
+   probe paging for the [Ticket 8 maintenance drill](#staging-verification-after-arb-approval),
+   turn it off after the drill, and re-enable it only after the normal-mode
+   checks above and a fresh passing signed-in probe against the normal
+   serving API.
 
 ### Rehearse the Liquibase status job in staging
 

@@ -378,6 +378,46 @@ run "reject_duplicate_synthetic_probe_grant" {
   expect_failures = [var.iap_synthetic_probe_service_account_email]
 }
 
+run "reject_synthetic_probe_as_predns_writer" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    predns_hostname                           = "pre.snowman.example.org"
+    predns_iap_access_members                 = ["serviceAccount:Snowman-Probe@snowman-test.iam.gserviceaccount.com"]
+    predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_synthetic_probe_as_dc_writer" {
+  command = plan
+
+  variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    dc_failback = {
+      ip_address              = "10.80.2.25"
+      port                    = 8090
+      zone                    = "us-central1-a"
+      verification_domain     = "verify.snowman.example.org"
+      configured_iap_audience = "/projects/123456789012/global/backendServices/987654321,/projects/123456789012/global/backendServices/987654322,/projects/123456789012/global/backendServices/987654324,/projects/123456789012/global/backendServices/987654326"
+    }
+    dc_writer_replacement = {
+      hostname    = "writers.snowman.example.org"
+      iap_members = ["serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+    }
+  }
+
+  expect_failures = [var.dc_writer_replacement]
+}
+
 run "reject_duplicate_dc_synthetic_probe_grant" {
   command = plan
 
@@ -4125,8 +4165,9 @@ run "cloud_run_observability" {
   command = plan
 
   variables {
-    notification_channels        = ["projects/snowman-test/notificationChannels/12345"]
-    request_latency_threshold_ms = 800
+    notification_channels              = ["projects/snowman-test/notificationChannels/12345"]
+    request_latency_threshold_ms       = 800
+    dual_publish_harness_resource_type = "gce_instance"
   }
 
   override_resource {
@@ -4222,12 +4263,16 @@ run "cloud_run_observability" {
   assert {
     condition = alltrue([
       for metric in [google_logging_metric.integration_events["dual_publish_unconfirmed"]] :
-      metric.filter == "resource.type = \"cloud_run_revision\" AND resource.labels.project_id = \"snowman-test\" AND resource.labels.location = \"${var.region}\" AND resource.labels.service_name = \"snowman\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
+      metric.filter == "resource.type = \"gce_instance\" AND jsonPayload.loggerName = \"com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed\" AND severity = ERROR" &&
       one(metric.metric_descriptor).metric_kind == "DELTA" &&
       one(metric.metric_descriptor).value_type == "INT64" &&
       one(one(metric.metric_descriptor).labels).key == "port" &&
       metric.label_extractors == tomap({ port = "REGEXP_EXTRACT(jsonPayload.formattedMessage, \"^(payroll|invoice|notification) message \")" }) &&
-      strcontains(google_monitoring_dashboard.snowman.dashboard_json, "logging.googleapis.com/user/${metric.name}") &&
+      one([
+        for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+        widget.xyChart.dataSets[0].timeSeriesQuery.timeSeriesFilter.filter
+        if widget.title == "Pub/Sub dual publishes unconfirmed (5m count)"
+      ]) == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND project = \"snowman-test\"" &&
       alltrue([
         for alert in [google_monitoring_alert_policy.dual_publish_unconfirmed] :
         alert.enabled &&
@@ -4235,10 +4280,11 @@ run "cloud_run_observability" {
         length(output.maintenance_snooze_policy_names) == 5 &&
         alltrue([
           for threshold in one(alert.conditions).condition_threshold :
-          startswith(threshold.filter, "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"cloud_run_revision\"") &&
+          threshold.filter == "metric.type = \"logging.googleapis.com/user/${metric.name}\" AND resource.type = \"gce_instance\" AND project = \"snowman-test\"" &&
           threshold.comparison == "COMPARISON_GT" &&
           threshold.threshold_value == 0 &&
           threshold.duration == "0s" &&
+          one(threshold.aggregations).alignment_period == "300s" &&
           one(threshold.aggregations).per_series_aligner == "ALIGN_SUM"
         ])
       ])

@@ -61,7 +61,7 @@ locals {
       dual_publish_unconfirmed  = "Pub/Sub dual publishes unconfirmed (5m count)"
       } : title => {
       timeSeriesFilter = {
-        filter = "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events[metric].name}\" AND ${local.run_scope}"
+        filter = metric == "dual_publish_unconfirmed" ? local.dual_publish_harness_metric : "metric.type = \"logging.googleapis.com/user/${google_logging_metric.integration_events[metric].name}\" AND ${local.run_scope}"
         aggregation = {
           alignmentPeriod    = "300s"
           perSeriesAligner   = "ALIGN_SUM"

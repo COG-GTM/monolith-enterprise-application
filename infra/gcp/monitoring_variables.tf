@@ -1,3 +1,15 @@
+variable "dual_publish_harness_resource_type" {
+  description = "Cloud Logging monitored resource type for the messaging harness in the rehearsal project (for example, cloud_run_job or gce_instance)."
+  type        = string
+  default     = "cloud_run_job"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9_]*$", var.dual_publish_harness_resource_type))
+    error_message = "Set dual_publish_harness_resource_type to a Cloud Logging monitored resource type."
+  }
+}
+
 variable "startup_maintenance_pending_snooze_policies" {
   description = "Temporarily create these missing first-cutover policies disabled, then clear the set once the live policies are covered by the maintenance snooze."
   type        = set(string)
