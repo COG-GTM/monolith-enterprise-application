@@ -121,8 +121,10 @@ state only. There is no cross-instance invalidation or durable cache state.
 
 ## Repeat the isolated baseline
 
-Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Start from the
-repo root. The local JMS probe requires Java 8 serialization filtering:
+Use Docker, Docker BuildKit, Curl, jq, Maven and a current JDK 8. Use a clean
+worktree of the AB-658 merge commit so the harness builds the legacy POM and
+Java sources, not the current Java 21 application. The local JMS probe requires
+Java 8 serialization filtering:
 only the application's messaging DTO package, `ArrayList` and `HashSet`
 and their required backing-array checks, and `java.util.Date` are allowed
 for object deserialization in the probe JVM. The synthetic project fixture
@@ -144,7 +146,12 @@ to replace an existing evidence target, including a symlink, and retains
 the private run directory if export fails. Do not commit raw logs.
 
 ```bash
-JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
+git fetch origin devin/ab-657-snowman-gcp-migration
+git worktree add --detach ../snowman-ab658-baseline c0e36f93eb81e4c83d8b25c439caaee81feb87cc
+(
+  cd ../snowman-ab658-baseline
+  JAVA_HOME=/path/to/jdk8 bash scripts/baseline/run.sh target/ab-658-baseline
+)
 ```
 
 Optional `BASELINE_M2` points at a clean Maven repository if the environment's
