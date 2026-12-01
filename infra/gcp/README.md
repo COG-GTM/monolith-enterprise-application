@@ -2617,14 +2617,17 @@ and verify through the primary hostname.
    After the drain, confirm no other writers can still commit on the former
    primary and record its final executed GTID set or committed binlog
    position. If the former primary is unreachable, use preserved logs only
-   if they establish the final committed boundary. Compare this boundary
-   with the restore point and the reconciliation record. Account for every
-   commit through the final boundary, including any late Quartz commit
-   missed by the first pass. Verify that each valid change is reconciled
-   or covered by recorded data-owner approval for its loss. If coverage is
-   incomplete, reconcile again and recheck; if you cannot establish the
-   final boundary or account for the delta, stop. Do not enable Quartz or
-   serve normal traffic until the final check passes.
+   if they establish the final committed boundary. If the boundary is
+   known, compare it with the restore point and the reconciliation record.
+   Account for every commit through the boundary, including any late Quartz
+   commit missed by the first pass. Reconcile again and recheck if coverage
+   is incomplete. Stop unless each valid change is reconciled or covered
+   by recorded data-owner approval for its loss. If the final boundary
+   cannot be established, record what could not be verified and stop unless
+   the data owner explicitly approves the unbounded loss beyond the verified
+   evidence. Record that approval; an approval for a known delta does not
+   cover it. Do not enable Quartz or serve normal traffic until the final
+   check passes.
 5. With the write deny still live, stage the approved digest with normal
    mode and Quartz on, without shifting traffic. Inspect its resolved
    digest, exact connector target and configuration; then pin it by name.
