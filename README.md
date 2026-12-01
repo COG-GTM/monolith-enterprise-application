@@ -181,8 +181,9 @@ to be dedicated to Snowman, in foreign-key dependency order.
 The six-second client lookup budget starts before the database read, so the
 client-system call and any backoff use only the time left after the read.
 The connect timeout applies when establishing a new connection. The read timeout
-limits each wait for response headers and, separately, each read of the response
-body. Both phases must also fit within the total budget.
+caps each attempt's wait for response headers and, separately, the total time
+to receive the complete response body after headers arrive. Both phases must
+fit within the same six-second lookup budget.
 Project responses larger than 1 MiB are cancelled without retry, leaving the
 local client result unchanged.
 
