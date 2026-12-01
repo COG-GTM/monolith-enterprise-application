@@ -85,8 +85,10 @@ while Liquibase creates lowercase `client`. The controlled fixture uses
 
 **2026-12-01 — superseded by AB-659 for the packaged app:** its Hibernate
 mappings match the lowercase changelog tables and were verified on case-sensitive
-MySQL. The flag is required for this historical baseline, not for AB-659
-staging, pilot or restore targets.
+MySQL. AB-659 itself does not require the flag. For any staging database
+that must support legacy rollback, keep `lower_case_table_names=1`: the
+legacy app maps `Client` to the lowercase `client` table through
+case-insensitive lookup. Set the flag at initialization; it cannot be changed later.
 
 ## Integrations and state
 
@@ -239,7 +241,9 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    correct the Hibernate naming and verify schema validation on case-sensitive
    MySQL before using the corrected mapping on any instance without the flag.
    **2026-12-01 — superseded by AB-659:** when staging the AB-659 image,
-   use the verified lowercase mappings instead of requiring the flag.
+   its lowercase mappings do not require the flag, but keep
+   `lower_case_table_names=1` at initialization for any database that must
+   support legacy rollback.
    Promote the CI-scanned digest; back up the isolated schema
    and run the release Liquibase job once using a migration principal.
 2. From an approved in-VPC runner, set `BASE_URL` to the specific private

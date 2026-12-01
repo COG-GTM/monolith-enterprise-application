@@ -117,6 +117,12 @@ against a deployed database.
 
 ### Rollback to Liquibase 3.0.5
 
+Initialize rollback-capable staging MySQL databases with
+`lower_case_table_names=1`; this setting cannot be changed after
+initialization. AB-659 uses lowercase table mappings, but the legacy app
+depends on case-insensitive lookup for its `Client` mapping against
+the `client` table.
+
 No `clearCheckSums` step is required: a local Liquibase 3.0.5 `update`
 succeeded on a MySQL database with all 10 checksums already at version 9,
 without rerunning changesets. The legacy update rewrote the checksums from
