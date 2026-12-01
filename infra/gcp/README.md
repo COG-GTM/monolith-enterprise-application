@@ -3192,15 +3192,27 @@ backend and stop if anyone other than the canary principal has access.
    Cloud Run's default of 100% following latest. Preserve a recorded named
    pin; never switch it to latest. Do not assign shares to
    untagged revisions and add the tags afterward. Before restoring any
-   latest target, verify the intended normal revision is still the latest
-   ready revision.
+   latest target, set `STAGING_NORMAL_REVISION` to the verified normal
+   revision and require it to be both the latest created and latest ready
+   revision. A newer pending revision must not inherit traffic.
 
    ```bash
-   TRAFFIC_BODY=$(jq -ce 'select(type == "array") | {traffic: .}' "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}") &&
+   (
+     set -euo pipefail
+     TRAFFIC_BODY=$(jq -ce 'select(type == "array") | {traffic: .}' "${STAGING_TRAFFIC_RECORD:?Set the staging traffic record path}")
+     if jq -e '.traffic | length == 0 or any(.[]; .type == "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST")' <<< "$TRAFFIC_BODY" >/dev/null; then
+       gcloud run services describe snowman --project="$PROJECT_ID" --region="$REGION" --format=json |
+         jq -e --arg revision "${STAGING_NORMAL_REVISION:?Set the verified normal revision}" '
+           .status | .latestCreatedRevisionName == $revision and .latestReadyRevisionName == $revision
+         ' >/dev/null
+     fi
      staging_run_api --request PATCH --json "$TRAFFIC_BODY" "${STAGING_SERVICE_API:?Set the staging service URL}?updateMask=traffic"
+   )
    ```
 
-   Stop on error. Wait for the returned operation to complete successfully
+   If either revision check fails, keep the verified pin, CI and writers
+   paused; do not apply the traffic update. Stop on any other error.
+   Wait for the returned operation to complete successfully
    and re-read `traffic` and `trafficStatuses` on the same service; require
    the recorded percentages, target types,
    named revisions, and tags, with any latest target resolving to the

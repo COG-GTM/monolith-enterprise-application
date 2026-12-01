@@ -22,6 +22,13 @@ class StagingTrafficRestoreTest(unittest.TestCase):
         setup = """
 set -euo pipefail
 STAGING_SERVICE_API=https://run.googleapis.com/v2/projects/snowman-test/locations/us-central1/services/snowman
+PROJECT_ID=snowman-test
+REGION=us-central1
+STAGING_NORMAL_REVISION=snowman-normal
+gcloud() {
+  [[ "$*" == "run services describe snowman --project=snowman-test --region=us-central1 --format=json" ]]
+  printf '%s\\n' "$SERVICE_STATUS"
+}
 staging_run_api() {
   [[ "$#" == 5 && "$1" == --request && "$2" == PATCH && "$3" == --json &&
      "$5" == "$STAGING_SERVICE_API?updateMask=traffic" ]]
@@ -39,10 +46,22 @@ staging_run_api() {
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 record = Path(directory) / "staging-traffic.json"
                 record.write_text(json.dumps(expected))
-                result = subprocess.run(
-                    ["bash", "-c", setup + restore], cwd=root, text=True, capture_output=True,
-                    env={**os.environ, "STAGING_TRAFFIC_RECORD": str(record)}, check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), {"traffic": expected})
+                for created, ready in (
+                    ("snowman-normal", "snowman-normal"),
+                    ("snowman-pending", "snowman-normal"),
+                    ("snowman-normal", "snowman-old"),
+                ):
+                    with self.subTest(created=created, ready=ready):
+                        status = {"status": {"latestCreatedRevisionName": created, "latestReadyRevisionName": ready}}
+                        result = subprocess.run(
+                            ["bash", "-c", setup + restore], cwd=root, text=True, capture_output=True,
+                            env={**os.environ, "STAGING_TRAFFIC_RECORD": str(record),
+                                 "SERVICE_STATUS": json.dumps(status)}, check=False,
+                        )
+                        if scenario == "100 percent named pin" or created == ready:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertEqual(json.loads(result.stdout), {"traffic": expected})
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertEqual(result.stdout, "")
         self.assertLess(readme.index("TRAFFIC_BODY="), readme.index("Resume staging CI and writers"))
