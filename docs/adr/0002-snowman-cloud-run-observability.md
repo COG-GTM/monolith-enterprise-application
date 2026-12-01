@@ -147,8 +147,11 @@ capturing the DMS boundary. After lifting the primary write deny, verify
 each writer's authorized primary IAP call before retiring the legacy
 listener.
 
-At cutover, the named operator runs the fixed `snowman-liquibase-status`
-job without overrides, using `run.jobs.run` and execution-monitoring
+Before the first cutover freeze, require a passing staging
+`snowman-liquibase-status` execution with the exact approved Liquibase
+digest. Missing or failed evidence or a changed digest blocks the freeze.
+After promotion, the named operator runs the fixed production status job
+without overrides, using `run.jobs.run` and execution-monitoring
 permissions on that job only. Only CI runs the fixed update job with the
 same approved digest.
 Keep traffic pinned to the verified maintenance revision and check the CI
@@ -247,7 +250,11 @@ and valid app-info JSON on a direct signed-in read at the main hostname as
 an ordinary API caller, plus a fresh passing result against the primary
 hostname now served by DC if the paging monitor is configured. On the
 [return to Cloud Run](../../infra/gcp/README.md#return-traffic-to-cloud-run),
-keep Cloud Run traffic pinned to maintenance and keep the DC listener
+verify before freezing writes that the live Cloud Run template references
+the approved return image. If needed, stage it without shifting traffic,
+with Quartz off and both public routes on DC. Require the same image in the
+refreshed saved plan; use that plan only as evidence, never apply it.
+Keep Cloud Run traffic pinned to maintenance and keep the DC listener
 serving public traffic on a read-only, Quartz-disabled instance until the
 verified Cloud Run revision is pinned for promotion. The
 return procedure verifies the live service invoker policy and inherited
@@ -334,8 +341,9 @@ Cloud Monitoring metric for the active certificate's expiry.
 
 Primary load-balancer request logging starts on its first apply; verify
 the required sink exclusions first. The exclusion applies to Snowman
-request logs with a non-empty password query value, regardless of
-response status or whether a status is recorded. It does not remove
+request logs with a non-empty password query value in either
+`httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
+status or whether a status is recorded. It does not remove
 the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 

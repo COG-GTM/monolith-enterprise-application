@@ -117,7 +117,8 @@ run "exclude_request_logs_with_password_query" {
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
         ((resource.type="http_load_balancer" AND resource.labels.url_map_name="${google_compute_url_map.app.name}") OR
          (resource.type="cloud_run_revision" AND resource.labels.service_name="${google_cloud_run_v2_service.app.name}" AND log_id("run.googleapis.com/requests")))
-        AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
+        AND (httpRequest.requestUrl =~ "${local.password_query_url_pattern}" OR
+             httpRequest.referer =~ "${local.password_query_url_pattern}")
       EOT
       )
     )
@@ -156,6 +157,25 @@ run "exclude_request_logs_with_password_query" {
       ] : !can(regex(local.password_query_url_pattern, url))
     ])
     error_message = "Match a non-empty password value, including encoded or mixed-case keys, but not bare or empty keys, paths, fragments, other values or other keys."
+  }
+
+  assert {
+    condition = alltrue([
+      for example in [
+        { referer = "https://snowman.example.org/user?PASSWORD=example", excluded = true },
+        { referer = "https://snowman.example.org/user?id=1;%50a%73s%77%6Fr%64=example", excluded = true },
+        { referer = "https://snowman.example.org/user?%2570assword=example", excluded = true },
+        { referer = "https://snowman.example.org/user?%2570assword=&other=value", excluded = false },
+        { referer = "https://snowman.example.org/user?password", excluded = false },
+        { referer = "https://snowman.example.org/user?old_password=example", excluded = false },
+        { referer = "https://snowman.example.org/user#?password=example", excluded = false },
+      ] :
+      can(regex(regex(
+        "httpRequest[.]referer =~ \"([^\"]+)\"",
+        google_logging_project_exclusion.password_query_requests.filter
+      )[0], example.referer)) == example.excluded
+    ])
+    error_message = "The referer clause must independently match non-empty password query values, including encoded keys, without matching empty values, other keys or fragments."
   }
 }
 

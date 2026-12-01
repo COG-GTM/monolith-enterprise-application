@@ -337,7 +337,11 @@ DNS/TLS, app, database and Slack destination are ready:
    fenced binlog position and Cloud SQL has executed the captured DC GTID set.
    Rehearse the MySQL version and live maintenance deny-period checks
    before the cutover freeze, and recheck versions after promotion.
-   Rehearse the post-promotion Liquibase gate in the cutover runbook:
+   Before the first cutover freeze, complete the
+   [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+   with the exact approved Liquibase digest. Missing or failed evidence
+   or a changed digest blocks the freeze. Rehearse the separate
+   post-promotion Liquibase gate in the cutover runbook:
    the named operator runs the fixed `snowman-liquibase-status` job
    without overrides, using `run.jobs.run` and execution-monitoring
    permissions scoped to that job. Only CI runs the fixed update job
@@ -346,8 +350,10 @@ DNS/TLS, app, database and Slack destination are ready:
    revision; verify repeatable 008 in the CI execution logs before
    enabling Quartz. Neither identity gets execution overrides.
    Rehearse the [foundation cutover write block](#before-cutover-to-the-promoted-cloud-sql-instance).
-   Verify the required sink exclusions before the first apply that enables
-   primary request logging. Apply `cutover_api_read_only = true` before
+   Verify the required sink exclusions cover non-empty password query
+   values in `httpRequest.requestUrl` and `httpRequest.referer` before the
+   first apply that enables primary request logging.
+   Apply `cutover_api_read_only = true` before
    moving traffic to the writable revision. Confirm the ordinary user's
    disposable primary write gets 502 with a matching deny log and no
    Cloud SQL row change, not a maintenance 503 or IAP denial. Verify the
@@ -431,9 +437,15 @@ DNS/TLS, app, database and Slack destination are ready:
    notification delivery from **Snowman signed-in IAP read**, then restore
    the DC API grant and confirm recovery. The separate DC verification check
    remains non-paging and should be unaffected by either revocation.
-   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run): keep
-   the DC listener serving health and reads while draining and stopping
-   DC Quartz, then fence DC writes and capture the GTID and binlog boundary.
+   Rehearse the [return to Cloud Run](#return-traffic-to-cloud-run). Before
+   freezing writes, verify the live Cloud Run template already references
+   the exact approved return image. If needed, stage it without shifting
+   traffic, with Quartz off and Cloud Run pinned to maintenance; keep both
+   public routes on DC and the write fence in force. Verify the approved
+   image in the refreshed saved plan, which is evidence only and must not
+   be applied. Keep the DC listener serving health and reads while draining
+   and stopping DC Quartz, then fence DC writes and capture the GTID and
+   binlog boundary.
    Rehearse the operator-managed DMS job to a fresh Cloud SQL target. Use
    the runbook's live version and maintenance deny-period checks before
    the freeze, and recheck versions after promotion before rebuilding
@@ -454,8 +466,9 @@ DNS/TLS, app, database and Slack destination are ready:
    tag access, verify the live service invoker policy and complete the
    organization-scoped inherited IAM analysis in the return procedure.
    After the rebuilt reverse channel and pre-start Quartz checks pass,
-   set `cutover_reverse_replication_verified = true` as part of the
-   private revision apply. Then check the tag mapping and resolved image
+   set `cutover_reverse_replication_verified = true` for the private revision
+   and repeat the saved-plan image check with those candidate inputs before
+   applying interactively. Then check the tag mapping and resolved image
    digest, run the in-VPC job
    as the dedicated verifier (not a probe, IAP caller, admin, or writer),
    with no overrides and only GET checks of `/health` and `/app/info`.
@@ -652,10 +665,11 @@ replace the in-VPC exact-revision check on the production tag.
   start the real app without a separate Terraform rollout.
   Never apply a saved Terraform plan that can change Cloud Run or routing:
   Cloud Run updates can send the whole template and overwrite an image CI
-  deployed after planning. The only saved-plan exception is the targeted
-  [reverse-replication database workflow](#reverse-replication-to-dc).
-  For Cloud Run or routing, pause CI deploys and wait for in-flight deploys
-  to finish. Record the current image
+  deployed after planning. The only exceptions for applying a saved plan
+  are the targeted [reverse-replication database workflow](#reverse-replication-to-dc)
+  and [outage-forced API fence](#outage-forced-failback-fence).
+  For Cloud Run or routing, pause CI
+  deploys and wait for in-flight deploys to finish. Record the current image
   digests for the service and, if enabled, both Liquibase jobs. Run
   `terraform apply` without a plan file so it refreshes, plans, and applies
   in one invocation; review its plan at the approval prompt. Keep CI paused
@@ -914,8 +928,9 @@ replace the in-VPC exact-revision check on the production tag.
   aggregated sink that can retain these entries. Apply that exclusion
   separately first if needed. Stop if any applicable exclusion still
   filters by status. The exclusion covers Snowman load-balancer and Cloud
-  Run request entries with a non-empty `password` query value, regardless
-  of response status or whether status is recorded. It matches mixed-case,
+  Run request entries with a non-empty `password` query value in either
+  `httpRequest.requestUrl` or `httpRequest.referer`, regardless of response
+  status or whether status is recorded. It matches mixed-case,
   single-, double-, and mixed-encoded key names. Bare keys and empty
   values do not suppress logs. Deploy the app from #89, which rejects
   password query keys on every route. The 5xx alert uses
@@ -1174,7 +1189,10 @@ do not lift any database or write fence to restore reads.
 
 Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
-for the approved cutover app image.
+for the approved cutover app image and the
+[staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
+for the approved Liquibase digest. Do not freeze writes if either check
+fails or the candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
@@ -1420,8 +1438,8 @@ recovery, use a refreshed saved plan. Target only the replica account,
 its secret and version, the Cloud SQL instance, and, when registering IAM
 database users, their database IAM dependencies. Complete any prerequisite
 network or API provisioning separately. Do not include Cloud Run, routing,
-or other resources in these database plans. The only other saved-plan
-procedure is the targeted outage-forced API fence below. Do not use
+or other resources in these database plans. The only other procedure that
+applies a saved plan is the targeted outage-forced API fence below. Do not use
 `-refresh=false`.
 
 Before planning, pause CI deploys, wait for in-flight deploys to finish,
@@ -2127,6 +2145,30 @@ If failback is aborted, end it before the route rollback. A later
    probe records its first passing result.
    Do not run these staging bootstrap steps
    against the reserved DMS destination.
+
+### Rehearse the Liquibase status job in staging
+
+After staging CI publishes the approved Liquibase digest, set
+`liquibase_image` in the staging Terraform inputs to that exact image
+reference by digest. Set `liquibase_status_operator_member` to the approved
+cutover operator, distinct from CI, and apply in staging with deploys paused.
+Verify that `snowman-liquibase-status` no longer uses the placeholder, has
+fixed args `["status", "--verbose"]`, and targets staging Cloud SQL.
+
+As the cutover operator, run the job without overrides and wait for its
+execution to succeed:
+
+```sh
+gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID" \
+  --region="$REGION" --wait
+```
+
+Read that execution's logs as the same operator and verify the status
+output against the staging changeset manifest. Record the operator,
+digest, execution and result. A denied execution, polling failure,
+unreadable logs or unexpected changeset blocks the production freeze.
+Repeat for a changed digest. This rehearsal does not replace the status
+check on the promoted production database.
 
 ### Verify DC failback before shifting API traffic
 
@@ -2929,7 +2971,44 @@ Keep the old target fenced.
 
 Before pausing production writes, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
-for the approved return app image.
+for the approved return app image. Set `APPROVED_RETURN_IMAGE` to the
+production registry's full image reference by that digest. Pause CI and
+other Cloud Run changes. Verify the **live service template** already
+references that exact image, not just an older revision serving traffic.
+Setting `app_image` alone does not update an existing service because
+Terraform ignores changes to its image.
+
+If the template differs, have the authorized Cloud Run release operator
+stage the approved image before the freeze. Keep both public routes on DC
+and the existing API fence in force. Pin Cloud Run traffic to the verified
+maintenance revision by name and clear old tags. Stage only a maintenance
+revision, with no traffic shift and Quartz disabled:
+
+```sh
+gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
+  --update-env-vars=MAINTENANCE_MODE=true,QUARTZ_ENABLED=false \
+  --project="$PROJECT_ID" --region="$REGION"
+```
+
+Verify the new revision is Ready with the approved resolved digest, and
+that the maintenance pin, both DC routes and the write fence are unchanged.
+Even if no staging update was needed, check the refreshed Terraform plan
+for the approved image before freezing writes. In the production workspace
+with the current environment inputs and fences still in place, run:
+
+```sh
+set -o pipefail
+terraform plan -out=return-image-check.tfplan &&
+  terraform show -json return-image-check.tfplan | jq -e --arg image "$APPROVED_RETURN_IMAGE" '
+    [.planned_values.root_module.resources[]? |
+      select(.address == "google_cloud_run_v2_service.app") |
+      .values.template[0].containers[0].image] == [$image]'
+```
+
+Keep the plan secure; it is evidence only. Do not apply it or save its
+raw JSON. If the image is unknown or different, or the check fails, do
+not freeze writes. Repeat the preflight if the digest or live template
+changes.
 
 Pause routine writers and Liquibase and block direct DC writers. Keep the
 public DC listener serving only health and reads. If its app has Quartz enabled, start a
@@ -3137,7 +3216,9 @@ not a target following latest. Only after the rebuilt reverse channel has
 passed the GTID and zero-lag checks and the pre-start Quartz checks above
 pass, set `cutover_reverse_replication_verified = true` for the promoted
 return instance. Set `maintenance_mode = false`, `quartz_enabled = true`,
-and `return_tag_access = "private"` in the same interactive apply. Keep
+and `return_tag_access = "private"`. Repeat the saved-plan image check
+above with these candidate inputs, then use a fresh interactive apply
+without a plan file. Keep
 the return API write deny and both DC routes in place. This temporarily enables
 `run.app` without changing internal-and-load-balancer ingress or
 restoring the public invoker. Reject a plan that changes traffic allocation.
