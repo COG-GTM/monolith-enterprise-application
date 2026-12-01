@@ -713,9 +713,10 @@ Before the production freeze, require the
 a partial reverse-replication password rotation, a fresh retry with a
 bumped version, and a successful replica login with the latest secret
 after the separate database-only TLS apply and connector check.
-Early production writer handoff is not supported. Legacy writers, including
-`/user` writers, stay on the legacy DC app until the normal freeze, then
-drain there. The freeze does not wait for an early production writer canary.
+Early production writer handoff is not supported. Except for the
+[legacy user-delete pause](#legacy-user-delete-block-gate), legacy writers
+stay on the legacy DC app until the normal freeze, then drain there.
+The freeze does not wait for an early production writer canary.
 Before cutover, rehearse an IAP-backed replacement for each writer and
 method/route on the matching staging API with the intended credentials and
 disposable data; verify the expected database result. The DC verification
@@ -1137,7 +1138,9 @@ Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values a
 
 All `/user` reads require a verified Google-signed IAP assertion. With
 `USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
-before request bodies are parsed. On DC with enforcement disabled, an
+before request bodies are parsed. Hardened DC uses this setting: an
+unsigned `DELETE /user/{id}/delete` returns HTTP 401 without looking up or
+changing the row or its binding. On DC with enforcement disabled, an
 unsigned, valid `POST /user/update` returns HTTP 500 without looking up
 the user, matching the legacy status for both existing and missing IDs.
 Unsigned deletes return an empty HTTP 200 whether the user is unbound,
@@ -1213,11 +1216,19 @@ the normal production freeze. If callers can reach the legacy Jetty port
 without passing this policy, restrict direct access and route them through
 the protected listener; do not backfill while a bypass remains.
 
+Notify delete callers' owners before enabling the block. When it starts,
+those callers must queue or defer deletes; they have no production delete
+path until the normal production freeze. Do not send deletes to the read-only
+verification hostname or another production path. Resume only on each
+caller's verified IAP-backed replacement after its applicable canary gate passes.
+
 Once the block is installed, seed a disposable bound user in the DC
 database and record its ID and subject. Without IAP credentials, send
 `DELETE /user/{id}/delete` for that ID through the public DC hostname
 over HTTPS. Require the listener's configured denial and a matching log
-showing no dispatch to legacy Jetty. Query DC MySQL by that exact ID and
+showing no dispatch to legacy Jetty. This denial is distinct from the
+hardened app's HTTP 401 with `USER_OWNERSHIP_ENFORCED=true`; an empty HTTP
+200 is not the hardened-mode expectation. Query DC MySQL by that exact ID and
 verify the row and subject are unchanged. Repeat for any other ingress
 to the legacy listener, confirm direct access cannot bypass the rule, and
 remove the disposable row through an authorized DBA session. If any

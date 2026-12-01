@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -21,9 +23,14 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockServletContext;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.support.GenericWebApplicationContext;
 import org.springframework.web.context.support.XmlWebApplicationContext;
+import org.springframework.web.servlet.DispatcherServlet;
 
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
@@ -56,6 +63,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.handler;
@@ -361,6 +370,45 @@ public class EnterpriseApplicationUTest {
             assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), signed.headers().allValues("Vary"));
         } finally {
             server.stop();
+        }
+    }
+
+    @Test
+    public void signedClientDatabaseFailureReturnsAnEmptyUncacheableError() throws Exception {
+        var fixture = UserHttpUTest.signedFixture();
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:client_error"));
+        var service = mock(ClientService.class);
+        when(service.getClient(1)).thenAnswer(call ->
+            jdbc.queryForObject("SELECT id FROM fixture_missing_client_table", Integer.class));
+        var spring = new GenericWebApplicationContext();
+        spring.registerBean(ClientRestEndpoint.class, () -> {
+            var endpoint = new ClientRestEndpoint();
+            ReflectionTestUtils.setField(endpoint, "clientService", service);
+            return endpoint;
+        });
+        var context = new ServletContextHandler("/");
+        context.setErrorHandler(EnterpriseApplication.iapAwareErrorHandler());
+        context.addFilter(new FilterHolder(fixture.filter()), "/*", EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new DispatcherServlet(spring)), "/");
+        var server = new Server(new InetSocketAddress("127.0.0.1", 0));
+        server.setHandler(context);
+        server.start();
+        try {
+            int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+            var client = HttpClient.newHttpClient();
+            for (String accept : List.of("text/html", "text/plain", "application/json")) {
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/client/1"))
+                    .timeout(Duration.ofSeconds(5)).header("Accept", accept)
+                    .header("X-Goog-IAP-JWT-Assertion", fixture.token()).build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                assertEquals(500, response.statusCode());
+                assertEquals("", response.body());
+                assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals(List.of("X-Goog-IAP-JWT-Assertion"), response.headers().allValues("Vary"));
+            }
+        } finally {
+            server.stop();
+            spring.close();
         }
     }
 

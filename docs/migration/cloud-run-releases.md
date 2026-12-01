@@ -547,17 +547,17 @@ the corresponding project number. Do not proceed unless resume succeeds.
    with reader access managed separately in `dc_verification_reader_iap_members`.
    Keep the verification hostname read-only during the parallel rollout.
    In the staging legacy-DC smoke with ownership enforcement off, verify
-   an unsigned `DELETE /user/{id}/delete` removes an approved disposable
-   unbound user (empty HTTP 200). Require the same empty HTTP 200 for
-   missing and bound users; for an approved bound fixture, confirm both
-   the row and its `user.iap_subject` remain.
+   an unsigned `DELETE /user/{id}/delete` returns an empty HTTP 200 for
+   bound, unbound, and missing users without changing rows or bindings.
+   On hardened DC with ownership enforcement on, require HTTP 401 instead.
    Do not use unsigned deletes as a general reader or writer canary.
    Before retiring the old listener, verify that all client and project
    readers have moved to an approved replacement serving their routes.
    Writes on the hardened JVM do not invalidate the old listener's
    JVM-local EhCache. Early production writer handoff is not supported.
-   Legacy writers, including `/user` writers, stay on the legacy DC app
-   until the normal production freeze, then drain there. The freeze does
+   Except for deletes paused by the legacy user-delete block gate, legacy
+   writers stay on the legacy DC app until the normal production freeze,
+   then drain there. The freeze does
    not wait for an early production writer canary. Before cutover, rehearse
    an IAP-backed replacement for every writer and method/route with the intended
    credentials, disposable data, and the matching staging IAP backend.

@@ -71,18 +71,33 @@
                 SELECT COUNT(*) FROM (
                     SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
                         CASE
-                            WHEN COLUMN_NAME IN ('JOB_CLASS_NAME', 'DESCRIPTION') THEN 250
-                            WHEN COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP', 'TRIGGER_NAME', 'TRIGGER_GROUP',
-                                'CALENDAR_NAME', 'INSTANCE_NAME') THEN 190
-                            WHEN COLUMN_NAME IN ('SCHED_NAME', 'CRON_EXPRESSION') THEN 120
-                            WHEN COLUMN_NAME = 'ENTRY_ID' THEN 95
-                            WHEN COLUMN_NAME = 'TIME_ZONE_ID' THEN 80
-                            WHEN COLUMN_NAME = 'LOCK_NAME' THEN 40
-                            WHEN COLUMN_NAME IN ('TRIGGER_STATE', 'STATE') THEN 16
-                            WHEN COLUMN_NAME = 'TRIGGER_TYPE' THEN 8
-                            WHEN COLUMN_NAME IN ('STR_PROP_1', 'STR_PROP_2', 'STR_PROP_3') THEN 512
-                            WHEN COLUMN_NAME IN ('IS_DURABLE', 'IS_NONCONCURRENT', 'IS_UPDATE_DATA',
-                                'REQUESTS_RECOVERY', 'BOOL_PROP_1', 'BOOL_PROP_2') THEN 1
+                            WHEN (TABLE_NAME = 'QRTZ_JOB_DETAILS' AND COLUMN_NAME IN ('JOB_CLASS_NAME', 'DESCRIPTION'))
+                                OR (TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME = 'DESCRIPTION') THEN 250
+                            WHEN (TABLE_NAME IN ('QRTZ_JOB_DETAILS', 'QRTZ_TRIGGERS', 'QRTZ_FIRED_TRIGGERS')
+                                    AND COLUMN_NAME IN ('JOB_NAME', 'JOB_GROUP'))
+                                OR (TABLE_NAME IN ('QRTZ_TRIGGERS', 'QRTZ_SIMPLE_TRIGGERS', 'QRTZ_CRON_TRIGGERS',
+                                        'QRTZ_SIMPROP_TRIGGERS', 'QRTZ_BLOB_TRIGGERS', 'QRTZ_FIRED_TRIGGERS')
+                                    AND COLUMN_NAME IN ('TRIGGER_NAME', 'TRIGGER_GROUP'))
+                                OR (TABLE_NAME IN ('QRTZ_TRIGGERS', 'QRTZ_CALENDARS') AND COLUMN_NAME = 'CALENDAR_NAME')
+                                OR (TABLE_NAME IN ('QRTZ_FIRED_TRIGGERS', 'QRTZ_SCHEDULER_STATE')
+                                    AND COLUMN_NAME = 'INSTANCE_NAME')
+                                OR (TABLE_NAME = 'QRTZ_PAUSED_TRIGGER_GRPS' AND COLUMN_NAME = 'TRIGGER_GROUP') THEN 190
+                            WHEN COLUMN_NAME = 'SCHED_NAME'
+                                OR (TABLE_NAME = 'QRTZ_CRON_TRIGGERS' AND COLUMN_NAME = 'CRON_EXPRESSION') THEN 120
+                            WHEN TABLE_NAME = 'QRTZ_FIRED_TRIGGERS' AND COLUMN_NAME = 'ENTRY_ID' THEN 95
+                            WHEN TABLE_NAME = 'QRTZ_CRON_TRIGGERS' AND COLUMN_NAME = 'TIME_ZONE_ID' THEN 80
+                            WHEN TABLE_NAME = 'QRTZ_LOCKS' AND COLUMN_NAME = 'LOCK_NAME' THEN 40
+                            WHEN (TABLE_NAME, COLUMN_NAME) IN (
+                                ('QRTZ_TRIGGERS', 'TRIGGER_STATE'), ('QRTZ_FIRED_TRIGGERS', 'STATE')) THEN 16
+                            WHEN TABLE_NAME = 'QRTZ_TRIGGERS' AND COLUMN_NAME = 'TRIGGER_TYPE' THEN 8
+                            WHEN TABLE_NAME = 'QRTZ_SIMPROP_TRIGGERS'
+                                AND COLUMN_NAME IN ('STR_PROP_1', 'STR_PROP_2', 'STR_PROP_3') THEN 512
+                            WHEN (TABLE_NAME = 'QRTZ_JOB_DETAILS' AND COLUMN_NAME IN ('IS_DURABLE',
+                                    'IS_NONCONCURRENT', 'IS_UPDATE_DATA', 'REQUESTS_RECOVERY'))
+                                OR (TABLE_NAME = 'QRTZ_FIRED_TRIGGERS'
+                                    AND COLUMN_NAME IN ('IS_NONCONCURRENT', 'REQUESTS_RECOVERY'))
+                                OR (TABLE_NAME = 'QRTZ_SIMPROP_TRIGGERS'
+                                    AND COLUMN_NAME IN ('BOOL_PROP_1', 'BOOL_PROP_2')) THEN 1
                             ELSE 0
                         END AS required_width
                     FROM information_schema.COLUMNS
