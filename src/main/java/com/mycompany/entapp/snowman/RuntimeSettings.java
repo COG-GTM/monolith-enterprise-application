@@ -22,8 +22,7 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
         int port = port(env.getOrDefault("PORT", localPort));
         Map<String, Object> properties = new HashMap<>();
         Database database = database(env);
-        Broker broker = new Broker(brokerUrl(env), env.getOrDefault("JMS_USERNAME", ""),
-                env.getOrDefault("JMS_PASSWORD", ""));
+        Broker broker = new Broker(brokerUrl(env), env.get("JMS_USERNAME"), env.get("JMS_PASSWORD"));
         properties.put("client.system.url", clientUrl(env));
         String scheduler = env.getOrDefault("SNOWMAN_SCHEDULER_ENABLED", "true");
         if (!"true".equalsIgnoreCase(scheduler) && !"false".equalsIgnoreCase(scheduler)) {

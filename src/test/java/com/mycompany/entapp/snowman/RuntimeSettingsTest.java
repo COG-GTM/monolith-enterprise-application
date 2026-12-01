@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class RuntimeSettingsTest {
@@ -65,6 +66,13 @@ public class RuntimeSettingsTest {
         assertEquals("db-password-${x}", settings.dataSource().getPassword());
         assertEquals("broker-${x}", settings.brokerConnectionFactory().getUserName());
         assertEquals("broker-password-${x}", settings.brokerConnectionFactory().getPassword());
+    }
+
+    @Test
+    public void unsetCredentialsAllowAnonymousBrokerAccess() {
+        var factory = RuntimeSettings.load(SETTINGS, null).brokerConnectionFactory();
+        assertNull(factory.getUserName());
+        assertNull(factory.getPassword());
     }
 
     @Test
