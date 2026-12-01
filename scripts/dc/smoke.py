@@ -325,14 +325,16 @@ def check_legacy_user_access():
         missing_update = expect("POST", "/user/update", 500, payload={**update, "userId": missing_id})
         check(existing_update == missing_update == b"", "Unsigned legacy user updates did not return empty bodies")
         check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned legacy update changed the user")
-        expect("DELETE", f"{path}/delete", 401)
+        bound_delete = expect("DELETE", f"{path}/delete", 200)
         check(json.loads(expect("GET", path, 200, assertion=owner)) == user, "Unsigned delete changed the bound user")
         check(sql(f"SELECT iap_subject FROM user WHERE id = {user_id}") == subject, "Unsigned delete changed the IAP binding")
     with user_fixture(bound=False) as (user_id, _, _):
         path = f"/user/{user_id}"
-        expect("DELETE", f"{path}/delete", 200)
+        unbound_delete = expect("DELETE", f"{path}/delete", 200)
         expect("GET", path, 404, assertion=sign_iap_assertion("smoke-admin"))
-        expect("DELETE", f"{path}/delete", 200)
+        missing_delete = expect("DELETE", f"{path}/delete", 200)
+        check(bound_delete == unbound_delete == missing_delete == b"",
+              "Unsigned legacy user deletes did not return empty bodies")
     with user_fixture() as (user_id, _, _):
         path = f"/user/{user_id}"
         admin = sign_iap_assertion("smoke-admin")
@@ -340,8 +342,8 @@ def check_legacy_user_access():
         expect("GET", path, 404, assertion=admin)
     print("Legacy /user smoke passed (unsigned read 401, signed owner read 200 without password, "
           "signed non-owner update/delete 403, signed owner update 500, signed admin delete 200; "
-          "unsigned create/update 500, unsigned bound delete 401 with binding preserved, "
-          "unsigned unbound first and repeat delete 200)", flush=True)
+          "unsigned create/update 500, unsigned bound, unbound, and missing deletes return empty 200; "
+          "bound user and binding preserved)", flush=True)
 
 
 def check_user_ownership():
