@@ -61,6 +61,13 @@ public class MessagingProviderUTest {
     }
 
     @Test
+    public void rejectsSpringProfileNamingTheOtherTransport() {
+        GenericXmlApplicationContext context = new GenericXmlApplicationContext();
+        context.getEnvironment().setActiveProfiles(MessagingProvider.PUBSUB_PROFILE);
+        assertThrows(IllegalStateException.class, () -> new MessagingProviderInitializer().initialize(context));
+    }
+
+    @Test
     public void pubSubFailsFastWithoutProjectId() {
         Map<String, Object> properties = Map.of("MESSAGING_PROVIDER", "pubsub", "PUBSUB_EMULATOR_HOST", "localhost:1");
         BeanCreationException e = assertThrows(BeanCreationException.class, () -> MessagingContexts.start(properties));

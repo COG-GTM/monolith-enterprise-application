@@ -13,6 +13,13 @@ public class MessagingProviderInitializer implements ApplicationContextInitializ
     public void initialize(ConfigurableApplicationContext context) {
         MessagingProvider provider = MessagingProvider.resolve(
             context.getEnvironment().getProperty(MessagingProvider.PROPERTY));
+        for (String profile : context.getEnvironment().getActiveProfiles()) {
+            if (profile.startsWith("messaging-") && !profile.equals(provider.profile())) {
+                throw new IllegalStateException("Active profile " + profile + " conflicts with "
+                    + MessagingProvider.PROPERTY + "=" + provider.name().toLowerCase() + "; select the transport with "
+                    + MessagingProvider.PROPERTY + " only");
+            }
+        }
         context.getEnvironment().addActiveProfile(provider.profile());
         LOGGER.info("Messaging provider: {}", provider.name().toLowerCase());
     }
