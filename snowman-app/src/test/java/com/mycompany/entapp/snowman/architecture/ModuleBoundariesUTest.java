@@ -32,7 +32,7 @@ public class ModuleBoundariesUTest {
 
     private static final String BASE_PACKAGE = "com.mycompany.entapp.snowman.";
     private static final List<String> CONTEXTS = Arrays.asList("employee", "client", "project", "user", "appinfo");
-    private static final Pattern IMPORT = Pattern.compile("^import (?:static )?(com\\.mycompany\\.entapp\\.snowman\\.[\\w.]+(?:\\.\\*)?);", Pattern.MULTILINE);
+    private static final Pattern IMPORT = Pattern.compile("^import (?:static )?(com\\.mycompany\\.entapp\\.snowman\\.[\\w.]+(?:\\.\\*)?)\\s*;", Pattern.MULTILINE);
     private static final Pattern PACKAGE = Pattern.compile("^package ([\\w.]+);", Pattern.MULTILINE);
     private static final Pattern CONTEXT_INTERNALS = Pattern.compile(
             "^(?:domain\\.(\\w+)\\.(?:repository|service\\.impl)|infrastructure\\.db\\.(?:dao|repository)\\.(\\w+))\\..*");
