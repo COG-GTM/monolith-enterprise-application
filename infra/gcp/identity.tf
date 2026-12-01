@@ -1,8 +1,5 @@
 resource "google_service_account" "run" {
-  for_each = {
-    app       = "Snowman Cloud Run service"
-    liquibase = "Snowman Liquibase job"
-  }
+  for_each     = local.workload_service_accounts
   account_id   = "snowman-${each.key}"
   display_name = each.value
 
@@ -10,6 +7,11 @@ resource "google_service_account" "run" {
 }
 
 locals {
+  workload_service_accounts = {
+    app       = "Snowman Cloud Run service"
+    liquibase = "Snowman Liquibase job"
+  }
+
   grant_ci_deploy_access                 = var.ci_deploy_service_account_email != null
   grant_ci_liquibase_access              = var.enable_liquibase_job && local.grant_ci_deploy_access
   grant_liquibase_status_access          = var.enable_liquibase_job && var.liquibase_status_operator_member != null

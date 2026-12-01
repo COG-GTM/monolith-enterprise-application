@@ -395,6 +395,55 @@ run "reject_builder_as_synthetic_probe_runtime_account" {
   expect_failures = [google_service_account.iap_probe_build["read"]]
 }
 
+run "reject_app_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-app@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_liquibase_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_ci_deployer_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-ci@snowman-test.iam.gserviceaccount.com"
+    ci_deploy_service_account_email           = "snowman-ci@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
+run "reject_return_verifier_as_synthetic_probe_runtime_account" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-return-verifier@snowman-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.iap_synthetic_probe_service_account_email]
+}
+
 run "monitor_signed_in_iap_read" {
   command = plan
 
@@ -1942,6 +1991,46 @@ run "reject_targeted_production_fence_without_paging_channels" {
   }
 
   expect_failures = [var.api_rate_limit]
+}
+
+run "reject_targeted_production_outage_fence_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    forced_failback_fence                     = true
+  }
+
+  plan_options {
+    target = [google_compute_security_policy.app["app"]]
+  }
+
+  expect_failures = [var.forced_failback_fence]
+}
+
+run "reject_targeted_production_database_fence_without_probe_handoff" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    notification_channels                     = ["projects/snowman-test/notificationChannels/12345"]
+    cloud_sql_failback_fence                  = true
+  }
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  expect_failures = [var.cloud_sql_failback_fence]
 }
 
 run "allow_production_cutover_fence_with_paging_channels" {

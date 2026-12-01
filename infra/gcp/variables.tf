@@ -143,6 +143,11 @@ variable "forced_failback_fence" {
   type        = bool
   default     = false
   nullable    = false
+
+  validation {
+    condition     = !var.forced_failback_fence || local.production_iap_probe_handoff_ready
+    error_message = "Set iap_synthetic_probe_dns_handoff_verified before applying the production outage fence when the signed-in IAP probe is configured."
+  }
 }
 
 variable "cloud_sql_failback_fence" {
@@ -154,6 +159,11 @@ variable "cloud_sql_failback_fence" {
   validation {
     condition     = !var.cloud_sql_failback_fence || !var.pitr_cloud_run_only
     error_message = "Do not apply the Cloud SQL failback fence during Cloud Run-only PITR recovery."
+  }
+
+  validation {
+    condition     = !var.cloud_sql_failback_fence || local.production_iap_probe_handoff_ready
+    error_message = "Set iap_synthetic_probe_dns_handoff_verified before applying the production database fence when the signed-in IAP probe is configured."
   }
 }
 
@@ -642,7 +652,7 @@ variable "iap_access_members" {
 }
 
 variable "iap_synthetic_probe_service_account_email" {
-  description = "Existing service account email in this project used by the authenticated synthetic probe on the main API and optional DC verification backends."
+  description = "Existing dedicated service account email in this project used by the authenticated synthetic probe on the main API and optional DC verification backends."
   type        = string
   default     = null
 
@@ -669,6 +679,14 @@ variable "iap_synthetic_probe_service_account_email" {
   validation {
     condition     = var.iap_synthetic_probe_service_account_email == null ? true : lower(var.iap_synthetic_probe_service_account_email) != local.return_verifier_email
     error_message = "Do not reuse the dedicated return verifier as the synthetic probe."
+  }
+
+  validation {
+    condition = var.iap_synthetic_probe_service_account_email == null ? true : !contains(concat(
+      [for workload in keys(local.workload_service_accounts) : "snowman-${workload}@${var.project_id}.iam.gserviceaccount.com"],
+      var.ci_deploy_service_account_email[*]
+    ), var.iap_synthetic_probe_service_account_email)
+    error_message = "Use a dedicated synthetic probe service account, not a Snowman workload or CI deploy service account."
   }
 }
 
@@ -700,10 +718,11 @@ variable "iap_synthetic_probe_dns_handoff_verified" {
 }
 
 locals {
+  production_iap_probe_handoff_ready = var.deployment_environment != "production" || length(local.iap_probe) == 0 || var.iap_synthetic_probe_dns_handoff_verified
+
   iap_probe_post_handoff = (
-    try(var.dc_failback.route_api, false) || var.forced_failback_fence ||
-    var.cloud_sql_failback_fence || var.return_api_read_only || var.pitr_cloud_run_only ||
-    !var.rollback_window_open
+    try(var.dc_failback.route_api, false) || var.return_api_read_only ||
+    var.pitr_cloud_run_only || !var.rollback_window_open
   )
 }
 

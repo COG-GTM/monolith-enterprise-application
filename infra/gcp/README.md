@@ -1376,6 +1376,8 @@ respectively; never use those values to bypass the production gate.
   For the authenticated synthetic read probe, instead set
   `iap_synthetic_probe_service_account_email` to the dedicated account's bare
   email in this Terraform project (`ACCOUNT@PROJECT_ID.iam.gserviceaccount.com`).
+  Do not reuse either workload account, the CI deployer, the return verifier,
+  or the synthetic build account.
   Terraform grants that account `roles/iap.httpsResourceAccessor`
   separately on the main API backend and, when enabled, on the DC verification
   backend and the separate DC API backend before either DC route moves.
@@ -3228,11 +3230,13 @@ backend and stop if anyone other than the canary principal has access.
    and the API still points to Cloud Run. Before declaring rollback
    complete, send an unauthenticated HTTPS `GET /health` through the
    primary hostname without following redirects (set `PRIMARY_HOST` to
-   that hostname):
+   that hostname). Pin the request to the load balancer and bypass proxies:
 
    ```sh
+   LB_IP=$(terraform output -raw load_balancer_ip)
    curl --silent --show-error --include --connect-timeout 10 --max-time 10 \
-     "https://${PRIMARY_HOST}/health"
+     --noproxy '*' \
+     --resolve "${PRIMARY_HOST}:443:${LB_IP}" "https://${PRIMARY_HOST}/health"
    ```
 
    Whenever `predns_hostname` is configured, repeat the probe on that
@@ -3977,7 +3981,10 @@ deny.
 
 #### Apply the forced API deny
 
-1. Set `forced_failback_fence = true` and
+1. Before planning or applying the outage fence, if the production
+   signed-in probe is configured, verify
+   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
+   Stop if the attestation is missing or false. Set `forced_failback_fence = true` and
    `restore_workload_iam_under_forced_deny = false` in the environment's
    Terraform inputs.
    With both routes unchanged, save a refreshed plan targeting only the
@@ -4095,7 +4102,11 @@ unreachable at any point, keep DC fenced and follow the GCP recovery
 path above; do not remove the channel or make DC writable without the
 completed audit and final live source checks.
 
-1. For planned failback, set `cloud_sql_failback_fence = true` and leave
+1. Before planning or applying the workload IAM fence, if the production
+   signed-in probe is configured, verify
+   `iap_synthetic_probe_dns_handoff_verified = true` in production tfvars.
+   Stop if the attestation is missing or false.
+   For planned failback, set `cloud_sql_failback_fence = true` and leave
    `forced_failback_fence = false` only after step 4 verifies public
    health on DC. Preserve the verified maintenance pin.
    For outage-forced failback, keep `forced_failback_fence = true`.

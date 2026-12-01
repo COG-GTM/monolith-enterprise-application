@@ -575,8 +575,9 @@ If failback health verification fails before the maintenance pin or fence,
 pause CI and drain deploys. Use an untargeted health-only saved plan to
 return health to Cloud Run and verify the live URL map. For planned
 failback, probe live `/health` on the primary hostname and, whenever
-`predns_hostname` is set, on that hostname too. Use `curl --resolve` and
-`--noproxy '*'` against the load balancer, with
+`predns_hostname` is set, on that hostname too. Pin each hostname to the
+Terraform load balancer IPv4 with `curl --resolve "HOST:443:LB_IP"` and
+bypass proxies with `--noproxy '*'`. Keep
 `--connect-timeout 10 --max-time 10` on each request. Require trusted TLS, HTTP 200,
 `status: UP`, and exactly one `X-Snowman-Health-Origin: cloud-run` header
 on each. If the build reports its revision, confirm it matches a revision
