@@ -449,6 +449,44 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void laterWaiterStillReceivesProjectsAfterTheFirstCallerTimesOut() throws Exception {
+        var requestStarted = new CountDownLatch(1);
+        var blockedUpstream = new CompletableFuture<HttpResponse<String>>();
+        var expected = response(200, "{\"project\":[{\"projectId\":42,\"title\":\"External project\"}]}").join();
+        Mockito.when(clientRepository.getClient(1)).thenAnswer(invocation -> getClient());
+        Mockito.when(clientSystemHttpClient.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenAnswer(invocation -> {
+                requestStarted.countDown();
+                return blockedUpstream;
+            });
+        var callers = Executors.newFixedThreadPool(2);
+        try {
+            var first = callers.submit(() ->
+                classUnderTest.getClient(1, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1200)));
+            assertTrue(requestStarted.await(1, TimeUnit.SECONDS));
+            var later = callers.submit(() -> classUnderTest.getClient(1));
+            awaitProjectWaiters(1, 2);
+            assertTrue(first.get(2, TimeUnit.SECONDS).getProjects().isEmpty());
+            assertTrue(!blockedUpstream.isCancelled());
+            blockedUpstream.complete(expected);
+            assertEquals(1, later.get(2, TimeUnit.SECONDS).getProjects().size());
+            Mockito.verify(clientSystemHttpClient).sendAsync(any(HttpRequest.class), any());
+        } finally {
+            blockedUpstream.complete(expected);
+            callers.shutdownNow();
+            classUnderTest.stopClientLookups();
+        }
+    }
+
+    private void awaitProjectWaiters(int id, int count) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (classUnderTest.projectWaiterCount(id) != count && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertEquals("Registered enrichment waiters", count, classUnderTest.projectWaiterCount(id));
+    }
+
+    @Test
     public void sameClientEnrichmentsShareOneSlotWhileAnotherClientCompletes() throws Exception {
         int count = 5;
         classUnderTest.setMaxConcurrentEnrichments(2);

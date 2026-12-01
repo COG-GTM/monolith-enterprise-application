@@ -43,10 +43,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
@@ -83,7 +86,12 @@ public class ClientServiceImpl implements ClientService {
     private ClientRepository clientRepository;
 
     private Semaphore projectEnrichments = new Semaphore(DEFAULT_PROJECT_ENRICHMENTS);
-    private final ConcurrentHashMap<Integer, FutureTask<String>> inFlightProjects = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, ProjectFlight> inFlightProjects = new ConcurrentHashMap<>();
+    private final ExecutorService projectWorkers = Executors.newCachedThreadPool(task -> {
+        Thread worker = new Thread(task, "snowman-project-enrichment");
+        worker.setDaemon(true);
+        return worker;
+    });
     private final ThreadPoolExecutor clientLookups = new ThreadPoolExecutor(DEFAULT_DB_LOOKUP_WORKERS,
         DEFAULT_DB_LOOKUP_WORKERS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_QUEUED_DB_LOOKUPS), task -> {
             Thread worker = new Thread(task, "snowman-client-lookup");
@@ -108,6 +116,7 @@ public class ClientServiceImpl implements ClientService {
     @PreDestroy
     void stopClientLookups() {
         clientLookups.shutdownNow();
+        projectWorkers.shutdownNow();
     }
 
     @Value("${client.system.maxConcurrentEnrichments:4}")
@@ -161,7 +170,10 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public Client getClient(int clientId) {
-        long deadline = System.nanoTime() + LOOKUP_BUDGET_NANOS;
+        return getClient(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS);
+    }
+
+    Client getClient(int clientId, long deadline) {
         Client client = lookupClient(clientId, deadline);
 
         LOG.info("Retrieved client: {}", client);
@@ -180,26 +192,24 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private String sharedProjects(int clientId, long deadline) {
-        var candidate = new FutureTask<>(() -> fetchProjects(clientId, deadline));
-        var flight = inFlightProjects.computeIfAbsent(clientId, id -> {
+        var candidate = new ProjectFlight(new FutureTask<>(
+            () -> fetchProjects(clientId, System.nanoTime() + LOOKUP_BUDGET_NANOS)));
+        var flight = inFlightProjects.compute(clientId, (id, existing) -> {
+            if (existing != null) {
+                existing.waiters++;
+                return existing;
+            }
             if (!projectEnrichments.tryAcquire()) {
                 throw new TransientDataAccessResourceException("Client project enrichment capacity exhausted");
             }
             return candidate;
         });
-        if (flight == candidate) {
-            try {
-                flight.run();
-            } finally {
-                inFlightProjects.computeIfPresent(clientId, (id, completed) -> {
-                    projectEnrichments.release();
-                    return null;
-                });
-            }
-        }
         try {
-            return flight.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
-        } catch (TimeoutException e) {
+            if (flight == candidate) {
+                startProjectFlight(clientId, flight);
+            }
+            return flight.result.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException | CancellationException e) {
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -212,6 +222,57 @@ public class ClientServiceImpl implements ClientService {
                 throw failure;
             }
             throw new IllegalStateException("Client project enrichment failed", e.getCause());
+        } finally {
+            inFlightProjects.computeIfPresent(clientId, (id, current) -> {
+                if (current == flight && --current.waiters == 0) {
+                    current.work.cancel(true);
+                    return null;
+                }
+                return current;
+            });
+        }
+    }
+
+    private void startProjectFlight(int clientId, ProjectFlight flight) {
+        try {
+            projectWorkers.execute(() -> {
+                try {
+                    flight.work.run();
+                } finally {
+                    projectEnrichments.release();
+                    inFlightProjects.remove(clientId, flight);
+                }
+                try {
+                    flight.result.complete(flight.work.get());
+                } catch (ExecutionException e) {
+                    flight.result.completeExceptionally(e.getCause());
+                } catch (CancellationException e) {
+                    flight.result.cancel(false);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    flight.result.cancel(false);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            inFlightProjects.remove(clientId, flight);
+            projectEnrichments.release();
+            flight.result.cancel(false);
+            throw new TransientDataAccessResourceException("Client project enrichment is unavailable", e);
+        }
+    }
+
+    int projectWaiterCount(int clientId) {
+        var flight = inFlightProjects.get(clientId);
+        return flight == null ? 0 : flight.waiters;
+    }
+
+    private static final class ProjectFlight {
+        private final FutureTask<String> work;
+        private final CompletableFuture<String> result = new CompletableFuture<>();
+        private volatile int waiters = 1;
+
+        private ProjectFlight(FutureTask<String> work) {
+            this.work = work;
         }
     }
 

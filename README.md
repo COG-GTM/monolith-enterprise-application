@@ -240,8 +240,9 @@ When a client has no local projects, upstream enrichment has its own limit
 (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default four per instance).
 Concurrent lookups of the same client ID share an in-flight upstream
 enrichment and use one slot; each request still has its own six-second
-deadline. A new enrichment returns HTTP 503 immediately if no slot is
-available, even after a successful database read.
+deadline. The shared call gets its own six-second budget and is canceled
+only when no callers are still waiting. A new enrichment returns HTTP 503
+immediately if no slot is available, even after a successful database read.
 The connect timeout applies when establishing a new connection. The read timeout
 caps each attempt's wait for response headers and, separately, the total time
 to receive the complete response body after headers arrive. Both phases must
