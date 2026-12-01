@@ -29,10 +29,6 @@
     <bean id="payrollJmsTemplate" class="org.springframework.jms.core.JmsTemplate">
         <property name="connectionFactory" ref="connectionFactory"/>
         <property name="defaultDestination" ref="payrollSystemQueue"/>
-        <property name="explicitQosEnabled" value="true"/>
-        <property name="deliveryPersistent" value="false"/>
-        <property name="priority" value="1"/>
-        <property name="timeToLive" value="5000"/>
     </bean>
     <!-- End: Queue allows sending Employee info to Payroll System (external system) to update payroll -->
 

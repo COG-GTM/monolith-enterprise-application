@@ -92,15 +92,12 @@ public class ContainerDependencyProbe {
                         || !payrollMessage.getBooleanProperty("pristine") || !employee.equals(payrollMessage.getObject())) {
                     throw new IllegalStateException("ActiveMQ payroll payload, correlation ID or pristine flag did not match");
                 }
-                long ttlMillis = payrollMessage.getJMSExpiration() - payrollMessage.getJMSTimestamp();
-                if (payrollMessage.getJMSDeliveryMode() != DeliveryMode.NON_PERSISTENT
-                        || payrollMessage.getJMSPriority() != 1
-                        || Math.abs(ttlMillis - 5_000) > 250) {
-                    throw new IllegalStateException("ActiveMQ payroll delivery mode, priority or TTL did not match; TTL="
-                            + ttlMillis + " ms");
+                if (payrollMessage.getJMSDeliveryMode() != DeliveryMode.PERSISTENT
+                        || payrollMessage.getJMSPriority() != 4
+                        || payrollMessage.getJMSExpiration() != 0) {
+                    throw new IllegalStateException("ActiveMQ payroll delivery mode, priority or expiration did not match baseline");
                 }
-                System.out.printf("ActiveMQ: payroll payload, correlation ID and QoS (non-persistent, priority 1, TTL %d ms) verified%n",
-                        ttlMillis);
+                System.out.println("ActiveMQ: payroll payload, correlation ID and baseline QoS (persistent, priority 4, no expiration) verified");
 
                 var client = new ClientDTO();
                 client.setClientId(9002);
