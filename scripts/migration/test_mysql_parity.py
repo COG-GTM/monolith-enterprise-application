@@ -1,4 +1,5 @@
 import json
+import ssl
 import subprocess
 import sys
 import unittest
@@ -8,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from mysql.connector import Error, errorcode
 from mysql.connector.errors import ReadTimeoutError
 
-from mysql_parity import column_expression, compare, is_loopback, replica_lag, summarize
+from mysql_parity import BundleOnlySocket, column_expression, compare, is_loopback, replica_lag, summarize
 from mysql_parity import wait_for_position
 
 
@@ -30,6 +31,20 @@ class CliTest(unittest.TestCase):
 
 
 class ConnectionTest(unittest.TestCase):
+    def test_configured_ca_is_the_only_trust_source(self):
+        socket = BundleOnlySocket("127.0.0.1", 3306)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with (
+            patch("mysql_parity.ssl.SSLContext", return_value=context),
+            patch.object(context, "load_verify_locations") as load_bundle,
+            patch.object(context, "load_default_certs") as load_default,
+        ):
+            self.assertIs(socket.build_ssl_context(ssl_ca="configured.pem"), context)
+        load_bundle.assert_called_once_with(cafile="configured.pem")
+        load_default.assert_not_called()
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
     def test_only_literal_loopback_addresses_are_exempt(self):
         for host in ("127.0.0.1", "127.255.255.254", "::1"):
             with self.subTest(host=host):

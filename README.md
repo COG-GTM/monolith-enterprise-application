@@ -162,8 +162,9 @@ without a CA, the checker relies on the dedicated host to protect the local conn
 
 For extra hardening on either endpoint, set `SOURCE_MYSQL_SSL_CA` or
 `TARGET_MYSQL_SSL_CA` to a PEM CA file for MySQL TLS. When set, the checker verifies
-both the server certificate and its identity, even on loopback, so the certificate
-must match the configured host. A CA is optional for literal loopback addresses
+both the server certificate and its identity, even on loopback. The certificate
+must match the configured host and chain to the supplied bundle, not the system
+trust store. A CA is optional for literal loopback addresses
 (`127.0.0.0/8` or `::1`). Other hosts, including `localhost`, require a CA unless their
 `ALLOW_INSECURE` is explicitly set to `1` (unverified connection; not for cutover).
 Grant schema-wide `SELECT` on both databases. Also grant the target account

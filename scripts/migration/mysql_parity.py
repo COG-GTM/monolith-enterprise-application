@@ -4,19 +4,38 @@ import hashlib
 import ipaddress
 import json
 import os
+import ssl
 import struct
 import sys
 import time
 from datetime import datetime, timezone
 
 try:
-    import mysql.connector
-    from mysql.connector import Error, errorcode
+    from mysql.connector import Error, MySQLConnection, errorcode
     from mysql.connector.errors import ReadTimeoutError, WriteTimeoutError
+    from mysql.connector.network import MySQLTCPSocket
 except ImportError:
     CONNECTOR_AVAILABLE = False
 else:
     CONNECTOR_AVAILABLE = True
+
+    class BundleOnlySocket(MySQLTCPSocket):
+        def build_ssl_context(self, ssl_ca=None, **options):
+            if not ssl_ca:
+                return super().build_ssl_context(ssl_ca=ssl_ca, **options)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            try:
+                context.load_verify_locations(cafile=ssl_ca)
+            except OSError as exc:
+                raise ValueError(f"Invalid MySQL CA bundle: {exc}") from exc
+            return context
+
+    class ParityConnection(MySQLConnection):
+        def _get_connection(self):
+            connection = BundleOnlySocket(host=self.server_host, port=self.server_port)
+            connection.set_connection_timeout(self._connection_timeout)
+            return connection
 
 
 EXIT_CODES = {"MATCH": 0, "DRIFT": 1, "LAG_FAILED": 2, "ERROR": 3}
@@ -44,7 +63,7 @@ def connect(prefix):
     if not ca and not is_loopback(host) and os.environ.get(f"{prefix}_ALLOW_INSECURE") != "1":
         raise ValueError(f"{prefix}_SSL_CA is required for a non-loopback host "
                          f"unless {prefix}_ALLOW_INSECURE=1")
-    return mysql.connector.connect(
+    return ParityConnection(
         host=host,
         port=int(os.environ.get(f"{prefix}_PORT", "3306")),
         database=os.environ.get(f"{prefix}_DATABASE", "snowman"),
@@ -54,7 +73,6 @@ def connect(prefix):
         time_zone="+00:00",
         connection_timeout=10,
         read_timeout=60,
-        use_pure=True,
         ssl_ca=ca,
         ssl_verify_cert=bool(ca),
         ssl_verify_identity=bool(ca),
