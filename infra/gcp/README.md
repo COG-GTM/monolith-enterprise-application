@@ -209,7 +209,7 @@ DNS/TLS, app, database and Slack destination are ready:
    configured on the DC API backend while `dc_failback.route_api = false`.
    Rehearse the [reverse-replication safeguards](#reverse-replication-to-dc)
    and [DC failback procedure](#verify-dc-failback-before-shifting-api-traffic)
-   for the staged switch. Follow the [pre-cutover read canary](#before-cutover-to-the-promoted-cloud-sql-instance)
+   for the staged switch. Follow the [signed-in DC user-read canary](#signed-in-dc-user-read-canary)
    with the hardened DC build and the staging `dc_app_iap_audience` output.
    Record passing private HTTPS listener, direct health, and signed-in DC
    reads while DC is read-only and before Cloud Run enters maintenance. If
@@ -652,6 +652,8 @@ state; leave Cloud Run's audience unchanged. Set
 legacy writes; reads still require IAP and owner-or-admin authorization.
 Keep `QUARTZ_ENABLED=false` on the hardened instance until the old
 direct-Jetty listener is retired.
+
+<a id="signed-in-dc-user-read-canary"></a>
 
 Through the verification hostname, sign in as the owner or an allowed admin
 and run `GET /user/{id}`. Require HTTP 200 and the expected row without a
@@ -1200,9 +1202,10 @@ image digests before resuming CI.
    change, repeat these checks before routing. This does not expose
    unauthenticated public `/health` on retained hostnames.
 
-   Through the IAP-protected DC verification hostname, require HTTP 200
-   and the expected user data for `GET /user/USER_ID` both as a permitted
-   signed-in browser user and separately as an authorized service caller.
+   Through the IAP-protected DC verification hostname, repeat the
+   [signed-in DC user-read canary](#signed-in-dc-user-read-canary) as a
+   permitted browser user. Separately, require HTTP 200 and the expected
+   user data for `GET /user/USER_ID` as an authorized service caller.
    For the service call, use a Google-signed OIDC ID token including the
    caller's email with `iap_programmatic_client_id` as its audience.
    Do not follow redirects; verify the request reached the DC app, not just
