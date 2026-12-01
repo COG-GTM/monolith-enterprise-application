@@ -2490,6 +2490,19 @@ when the restore or maintenance checks finish. Record the restore point,
 evidence that DC was ahead, the start and end times, and the normal-traffic
 checks. More than one hour fails the RTO and blocks production cutover.
 
+Before production cutover, run a separate timed staging drill of
+[Cloud Run-only PITR](#recover-when-dc-cannot-serve-health) with the
+read-only DC health listener unavailable. Keep both public routes on
+Cloud Run and leave private tag access disabled. Record that primary
+`GET /health` reports `UP` for the exact pinned maintenance revision
+and then for the pinned recovery revision while the priority-0 forced
+deny is still live; also record the signed primary API's HTTP 502
+under that deny. Start at the simulated outage and stop only after the
+primary-host canaries and `LATEST` handoff pass and Cloud Run serves
+normal traffic. Record the start and end times and the route, revision,
+and fence evidence. The same one-hour RTO applies: missing evidence
+or more than one hour blocks production cutover.
+
 Promoting DC without the completed audit is outside this
 runbook and requires an explicit decision by the owner. There is no
 unaudited promotion procedure here.
