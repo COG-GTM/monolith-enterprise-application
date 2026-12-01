@@ -847,9 +847,17 @@ origin, targeting the approved IAP endpoint. Leave the browser-generated
 before the write handler. A 403 or a canary that needs a different origin
 or a modified header blocks that writer's verification. Headerless CLI
 canaries (omit `Sec-Fetch-Site`) cover only programmatic writers.
-If an approved browser uses a separate origin or the public authority is
-rewritten, set `ALLOWED_WRITE_ORIGINS` to the required comma-separated exact
-HTTPS origins, without paths.
+For an older browser or programmatic client that sends `Origin` or
+`Referer` without `Sec-Fetch-Site`, add only the required trusted origins.
+On Cloud Run, set `allowed_write_origins` in Terraform to a list of exact
+`https://host[:port]` origins without paths, queries, fragments, or userinfo
+(for example, `["https://writer.example.org:8443"]`). Terraform sets the
+comma-separated `ALLOWED_WRITE_ORIGINS` on the app revision, including in
+maintenance and recovery; an empty list omits the variable. Never set it
+by hand on Cloud Run. For a DC deployment, set the equivalent comma-separated
+value in the hardened service configuration only if needed. This setting
+does not permit separate-origin browser writes marked `same-site` or
+`cross-site` by `Sec-Fetch-Site`.
 
 Before retirement, inventory every direct caller and route on the old
 listener, including `/client`, `/project`, `/employee`, `/user`,
@@ -1565,6 +1573,9 @@ using the operator's job-scoped permissions.
    verified IAP `sub` of approved cross-user delete writers to
    `iap_admin_subjects`; Terraform sets `IAP_ADMIN_SUBJECTS`. Do not grant
    admin just to perform owner-only writes or set the env var out of band.
+   Configure any required `allowed_write_origins` in Terraform before
+   staging the cutover revision. Never set `ALLOWED_WRITE_ORIGINS` with
+   `gcloud` or the console.
    Cache-clear is limited to subjects that already need user admin; a
    separate cache-admin list is out of scope.
    Only after all these gates pass, attest
@@ -1765,10 +1776,12 @@ using the operator's job-scoped permissions.
 
    Before submitting DNS, require **each production employee reader** to
    use its own production credential for a signed `GET /employee/{id}`
-   through the **primary IAP backend on the new load balancer**. Keep DNS
-   unchanged and the primary `cutover_api_read_only` write deny active.
-   Use the existing pinned probe pattern, with the reader's production IAP
-   credential and employee ID. Use Bash and curl to read the
+   through the **primary API hostname pinned to the production load
+   balancer IP**. Keep DNS unchanged and the primary
+   `cutover_api_read_only` write deny active. Set `PRIMARY_HOST` to the
+   final primary API hostname and `LB_IP` to `terraform output -raw
+   load_balancer_ip` from the production foundation. Use the reader's
+   production IAP credential and employee ID. Use Bash and curl to read the
    Authorization header from stdin without putting the token in curl's
    process arguments:
 
@@ -1785,8 +1798,10 @@ using the operator's job-scoped permissions.
 
    Require trusted TLS, HTTP 200 without redirects, and the expected
    authorized employee record. A failed or missing reader check blocks
-   DNS. Do not use pre-DNS or the DC verification hostname, or add these
-   readers to the write-canary allowlist.
+   DNS cutover and legacy listener retirement. Post-DNS checks and the
+   `/user` canary do not substitute for this gate. Do not use the DC
+   verification hostname or grant ordinary readers access to the
+   canary-only pre-DNS backend.
 
    Submit the prepared production DNS change as soon as all required
    post-promotion gates and programmatic writer canaries pass. Do not schedule
@@ -1849,6 +1864,8 @@ using the operator's job-scoped permissions.
    requests drain, delete it, and confirm it is absent and no longer
    running. Keep routine writes and CI paused until these checks pass.
    Keep the primary write deny in place through the preceding checks.
+   Verify the serving revision has the reviewed Terraform-managed
+   `ALLOWED_WRITE_ORIGINS` value, or omits it if the list is empty.
    From each browser writer's real origin, use the actual browser and
    production identity on the final primary hostname, without changing
    `Sec-Fetch-Site`. Verify an authorized read and require a disposable
