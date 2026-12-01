@@ -458,7 +458,7 @@ all Cloud Run services. Do not grant organization policy access to CI.
    inputs without storing new passwords in Terraform state.
    After the restart and connector check, install and verify #86's
    system-schema filter on the stopped reverse channel before starting it.
-   Use the [replication commands for the DC MySQL version](../../README.md#clustering).
+   Use the [replication commands for the DC MySQL version](../../README.md#mysql-replication-commands-by-version).
    Reapply and verify the filter before starting the channel after any DC MySQL
    restart. Start the reverse channel from
    the verified Cloud SQL GTID set. The DC replica must trust the shared

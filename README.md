@@ -573,6 +573,8 @@ after startup:
 | 8.0.24–8.0.25 | `skip-slave-start` | Require `SHOW GLOBAL VARIABLES LIKE 'skip_slave_start';` to return `ON` (or `SELECT @@skip_slave_start;` to return `1`). |
 | 8.0.26 and later | `skip_replica_start=ON` | Require `SHOW GLOBAL VARIABLES LIKE 'skip_replica_start';` to return `ON`. |
 
+<a id="mysql-replication-commands-by-version"></a>
+
 Configure the channel at the verified Cloud SQL GTID or binlog position
 without skipping or replaying writes. Use the commands for the DC MySQL
 version:
