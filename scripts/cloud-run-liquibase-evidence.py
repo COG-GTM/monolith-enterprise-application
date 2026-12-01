@@ -1,0 +1,64 @@
+import json
+import re
+import sys
+
+
+def execution_id(name, job, numeric_job):
+    if isinstance(name, str):
+        for resource in (job, numeric_job):
+            prefix = resource + "/executions/"
+            if name.startswith(prefix) and re.fullmatch(r"[a-z0-9-]+", name[len(prefix):]):
+                return name[len(prefix):]
+    raise ValueError("Execution name must identify the expected Liquibase job, region, and project")
+
+
+def timestamp(value):
+    if isinstance(value, str):
+        match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z", value)
+        if match:
+            return match[1], (match[2] or "").ljust(9, "0")
+    raise ValueError("Missing or invalid Cloud Run timestamp")
+
+
+def verify_execution(requested, job, numeric_job, image, published, response, live_job):
+    requested_id = execution_id(requested, job, numeric_job)
+    if execution_id(response["name"], job, numeric_job) != requested_id:
+        raise ValueError("Cloud Run returned a different execution")
+    if live_job["name"] not in (job, numeric_job):
+        raise ValueError("Cloud Run returned a different job")
+    latest = live_job["latestCreatedExecution"]["name"]
+    # This field can be an execution ID; it is nested in the verified job.
+    latest_id = latest if re.fullmatch(r"[a-z0-9-]+", latest) else execution_id(latest, job, numeric_job)
+    if latest_id != requested_id:
+        raise ValueError("The supplied execution is not the latest on the expected job")
+    if timestamp(live_job["updateTime"]) != timestamp(published):
+        raise ValueError("The Liquibase job changed after publication")
+    if any(timestamp(response[field]) <= timestamp(published) for field in ("createTime", "startTime")):
+        raise ValueError("The execution did not start after publication")
+    if (
+        timestamp(response["completionTime"]) < timestamp(response["startTime"])
+        or response["taskCount"] != 1
+        or response["succeededCount"] != 1
+        or [condition["state"] for condition in response["conditions"]
+            if condition["type"] == "Completed"] != ["CONDITION_SUCCEEDED"]
+    ):
+        raise ValueError("The exact Liquibase execution did not succeed")
+    if [container["image"] for container in response["template"]["containers"]] != [image]:
+        raise ValueError("The execution image differs from the published Liquibase digest")
+    return response["name"]
+
+
+if __name__ == "__main__":
+    try:
+        action, requested, job, numeric_job, *args = sys.argv[1:]
+        if action == "id" and not args:
+            print(execution_id(requested, job, numeric_job))
+        elif action == "verify":
+            image, published, execution_file, job_file = args
+            with open(execution_file, encoding="utf-8") as execution, open(job_file, encoding="utf-8") as live_job:
+                print(verify_execution(requested, job, numeric_job, image, published,
+                                       json.load(execution), json.load(live_job)))
+        else:
+            raise ValueError("Unknown Liquibase evidence operation")
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        sys.exit(f"Liquibase evidence rejected: {error}")

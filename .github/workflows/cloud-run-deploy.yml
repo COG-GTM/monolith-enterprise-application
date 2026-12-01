@@ -6,11 +6,11 @@ on:
       target:
         type: string
         required: true
-      staging_app_digest:
+      staging_release_run:
         type: string
-      staging_liquibase_digest:
+      liquibase_publication_run:
         type: string
-      staging_health_verified_digest:
+      liquibase_execution:
         type: string
       first_cutover:
         type: boolean
@@ -30,13 +30,6 @@ on:
       update_dc_return:
         type: boolean
         default: false
-    outputs:
-      app_digest:
-        value: ${{ jobs.deploy.outputs.app_digest }}
-      liquibase_digest:
-        value: ${{ jobs.deploy.outputs.liquibase_digest }}
-      health_verified_digest:
-        value: ${{ jobs.deploy.outputs.health_verified_digest }}
 
 jobs:
   deploy:
@@ -44,10 +37,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ inputs.target }}
-    outputs:
-      app_digest: ${{ steps.publish.outputs.app_digest }}
-      liquibase_digest: ${{ steps.publish.outputs.liquibase_digest }}
-      health_verified_digest: ${{ steps.staging_health_evidence.outputs.digest }}
     concurrency:
       group: cloud-run-${{ inputs.target }}
       queue: max
@@ -74,6 +63,9 @@ jobs:
       UPDATE_DC_RETURN: ${{ inputs.update_dc_return }}
       FIRST_CUTOVER: ${{ inputs.first_cutover }}
       STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
+      LIQUIBASE_EXECUTION: ${{ inputs.liquibase_execution }}
+      LIQUIBASE_PUBLICATION_RUN: ${{ inputs.liquibase_publication_run }}
+      STAGING_RELEASE_RUN: ${{ inputs.staging_release_run }}
     steps:
       - name: Audit release approval variable scopes
         shell: bash
@@ -225,7 +217,7 @@ jobs:
           [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
             { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
         id: images
         continue-on-error: true
         with:
@@ -236,7 +228,7 @@ jobs:
           echo "::error::Could not download the release images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
           exit 1
       - run: docker load --input snowman-images.tar.gz
-        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         if: "!inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
         with:
@@ -322,13 +314,14 @@ jobs:
             exit 0
           fi
           job_url="$run_url/jobs/$LIQUIBASE_JOB"
-          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
-            { echo "::error::Cannot verify Liquibase job permissions, including run.executions.list from the job-scoped snowmanCiLiquibaseDeployer grant."; exit 1; }
+          job_permissions=$(google_api --json '{"permissions":["run.jobs.get","run.jobs.update","run.jobs.run","run.jobs.runWithOverrides","run.operations.get","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions") ||
+            { echo "::error::Cannot verify Liquibase job permissions."; exit 1; }
           jq -e '(.permissions // []) | index("run.executions.list") != null' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::Missing run.executions.list on the Liquibase job. Verify the job-scoped Terraform binding for snowmanCiLiquibaseDeployer."; exit 1; }
+            { echo "::error::Missing run.executions.list on the Liquibase job. Verify the job-scoped execution-reader grant."; exit 1; }
           jq --exit-status '(.permissions // []) as $granted |
-              (["run.jobs.get","run.jobs.update","run.jobs.run","run.operations.get","run.executions.get"] - $granted | length) == 0' <<< "$job_permissions" > /dev/null ||
-            { echo "::error::Could not verify snowmanCiLiquibaseDeployer grants on the Liquibase job."; exit 1; }
+              (["run.jobs.get","run.jobs.update","run.operations.get","run.executions.get"] - $granted | length) == 0 and
+              all($granted[]; . != "run.jobs.run" and . != "run.jobs.runWithOverrides")' <<< "$job_permissions" > /dev/null ||
+            { echo "::error::CI needs the Liquibase publisher and execution-reader grants, but must not be able to execute Liquibase."; exit 1; }
           job=$(google_api "$job_url")
           jq -e '.template.template.containers[0]' <<< "$job" |
             jq -e --arg connection "$connection" --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
@@ -694,14 +687,31 @@ jobs:
             echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
             exit 1
           fi
+      - name: Load the exact-commit staging health evidence
+        if: inputs.target == 'production' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        id: staging_evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          evidence=$(mktemp -d)
+          bash scripts/cloud-run-download-evidence.sh "$STAGING_RELEASE_RUN" snowman-staging-evidence "$evidence"
+          jq -ers '
+            def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
+            select(length == 1) | .[0] | select(.app_digest == .health_verified_digest) |
+            [("app_digest=" + (.app_digest | digest)),
+             ("liquibase_digest=" + (.liquibase_digest | digest)),
+             ("health_verified_digest=" + (.health_verified_digest | digest))] |
+             select(length == 3) | join("\n")
+          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT"
       - name: Push the release images to Artifact Registry
         id: publish
-        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          STAGING_APP_DIGEST: ${{ inputs.staging_app_digest }}
-          STAGING_LIQUIBASE_DIGEST: ${{ inputs.staging_liquibase_digest }}
+          STAGING_APP_DIGEST: ${{ steps.staging_evidence.outputs.app_digest }}
+          STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
         run: |
           set +x
           gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
@@ -752,13 +762,40 @@ jobs:
             printf '%s_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
             printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
           done
-      - name: Require same-run staging health evidence for first cutover
-        if: inputs.target == 'production' && inputs.first_cutover
+      - name: Load the successful Liquibase publication record
+        if: inputs.liquibase_execution != ''
+        id: publication_evidence
         shell: bash
         env:
-          RELEASE_IMAGE: ${{ steps.publish.outputs.app }}
-          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
-          STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
+          GH_TOKEN: ${{ github.token }}
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+        run: |
+          evidence=$(mktemp -d)
+          bash scripts/cloud-run-download-evidence.sh "$LIQUIBASE_PUBLICATION_RUN" "snowman-$TARGET-publication" "$evidence"
+          jq -ers --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
+            --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg repo "$ARTIFACT_REGISTRY_REPOSITORY" \
+            --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" --arg return_update "$UPDATE_DC_RETURN" \
+            --arg staging "$STAGING_RELEASE_RUN" '
+              def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
+              select(length == 1) | .[0] |
+              select(.target == $target and .project == $project and .project_number == $number and
+                .region == $region and .job == $job and .first_cutover == $cutover and
+                .staging_bootstrap == $bootstrap and .return_update == $return_update and .staging_run == $staging) |
+              (.liquibase_digest | digest) as $liquibase |
+              (.published | strings | select(test("^[0-9TZ:.\\-]+\\z"))) as $published |
+              (if $return_update == "true" then "" else (.app_digest | digest) end) as $app |
+              ["app_digest=" + $app, "app=" + $repo + "/snowman@" + $app,
+               "liquibase=" + $repo + "/snowman-liquibase@" + $liquibase,
+               "liquibase_digest=" + $liquibase, "published=" + $published] | join("\n")
+            ' "$evidence/publication.json" >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Publication evidence is missing or does not match the selected target and release mode."; exit 1; }
+      - name: Require same-run staging health evidence for first cutover
+        if: inputs.target == 'production' && inputs.first_cutover && inputs.liquibase_execution != ''
+        shell: bash
+        env:
+          RELEASE_IMAGE: ${{ steps.publication_evidence.outputs.app }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           if [[ ! "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
@@ -775,12 +812,16 @@ jobs:
               (.status.imageDigest | split("@") | last) == $digest
             ' > /dev/null ||
             { echo "::error::The attested production maintenance revision must already use the same-run staging-verified digest. Keep writes frozen and stop the cutover."; exit 1; }
-      - name: Run the Liquibase job before deploying the app
+      - name: Publish or verify the Liquibase release
+        id: liquibase
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          LIQUIBASE_IMAGE: ${{ steps.publish.outputs.liquibase }}
+          LIQUIBASE_IMAGE: ${{ steps.publication_evidence.outputs.liquibase || steps.publish.outputs.liquibase }}
+          APP_DIGEST: ${{ steps.publish.outputs.app_digest }}
+          PUBLISHED: ${{ steps.publication_evidence.outputs.published }}
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
         run: |
           if [[ "${LIQUIBASE_GUARD_STAGING_VERIFIED:-}" != true ]]; then
             echo "::error::Liquibase is disabled until LIQUIBASE_GUARD_STAGING_VERIFIED=true is recorded in the protected environment." >&2
@@ -856,38 +897,40 @@ jobs:
               echo "::error::Liquibase's Terraform task timeout must fit inside the remaining deployment lock with a ${reserve}s rollout reserve. Shorten liquibase_task_timeout_seconds." >&2
               return 1
             fi
-            job_etag=$(jq -er '.etag | strings | select(length > 0)' <<< "$job") ||
-              { echo "::error::The checked Liquibase job has no etag; refusing to run it." >&2; return 1; }
-            migration_deadline=$(( $(date +%s) + remaining ))
+            checked_job="$job"
           }
-          require_migration_slot ""
-          gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" \
-            "${target[@]}" --quiet
-          require_migration_slot "$LIQUIBASE_IMAGE"
-          operation=$(run_api --json "$(jq -nc --arg etag "$job_etag" '{etag:$etag}')" "$job_url:run" |
-            jq -er --arg region "$GCP_REGION" '
-              select(.error == null) | .name | strings |
-              select(test("^projects/[a-z0-9-]+/locations/" + $region + "/operations/[a-zA-Z0-9_-]+$"))
-            ') || { echo "::error::Liquibase did not start with the checked job etag; stop and reverify the job without retrying unconditionally." >&2; exit 1; }
-          while (( $(date +%s) < migration_deadline )); do
-            receipt=$(run_api "https://run.googleapis.com/v2/$operation")
-            if jq -e '.done == true' <<< "$receipt" > /dev/null; then
-              execution=$(jq -er --arg operation "$operation" --arg prefix "${job_url#https://run.googleapis.com/v2/}/executions/" '
-                select(.name == $operation and .error == null and
-                  .response.taskCount == 1 and .response.succeededCount == 1 and
-                  any(.response.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")) |
-                .response.name | strings | select(startswith($prefix)) |
-                select(ltrimstr($prefix) | test("^[a-z0-9-]+$"))
-              ' <<< "$receipt") ||
-                { echo "::error::The exact Liquibase execution did not succeed." >&2; exit 1; }
-              break
-            fi
-            sleep 5
-          done
-          if (( $(date +%s) >= migration_deadline )); then
-            echo "::error::Liquibase did not complete within the deployment budget; verify its execution before retrying." >&2
-            exit 1
+          if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
+            require_migration_slot ""
+            previous_update=$(jq -er '.updateTime | strings | select(length > 0)' <<< "$checked_job")
+            gcloud run jobs update "$LIQUIBASE_JOB" --image "$LIQUIBASE_IMAGE" "${target[@]}" --quiet
+            require_migration_slot "$LIQUIBASE_IMAGE"
+            published=$(jq -er '.updateTime | strings | select(test("^[0-9TZ:.\\-]+\\z"))' <<< "$checked_job")
+            [[ "$published" != "$previous_update" ]] ||
+              { echo "::error::The Liquibase job did not report a new publication timestamp." >&2; exit 1; }
+            jq -n --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
+              --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg published "$published" \
+              --arg digest "${LIQUIBASE_IMAGE##*@}" --arg app "$APP_DIGEST" \
+              --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" \
+              --arg return_update "$UPDATE_DC_RETURN" --arg staging "$STAGING_RELEASE_RUN" \
+              '{target:$target, project:$project, project_number:$number, region:$region, job:$job, published:$published,
+                liquibase_digest:$digest, app_digest:$app, first_cutover:$cutover, staging_bootstrap:$bootstrap,
+                return_update:$return_update, staging_run:$staging}' > "$RUNNER_TEMP/publication.json"
+            printf 'Liquibase published for %s: %s at %s (run %s).\n' \
+              "$TARGET" "$LIQUIBASE_IMAGE" "$published" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Next: the named operator runs the guarded executor outside CI, then dispatches resume with this run ID and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          job_resource="${job_url#https://run.googleapis.com/v2/}"
+          numeric_job="projects/$GCP_PROJECT_NUMBER/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          evidence=(python3 scripts/cloud-run-liquibase-evidence.py)
+          id=$("${evidence[@]}" id "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job")
+          receipt=$(mktemp)
+          live=$(mktemp)
+          run_api "$job_url/executions/$id" > "$receipt"
+          require_migration_slot "$LIQUIBASE_IMAGE"
+          printf '%s\n' "$checked_job" > "$live"
+          execution=$("${evidence[@]}" verify "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job" \
+            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$live")
           if [[ "$TARGET" == staging && "${UPDATE_DC_RETURN:-}" != true ]]; then
             printf 'Staging Liquibase update execution: `%s`\nImage: `%s`\n' \
               "$execution" "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
@@ -898,12 +941,20 @@ jobs:
             printf 'Approved return Liquibase update succeeded for `%s` on `%s`. Verify repeatable changeset 008 in the execution logs before continuing.\n' \
               "$LIQUIBASE_IMAGE" "$CLOUD_SQL_INSTANCE_NAME" >> "$GITHUB_STEP_SUMMARY"
           fi
+          printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        with:
+          name: snowman-${{ inputs.target }}-publication
+          path: ${{ runner.temp }}/publication.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Update the existing Cloud Run service
         id: release
-        if: "!inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.update_dc_return && inputs.verify_dc_return_digest == '' && (inputs.prepare_dc_return || steps.liquibase.outputs.verified == 'true')"
         shell: bash
         env:
-          APP_IMAGE: ${{ steps.publish.outputs.app }}
+          APP_IMAGE: ${{ steps.publication_evidence.outputs.app }}
         run: |
           tag=()
           if [[ "$PREPARE_DC_RETURN" == true ]]; then
@@ -945,11 +996,11 @@ jobs:
             { echo "::error::Cloud Run ingress is not internal-and-cloud-load-balancing after update; refusing to route traffic."; exit 1; }
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - name: Verify first cutover revision remains in maintenance
-        if: inputs.first_cutover || inputs.staging_bootstrap
+        if: (inputs.first_cutover || inputs.staging_bootstrap) && steps.liquibase.outputs.verified == 'true'
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
-          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
           MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
@@ -1083,7 +1134,7 @@ jobs:
           echo "::error::The in-VPC execution did not reach terminal status in time. Keep maintenance pinned and confirm that execution is no longer running before any fresh verification."
           exit 1
       - name: Route traffic to the release revision
-        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -1103,7 +1154,7 @@ jobs:
               ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
             ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
       - name: Verify serving staging revision is out of maintenance
-        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -1116,7 +1167,7 @@ jobs:
             ' > /dev/null ||
             { echo "::error::Serving staging revision $RELEASE_REVISION must explicitly set MAINTENANCE_MODE=false before smoke testing."; exit 1; }
       - name: Smoke-test the load balancer health route
-        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -1141,7 +1192,7 @@ jobs:
           echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
           exit 1
       - name: Restore latest-revision routing after a healthy release
-        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
@@ -1175,11 +1226,12 @@ jobs:
           fi
       - name: Record verified staging health digest
         id: staging_health_evidence
-        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'
         shell: bash
         env:
           RELEASE_REVISION: ${{ steps.release.outputs.revision }}
-          RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
+          LIQUIBASE_DIGEST: ${{ steps.publication_evidence.outputs.liquibase_digest }}
         run: |
           gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
             jq -es --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
@@ -1189,5 +1241,14 @@ jobs:
             ' > /dev/null ||
             { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
           printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
+          jq -n --arg app "$RELEASE_DIGEST" --arg liquibase "$LIQUIBASE_DIGEST" \
+            '{app_digest:$app, liquibase_digest:$liquibase, health_verified_digest:$app}' > "$RUNNER_TEMP/staging.json"
           printf 'Staging health: HTTP 200 / UP on serving revision `%s` at digest `%s`.\n' \
             "$RELEASE_REVISION" "$RELEASE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.staging_health_evidence.outputs.digest != ''
+        with:
+          name: snowman-staging-evidence
+          path: ${{ runner.temp }}/staging.json
+          retention-days: 30
+          if-no-files-found: error

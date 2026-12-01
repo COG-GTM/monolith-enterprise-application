@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       promote_to_production:
-        description: Promote this master commit to production after staging passes
+        description: Target production instead of staging
         type: boolean
         default: false
       first_cutover:
@@ -34,6 +34,18 @@ on:
         description: Run only the approved Liquibase update under the DC return fences
         type: boolean
         default: false
+      liquibase_publication_run:
+        description: Successful digest-publication run ID (required with execution to resume)
+        type: string
+        default: ''
+      liquibase_execution:
+        description: Full resource name of the operator's successful Liquibase execution
+        type: string
+        default: ''
+      staging_release_run:
+        description: Successful staging rollout run ID for production publication and resume
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -56,7 +68,23 @@ jobs:
           PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}
           VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
           UPDATE_DC_RETURN: ${{ inputs.update_dc_return }}
+          LIQUIBASE_PUBLICATION_RUN: ${{ inputs.liquibase_publication_run }}
+          LIQUIBASE_EXECUTION: ${{ inputs.liquibase_execution }}
+          STAGING_RELEASE_RUN: ${{ inputs.staging_release_run }}
         run: |
+          if [[ -n "${LIQUIBASE_PUBLICATION_RUN:-}${LIQUIBASE_EXECUTION:-}" ]]; then
+            [[ "$LIQUIBASE_PUBLICATION_RUN" =~ ^[1-9][0-9]*$ && -n "$LIQUIBASE_EXECUTION" &&
+              "$PREPARE_DC_RETURN" != true && -z "$VERIFY_DC_RETURN_DIGEST" ]] ||
+              { echo "::error::Provide both the publication run ID and the execution for a Liquibase resume."; exit 1; }
+          fi
+          if [[ "$PROMOTE_TO_PRODUCTION" == true && "$PREPARE_DC_RETURN" != true &&
+            -z "$VERIFY_DC_RETURN_DIGEST" && "${UPDATE_DC_RETURN:-}" != true ]]; then
+            [[ "${STAGING_RELEASE_RUN:-}" =~ ^[1-9][0-9]*$ ]] ||
+              { echo "::error::Production requires the successful staging release run ID."; exit 1; }
+          elif [[ -n "${STAGING_RELEASE_RUN:-}" ]]; then
+            echo "::error::staging_release_run is only for production app releases."
+            exit 1
+          fi
           if [[ "$FIRST_CUTOVER" == true && "$PROMOTE_TO_PRODUCTION" != true ]]; then
             echo "::error::first_cutover requires promote_to_production."
             exit 1
@@ -81,7 +109,7 @@ jobs:
             exit 1
           fi
           if [[ "$PROMOTE_TO_PRODUCTION" == true || "$STAGING_BOOTSTRAP" == true || "$PREPARE_DC_RETURN" == true ||
-            -n "$VERIFY_DC_RETURN_DIGEST" || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            -n "$VERIFY_DC_RETURN_DIGEST" || "${UPDATE_DC_RETURN:-}" == true || -n "${LIQUIBASE_EXECUTION:-}" ]]; then
             if [[ "$GITHUB_REF" != refs/heads/master || "${ENABLE_GCP_DEPLOY,,}" != true ]]; then
               echo "::error::Dispatch deployment from master with ENABLE_GCP_DEPLOY=true."
               exit 1
@@ -225,11 +253,10 @@ jobs:
   staging:
     if: |
       github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true' &&
-      (github.event_name != 'workflow_dispatch' || !inputs.first_cutover || inputs.promote_to_production) &&
-      !(github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
-        (inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' || inputs.update_dc_return))
+      !inputs.promote_to_production
     needs: [test, smoke]
     permissions:
+      actions: read
       contents: read
       id-token: write
     uses: ./.github/workflows/cloud-run-deploy.yml
@@ -240,15 +267,15 @@ jobs:
       prepare_dc_return_digest: ${{ !inputs.promote_to_production && inputs.prepare_dc_return_digest || '' }}
       verify_dc_return_digest: ${{ !inputs.promote_to_production && inputs.verify_dc_return_digest || '' }}
       update_dc_return: ${{ github.event_name == 'workflow_dispatch' && inputs.update_dc_return && !inputs.promote_to_production }}
+      liquibase_publication_run: ${{ inputs.liquibase_publication_run || '' }}
+      liquibase_execution: ${{ inputs.liquibase_execution || '' }}
 
   production:
     if: |
-      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_to_production &&
-      ((!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && !inputs.update_dc_return && needs.staging.result == 'success') ||
-       ((inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' || inputs.update_dc_return) &&
-        needs.test.result == 'success' && needs.smoke.result == 'success'))
-    needs: [staging, test, smoke]
+      github.event_name == 'workflow_dispatch' && inputs.promote_to_production
+    needs: [test, smoke]
     permissions:
+      actions: read
       contents: read
       id-token: write
     uses: ./.github/workflows/cloud-run-deploy.yml
@@ -259,6 +286,6 @@ jobs:
       prepare_dc_return_digest: ${{ inputs.prepare_dc_return_digest }}
       verify_dc_return_digest: ${{ inputs.verify_dc_return_digest }}
       update_dc_return: ${{ inputs.update_dc_return }}
-      staging_app_digest: ${{ needs.staging.outputs.app_digest }}
-      staging_liquibase_digest: ${{ needs.staging.outputs.liquibase_digest }}
-      staging_health_verified_digest: ${{ needs.staging.outputs.health_verified_digest }}
+      staging_release_run: ${{ inputs.staging_release_run }}
+      liquibase_publication_run: ${{ inputs.liquibase_publication_run }}
+      liquibase_execution: ${{ inputs.liquibase_execution }}
