@@ -54,6 +54,7 @@ override_resource {
 }
 
 variables {
+  deployment_environment      = "staging"
   project_id                  = "snowman-test"
   app_image                   = "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}"
   liquibase_image             = "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}"
@@ -1319,6 +1320,67 @@ run "reject_reverse_replication_attestation_without_instance" {
   }
 
   expect_failures = [var.cutover_reverse_replication_verified]
+}
+
+run "reject_production_attestation_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment                    = "production"
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
+    cutover_reverse_replication_verified      = true
+    cutover_reverse_replication_instance_name = "snowman-mysql"
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_targeted_production_fence_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment   = "production"
+    api_rate_limit           = { count = 1200, interval_sec = 60 }
+    cloud_sql_failback_fence = true
+    notification_channels    = [" "]
+  }
+
+  plan_options {
+    target = [google_project_iam_member.cloud_sql]
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "allow_production_cutover_fence_with_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment = "production"
+    api_rate_limit         = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only  = true
+    notification_channels  = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.health_uptime.notification_channels == var.notification_channels
+    error_message = "The production health uptime alert must use the configured on-call channels."
+  }
+}
+
+run "allow_nonproduction_fence_without_paging_channels" {
+  command = plan
+
+  variables {
+    deployment_environment = "local"
+    api_rate_limit         = { count = 1200, interval_sec = 60 }
+    cutover_api_read_only  = true
+  }
+
+  assert {
+    condition     = length(google_monitoring_alert_policy.health_uptime.notification_channels) == 0
+    error_message = "Nonproduction can leave paging channels empty."
+  }
 }
 
 run "reject_cutover_attestation_without_api_throttle" {

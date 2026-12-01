@@ -3,6 +3,18 @@ variable "project_id" {
   type        = string
 }
 
+variable "deployment_environment" {
+  description = "Environment for production cutover safeguards. Set staging or local only in the corresponding non-production project."
+  type        = string
+  default     = "production"
+  nullable    = false
+
+  validation {
+    condition     = contains(["production", "staging", "local"], var.deployment_environment)
+    error_message = "Set deployment_environment to production, staging, or local."
+  }
+}
+
 variable "region" {
   description = "Region for the VPC subnets, artifacts, database, and Cloud Run workloads."
   type        = string
@@ -166,6 +178,14 @@ variable "cutover_api_read_only" {
   nullable    = false
 }
 
+locals {
+  api_cutover_controls_enabled = (
+    var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
+    var.return_api_read_only || var.forced_failback_fence ||
+    var.cloud_sql_failback_fence || try(var.dc_failback.route_api, false)
+  )
+}
+
 variable "api_rate_limit" {
   description = "Optional Cloud Armor API throttle per source IP, sized from staging traffic. Null disables it."
   type = object({
@@ -185,12 +205,16 @@ variable "api_rate_limit" {
   }
 
   validation {
-    condition = var.api_rate_limit != null || !(
-      var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
-      var.return_api_read_only || var.forced_failback_fence ||
-      var.cloud_sql_failback_fence || try(var.dc_failback.route_api, false)
-    )
+    condition     = var.api_rate_limit != null || !local.api_cutover_controls_enabled
     error_message = "Configure and verify the environment's API rate limit before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
+  }
+
+  validation {
+    condition = var.deployment_environment != "production" || !local.api_cutover_controls_enabled || (
+      length(var.notification_channels) > 0 &&
+      alltrue([for channel in var.notification_channels : try(trimspace(channel) != "", false)])
+    )
+    error_message = "Configure production on-call notification channels before attesting cutover readiness, applying a cutover, failback or return fence, or routing the API to DC."
   }
 }
 
@@ -485,9 +509,10 @@ variable "primary_cutover_certificate_name" {
 }
 
 variable "notification_channels" {
-  description = "Cloud Monitoring notification channel resource names for the Snowman API backend alert."
+  description = "Cloud Monitoring notification channel resource names for Snowman uptime and API backend alerts."
   type        = list(string)
   default     = []
+  nullable    = false
 }
 
 variable "app_backend_5xx_ratio_threshold" {

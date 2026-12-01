@@ -151,6 +151,19 @@ configured threshold in either environment. It cannot verify staging traffic or 
 freeze; the operator must verify the evidence and live policies before
 pausing writers.
 
+## Production paging preflight
+
+Use `deployment_environment = "production"` (the default) in production.
+Before the production write freeze, configure a non-empty
+`notification_channels` list with the on-call Cloud Monitoring channel
+resource names. Verify the live Snowman HTTPS health uptime policy is
+enabled, lists those channels, and can page the on-call team. Do not
+freeze writes if this check fails. Terraform rejects cutover attestation,
+cutover, failback or return fences, and API routing to DC in production
+without channels. Staging and local plans may leave the list empty if
+their tfvars set `deployment_environment` to `"staging"` or `"local"`,
+respectively; never use those values to bypass the production gate.
+
 ## Before a future staging deployment
 
 - Supply the existing billed `project_id`, `region` (defaults to `us-central1`),
@@ -787,7 +800,8 @@ Before the production freeze, complete the
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
 for the approved Liquibase digest, and pass the
-[API rate-limit preflight](#api-rate-limit-preflight). Do not freeze writes
+[API rate-limit preflight](#api-rate-limit-preflight) and
+[production paging preflight](#production-paging-preflight). Do not freeze writes
 if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
