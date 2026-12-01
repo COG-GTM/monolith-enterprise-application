@@ -143,8 +143,11 @@ mvn liquibase:rollback -Dliquibase.rollbackCount=1
 
 ### Runtime configuration
 
-Apply Liquibase before starting the app; startup requires the existing schema and the
-MySQL Quartz tables. The app uses environment variables with these local development defaults:
+Use MySQL 8.0.17 or later, including current Cloud SQL for MySQL 8.0 versions.
+The IAP subject column uses `utf8mb4_0900_bin` so comparisons are case-sensitive
+and do not ignore trailing spaces. Apply Liquibase before starting the app;
+startup requires the existing schema and MySQL Quartz tables. The app uses
+environment variables with these local development defaults:
 
 | Environment variable | Default |
 | --- | --- |
