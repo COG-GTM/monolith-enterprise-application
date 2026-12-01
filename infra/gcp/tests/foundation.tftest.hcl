@@ -44,11 +44,13 @@ run "exclude_request_logs_with_password_query" {
       trimspace(google_logging_project_exclusion.password_query_requests.filter) == trimspace(<<-EOT
         (resource.type="http_load_balancer" OR
          (resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests")))
+        AND httpRequest.status >= 400
+        AND httpRequest.status < 500
         AND httpRequest.requestUrl =~ "${local.password_query_url_pattern}"
       EOT
       )
     )
-    error_message = "Exclude matching load-balancer and Cloud Run request logs from the project's default sink."
+    error_message = "Exclude only matching 4xx load-balancer and Cloud Run request logs from the project's default sink."
   }
 
   assert {
@@ -59,6 +61,7 @@ run "exclude_request_logs_with_password_query" {
         "https://snowman.example.org/user/1?id=1;%50a%73s%77%6Fr%64=example",
         "https://snowman.example.org/user/1?%70%61%73%73%77%6f%72%64",
         "https://snowman.example.org/user/1?pa%C5%BFsword&other=value",
+        "https://snowman.example.org/projects?password=",
       ] : can(regex(local.password_query_url_pattern, url))
       ]) && alltrue([
       for url in [
@@ -71,6 +74,48 @@ run "exclude_request_logs_with_password_query" {
     ])
     error_message = "Match the password key including encoded and bare forms, but not a path, fragment, value, or a different key."
   }
+}
+
+run "programmatic_iap_is_opt_in" {
+  command = plan
+
+  assert {
+    condition     = length(google_iap_settings.app_programmatic_access) == 0 && output.iap_programmatic_client_id == null
+    error_message = "Do not change IAP settings when no OAuth client is configured."
+  }
+}
+
+run "allow_programmatic_iap_on_the_api_backend" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "123456789012-fixture.apps.googleusercontent.com"
+    iap_access_members = [
+      "group:snowman@example.org",
+      "serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com",
+    ]
+  }
+
+  assert {
+    condition = (
+      one(google_iap_settings.app_programmatic_access).name == "projects/123456789012/iap_web/compute/services/987654321" &&
+      toset(one(one(one(google_iap_settings.app_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
+      output.iap_programmatic_client_id == var.iap_programmatic_client_id &&
+      google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].web_backend_service == google_compute_backend_service.app.name &&
+      google_iap_web_backend_service_iam_member.access["serviceAccount:snowman-caller@snowman-test.iam.gserviceaccount.com"].role == "roles/iap.httpsResourceAccessor"
+    )
+    error_message = "Register the custom client and authorize the configured service caller only on the main API backend."
+  }
+}
+
+run "reject_invalid_iap_programmatic_client_id" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id = "/projects/123456789012/global/backendServices/987654321"
+  }
+
+  expect_failures = [var.iap_programmatic_client_id]
 }
 
 run "protected_foundation" {
@@ -175,11 +220,11 @@ run "protected_foundation" {
         startswith(url, "jdbc:mysql:///snowman?cloudSqlInstance=") &&
         strcontains(url, "&socketFactory=com.google.cloud.sql.mysql.SocketFactory&") &&
         strcontains(url, "&enableIamAuth=true&") &&
-        length(regexall("[?&]password=", lower(url))) == 0 &&
+        length(regexall("(?i)[?&;][[:space:]]*(?:user(?:name)?|password)[[:space:]]*(?:=|[&;#]|$)", url)) == 0 &&
         join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", url)) == "&socketTimeout=${timeout}"
       )
     ])
-    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication without a password parameter and set a single query-level socketTimeout of 30000 and 0, respectively."
+    error_message = "The app and Liquibase JDBC URLs must use Cloud SQL IAM authentication with no userinfo or user, username, or password parameters and set a single query-level socketTimeout of 30000 and 0, respectively."
   }
 
   assert {
@@ -336,6 +381,11 @@ run "bootstrap_cloud_run_without_published_workload_images" {
     )
     error_message = "Fresh staging must create the service and enabled job without a published workload image."
   }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
+    error_message = "An enabled job without a configured CI identity must not create deployer IAM grants."
+  }
 }
 
 run "seed_ci_owned_workload_images" {
@@ -396,10 +446,61 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
 run "empty_dms_destination" {
   command = plan
 
+  variables {
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
   assert {
     condition     = length(google_cloud_run_v2_job.liquibase) == 0 && output.liquibase_job == null
     error_message = "Before migration the default configuration must not even provision the Liquibase job."
   }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.liquibase_ci) == 0 && length(google_service_account_iam_member.liquibase_ci) == 0
+    error_message = "A disabled job must not grant the configured deployer access to the job or its runtime identity."
+  }
+}
+
+run "grant_ci_access_to_liquibase" {
+  command = plan
+
+  variables {
+    enable_liquibase_job            = true
+    ci_deploy_service_account_email = "github-deploy@snowman-test.iam.gserviceaccount.com"
+  }
+
+  override_resource {
+    target          = google_service_account.run["liquibase"]
+    override_during = plan
+    values = {
+      name   = "projects/snowman-test/serviceAccounts/snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+      member = "serviceAccount:snowman-liquibase@snowman-test.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).project == var.project_id &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).location == var.region &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).name == output.liquibase_job &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).role == "roles/run.developer" &&
+      one(google_cloud_run_v2_job_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}" &&
+      one(google_service_account_iam_member.liquibase_ci).service_account_id == google_service_account.run["liquibase"].name &&
+      one(google_service_account_iam_member.liquibase_ci).role == "roles/iam.serviceAccountUser" &&
+      one(google_service_account_iam_member.liquibase_ci).member == "serviceAccount:${var.ci_deploy_service_account_email}"
+    )
+    error_message = "The existing deploy identity must receive job-scoped permissions and actAs on only the Liquibase runtime identity."
+  }
+}
+
+run "reject_invalid_ci_deploy_service_account_email" {
+  command = plan
+
+  variables {
+    ci_deploy_service_account_email = "operator@example.org"
+  }
+
+  expect_failures = [var.ci_deploy_service_account_email]
 }
 
 run "private_dms_routes" {
@@ -1147,6 +1248,7 @@ run "configure_signed_in_dc_verification" {
       google_compute_backend_service.dc_health[0].protocol == "HTTPS" &&
       google_compute_network_endpoint.dc_health[0].port == 443 &&
       one(google_compute_health_check.dc[0].https_health_check).request_path == "/health" &&
+      one(google_compute_health_check.dc[0].https_health_check).host == "verify.snowman.example.org" &&
       one(google_compute_backend_service.dc_verification[0].backend).group == one(google_compute_backend_service.dc_health[0].backend).group &&
       google_compute_backend_service.dc_verification[0].security_policy == google_compute_security_policy.app["dc-verification"].id &&
       toset(keys(google_iap_web_backend_service_iam_member.dc_verification)) == var.dc_verification_iap_members &&

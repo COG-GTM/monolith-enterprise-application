@@ -6,6 +6,9 @@ This Terraform root implements migration steps 4 (foundation) and 8 (observabili
 provision this foundation until ARB approves the exception.** No cloud project, services,
 images, or secret values are provisioned by the PR checks.
 
+ARB review must include the DC verification IAP inheritance preflight below:
+broader IAM grants can bypass the dedicated migration-operator allowlist.
+
 ## Credential-free verification
 
 From `infra/gcp`, using Terraform 1.11.4 and TFLint 0.58.1:
@@ -180,7 +183,9 @@ DNS/TLS, app, database and Slack destination are ready:
   `failover:(ssl://broker.example.org:61617)?updateURIsSupported=false&reconnectSupported=false`)
   and omit `rebalanceUpdateURIs` or set it to `false`. This keeps failover on
   the configured endpoints. The app permits non-TLS brokers only on loopback.
-  ActiveMQ may log the URL on failover, so never embed credentials in it.
+  ActiveMQ may log the URL on failover. Do not put credentials in userinfo
+  or query options (including `jms.userName` and `jms.password`), either
+  on an individual endpoint or in the outer failover URL.
   Cloud Run supplies the credentials only through the Secret Manager-backed
   `JMS_USERNAME` and `JMS_PASSWORD` variables.
   Set `client_system_projects_url` to the DC client system's HTTPS projects
@@ -203,8 +208,13 @@ DNS/TLS, app, database and Slack destination are ready:
   `src/main/resources/db/liquibase-changelog-schema.xml`, matching the image
   layout and Maven's normalized changelog path.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
-  Terraform generates only the Cloud SQL connector JDBC URL, which has no
-  password parameter. The connector supplies short-lived credentials and TLS,
+  Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
+  credentials. For the app and Liquibase, do not put userinfo or `user`,
+  `username`, or `password` properties in any JDBC URL, whether in the query
+  or in individual host entries. For password-based direct MySQL, supply
+  credentials separately through `JDBC_USERNAME`/`JDBC_PASSWORD` for the app
+  or `LIQUIBASE_COMMAND_USERNAME`/`LIQUIBASE_COMMAND_PASSWORD` for Liquibase.
+  The Cloud SQL connector supplies short-lived credentials and TLS,
   so URLs using `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are
   exempt from the direct MySQL TLS rule. For any operator-supplied direct
   non-loopback MySQL JDBC URL, such as for DC staging, set
@@ -300,7 +310,22 @@ DNS/TLS, app, database and Slack destination are ready:
   backend is replaced, keep traffic off it while you look up the new ID, update
   the corresponding audience and apply the app configuration change in the same
   rollout, then verify IAP access before restoring traffic. The load balancer
-  uses Google's managed OAuth client for internal users. Per the migration plan, Cloud Run grants
+  uses Google's managed OAuth client for internal users.
+
+  For service callers using Google-signed OIDC ID tokens, create a custom
+  OAuth client in Google Auth Platform and pass only its ID as
+  `iap_programmatic_client_id`. The IAP OAuth Admin API is shut down; this
+  Terraform root registers the pre-created ID on the main API backend and
+  does not take or store the client secret. Update the migration plan's
+  provisioning checklist to include this out-of-band creation step.
+  Add each authorized caller as `serviceAccount:EMAIL` in `iap_access_members`.
+  Callers use the `iap_programmatic_client_id` output as the audience of their
+  Google-signed OIDC ID tokens. Keep the app's `IAP_AUDIENCE` set to the
+  backend-service audience used in the separate assertion that IAP sends to
+  Cloud Run. The programmatic client is not registered on the DC verification
+  backend and does not change the public health route.
+
+  Per the migration plan, Cloud Run grants
   invoker to `allUsers` for the credential-free uptime probe and retains the
   IAP service agent's invoker grant. Before the full apply, check the effective
   policies for both domain-restricted sharing constraints:
@@ -323,10 +348,15 @@ DNS/TLS, app, database and Slack destination are ready:
   at 10 requests per minute per source IP. Excess requests receive HTTP 429;
   other paths or methods receive HTTP 403. Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  Load-balancer API request logging stays disabled. The project also excludes
-  load-balancer and Cloud Run request entries from the `_Default` sink when
-  their URL contains a `password` query key, including mixed case and
-  percent-encoded names. These request logs are not routed by the immutable
+  Load-balancer API request logging stays disabled. The project excludes
+  load-balancer and Cloud Run request entries from the `_Default` sink only
+  when the response is HTTP 4xx and the URL on any path contains a `password`
+  query key, including mixed-case or percent-encoded names and empty values.
+  A caller can suppress a matching failed request log, but cannot hide a
+  successful request this way. The exclusion relies on deploying the app
+  from #89 with rejection of the password query key on every route, so those
+  requests return 4xx before the app acts. Non-4xx entries and entries without
+  a status are not excluded by this rule. These request logs are not routed by the immutable
   `_Required` audit sink. Apply the same exclusion to any custom or aggregated
   sinks that could retain these requests before enabling request logging or
   admitting traffic. The exclusion does not remove logs already stored.
@@ -393,6 +423,14 @@ Verify the VPN and routes in both directions
 before starting DMS. Do not run a full apply during migration.
 
 ### Before the first Liquibase update after DMS promotion
+
+For CI-managed releases, set `ci_deploy_service_account_email` to the
+existing ticket 0 WIF deploy service account (the same email as #92's
+`GCP_DEPLOY_SERVICE_ACCOUNT`). With `enable_liquibase_job = true`, Terraform
+grants Cloud Run Developer on the job for update, run, and execution reads,
+and Service Account User on the Liquibase runtime account for `actAs`.
+Terraform does not create or configure WIF for the deploy identity. Use
+the `liquibase_job` output for #92's `LIQUIBASE_JOB` environment variable.
 
 1. After promotion and workload IAM login verification, enable and provision
    the Liquibase job in the same project and Terraform state that created
@@ -484,7 +522,8 @@ traffic switch to provision the verification hostname.
 1. Set `dc_failback` with the DC app's private IPv4 address, HTTP port and a NEG
    zone in `region`. When verification is enabled, both DC backend services
    use the same NEG endpoint over HTTPS on `dc_failback.tls_port` (443 by
-   default). Serve exact `/health` on that listener too. Install a trusted
+   default). Serve exact `/health` on that listener too; the HTTPS probe
+   sends the verification hostname as its Host header. Install a trusted
    backend certificate valid for the verification hostname, and make it the
    default certificate on the DC listener so it is served without SNI.
    Leave `route_health` false while preparing. Include the app
@@ -502,6 +541,22 @@ traffic switch to provision the verification hostname.
    POST on the separate IAP-protected DC backend when explicitly enabled.
    Set `dc_verification_iap_members` to the migration operators' user or group
    principals; the application IAP allowlist does not grant access here.
+   Before publishing DNS or enabling the canary, list project-level
+   IAP-Secured Web App User bindings:
+
+   ```sh
+   gcloud projects get-iam-policy PROJECT_ID --flatten='bindings[].members' \
+     --filter='bindings.role=roles/iap.httpsResourceAccessor' \
+     --format='table(bindings.role,bindings.members,bindings.condition.expression)'
+   ```
+
+   Require an empty result. In the Google Cloud IAP console, also inspect
+   **All Web Services** and **Backend Services** and require no IAP-Secured Web
+   App User bindings at either shared scope. Check for applicable grants
+   inherited from folders or the organization. Broader grants bypass the
+   backend-specific operator list; move them to the intended individual
+   backends before proceeding. Terraform does not inspect these policies.
+
    Leave `dc_failback.enable_canary_write = false` during preparation.
    Do not publish verification
    DNS yet. Apply to provision the backend and read `terraform output -raw

@@ -13,6 +13,11 @@ output "liquibase_job" {
   value       = one(google_cloud_run_v2_job.liquibase[*].name)
 }
 
+output "iap_programmatic_client_id" {
+  description = "OAuth client ID to use as the audience of caller ID tokens, or null when programmatic OAuth access is not configured."
+  value       = var.iap_programmatic_client_id
+}
+
 output "cloud_sql_connection_name" {
   description = "Cloud SQL instance connection name for administration through a connector."
   value       = google_sql_database_instance.snowman.connection_name

@@ -134,6 +134,22 @@ resource "google_iap_web_backend_service_iam_member" "access" {
   member              = each.value
 }
 
+data "google_project" "iap_programmatic_access" {
+  count      = var.iap_programmatic_client_id == null ? 0 : 1
+  project_id = var.project_id
+}
+
+resource "google_iap_settings" "app_programmatic_access" {
+  count = var.iap_programmatic_client_id == null ? 0 : 1
+  name  = "projects/${data.google_project.iap_programmatic_access[0].number}/iap_web/compute/services/${google_compute_backend_service.app.generated_id}"
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.iap_programmatic_client_id]
+    }
+  }
+}
+
 check "iap_audience" {
   data "google_project" "deployment" {
     project_id = var.project_id

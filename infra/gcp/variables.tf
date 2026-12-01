@@ -243,12 +243,23 @@ variable "detached_certificate_domains" {
 }
 
 variable "iap_access_members" {
-  description = "Google Workspace users or groups allowed to access Snowman through IAP."
+  description = "Google Workspace users or groups and service accounts allowed to access Snowman through IAP."
   type        = set(string)
 
   validation {
-    condition     = length(var.iap_access_members) > 0 && alltrue([for member in var.iap_access_members : can(regex("^(user|group):[^@ ]+@[^@ ]+$", member))])
-    error_message = "At least one IAP principal is required; use user: or group: followed by an email address."
+    condition     = length(var.iap_access_members) > 0 && alltrue([for member in var.iap_access_members : can(regex("^(user|group):[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member))])
+    error_message = "At least one IAP principal is required; use user:, group:, or serviceAccount: followed by the corresponding email address."
+  }
+}
+
+variable "iap_programmatic_client_id" {
+  description = "Pre-created Google OAuth client ID for programmatic IAP access to the main API backend."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.iap_programmatic_client_id == null || can(regex("^[a-z0-9-]+\\.apps\\.googleusercontent\\.com$", var.iap_programmatic_client_id))
+    error_message = "The IAP programmatic client ID must be a Google OAuth client ID ending in .apps.googleusercontent.com."
   }
 }
 
@@ -435,6 +446,17 @@ variable "enable_liquibase_job" {
   description = "Provision the on-demand Liquibase job. Enable only for staging or once the separate DMS destination has been promoted."
   type        = bool
   default     = false
+}
+
+variable "ci_deploy_service_account_email" {
+  description = "Existing ticket 0 CI deploy service account email. When set, grant it access to the enabled Liquibase job and its runtime identity."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ci_deploy_service_account_email == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.ci_deploy_service_account_email))
+    error_message = "Set ci_deploy_service_account_email to a user-managed Google service account email, without an IAM member prefix."
+  }
 }
 
 variable "liquibase_task_timeout_seconds" {
