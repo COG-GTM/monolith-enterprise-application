@@ -70,10 +70,11 @@ variables {
     JMS_PASSWORD = "5"
   }
   dc_vpn = {
-    gateway_ips = ["192.0.2.10", "192.0.2.11"]
-    bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
-    peer_asn    = 64515
-    route_cidrs = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+    gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+    bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+    peer_asn       = 64515
+    route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+    broker_version = "5.18.7"
   }
   dc_vpn_shared_secrets = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
 }
@@ -2801,6 +2802,8 @@ run "empty_dms_destination" {
     condition = (
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
+      length(google_logging_metric.liquibase_job_changes) == 0 &&
+      length(google_monitoring_alert_policy.liquibase_job_changes) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
       length(google_logging_log_view.liquibase_status) == 0 &&
       length(google_project_iam_member.liquibase_status_operator_logs) == 0 &&
@@ -2905,8 +2908,10 @@ run "grant_ci_access_to_liquibase" {
   variables {
     enable_liquibase_job                 = true
     ci_deploy_service_account_email      = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    liquibase_terraform_deployer_email   = "terraform@example.com"
     liquibase_status_operator_member     = "user:operator@example.com"
     liquibase_status_log_bucket_location = "us"
+    notification_channels                = ["projects/snowman-test/notificationChannels/123"]
   }
 
   override_resource {
@@ -2954,8 +2959,10 @@ run "grant_ci_access_to_liquibase" {
 
   assert {
     condition = (
+      one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].command == tolist(["/liquibase/docker-entrypoint.sh"]) &&
       one(google_cloud_run_v2_job.liquibase).template[0].template[0].containers[0].args == tolist(["update"]) &&
       one(google_cloud_run_v2_job.liquibase_status).name == "snowman-liquibase-status" &&
+      one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].command == tolist(["/liquibase/docker-entrypoint.sh"]) &&
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].args == tolist(["status", "--verbose"]) &&
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].image == var.liquibase_image &&
       { for e in one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].containers[0].env : e.name => e.value } ==
@@ -2963,6 +2970,37 @@ run "grant_ci_access_to_liquibase" {
       one(google_cloud_run_v2_job.liquibase_status).template[0].template[0].service_account == one(google_cloud_run_v2_job.liquibase).template[0].template[0].service_account
     )
     error_message = "Liquibase jobs must share their database configuration and run only their respective fixed commands."
+  }
+
+  assert {
+    condition = var.enable_liquibase_job && one([
+      for jobs in [split("resource \"google_cloud_run_v2_job\" ", file("run.tf"))] : (
+        tolist(flatten([
+          for job in jobs : regexall("(?m)^\\s+ignore_changes\\s*=\\s*(.*)$", job)
+          if startswith(job, "\"liquibase\"") || startswith(job, "\"liquibase_status\"")
+        ])) == tolist(["[template[0].template[0].containers[0].image]"])
+      )
+    ])
+    error_message = "Only the update job image may ignore drift; neither command nor args may be ignored."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "log_id(\"cloudaudit.googleapis.com/activity\")") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "resource.labels.job_name = (\"snowman-liquibase\" OR \"snowman-liquibase-status\")") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "(UpdateJob|ReplaceJob)") &&
+      strcontains(one(google_logging_metric.liquibase_job_changes).filter, "NOT protoPayload.authenticationInfo.principalEmail = \"terraform@example.com\"") &&
+      !strcontains(one(google_logging_metric.liquibase_job_changes).filter, var.ci_deploy_service_account_email) &&
+      one(google_monitoring_alert_policy.liquibase_job_changes).enabled &&
+      toset(one(google_monitoring_alert_policy.liquibase_job_changes).notification_channels) == toset(var.notification_channels) &&
+      one(one(one(google_monitoring_alert_policy.liquibase_job_changes).conditions).condition_threshold).filter == "resource.type = \"cloud_run_job\" AND metric.type = \"logging.googleapis.com/user/${one(google_logging_metric.liquibase_job_changes).name}\""
+    )
+    error_message = "Alert on updates to either Liquibase job by any writer other than Terraform, including CI, and notify the configured channels."
+  }
+
+  assert {
+    condition     = length(output.maintenance_snooze_policy_names) == 5
+    error_message = "Liquibase job changes must stay outside the maintenance snooze list."
   }
 
   assert {
@@ -3057,15 +3095,168 @@ run "private_dms_routes" {
   }
 }
 
+run "reject_dc_broker_5_17_7" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.17.7"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_5_18_6" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.18.6"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_5_18_7" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.18.7"
+    }
+  }
+}
+
+run "accept_dc_broker_5_19_0" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "5.19.0"
+    }
+  }
+}
+
+run "reject_dc_broker_6_0_1" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.0.1"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_6_1_5" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.1.5"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "accept_dc_broker_6_1_6" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.1.6"
+    }
+  }
+}
+
+run "accept_dc_broker_6_2_0" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.2.0"
+    }
+  }
+}
+
+run "reject_dc_broker_7_0_0" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "7.0.0"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
+run "reject_dc_broker_6_1_6_snapshot" {
+  command = plan
+
+  variables {
+    dc_vpn = {
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+      broker_version = "6.1.6-SNAPSHOT"
+    }
+  }
+
+  expect_failures = [var.dc_vpn]
+}
+
 run "reject_dc_route_equal_to_app_subnet" {
   command = plan
 
   variables {
     dc_vpn = {
-      gateway_ips = ["192.0.2.10", "192.0.2.11"]
-      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
-      peer_asn    = 64515
-      route_cidrs = ["10.72.0.0/24"]
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.72.0.0/24"]
+      broker_version = "5.18.7"
     }
   }
 
@@ -3077,10 +3268,11 @@ run "reject_dc_route_inside_liquibase_subnet" {
 
   variables {
     dc_vpn = {
-      gateway_ips = ["192.0.2.10", "192.0.2.11"]
-      bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
-      peer_asn    = 64515
-      route_cidrs = ["10.72.1.128/25"]
+      gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+      bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+      peer_asn       = 64515
+      route_cidrs    = ["10.72.1.128/25"]
+      broker_version = "5.18.7"
     }
   }
 

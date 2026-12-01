@@ -105,10 +105,11 @@ variables {
     JMS_PASSWORD = "5"
   }
   dc_vpn = {
-    gateway_ips = ["192.0.2.10", "192.0.2.11"]
-    bgp_cidrs   = ["169.254.10.0/30", "169.254.10.4/30"]
-    peer_asn    = 64515
-    route_cidrs = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+    gateway_ips    = ["192.0.2.10", "192.0.2.11"]
+    bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
+    peer_asn       = 64515
+    route_cidrs    = ["10.80.0.0/24", "10.80.1.0/24", "10.80.2.0/24"]
+    broker_version = "5.18.7"
   }
   dc_vpn_shared_secrets                     = ["test-fixture-tunnel-0", "test-fixture-tunnel-1"]
   api_rate_limit                            = { count = 1200, interval_sec = 60 }

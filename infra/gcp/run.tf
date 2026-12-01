@@ -228,8 +228,9 @@ resource "google_cloud_run_v2_job" "liquibase" {
       }
 
       containers {
-        image = local.liquibase_job_image
-        args  = ["update"]
+        image   = local.liquibase_job_image
+        command = ["/liquibase/docker-entrypoint.sh"]
+        args    = ["update"]
 
         dynamic "env" {
           for_each = local.liquibase_job_env
@@ -273,8 +274,9 @@ resource "google_cloud_run_v2_job" "liquibase_status" {
       }
 
       containers {
-        image = local.liquibase_job_image
-        args  = ["status", "--verbose"]
+        image   = local.liquibase_job_image
+        command = ["/liquibase/docker-entrypoint.sh"]
+        args    = ["status", "--verbose"]
 
         dynamic "env" {
           for_each = local.liquibase_job_env

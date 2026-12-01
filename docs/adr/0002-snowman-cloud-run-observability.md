@@ -187,7 +187,11 @@ without overrides, using `run.jobs.run` and execution-monitoring
 permissions on that job only. The operator reads execution logs through
 the status-only view using conditional `roles/logging.viewAccessor`,
 not project-wide log access. Only CI runs the fixed update job with the
-same approved digest. CI requires elapsed deploy time, task timeout and
+same approved digest. Both jobs pin the entrypoint and arguments in
+Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibase-job-drift-gate)
+to verify the live job against the reviewed baseline before execution.
+The audit-log job-change policy is distinct from API alerts and stays
+unsnoozed during maintenance. CI requires elapsed deploy time, task timeout and
 reserve to total strictly less than 1,500 seconds. Reserve 320 seconds for
 normal releases or staging bootstrap, and 90 seconds for `first_cutover`
 or `update_dc_return`.

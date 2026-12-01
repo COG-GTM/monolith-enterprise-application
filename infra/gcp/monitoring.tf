@@ -60,6 +60,55 @@ locals {
 
 data "google_monitoring_uptime_check_ips" "public" {}
 
+resource "google_logging_metric" "liquibase_job_changes" {
+  count   = var.enable_liquibase_job ? 1 : 0
+  name    = "snowman_liquibase_job_changes"
+  project = var.project_id
+  filter = join("\n", concat([
+    "log_id(\"cloudaudit.googleapis.com/activity\")",
+    "resource.type = \"cloud_run_job\"",
+    "resource.labels.location = ${jsonencode(var.region)}",
+    "resource.labels.job_name = (${jsonencode(one(google_cloud_run_v2_job.liquibase).name)} OR ${jsonencode(one(google_cloud_run_v2_job.liquibase_status).name)})",
+    "protoPayload.serviceName = \"run.googleapis.com\"",
+    "protoPayload.methodName =~ \"^google[.]cloud[.]run[.]v[0-9]+[.]Jobs[.](UpdateJob|ReplaceJob)$\"",
+    ], var.liquibase_terraform_deployer_email == null ? [] : [
+    "NOT protoPayload.authenticationInfo.principalEmail = ${jsonencode(var.liquibase_terraform_deployer_email)}",
+  ]))
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.foundation["logging.googleapis.com"]]
+}
+
+resource "google_monitoring_alert_policy" "liquibase_job_changes" {
+  count                 = var.enable_liquibase_job ? 1 : 0
+  display_name          = "Snowman Liquibase job change: verify configuration drift"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = var.notification_channels
+
+  conditions {
+    display_name = "Liquibase job update by a non-Terraform principal"
+
+    condition_threshold {
+      filter          = "resource.type = \"cloud_run_job\" AND metric.type = \"logging.googleapis.com/user/${one(google_logging_metric.liquibase_job_changes).name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+
+  depends_on = [google_project_service.foundation["monitoring.googleapis.com"]]
+}
+
 resource "google_monitoring_uptime_check_config" "health" {
   display_name = "Snowman HTTPS health"
   timeout      = "10s"
