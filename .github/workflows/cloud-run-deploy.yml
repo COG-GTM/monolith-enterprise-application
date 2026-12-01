@@ -166,9 +166,12 @@ jobs:
                   test("\\A/projects/0*[1-9][0-9]*/global/backendServices/0*[1-9][0-9]*\\z"))))
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
-          backend_id=$(gcloud compute backend-services describe snowman --global \
-            --project "$GCP_PROJECT_ID" --format='value(id)') ||
+          backend=$(gcloud compute backend-services describe snowman --global \
+            --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
             { echo "::error::Cannot read the Snowman IAP backend; the deploy identity needs compute.backendServices.get." >&2; exit 1; }
+          jq --exit-status '.iap.enabled == true' <<< "$backend" > /dev/null ||
+            { echo "::error::Enable IAP on the public Snowman API backend before releasing." >&2; exit 1; }
+          backend_id=$(jq --raw-output '.id' <<< "$backend")
           project_number=$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)') ||
             { echo "::error::Cannot read the deployment project number; the deploy identity needs resourcemanager.projects.get." >&2; exit 1; }
           [[ "$backend_id" =~ ^[1-9][0-9]*$ && "$project_number" =~ ^[1-9][0-9]*$ ]] &&

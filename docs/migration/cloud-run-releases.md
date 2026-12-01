@@ -45,10 +45,10 @@ For Cloud Run, Terraform sets `IAP_AUDIENCE` from the required `iap_audience`
 input. Set it to the single Cloud Run API backend path
 (`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`) with
 nonzero numeric IDs. The workflow checks this setting without changing it
-before pushing images or running migrations, and compares the configured ID
-with the live global `snowman` IAP backend. If the backend ID is not yet
-available or has changed, update the Terraform input to the current Cloud Run
-audience before releasing. The read-only lookup requires
+before pushing images or running migrations. It compares the full audience
+path with the live project number and global `snowman` backend ID, and verifies
+IAP is enabled on that backend. Update the Terraform input if the backend
+ID changes. The read-only backend lookup requires
 `compute.backendServices.get` in the deployment project. Ticket 0 must grant
 it to the CI deploy account through IAM; #86's existing bindings do not
 include it.
