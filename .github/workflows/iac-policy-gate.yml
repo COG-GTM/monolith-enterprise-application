@@ -89,6 +89,7 @@ jobs:
       # ---- AI review (Devin) ---------------------------------------------
       - name: AI plan review
         id: ai
+        if: github.event_name == 'pull_request'
         working-directory: ${{ env.WORKDIR }}
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
@@ -119,7 +120,7 @@ jobs:
         id: gate
         env:
           CHECK: ${{ steps.check.outputs.exit }}
-          AI: ${{ steps.ai.outputs.exit }}
+          AI: ${{ github.event_name == 'pull_request' && steps.ai.outputs.exit || (github.event_name != 'pull_request' && '0') || '' }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           case "$AI" in
