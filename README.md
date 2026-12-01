@@ -129,6 +129,12 @@ to execute them in order to 'patch' up the database.
 
 To run, execute the maven liquibase plugin by...
 
+First install the sibling modules (`snowman-app` depends on them):
+
+```xml
+mvn install -DskipTests -Dliquibase.should.run=false
+```
+
 Running update patches:
 
 ```xml
