@@ -294,8 +294,10 @@ that deploy. Those GET requests now return HTTP 405. Use
 `POST /project/create`, `POST /project/update`, and
 `DELETE /project/{id}/delete`, respectively.
 Set `USER_OWNERSHIP_ENFORCED=false` explicitly on the
-pre-cutover DC deploy so existing callers can still reach `/user` directly
-on DC Jetty. When the failback backends are provisioned, configure the DC
+pre-cutover DC deploy so existing callers can still send `/user` writes
+directly to DC Jetty. Reads still require a verified IAP assertion and the
+usual owner-or-admin check; unauthenticated reads return HTTP 401.
+When the failback backends are provisioned, configure the DC
 app's `IAP_AUDIENCE` from `terraform output -raw dc_app_iap_audience` in
 #86's `infra/gcp`. It contains the Cloud Run API, DC verification, and DC API
 backend audiences in that order. Cloud Run must leave ownership enforcement
@@ -344,9 +346,10 @@ application routes and Quartz are disabled, even if `QUARTZ_ENABLED=true`.
 Do not run the separate Liquibase job as part of starting the drained app.
 Unset `MAINTENANCE_MODE` or set it to `false` for normal startup; other values are invalid.
 
-With `USER_OWNERSHIP_ENFORCED=true` (the default), all `/user` operations
-require a verified Google-signed IAP assertion before JSON
-is parsed. For reads, updates, and deletes, the app compares its exact, case-sensitive
+All `/user` reads require a verified Google-signed IAP assertion. With
+`USER_OWNERSHIP_ENFORCED=true` (the default), writes also require that assertion
+before request bodies are parsed. When enforcement applies, reads, updates,
+and deletes compare the exact, case-sensitive
 `sub` claim (for example, `accounts.google.com:1234`) with the row's `user.iap_subject`
 or the comma-separated `IAP_ADMIN_SUBJECTS` allowlist. Email is not used to grant access.
 Set `IAP_AUDIENCE` to one or more comma-separated backend service resource paths
