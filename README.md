@@ -660,9 +660,12 @@ at the freeze and ends only after production DNS moves and affected readers
 verify signed-in reads on the primary Cloud Run API. At the DNS move,
 replace the primary A record with Terraform's `load_balancer_ip` IPv4
 and remove legacy AAAA records. Before sending IAP credentials to the
-DNS-resolved primary hostname, require authoritative and client-side
-resolvers to return only that IPv4 and no AAAA answers. Wait out cached
-legacy answers and recheck. Do not widen pre-DNS
+DNS-resolved primary hostname, require the load balancer's IPv4 as the
+only A answer from both authoritative and client-side DNS, and no
+authoritative AAAA answers. A client AAAA is acceptable only if it uses
+that resolver's NAT64 prefix and embeds exactly that IPv4 per RFC 6052.
+Any other AAAA answer blocks the IAP probe. Wait out cached legacy
+answers and recheck. Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
@@ -846,11 +849,11 @@ approved post-promotion Liquibase update runs and passes repeatable 008,
 reverse replication is verified, and both Quartz checks pass. Set
 `cutover_reverse_replication_instance_name` to the active
 `cloud_sql_instance_name`; clear both attestation inputs before a new
-DMS promotion or PITR adoption. For healthy-DC PITR during the rollback
-window, stop the reused adoption procedure after verifying the maintenance
-pin and both workload logins. Then install and verify the priority-10
-write deny on the primary and
-any configured pre-DNS Cloud Run API policies before rebuilding reverse
+DMS promotion or PITR adoption. In both rollback-window PITR branches,
+stop the reused adoption procedure after verifying the maintenance pin
+and both workload logins, before its fence handoff. For healthy-DC PITR,
+install and verify the priority-10 write deny on the primary and any
+configured pre-DNS Cloud Run API policies before rebuilding reverse
 replication from the restored instance. Keep the priority-0 forced deny
 live until re-attestation after the GTID, zero-lag and Quartz checks.
 If DC cannot serve health, use the
@@ -861,9 +864,11 @@ live and the four former-primary workload IAM grant deletions are
 pending, apply them separately first so the health plan changes only
 the URL map. Apply only the reviewed, untargeted health plan and verify
 the live URL map. Verify on the primary
-hostname under the forced deny and skip private tag verification. Before
-removing the forced deny, verify the template and the 100% named pin
-against the approved digest, restored connector and verified environment.
+hostname under the forced deny and skip private tag verification. Keep
+the priority-0 forced deny through reconciliation and verification of the
+pinned recovery revision. Before removing it, verify the template and
+the 100% named pin against the approved digest, restored connector and
+verified environment.
 Reject a saved plan with any Cloud Run service or revision change.
 DC failback stays unavailable until DC is repaired and reverse replication
 is re-attested. Run [both timed staging PITR rehearsals](docs/migration/cloud-run-releases.md#timed-staging-pitr-rehearsals).

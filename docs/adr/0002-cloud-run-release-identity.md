@@ -252,8 +252,9 @@ During the rollback window, use the
 only if DC itself cannot serve health. If health is already on DC, move
 only that route back in a separate reviewed saved plan and verify the
 live URL map. Keep the API on Cloud Run and verify on the primary hostname
-under the forced deny, without a private tag. Before removing that deny,
-verify the live template and 100% named pin against the approved digest,
+under the forced deny, without a private tag. Keep priority 0 live through
+reconciliation and verification of the pinned recovery revision. Before
+removing that deny, verify the live template and 100% named pin against the approved digest,
 restored connector and verified environment. The saved plan must not
 change the Cloud Run service or revisions. DC failback remains unavailable
 until repair and fresh reverse-replication attestation.
@@ -263,10 +264,10 @@ or staging a Quartz-enabled recovery revision, even at zero traffic.
 Healthy-DC reconciliation includes the former primary's final post-drain
 GTID set as well as DC's. An unknown boundary or unreadable transaction
 requires explicit, recorded data-owner approval of the unknown loss.
-In the healthy-DC path, stop the reused adoption procedure at the
-verified maintenance pin and both workload logins. Before rebuilding
-reverse replication, install
-and verify the priority-10 write deny on the primary and any configured
+In both rollback-window PITR branches, stop the reused adoption procedure
+at the verified maintenance pin and both workload logins, before its
+fence handoff. In the healthy-DC path, before rebuilding reverse replication,
+install and verify the priority-10 write deny on the primary and any configured
 pre-DNS Cloud Run API policies. Keep the priority-0 forced deny live
 until reverse replication is re-attested.
 If a PITR canary POST gets no response, restore the
@@ -329,8 +330,13 @@ after Cloud SQL restarts.
 API backends before routing changes, not on the separate DC verification
 backend. Before DNS cutover, verify every intended caller's grants and
 run signed-in reads on the isolated pre-DNS backend only as approved
-write-canary principals. After DNS cutover, require a successful primary
-Cloud Run IAP read per reader, including ordinary and migrated DC readers.
+write-canary principals. After DNS cutover, require the load balancer IPv4
+as the only A answer from authoritative and client-side DNS, with no
+authoritative AAAA answers. A client AAAA passes only if it uses that
+resolver's NAT64 prefix and embeds exactly the load balancer IPv4 per
+RFC 6052. Any other AAAA blocks the IAP probe. Once DNS passes, require
+a successful primary Cloud Run IAP read per reader, including ordinary
+and migrated DC readers.
 Terraform requires both `iap_synthetic_probe_service_account_email` and
 `iap_programmatic_client_id` to enable the DC verification hostname.
 If a planned failback post-switch check fails, freeze DC writes and end

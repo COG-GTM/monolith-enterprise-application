@@ -1025,9 +1025,13 @@ probes, never evidence of health.
    IPv4 address and remove all legacy AAAA records for that hostname.
    Check A and AAAA answers on the authoritative servers and using the
    resolvers of the signed-in probes and migrated clients. Require the
-   load balancer IPv4 as the only A answer and no AAAA answers. Wait out
-   cached legacy answers and recheck; do not send IAP credentials to the
-   DNS-resolved hostname or end the read outage until these checks pass.
+   load balancer IPv4 as the only A answer in both checks and no AAAA
+   answers from authoritative servers. Accept a client resolver's AAAA
+   answer only if it is DNS64-synthesized within that resolver's NAT64
+   prefix and embeds exactly the load balancer IPv4 per RFC 6052. Any
+   other AAAA answer blocks the IAP probe. Wait out cached legacy answers
+   and recheck; do not send IAP credentials to the DNS-resolved hostname
+   or end the read outage until these checks pass.
    Then recheck public health and signed-in IAP on the production host.
    Keep CI and Terraform changes paused. Restore
    latest-revision routing with the verified API revision and production
@@ -1476,10 +1480,10 @@ CI against the restored database. Keep normal releases paused through
 recovery.
 Verify and pin a new maintenance revision with Quartz off that targets
 the restored instance. Verify both workloads can connect and log in to the restored
-instance. For healthy-DC PITR, stop the reused return-target adoption
-procedure here. Do not run its final API fence handoff steps 2 and 3;
-follow the healthy-DC sequence below instead. Do not run the DMS promotion
-or DC API routing steps.
+instance. In both rollback-window PITR branches, stop the reused
+return-target adoption procedure here. Do not run its final API fence
+handoff steps 2 and 3; follow the applicable PITR sequence below instead.
+Do not run the DMS promotion or DC API routing steps.
 If using the Cloud Run-only branch, continue at step 2 below instead of
 rebuilding DC reverse replication now.
 
@@ -1580,7 +1584,10 @@ Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when
    and the default Cloud Run URL disabled. Skip private tag verification.
    Confirm DC is isolated from writes and Quartz is stopped; do not reseed
    DC. Record that DC failback is unavailable. Complete the shared steps
-   above and leave the reverse-replication attestation cleared.
+   above only through the verified maintenance pin and both workload
+   logins. Leave reverse-replication attestation cleared and priority 0
+   live through reconciliation and verification of the pinned recovery
+   revision in steps 2 and 3.
 2. With priority 0 still live, require public primary-host health to
    report `UP` and the pinned Quartz-off maintenance revision exactly,
    and a signed primary API GET to return HTTP 502. Complete the
