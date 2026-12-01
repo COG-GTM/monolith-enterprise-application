@@ -218,7 +218,9 @@ verified using revision logs and a fresh Quartz check-in. There is no
 GitHub-runner tag URL probe under #86's ingress. The approved
 `prepare_dc_return` dispatch can deploy a new app digest with no traffic,
 but only operators move 100% after verification and re-pin maintenance if
-post-switch health or IAP fails. Normal CI refuses while a maintenance
+post-switch health or IAP fails. Clients must stay paused through those
+checks; the new revision can accept writes once it receives traffic.
+Normal CI refuses while a maintenance
 revision serves traffic.
 
 After rollback, traffic stays pinned to the selected revision. Later

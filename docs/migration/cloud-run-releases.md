@@ -435,7 +435,9 @@ maintenance pin after a failed health check.
 Follow [#86's return procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/c48d0bda6e56578ee58371c1f2fffcd3f4899d90/infra/gcp/README.md#return-traffic-to-cloud-run)
 to stop the DC app and scheduler, pin 100% to the exact Cloud Run
 maintenance revision (not `LATEST`), and clear tags. Keep client writes
-and normal releases paused. Apply `maintenance_mode = false` and
+and normal releases paused. Confirm the client write pause covers all writers
+before scheduling the switch; do not promote if clients cannot stay paused.
+Apply `maintenance_mode = false` and
 `quartz_enabled = true` in Terraform without changing traffic allocation.
 If the resulting revision already has the intended image digest, use
 #86's operator procedure to tag it for verification. If a different,
@@ -455,7 +457,12 @@ HTTP startup/readiness probe or in-VPC revision probe. Before shifting
 traffic, verify the tagged revision's digest and runtime settings, app
 startup and Quartz initialization in that revision's logs, and a fresh
 Cloud Run scheduler check-in on Cloud SQL, as described in #86. If a check
-fails, remove the tag and keep the maintenance pin.
+fails, remove the tag and keep the maintenance pin. Before the switch, the
+maintenance revision still enforces the write block because it has 100% of
+traffic and the tag is not exposed. At the switch, the new revision can
+accept writes. #86 does not install a separate edge write block for the
+post-switch checks: during those checks the freeze is a client-side
+operating requirement, not a server-side guarantee.
 
 Once those checks pass, set `CLOUD_RUN_SERVICE`, `GCP_PROJECT_ID`,
 `GCP_REGION`, and `HEALTH_HOST` for the target, then run:
