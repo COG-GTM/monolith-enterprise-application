@@ -42,24 +42,7 @@ locals {
       }
     }
     "Cloud Run 5xx fraction" = {
-      timeSeriesFilterRatio = {
-        numerator = {
-          filter = local.server_errors
-          aggregation = {
-            alignmentPeriod    = local.request_aggregation.alignment_period
-            perSeriesAligner   = local.request_aggregation.per_series_aligner
-            crossSeriesReducer = local.request_aggregation.cross_series_reducer
-          }
-        }
-        denominator = {
-          filter = local.requests
-          aggregation = {
-            alignmentPeriod    = local.request_aggregation.alignment_period
-            perSeriesAligner   = local.request_aggregation.per_series_aligner
-            crossSeriesReducer = local.request_aggregation.cross_series_reducer
-          }
-        }
-      }
+      prometheusQuery = format(local.server_error_ratio, "5m", "5m", "5m")
     }
     }, {
     for metric, title in {

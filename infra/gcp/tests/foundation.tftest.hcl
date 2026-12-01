@@ -592,6 +592,19 @@ run "cloud_run_observability" {
     ])
     error_message = "The dashboard must show p95 grouped by revision using the same metric filter as the latency alert."
   }
+
+  assert {
+    condition = one([
+      for widget in jsondecode(google_monitoring_dashboard.snowman.dashboard_json).gridLayout.widgets :
+      (
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, "response_code_class=\"5xx\"") &&
+        strcontains(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, " or 0 * sum(rate(") &&
+        endswith(widget.xyChart.dataSets[0].timeSeriesQuery.prometheusQuery, " > 0)")
+      )
+      if widget.title == "Cloud Run 5xx fraction"
+    ])
+    error_message = "The 5xx chart must show zero without a 5xx series when there is traffic and leave the fraction undefined without traffic."
+  }
 }
 
 run "reject_invalid_monitoring_inputs" {

@@ -8,9 +8,13 @@ locals {
     "resource.labels.service_name = \"${google_cloud_run_v2_service.app.name}\"",
   ])
   requests          = "metric.type = \"run.googleapis.com/request_count\" AND ${local.run_scope}"
-  server_errors     = "${local.requests} AND metric.labels.response_code_class = \"5xx\""
   request_latencies = "metric.type = \"run.googleapis.com/request_latencies\" AND ${local.run_scope}"
   uptime_result     = "metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type = \"uptime_url\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
+
+  run_promql_scope   = "monitored_resource=\"cloud_run_revision\", project_id=\"${var.project_id}\", location=\"${google_cloud_run_v2_service.app.location}\", service_name=\"${google_cloud_run_v2_service.app.name}\""
+  request_rate       = "sum(rate({\"run.googleapis.com/request_count\", ${local.run_promql_scope}}[%s]))"
+  server_error_rate  = "sum(rate({\"run.googleapis.com/request_count\", ${local.run_promql_scope}, response_code_class=\"5xx\"}[%s]))"
+  server_error_ratio = "(${local.server_error_rate} or 0 * ${local.request_rate}) / (${local.request_rate} > 0)"
 
   latency_aggregation = {
     alignment_period     = "300s"
