@@ -25,6 +25,8 @@ public class ReportingSnapshotTask {
     public void executeTask() {
         if (reportingService.retrieveReportingData() != null) {
             LOGGER.info("Reporting snapshot collected");
+        } else {
+            LOGGER.warn("reporting_snapshot_skipped");
         }
     }
 }
