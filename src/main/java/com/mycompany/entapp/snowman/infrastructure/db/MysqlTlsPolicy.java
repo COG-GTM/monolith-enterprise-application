@@ -41,9 +41,8 @@ final class MysqlTlsPolicy {
             String sslMode = host.getProperty(PropertyKey.sslMode.getKeyName());
             if (!CLOUD_SQL_SOCKET_FACTORY.equals(socketFactory)
                     && (dnsSrv || !isLoopbackHost(host.getHost()))
-                    && !"VERIFY_IDENTITY".equalsIgnoreCase(sslMode)
-                    && !"VERIFY_CA".equalsIgnoreCase(sslMode)) {
-                throw new IllegalArgumentException("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY or VERIFY_CA");
+                    && !"VERIFY_IDENTITY".equalsIgnoreCase(sslMode)) {
+                throw new IllegalArgumentException("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY");
             }
         }
     }

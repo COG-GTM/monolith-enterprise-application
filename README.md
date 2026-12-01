@@ -174,9 +174,9 @@ environment variables with these local development defaults:
 | `LOG_LEVEL` | `INFO`; application logs are JSON on stdout |
 
 For a direct non-loopback MySQL connection, `JDBC_URL` must explicitly set
-`sslMode=VERIFY_IDENTITY` (recommended; verifies the CA and hostname) or
-`sslMode=VERIFY_CA` (verifies the CA). Configure Connector/J to trust the
-database CA. `REQUIRED` encrypts but does not verify the server certificate.
+`sslMode=VERIFY_IDENTITY`, which verifies both the CA and the hostname.
+Configure Connector/J to trust the database CA. `VERIFY_CA` does not verify
+the hostname, and `REQUIRED` does not verify the server certificate.
 The local loopback default is unchanged. URLs using
 `socketFactory=com.google.cloud.sql.mysql.SocketFactory` are exempt because
 the Cloud SQL connector handles encryption and server authentication.

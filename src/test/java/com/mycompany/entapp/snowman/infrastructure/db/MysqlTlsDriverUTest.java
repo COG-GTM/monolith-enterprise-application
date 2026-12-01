@@ -26,17 +26,17 @@ public class MysqlTlsDriverUTest {
         var failure = assertThrows(SQLException.class,
             () -> driver.connect("jdbc:mysql://db.example.test/snowman", new Properties()));
         assertEquals("08001", failure.getSQLState());
-        assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY or VERIFY_CA", failure.getMessage());
+        assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY", failure.getMessage());
     }
 
     @Test
     public void checksEffectiveDriverPropertiesToo() throws Exception {
         var driver = new MysqlTlsDriver();
         var properties = new Properties();
-        properties.setProperty("sslMode", "PREFERRED");
+        properties.setProperty("sslMode", "VERIFY_CA");
         var failure = assertThrows(SQLException.class,
             () -> driver.connect("jdbc:mysql://db.example.test/snowman?sslMode=VERIFY_IDENTITY", properties));
         assertEquals("08001", failure.getSQLState());
-        assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY or VERIFY_CA", failure.getMessage());
+        assertEquals("Remote MySQL JDBC_URL requires sslMode=VERIFY_IDENTITY", failure.getMessage());
     }
 }
