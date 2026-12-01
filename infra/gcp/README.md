@@ -351,7 +351,10 @@ DNS/TLS, app, database and Slack destination are ready:
    Record peak rates, headroom, thresholds and passing no-429 results
    for representative callers behind shared NATs on all applicable API
    routes. Verify the live policies match the rehearsal before freezing
-   writes. Separately, correlate a controlled over-quota API 429 with
+   writes. Use a designated test source IP separate from routine callers.
+   Test the DC API throttle only during the routed failback rehearsal, not
+   through the read-only verification hostname. Correlate a controlled
+   over-quota API 429 with
    Cloud Armor logs and frontend `https/request_count`, not the backend
    SLO metrics; confirm public uptime still passes.
    Before the first cutover freeze, complete the
@@ -361,8 +364,9 @@ DNS/TLS, app, database and Slack destination are ready:
    post-promotion Liquibase gate in the cutover runbook:
    the named operator runs the fixed `snowman-liquibase-status` job
    without overrides, using `run.jobs.run` and execution-monitoring
-   permissions scoped to that job. Use the named operator's project-level
-   `roles/logging.viewer` grant to read the execution logs. Only CI runs the
+   permissions scoped to that job. Read execution logs through the
+   [scoped status log view](#read-the-liquibase-status-execution-logs) and
+   confirm the operator has no broader effective log access. Only CI runs the
    fixed update job with the same approved digest.
    Keep writes frozen and traffic pinned to the named maintenance
    revision; verify repeatable 008 in the CI execution logs before
@@ -698,11 +702,17 @@ Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
 to the recorded values in production before freezing writes. In a separate
 reviewed apply, enable the rule and check the live policies on the primary,
 pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
-Verify the priority-2000 rule throttles by source IP with the recorded
-threshold, returns HTTP 429 above it, and is not in preview. Existing WAF
-and write-fence denies take precedence. The health and read-only DC
-verification policies are unchanged. Budgets are per backend, not a shared
-quota across all routes.
+Inspect each live policy to verify that the priority-2000 rule throttles
+by source IP with the recorded threshold and is not in preview. On
+reachable API backends, verify HTTP 429 above the threshold. The DC
+failback API policy can be inspected before cutover, but it serves no
+API traffic until `dc_failback.route_api = true`; the read-only DC
+verification hostname uses a different policy. Verify a 429 from the
+DC API policy during a routed staging failback rehearsal or immediately
+after the switch with routine writers still paused. Existing WAF and
+write-fence denies take precedence. The health and read-only DC
+verification policies are unchanged. Budgets are per backend, not a
+shared quota across all routes.
 
 Do not start the production write freeze if the staging evidence is missing,
 any required policy is absent or in preview, or its live threshold differs
@@ -925,7 +935,16 @@ pausing writers.
   instead of routing traffic to the old revision.
 - Point the hostname's DNS A record at `load_balancer_ip` and verify the certificate
   and IAP access before admitting traffic. If the API backend does not yet exist,
-  its numeric ID is unavailable until it is created. Keep DNS unpublished,
+  its numeric ID is unavailable until it is created. Before planning the
+  targeted IAP bootstrap, enable Cloud Monitoring if it is not already
+  enabled. The shared Cloud Armor resource reads the published uptime
+  checker IPs even when targeting only the API backend:
+
+  ```sh
+  terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'
+  ```
+
+  Wait for API enablement to take effect. Keep DNS unpublished,
   temporarily set `iap_audience = "/projects/0/global/backendServices/0"` and
   plan and apply with `-target=google_compute_backend_service.app`. This creates
   the app and API backend without publishing the load balancer frontend. The
@@ -1020,7 +1039,8 @@ pausing writers.
   HTTP 403. The checker IPs are shared, not per-project identities; other
   customers' checks from the same IP share its quota. Review changes to the
   published list and reapply the policy when it changes. Enable
-  `monitoring.googleapis.com` in the project before the first full plan if
+  `monitoring.googleapis.com` in the project before the targeted IAP
+  bootstrap or first full plan if
   it is not already enabled, using
   `terraform apply -target='google_project_service.foundation["monitoring.googleapis.com"]'`.
   Verify the uptime check and
@@ -1801,12 +1821,10 @@ If failback is aborted, end it before the route rollback. A later
 
 2. As the cutover operator, run the fixed status job without overrides.
    The job-scoped role grants `run.jobs.run` and execution-monitoring
-   permissions. Terraform also grants that named operator
-   `roles/logging.viewer` on this project to read the execution logs.
-   This role can read standard logs across the project, not just job logs;
-   use a dedicated Snowman project or confirm this visibility is approved
-   before granting it in a shared project. Clear the operator input to
-   remove both grants when they are no longer needed.
+   permissions. Read the execution logs through the
+   [scoped status log view](#read-the-liquibase-status-execution-logs).
+   Clear the operator input to remove both grants and the view when
+   they are no longer needed.
    Verify effective IAM on both jobs, including inherited and group grants.
    Before proceeding, remove any old `run.jobs.runWithOverrides` grants
    for the operator or CI on either job and any operator execution grant
@@ -2276,13 +2294,61 @@ gcloud run jobs execute snowman-liquibase-status --project="$STAGING_PROJECT_ID"
   --region="$REGION" --wait
 ```
 
-Use the project's `roles/logging.viewer` grant to read that execution's
-logs as the same operator and verify the status
-output against the staging changeset manifest. Record the operator,
-digest, execution and result. A denied execution, polling failure,
-unreadable logs or unexpected changeset blocks the production freeze.
+Use the [scoped status log view](#read-the-liquibase-status-execution-logs)
+as the same operator and verify the output against the staging changeset
+manifest. During rehearsal, also verify the operator cannot query other
+project logs, including the Liquibase update job, through separate direct
+or inherited grants. Record the operator, digest, execution and result.
+A denied execution, polling failure,
+unreadable logs, broader log access, or an unexpected changeset blocks
+the production freeze.
 Repeat for a changed digest. This rehearsal does not replace the status
 check on the promoted production database.
+
+#### Read the Liquibase status execution logs
+
+Before applying the operator grant in either project, have the logging
+owner confirm that the existing `_Default` bucket receives the status
+job's logs. Set `liquibase_status_log_bucket_location` to that bucket's
+location if it is not `global`; this is not necessarily the Cloud Run
+region. Terraform grants `roles/logging.viewAccessor` with a
+[condition on the exact view name](https://cloud.google.com/logging/docs/logs-views#about-iam-policies).
+The view includes only logs from the status job in this project and
+Cloud Run region. The plan removes the previous project-wide
+`roles/logging.viewer` grant if it was managed by this root. If the
+old binding adopted a pre-existing grant, stop and have the IAM owner
+verify its ownership and approve its removal before applying. Review
+and remove any separate broad grant to the operator as well.
+
+As the operator, query the view explicitly. The Logging API accepts the
+view as a resource name; this does not require project-wide log access
+or permissions to discover log scopes in the console. Do not add
+`roles/logging.viewer` to make an unscoped CLI or console query work.
+Set `LOG_PROJECT_ID` to the staging or production project,
+`LOG_BUCKET_LOCATION` to the configured bucket location, and
+`STATUS_EXECUTION` to the short execution name reported by the job
+command (the last path component if shown as a full resource name):
+
+```sh
+(
+  set +x
+  set -e
+  set -o pipefail
+  VIEW="projects/${LOG_PROJECT_ID}/locations/${LOG_BUCKET_LOCATION}/buckets/_Default/views/snowman-liquibase-status"
+  QUERY=$(jq -n --arg view "$VIEW" --arg execution "$STATUS_EXECUTION" \
+    '{resourceNames: [$view], filter: ("labels.\"run.googleapis.com/execution_name\" = " + ($execution | @json)), orderBy: "timestamp asc"}')
+  TOKEN=$(gcloud auth print-access-token)
+  printf 'Authorization: Bearer %s\n' "$TOKEN" |
+    curl --silent --show-error --fail-with-body --header @- \
+      --header 'Content-Type: application/json' --data "$QUERY" \
+      https://logging.googleapis.com/v2/entries:list
+)
+```
+
+Inspect the execution output. If the response has a `nextPageToken`,
+pass it as `pageToken` in the next request and continue until the output
+has been checked. If logs are missing or unreadable, stop and have the
+logging owner check routing and view access before proceeding.
 
 ### Verify DC failback before shifting API traffic
 
@@ -2368,8 +2434,11 @@ status job uses its intended Terraform digest.
    If the temporary pre-cutover DC writer backend is configured, its
    assertion audience is appended.
    Use the #89 build with comma-separated audience
-   support (at least `72e3419`) on the DC app. Cloud Run's single value remains
-   compatible with #92's deploy preflight.
+   support (at least `72e3419`) on the DC app. This is the DC app's list,
+   not Cloud Run's: the Cloud Run service uses `iap_audience` alone when
+   pre-DNS is disabled, or `iap_audience,predns_iap_audience` in that order
+   when pre-DNS is configured. The Cloud Run pre-DNS audience does not
+   belong in the DC app's list.
 3. Set that exact output as the DC app's `IAP_AUDIENCE` and record the
    deployed value as `dc_failback.configured_iap_audience`. The Terraform
    check warns on an unset or stale recorded value; it does not read the
@@ -2392,7 +2461,8 @@ status job uses its intended Terraform digest.
    The last check is for TLS only; it does not replace the signed-in check.
    Before changing either route, compare the output with the live numeric
    backend IDs in order. Run this as a migration operator with project and
-   backend read access; #92 preflight checks only the Cloud Run audience.
+   backend read access; #92's deploy preflight for Cloud Run does not
+   verify the DC app's audience list.
 
    ```sh
    (
@@ -2696,6 +2766,11 @@ status job uses its intended Terraform digest.
    pre-freeze checks on read-only DC through the verification hostname; the
    Cloud Run outage exception does not waive this post-switch gate. Do not require a successful
    `GET /app/info` while either backend is in maintenance.
+   If not verified during the routed staging rehearsal, check that
+   approved read requests over the limit get HTTP 429 from the DC API
+   Cloud Armor policy. Use a designated test source IP that does not share
+   a NAT quota with routine callers and confirm the throttle in
+   load-balancer logs before resuming writers.
    Once the DC API 5xx alert is active and these checks pass,
    [end the freeze snooze](#end-the-freeze-snooze).
    If any post-switch verification fails, freeze DC writes and immediately
@@ -2754,7 +2829,18 @@ status job uses its intended Terraform digest.
 ### Outage-forced failback fence
 
 Rehearse this path and its return in staging. Use this API fence only if
-Cloud Run cannot roll a maintenance revision. First verify public health
+Cloud Run cannot roll a maintenance revision. The API fence is not
+permission to promote DC: Cloud SQL must be reachable to complete the
+final GTID/binlog audit and source recheck in the
+[shared database fence](#cloud-sql-database-fence-for-both-failback-paths).
+If Cloud SQL is unreachable, keep DC MySQL read-only and do not switch
+the API to DC. Keep any active write fences in place and recover in GCP
+using Cloud SQL HA failover or point-in-time recovery (PITR) into a fresh
+instance. Promoting DC without the completed audit is outside this
+runbook and requires an explicit decision by the owner. There is no
+unaudited promotion procedure here.
+
+First verify public health
 on read-only DC as described in failback step 4. Keep DC MySQL read-only and
 pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
@@ -2791,7 +2877,10 @@ Cloud SQL Liquibase paused. Verify in-flight Liquibase runs have finished.
 Rehearse the database fence, binary-log audit, and return in staging with
 an approved TLS audit connection and the MySQL 8.0 `mysqlbinlog` client.
 Do not repurpose the reverse-replication user. Stop if any required Cloud
-SQL control or audit evidence is unavailable.
+SQL control or audit evidence is unavailable. If Cloud SQL becomes
+unreachable at any point, keep DC fenced and follow the GCP recovery
+path above; do not remove the channel or make DC writable without the
+completed audit and final live source checks.
 
 1. For planned failback, set `cloud_sql_failback_fence = true` and leave
    `forced_failback_fence = false` only after step 4 verifies public

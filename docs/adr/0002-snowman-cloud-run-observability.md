@@ -155,8 +155,9 @@ Before the first cutover freeze, require a passing staging
 digest. Missing or failed evidence or a changed digest blocks the freeze.
 After promotion, the named operator runs the fixed production status job
 without overrides, using `run.jobs.run` and execution-monitoring
-permissions on that job only, plus project-level `roles/logging.viewer`
-to read its execution logs. Only CI runs the fixed update job with the
+permissions on that job only. The operator reads execution logs through
+the status-only view using conditional `roles/logging.viewAccessor`,
+not project-wide log access. Only CI runs the fixed update job with the
 same approved digest.
 Keep traffic pinned to the verified maintenance revision and check the CI
 logs for repeatable 008 before enabling Quartz.
@@ -168,7 +169,8 @@ mapping.
 Complete the [API rate-limit preflight](../../infra/gcp/README.md#api-rate-limit-preflight)
 before freezing writes. Record the shared-NAT traffic test showing no
 429s for representative callers, and confirm the live policies match the
-rehearsed settings.
+rehearsed settings. Check the DC API policy with an isolated test source
+IP while the API is routed to DC, not on the read-only verification hostname.
 
 Before freezing writes for first cutover or return, complete the
 [revision-aware health preflight](../../infra/gcp/README.md#revision-aware-health-preflight)

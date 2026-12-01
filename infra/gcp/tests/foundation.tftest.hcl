@@ -933,6 +933,14 @@ run "configure_liquibase_socket_timeout" {
 
   assert {
     condition = (
+      length(google_logging_log_view.liquibase_status) == 0 &&
+      length(google_project_iam_member.liquibase_status_operator_logs) == 0
+    )
+    error_message = "Enabling the jobs without a named operator must not create a log view or grant log access."
+  }
+
+  assert {
+    condition = (
       join("", regexall("(?i)[?&]socketTimeout(?:=[^&]*)?", one([
         for env in google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].env :
         env.value if env.name == "LIQUIBASE_COMMAND_URL"
@@ -1985,6 +1993,7 @@ run "empty_dms_destination" {
       length(google_cloud_run_v2_job.liquibase) == 0 &&
       length(google_cloud_run_v2_job.liquibase_status) == 0 &&
       length(google_cloud_run_v2_job_iam_member.liquibase_status_operator) == 0 &&
+      length(google_logging_log_view.liquibase_status) == 0 &&
       length(google_project_iam_member.liquibase_status_operator_logs) == 0 &&
       output.liquibase_job == null
     )
@@ -2085,9 +2094,16 @@ run "grant_ci_access_to_liquibase" {
   command = plan
 
   variables {
-    enable_liquibase_job             = true
-    ci_deploy_service_account_email  = "github-deploy@snowman-test.iam.gserviceaccount.com"
-    liquibase_status_operator_member = "user:operator@example.com"
+    enable_liquibase_job                 = true
+    ci_deploy_service_account_email      = "github-deploy@snowman-test.iam.gserviceaccount.com"
+    liquibase_status_operator_member     = "user:operator@example.com"
+    liquibase_status_log_bucket_location = "us"
+  }
+
+  override_resource {
+    target          = google_logging_log_view.liquibase_status[0]
+    override_during = plan
+    values          = { id = "projects/snowman-test/locations/us/buckets/_Default/views/snowman-liquibase-status" }
   }
 
   override_resource {
@@ -2156,11 +2172,20 @@ run "grant_ci_access_to_liquibase" {
 
   assert {
     condition = (
+      one(google_logging_log_view.liquibase_status).bucket == "projects/snowman-test/locations/us/buckets/_Default" &&
+      one(google_logging_log_view.liquibase_status).name == "snowman-liquibase-status" &&
+      one(google_logging_log_view.liquibase_status).filter == join(" AND ", [
+        "SOURCE(\"projects/snowman-test\")",
+        "resource.type = \"cloud_run_job\"",
+        "resource.labels.location = \"us-central1\"",
+        "resource.labels.job_name = \"snowman-liquibase-status\"",
+      ]) &&
       one(google_project_iam_member.liquibase_status_operator_logs).project == var.project_id &&
-      one(google_project_iam_member.liquibase_status_operator_logs).role == "roles/logging.viewer" &&
-      one(google_project_iam_member.liquibase_status_operator_logs).member == var.liquibase_status_operator_member
+      one(google_project_iam_member.liquibase_status_operator_logs).role == "roles/logging.viewAccessor" &&
+      one(google_project_iam_member.liquibase_status_operator_logs).member == var.liquibase_status_operator_member &&
+      one(one(google_project_iam_member.liquibase_status_operator_logs).condition).expression == "resource.name == \"projects/snowman-test/locations/us/buckets/_Default/views/snowman-liquibase-status\""
     )
-    error_message = "The named status operator must be able to read the execution logs without additional Cloud Run permissions."
+    error_message = "The named operator must have log access only to the view for this project's status job in its Cloud Run region."
   }
 
   assert {
