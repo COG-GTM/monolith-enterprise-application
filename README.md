@@ -388,8 +388,13 @@ Verification does not move writers or enable production writes. Switch
 writers once, at cutover or at a separately planned early handoff freeze.
 In either case, pause and drain legacy writes before opening writes on the
 replacement path. The read-only DC verification hostname is not a writer
-destination. If there is no verified early writer path, keep legacy writers
-on DC until the production freeze below.
+destination. For an early handoff, first pause and drain legacy writes.
+Then, while routine writes remain closed, each writer must pass the
+production writer canary gate below on the exact early destination,
+using its own production IAP identity and every method and route it
+will use. A pass on Cloud Run pre-DNS does not qualify a different
+destination. If the exact-destination canary cannot be run or does not
+pass, do not open the early writer path; switch at the production cutover.
 
 The legacy app remains the only Quartz scheduler until its JVMs have
 drained and exited. If all callers move early and the legacy app is
@@ -761,11 +766,14 @@ Resume routine writes and CI only after verifying the lift.
 
 **Writer canary gate (before DNS and routine writes):** Inventory every
 production writer and the methods and routes it uses, including non-`/user`
-routes. Keep DC in maintenance and keep routine writers paused on both
-sides; only approved canary calls may reach the writable API during the
-check. Use the separate pre-cutover HTTPS hostname verified before the
-write freeze for writer canaries and their pre-DNS IAP reads; neither the
-DC verification hostname nor the private `return-check` tag counts.
+routes. Keep routine writers paused on both sides and, for Cloud Run
+cutover, keep DC in maintenance; only approved canary calls may reach the writable API during the
+check. For Cloud Run cutover, use the separate pre-cutover HTTPS hostname
+verified before the write freeze. For an early handoff, run the same
+per-writer production check on its exact early destination, on approved
+disposable data, and verify the result in that destination's database.
+Neither the DC verification hostname nor the private `return-check` tag
+counts. The primary Cloud Run fence probe below applies to Cloud Run cutover.
 Recheck the canary-only IAP policy and the ordinary production user's IAP
 403 before sending any writer canary. Keep the isolated policy in place
 until routine writes resume.
@@ -806,7 +814,7 @@ data for write canaries and confirm the expected result. A direct
 `return-check` invocation does not prove production IAP access.
 
 - For each migrated `/user` writer that deletes other users' rows, verify
-  its own IAP `sub` is in `IAP_ADMIN_SUBJECTS` on Cloud Run. Have it send
+  its own IAP `sub` is in `IAP_ADMIN_SUBJECTS` on the destination. Have it send
   `DELETE /user/{id}/delete` for a separate approved disposable user not
   bound to that writer. Require HTTP 200 and verify the row was deleted.
 - For each owner-only `/user` writer, use its signed-in production
