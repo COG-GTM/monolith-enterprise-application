@@ -1066,9 +1066,10 @@ traffic switch to provision the verification hostname.
    Cloud SQL's final GTID set. Keep those runs paused while DC is authoritative.
    With Cloud Run drained, confirm there are no other writers to
    Cloud SQL and verify DC MySQL's `gtid_executed` contains Cloud SQL's final GTID
-   set. After reverse replication catches up, run `STOP REPLICA;` then
-   `RESET REPLICA ALL;` on DC MySQL to remove its Cloud SQL replication
-   channel. Do not allow DC writes until the channel is removed. Leave
+   set. After reverse replication catches up, run `STOP REPLICA FOR CHANNEL '';`
+   then `RESET REPLICA ALL FOR CHANNEL '';` on DC MySQL. Substitute the
+   configured Cloud SQL channel name if not using the default (`''`).
+   Do not allow DC writes until that channel is removed. Leave
    connector enforcement and SSL mode unchanged during the route cutover.
    For a forced failback, require the fence, GTID catch-up, channel removal,
    and MySQL grant revocations below to be complete. Only then, in either
@@ -1283,8 +1284,9 @@ when no reverse-replication account is configured yet. Terraform blocks
 replication is configured. It does not inspect DC's live MySQL version.
 
 After formally closing the rollback window, confirm Cloud SQL remains
-authoritative and API and health routes point to Cloud Run. Stop and
-remove the DC reverse-replication channel. If connector enforcement was
+authoritative and API and health routes point to Cloud Run. If the DC
+reverse-replication channel still exists, use the channel-scoped stop and
+reset commands above to remove it. If connector enforcement was
 relaxed, restore it in a database-only maintenance apply and verify that
 Cloud SQL recovers; the SSL mode change can restart the active database.
 Then remove the replication account and secret by clearing
