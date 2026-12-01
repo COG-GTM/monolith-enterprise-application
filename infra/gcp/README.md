@@ -2323,9 +2323,13 @@ window outside migration or failback.
 ### Return traffic to Cloud Run
 
 Rehearse the `return-check` sequence below in staging before production
-return. Keep 100% of Cloud Run traffic on the named maintenance revision
-and keep the DC load-balancer routes on a live, read-only DC app until
-the tagged revision passes the in-VPC HTTP and Quartz checks. Set
+return. Do not start an outage-forced return until Cloud Run can create
+revisions again. While waiting, leave both public routes on DC and keep
+the Cloud Run API and former database fences in place. After verifying
+and pinning a maintenance revision as described below, keep 100% of Cloud
+Run traffic on that named revision. During the return freeze, keep both
+DC load-balancer routes on a live, read-only DC app until the tagged
+revision passes the in-VPC HTTP and Quartz checks. Set
 `return_verification_image` to an approved, digest-pinned Python 3 image
 with CA certificates. The temporary `snowman-return-verification` job
 uses the app's Direct VPC egress subnet and Private Google Access. Its
@@ -2352,16 +2356,19 @@ Before pausing production writes, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved return app image. Set `APPROVED_RETURN_IMAGE` to the
 production registry's full image reference by that digest. Pause CI and
-other Cloud Run changes. Verify the **live service template** already
-references that exact image, not just an older revision serving traffic.
+other Cloud Run changes. Inspect the **live service template** for that
+exact image; checking only an older serving revision is insufficient.
 Setting `app_image` alone does not update an existing service because
 Terraform ignores changes to its image.
 
-If the template differs, have the authorized Cloud Run release operator
-stage the approved image before the freeze. Keep both public routes on DC
-and the existing API fence in force. Pin Cloud Run traffic to the verified
-maintenance revision by name and clear old tags. Stage only a maintenance
-revision, with no traffic shift and Quartz disabled:
+For outage-forced return, do not assume a maintenance pin exists: the
+outage prevented creating one. Once revision creation is available again,
+have the authorized Cloud Run release operator stage the approved image
+before the freeze. For planned return, preserve the existing pin and
+stage a new revision if the template differs or the pinned maintenance
+revision does not already have the approved digest. In either case keep
+both public routes on DC and the existing fences in force. Stage only a
+maintenance revision, with no traffic shift and Quartz disabled:
 
 ```sh
 gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic \
@@ -2369,10 +2376,21 @@ gcloud run services update snowman --image="$APPROVED_RETURN_IMAGE" --no-traffic
   --project="$PROJECT_ID" --region="$REGION"
 ```
 
-Verify the new revision is Ready with the approved resolved digest, and
-that the maintenance pin, both DC routes and the write fence are unchanged.
-Even if no staging update was needed, check the refreshed Terraform plan
-for the approved image before freezing writes. In the production workspace
+Verify the staged revision is Ready, its resolved digest is approved, and
+its settings are `MAINTENANCE_MODE=true` and `QUARTZ_ENABLED=false`. If
+revision creation or verification fails, stop the return and leave DC
+serving. Set `MAINTENANCE_REVISION` to the verified revision's exact name,
+pin 100% of Cloud Run traffic to it, and clear old tags. Do not move either
+public route off DC:
+
+```sh
+gcloud run services update-traffic snowman --to-revisions="${MAINTENANCE_REVISION}=100" \
+  --clear-tags --project="$PROJECT_ID" --region="$REGION"
+```
+
+Verify the live named pin, both DC routes, and the unchanged fences.
+Only then continue with the refreshed Terraform plan check before freezing
+writes, even if no staging update was needed. In the production workspace
 with the current environment inputs and fences still in place, run:
 
 ```sh
