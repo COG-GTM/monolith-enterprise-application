@@ -35,8 +35,9 @@ existing Cloud Run service for the placeholder before pushing images or
 running migrations; it does not rewrite the URL. Terraform also requires
 `jms_broker_url` (a single endpoint or fixed failover list; every remote
 endpoint must use `ssl://`). The runtime must trust the remote certificates.
-The workflow rejects missing or blank broker URLs, as well as URLs containing
-userinfo, username or password parameters, or percent-encoded parameter names.
+The workflow rejects missing or blank broker URLs, URI userinfo, and
+`jms.userName` or `jms.password` query keys, including percent-encoded forms.
+Terraform also rejects any `@` and percent-encoded parameter names.
 Supply broker credentials only
 through the pinned Secret Manager references for `JMS_USERNAME` and `JMS_PASSWORD`.
 

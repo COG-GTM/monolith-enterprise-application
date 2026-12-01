@@ -27,6 +27,7 @@ jobs:
           java-version: '17'
           cache: maven
       - run: mvn --batch-mode --no-transfer-progress -Dliquibase.should.run=false verify
+      - run: python3 src/test/scripts/cloud-run-preflight.py
 
   smoke:
     name: Container build and simulated DC smoke test

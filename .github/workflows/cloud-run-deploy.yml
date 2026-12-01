@@ -127,13 +127,28 @@ jobs:
               .name == "JMS_BROKER_URL" and ((.value // "") | test("\\S")))
           ' <<< "$service" > /dev/null ||
             { echo "::error::Set a nonempty Terraform-managed JMS_BROKER_URL on the Snowman service before releasing."; exit 1; }
-          jq --exit-status '
-            any(.spec.template.spec.containers[0].env[]?;
-              .name == "JMS_BROKER_URL" and
-              ((.value // "") | test("@|[?&;]([a-z0-9_.-]*\\.)?(user(name)?|password)([=&#;),]|$)|[?&;][^=&#;),]*%"; "i")))
-            | not
-          ' <<< "$service" > /dev/null ||
-            { echo "::error::Do not put credentials or percent-encoded parameter names in the Terraform-managed JMS_BROKER_URL. Use JMS_USERNAME and JMS_PASSWORD for broker credentials."; exit 1; }
+          jq --raw-output '.spec.template.spec.containers[0].env[]? | select(.name == "JMS_BROKER_URL") | .value // empty' <<< "$service" |
+            python3 -c '
+          import sys
+          from urllib.parse import unquote_plus, urlsplit
+
+          def contains_credentials(url):
+              if url.lower().startswith("failover:("):
+                  endpoints, _, options = url[len("failover:("):].rpartition(")")
+                  return any(contains_credentials(endpoint.strip()) for endpoint in endpoints.split(",")) or contains_credentials(options)
+              if url.lower().startswith("failover:"):
+                  return contains_credentials(url[len("failover:"):])
+              parsed = urlsplit(url)
+              keys = (unquote_plus(part.partition("=")[0]).lower()
+                      for part in parsed.query.rsplit("?", 1)[-1].split("&"))
+              return parsed.username is not None or any(key in {"jms.username", "jms.password"} for key in keys)
+
+          try:
+              if any(contains_credentials(url.strip()) for url in sys.stdin):
+                  sys.exit("::error::Do not put credentials in the Terraform-managed JMS_BROKER_URL. Use JMS_USERNAME and JMS_PASSWORD.")
+          except ValueError:
+              sys.exit("::error::Invalid Terraform-managed JMS_BROKER_URL.")
+          '
           jq --exit-status '
             any(.spec.template.spec.containers[0].env[]?;
               .name == "IAP_AUDIENCE" and
