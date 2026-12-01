@@ -193,14 +193,18 @@ variable "cutover_api_read_only" {
 }
 
 variable "browser_writer_canary_members" {
-  description = "Individual IAP users approved for the isolated final-hostname browser canary listener."
+  description = "Individual IAP users and service accounts approved for the isolated final-hostname writer canary listener."
   type        = set(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = alltrue([for member in var.browser_writer_canary_members : can(regex("^user:[^@[:space:]]+@[^@[:space:]]+$", member))])
-    error_message = "Use only individually approved user: principals for browser writer canaries."
+    condition = alltrue([
+      for member in var.browser_writer_canary_members :
+      can(regex("^user:[^@[:space:]]+@[^@[:space:]]+$|^serviceAccount:[^@[:space:]]+@[a-z0-9.-]+\\.gserviceaccount\\.com$", member)) &&
+      !contains([local.return_verifier_member, "serviceaccount:${lower(coalesce(var.iap_synthetic_probe_service_account_email, "-"))}"], lower(member))
+    ])
+    error_message = "Use only individually approved user: or serviceAccount: canaries; do not grant writer access to the return verifier or synthetic probe."
   }
 }
 
@@ -218,7 +222,7 @@ variable "browser_writer_canary_enabled" {
       !var.maintenance_mode && var.return_tag_access == "disabled" &&
       !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
     )
-    error_message = "Enable the browser canary listener only with named users, writable Cloud Run serving both routes, private tag access disabled, and a public priority-10 fence without a forced or SQL fence."
+    error_message = "Enable the isolated canary listener only with named principals, writable Cloud Run serving both routes, private tag access disabled, and a public priority-10 fence without a forced or SQL fence."
   }
 }
 
@@ -234,7 +238,7 @@ variable "browser_writer_canary_iap_audience" {
       var.browser_writer_canary_iap_audience != var.iap_audience &&
       var.browser_writer_canary_iap_audience != var.predns_iap_audience
     )
-    error_message = "Before opening the browser canary listener, set its distinct numeric IAP audience and configure its approved users."
+    error_message = "Before opening the isolated canary listener, set its distinct numeric IAP audience and configure its approved principals."
   }
 }
 

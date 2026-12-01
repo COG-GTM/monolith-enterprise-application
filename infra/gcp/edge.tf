@@ -458,7 +458,7 @@ resource "google_compute_global_forwarding_rule" "browser_canary" {
   port_range            = "443"
   load_balancing_scheme = "EXTERNAL_MANAGED"
 
-  depends_on = [google_iap_web_backend_service_iam_member.browser_canary]
+  depends_on = [google_iap_web_backend_service_iam_member.browser_canary, google_iap_settings.browser_canary_programmatic_access]
 
   lifecycle {
     precondition {
@@ -524,6 +524,17 @@ resource "google_iap_settings" "app_programmatic_access" {
 resource "google_iap_settings" "predns_programmatic_access" {
   count = var.predns_hostname != null && var.iap_programmatic_client_id != null ? 1 : 0
   name  = "projects/${data.google_project.iap_programmatic_access[0].number}/iap_web/compute/services/${google_compute_backend_service.predns[0].generated_id}"
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.iap_programmatic_client_id]
+    }
+  }
+}
+
+resource "google_iap_settings" "browser_canary_programmatic_access" {
+  count = length(var.browser_writer_canary_members) > 0 && var.iap_programmatic_client_id != null ? 1 : 0
+  name  = "projects/${one(data.google_project.browser_canary).number}/iap_web/compute/services/${one(google_compute_backend_service.browser_canary).generated_id}"
 
   access_settings {
     oauth_settings {

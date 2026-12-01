@@ -964,8 +964,8 @@ access substitutes for this production primary-host proof; missing proof
 blocks the freeze. Run separate production
 writer canaries only once the writable Cloud Run API is serving after
 promotion. Use the pre-DNS hostname only for programmatic read probes.
-Run browser write canaries on the final
-hostname after DNS moves, through the isolated browser listener.
+Run browser and programmatic write canaries on the final hostname
+after DNS moves, through the isolated listener.
 Do not send writes to the read-only DC verification hostname.
 
 In the hardened DC app, every `GET /client/{id}` requires a verified IAP
@@ -1015,12 +1015,11 @@ reach the IPv4-only staging load balancer. Record the DNS results, verified
 NAT64 peer address, and successful authorized read. Do not freeze
 production writes if any required check fails or a candidate digest changes.
 
-**Cutover with browser writers is blocked until the staging rehearsal
-passes.** Use the [isolated final-hostname browser listener](#isolated-final-hostname-browser-writer-canaries).
-Pre-DNS never takes writes. A cutover with programmatic writers is
-blocked before the freeze until a separate fail-closed path for their
-production write canaries is approved and rehearsed. Do not use pre-DNS,
-the private tag, or a lift of the primary write fence as a substitute.
+**Cutover with browser or programmatic writers is blocked until the staging
+rehearsal passes for each writer type and supported operation.** Use the
+[isolated final-hostname listener](#isolated-final-hostname-browser-writer-canaries)
+for both. Pre-DNS never takes writes. Do not use pre-DNS, the private tag,
+or a lift of the primary write fence as a substitute.
 
 Start the production freeze only after the maintenance pin and
 production paging preflight below pass. Pause legacy writes and drain their requests
@@ -1959,9 +1958,9 @@ writes fenced; do not grant execution back to CI.
    admitted client path to receive HTTP 502 with no matching app request.
    Verify the live enforced priority-10 rule and stop if any write can
    reach the app through pre-DNS. Keep DC in maintenance.
-   Do not send browser writers to pre-DNS. Their pre-freeze primary IAP
-   sign-off and passing staged browser-write rehearsal are required before
-   DNS; run their live writes after DNS via the isolated final-hostname listener.
+   Do not send write canaries to pre-DNS. Each writer's pre-freeze primary
+   IAP sign-off and staging write rehearsal are required before DNS; run
+   live writes after DNS via the isolated final-hostname listener.
    Use approved disposable data for writes and confirm the expected result.
    For each caller and operation claimed to be unsupported in both the
    legacy and hardened builds, record source evidence for both builds or
@@ -1975,13 +1974,16 @@ writes fenced; do not grant execution back to CI.
    not successful writes or cutover regressions. Apply the evidence and
    notification requirements above before marking either operation unsupported.
 
-   Preserve these checks for any future approved programmatic write
-   canary path: a cross-user writer uses `DELETE /user/{id}/delete` on
+   In the post-DNS isolated canaries, a programmatic cross-user writer uses
+   `DELETE /user/{id}/delete` on
    a separate approved disposable row not bound to that writer;
    require HTTP 200 and confirm deletion. For an owner-only `/user`
    writer, require both a signed-in `GET /user/{id}` returning HTTP 200
    and its real row, and a signed-in `POST /user/update` targeting
-   another user's approved disposable row returning HTTP 403. The
+   another user's approved disposable row returning a backend HTTP 403.
+   For an owner-only delete writer, also require a backend HTTP 403 on a
+   signed DELETE of that disposable row. Verify the disposable and live
+   rows and their `iap_subject` values remain intact. The
    denied update checks authorization before persistence; a self-update
    is not a pass criterion because `UserDaoImpl.saveUser` is unimplemented
    in both builds. Never delete the writer's live row. Rehearse self-delete
@@ -1991,14 +1993,14 @@ writes fenced; do not grant execution back to CI.
    application's real origin without changing `Sec-Fetch-Site`.
    Require HTTP 200 and confirm deletion without granting admin access.
 
-   If any writer check fails or routine writers cannot be kept paused,
+   If any pre-DNS check fails or routine writers cannot be kept paused,
    stop. Restore 100% to `MAINTENANCE_REVISION`, keep DNS unchanged and
    writes frozen, and do not reopen the private DC listener for writes.
    The live writer canaries have not been exercised.
 
 6. Keep legacy writers paused after the freeze. Before moving DNS, require
    the primary IAP sign-off for every writer, the staging rehearsal for
-   each browser writer, and passing pre-DNS read and write-denial probes.
+   each browser and programmatic writer, and passing pre-DNS read and write-denial probes.
    Pre-DNS does not replace the production writer gates. Mark an operation
    not applicable only when the record above proves both builds lack
    support and documents the limitation and notification.
@@ -2038,7 +2040,7 @@ writes fenced; do not grant execution back to CI.
 
    Submit the prepared production DNS change as soon as all required
    pre-DNS post-promotion read and write-denial gates pass.
-   Keep the write deny active for post-DNS browser canaries. Do not schedule
+   Keep the write deny active for all post-DNS writer canaries. Do not schedule
    unrelated work between sign-off and DNS submission. In that DNS change,
    replace the primary A record with the load balancer's `load_balancer_ip`
    IPv4 address and remove all legacy AAAA records for the primary hostname.
@@ -2107,9 +2109,11 @@ writes fenced; do not grant execution back to CI.
    write probe to receive the expected Cloud Armor HTTP 502, not HTTP 403,
    with no data change. A pinned `curl --resolve` probe can verify routing
    and the fence but does not exercise the browser write gate.
-   If there are browser writers, keep `cutover_api_read_only = true`.
+   If there are browser or programmatic writers, keep `cutover_api_read_only = true`.
    Open only the isolated listener as described below and collect evidence
-   from both listeners while production browser canaries run.
+   from both listeners while production writer canaries run. Each approved
+   programmatic principal uses its own production credential to exercise
+   each supported method and route it uses, including the `/user` cases above.
 
    Under that scoped control, require each browser writer's supported operations on
    approved disposable data to pass from the same real origin and
@@ -2135,8 +2139,7 @@ writes fenced; do not grant execution back to CI.
    cookies or tokens. A 403 alone is not a pass. Together with the
    successful staging self-delete, these checks satisfy this route's gate.
    Never delete or change the binding of the writer's live row.
-   If any check fails, close the isolated listener, verify the public
-   write deny remains active, and keep routine writers and CI paused.
+   If any check fails, follow the isolated-listener failure procedure below.
    Only after all applicable production writer canaries and post-DNS
    checks pass, [close the isolated listener](#close-the-isolated-browser-listener)
    if used. Then set `cutover_api_read_only = false` in a separate
@@ -2158,14 +2161,19 @@ Keep public DNS pointed at the ordinary load balancer after the switch.
 Its priority-10 policy remains unchanged; Cloud Armor evaluates before
 IAP and cannot match the authenticated user. The isolated listener uses
 a separate IPv4 address, frontend and IAP backend for the same
-`https://PRIMARY_HOST` origin. Only approved browser profiles override
+`https://PRIMARY_HOST` origin. Only approved canary clients override
 resolution of that hostname to the isolated IP. Never publish the
 isolated IP in DNS. The IP is not a credential: IAP on that backend,
-not DNS, egress IP or a caller-controlled header, admits the named users.
+not DNS, egress IP or a caller-controlled header, admits the named principals.
 Application IAP JWT and route authorization checks still apply.
 
 1. Before the freeze, provision with individually approved
-   `browser_writer_canary_members` and `browser_writer_canary_enabled = false`.
+   `browser_writer_canary_members` (individual `user:` or `serviceAccount:`
+   principals, no groups) and `browser_writer_canary_enabled = false`.
+   For programmatic clients using Google-signed OIDC ID tokens, set
+   `iap_programmatic_client_id` and verify it is allowlisted on the isolated
+   backend. Use that client ID as the caller token audience, not the
+   numeric backend audience used by the app.
    Confirm no forwarding rule exists and its policy denies all requests.
    Run the IAP inheritance preflight on this backend before opening
    it and after any access change. Verify full request logging and the
@@ -2185,6 +2193,10 @@ Application IAP JWT and route authorization checks still apply.
    bypasses DNS-over-HTTPS and proxies. Keep the URL, TLS verification,
    real application origin and browser-generated `Sec-Fetch-Site`
    unchanged. Verify the browser connected to the isolated IP.
+   For a programmatic canary, use its approved IAP credential with
+   `curl --noproxy '*' --resolve "${PRIMARY_HOST}:443:${CANARY_IP}"`
+   and the same final HTTPS hostname. Verify the connected IP, keep TLS
+   verification on, and do not synthesize browser fetch headers.
 3. Before and during the approved canaries, send a signed ordinary-user
    disposable write via normal DNS. Require HTTP 502 with the matching
    `snowman` priority-10 `DENY` and `denied_by_security_policy` log and
@@ -2194,13 +2206,19 @@ Application IAP JWT and route authorization checks still apply.
    IAP denial with matching IAP/load balancer evidence, not a priority-10
    deny, no backend write and no data change. Verify a non-primary host
    on that listener is denied by its host fence. Require each approved
-   browser's supported write to succeed with a matching isolated backend
+   principal's supported write to succeed with a matching isolated backend
    response log and the expected disposable data change; observe the
    separate authorization-denial cases for operations the writer cannot
-   perform. Record results without cookies or assertions.
+   perform. Verify the target row and binding are unchanged after a denial;
+   require disposable changes to match the authorized operation and verify
+   the writer's live row and binding remain intact. Record results without
+   cookies or assertions.
 
 Before freezing production, rehearse this sequence end to end in staging
 for both first cutover and return from DC, using the staging final hostname.
+Exercise each in-scope writer type, including an unapproved programmatic
+principal and the intact-row checks. Rehearse closing the listener before
+lifting the public deny and the failure path.
 For re-cutover, start with both routes on DC; rehearse the forced fence
 handoff where applicable, route back to Cloud Run, and repeat the probes
 while `return_api_read_only = true`. A configured pre-DNS route must still
@@ -2210,15 +2228,24 @@ an unexpected allow, or any public fence change blocks production.
 Use this same listener and authorization proof for the PITR write canary
 below, regardless of whether there are routine browser writers.
 
+If an isolated canary or closure check fails, close the listener immediately
+and verify that it is unreachable. Keep or restore the public priority-10
+deny and the verified maintenance pin. Keep routine writers, queued
+deletes and CI paused. Reconcile ambiguous writes before changing routes.
+Follow [failback](#verify-dc-failback-before-shifting-api-traffic) without
+reopening DC until its readiness and database fences pass. If DC is retired
+or unavailable, keep the recovery fences and follow the applicable PITR
+failure procedure instead.
+
 ##### Close the isolated browser listener
 
 After the canaries pass, set `browser_writer_canary_enabled = false`
 in a separate saved plan, leaving the public write fence unchanged.
 Verify the forwarding rule is gone, the isolated policy denies all
-requests, and a browser still pinned to the isolated address cannot
+requests, and a canary client still pinned to the isolated address cannot
 connect. Remove the hostname overrides and verify normal DNS again.
 Only then clear the public fence in its own apply. Keep routine writes
-paused if either check fails.
+paused if either check fails and follow the failure procedure above.
 
 Closing the listener does not retire the backend. Whenever permanently
 retiring it after cutover, return, PITR, or an aborted rehearsal, keep CI
@@ -3845,8 +3872,8 @@ window outside migration or failback.
 ### Return traffic to Cloud Run
 
 Rehearse the `return-check` sequence below in staging before production
-return. For a return with browser writers, also require the passing
-[isolated browser listener rehearsal](#isolated-final-hostname-browser-writer-canaries)
+return. For a return with browser or programmatic writers, also require the passing
+[isolated listener rehearsal](#isolated-final-hostname-browser-writer-canaries)
 before pausing production writes. Do not start an outage-forced return until Cloud Run can create
 revisions again. While waiting, leave both public routes on DC and keep
 the Cloud Run API and former database fences in place. After verifying
@@ -4520,7 +4547,7 @@ DC still contains the fresh GTID boundary, and lag is zero. Keep writes
 frozen and the write denies on if any marker or replication check fails.
 
 For a return from DC, keep `return_api_read_only = true` through this
-check. If browser writers are in scope, run their production canaries
+check. If browser or programmatic writers are in scope, run their production canaries
 using the isolated final-hostname listener after this check passes.
 After all applicable canaries pass,
 [close the isolated listener](#close-the-isolated-browser-listener) if used.

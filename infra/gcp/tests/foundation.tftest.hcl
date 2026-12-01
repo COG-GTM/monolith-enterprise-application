@@ -1758,8 +1758,10 @@ run "open_only_isolated_browser_listener_during_cutover" {
 
   variables {
     browser_writer_canary_enabled             = true
-    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_members             = ["user:canary@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
     browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    manage_app_iap_settings                   = true
     cutover_api_read_only                     = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     maintenance_mode                          = false
@@ -1783,7 +1785,11 @@ run "open_only_isolated_browser_listener_during_cutover" {
       alltrue([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service != "isolated-browser-backend"]) &&
       one(google_compute_backend_service.browser_canary).iap[0].enabled &&
       toset(keys(google_iap_web_backend_service_iam_member.browser_canary)) == var.browser_writer_canary_members &&
-      google_iap_web_backend_service_iam_member.browser_canary["user:canary@example.org"].web_backend_service == "snowman-browser-canary" &&
+      alltrue([for grant in google_iap_web_backend_service_iam_member.browser_canary :
+        grant.web_backend_service == "snowman-browser-canary" && grant.role == "roles/iap.httpsResourceAccessor"
+      ]) &&
+      one(google_iap_settings.browser_canary_programmatic_access).name == "projects/123456789012/iap_web/compute/services/12345" &&
+      toset(one(one(one(google_iap_settings.browser_canary_programmatic_access).access_settings).oauth_settings).programmatic_clients) == toset([var.iap_programmatic_client_id]) &&
       one([for rule in google_compute_security_policy.app["app"].rule : rule.action if rule.priority == 10]) == "deny(502)" &&
       one([for rule in google_compute_security_policy.app["browser-canary"].rule :
         one(one(rule.match).expr).expression if rule.priority == 0
@@ -1798,7 +1804,7 @@ run "keep_public_and_predns_fenced_during_browser_recutover" {
 
   variables {
     browser_writer_canary_enabled             = true
-    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_members             = ["user:canary@example.org", "serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
     browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
     return_api_read_only                      = true
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
@@ -1831,7 +1837,7 @@ run "keep_public_and_predns_fenced_during_browser_recutover" {
       toset(keys(google_iap_web_backend_service_iam_member.browser_canary)) == var.browser_writer_canary_members &&
       toset(keys(google_iap_web_backend_service_iam_member.predns)) == var.predns_iap_access_members
     )
-    error_message = "Re-cutover must preserve both return denies and keep the pre-DNS and browser IAP allowlists separate."
+    error_message = "Re-cutover must preserve both write denies and keep the pre-DNS and isolated canary IAP allowlists separate."
   }
 }
 
@@ -1840,7 +1846,7 @@ run "reject_open_browser_canary_without_write_fence" {
 
   variables {
     browser_writer_canary_enabled             = true
-    browser_writer_canary_members             = ["user:canary@example.org"]
+    browser_writer_canary_members             = ["serviceAccount:writer@snowman-test.iam.gserviceaccount.com"]
     browser_writer_canary_iap_audience        = "/projects/123456789012/global/backendServices/12345"
     api_rate_limit                            = { count = 1200, interval_sec = 60 }
     maintenance_mode                          = false
@@ -1849,6 +1855,19 @@ run "reject_open_browser_canary_without_write_fence" {
   }
 
   expect_failures = [var.browser_writer_canary_enabled]
+}
+
+run "reject_group_and_probe_on_isolated_writer_canary" {
+  command = plan
+
+  variables {
+    manage_app_iap_settings                   = true
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    browser_writer_canary_members             = ["group:canaries@example.org", "serviceAccount:snowman-probe@snowman-test.iam.gserviceaccount.com"]
+  }
+
+  expect_failures = [var.browser_writer_canary_members]
 }
 
 run "reject_retired_production_without_paging_channels" {
