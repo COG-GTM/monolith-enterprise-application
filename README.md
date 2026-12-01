@@ -375,14 +375,15 @@ publish to be acknowledged. Every message has a `contentType=application/json`
 attribute. Payroll messages also carry `correlationId=EmployeeId-<id>` and
 `pristine=true`, invoice messages carry `correlationId=ClientID-<id>`, and
 notifications carry `payloadType`. No JMS beans are created in this mode.
-Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
+`PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
+only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
 when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
 `IT_ACTIVEMQ_BROKER_URL` is set:
 
 ```
-docker run -d -p 8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+docker run -d -p 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
   gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
-docker run -d -p 61616:61616 apache/activemq-classic:6.1.4
+docker run -d -p 127.0.0.1:61616:61616 apache/activemq-classic:6.1.7
 PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
 ```
 
