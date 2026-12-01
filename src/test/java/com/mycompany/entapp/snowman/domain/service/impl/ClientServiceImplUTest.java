@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -16,8 +17,16 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.web.client.RestTemplate;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.times;
@@ -44,6 +53,41 @@ public class ClientServiceImplUTest {
         assertTrue(actualClient != null);
         assertEquals(client, actualClient);
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
+    }
+
+    @Test
+    public void requestsProjectsFromConfiguredClientSystem() throws Exception {
+        var request = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+                byte[] response = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        server.start();
+        try (var context = new AnnotationConfigApplicationContext()) {
+            int clientId = 42;
+            Client client = getClient();
+            client.setId(clientId);
+            client.setProjects(Collections.emptySet());
+            Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture",
+                    Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort() + "/configured-client-system")));
+            context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            context.registerBean(ClientRepository.class, () -> clientRepository);
+            context.registerBean(RestTemplate.class, RestTemplate::new);
+            context.register(ClientServiceImpl.class);
+            context.refresh();
+
+            context.getBean(ClientServiceImpl.class).getClient(clientId);
+
+            assertEquals("GET /configured-client-system/client/42/projects", request.get());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
