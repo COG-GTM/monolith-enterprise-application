@@ -537,16 +537,28 @@ traffic switch to provision the verification hostname.
      every older revision. Use `run.googleapis.com/container/instance_count`
      for the project, region and `snowman` service, grouped by revision.
      Allow for monitoring lag and use data sampled after the traffic shift.
-   - On Cloud SQL, confirm `QRTZ_FIRED_TRIGGERS` has no rows for Cloud Run
-     scheduler instances (`INSTANCE_NAME`). Also check the Cloud Run app
-     logs for no new `ReportingSnapshotJob` starts after the drain. The app
-     caps its shutdown wait at 8.5 seconds; that is not proof that an in-flight
-     job completed. Wait for the database and telemetry checks to pass even
-     after the cap has elapsed. Quartz cannot coordinate across Cloud SQL
-     and DC MySQL.
+   - Check the Cloud Run app logs for no new `ReportingSnapshotJob` starts
+     after the drain. The app caps its shutdown wait at 8.5 seconds; elapsed
+     time alone is not proof that the instances stopped or their jobs ended.
+     On Cloud SQL, inspect `QRTZ_FIRED_TRIGGERS` and record the
+     `INSTANCE_NAME` and trigger key (`SCHED_NAME`, `TRIGGER_NAME`,
+     `TRIGGER_GROUP`) for any remaining Cloud Run rows. A row from a
+     confirmed stopped instance is stranded, not a live execution, and
+     does not block DC startup. If the owner is still running or cannot be
+     confirmed stopped, do not proceed. Quartz cannot coordinate across
+     Cloud SQL and DC MySQL.
 
 5. Verify DC MySQL has executed Cloud SQL's final GTID before making it
    writable and starting the DC app. Keep `dc_failback.route_health = false`.
+   After the DC scheduler starts, check **DC MySQL**, not Cloud SQL:
+   `QRTZ_FIRED_TRIGGERS` must have no rows for the recorded Cloud Run
+   instances, and each recorded trigger key must return to
+   `TRIGGER_STATE = 'WAITING'` in `QRTZ_TRIGGERS`. Check between ordinary
+   executions if a trigger fires again while you verify. DC cluster recovery
+   releases the stranded triggers without replaying the lost ticks
+   (`requestsRecovery=false`). If recovery cannot be verified, stop and
+   leave public `/health` on Cloud Run.
+
    From the designated ops host, verify the DC app's exact `/health` returns
    HTTP 200 and `{"status":"UP"}`, and a non-health API request is denied.
    If DC is unhealthy, leave the public health route on Cloud Run and stop.
@@ -560,7 +572,7 @@ traffic switch to provision the verification hostname.
    to `GET /user/USER_ID` through the verification hostname, using a user
    that the service caller is authorized to read. Require HTTP 200 from the
    DC app, not a redirect to IAP sign-in. Stop if any check fails.
-   Once the DC health, canary and IAP checks pass, set
+   Once the Quartz recovery, DC health, canary and IAP checks pass, set
    `dc_failback.route_health = true` and apply. Keep `quartz_enabled = false`.
    Only exact `/health` moves to the IAP-disabled DC hybrid NEG backend, with
    the same Cloud Armor rate limit.
