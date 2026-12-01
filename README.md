@@ -283,6 +283,11 @@ behavior. This is a scope decision:
 `GET /client/{id}` can return projects from client-system that the local
 `GET /project/{id}` cannot return.
 
+In either deployment mode, IAP-asserted requests other than GET or HEAD
+return HTTP 403 when browser `Sec-Fetch-Site` is `cross-site` or
+`same-site` (different origin). Same-origin forms remain supported.
+Programmatic IAP clients do not need to send fetch metadata.
+
 For deployments that use a remote broker, set `JMS_BROKER_URL` to its TLS listener
 (for example, `ssl://broker.example.com:61617`) and ensure the JVM trusts the
 broker certificate. Keep broker credentials in `JMS_USERNAME` and `JMS_PASSWORD`.

@@ -120,9 +120,7 @@ public class UserHttpUTest {
         ReflectionTestUtils.setField(employeeEndpoint, "employeeService", employeeService);
         ReflectionTestUtils.setField(projectEndpoint, "projectService", projectService);
         var builder = MockMvcBuilders.standaloneSetup(clientEndpoint, projectEndpoint, employeeEndpoint);
-        if (cloudRun) {
-            builder.addFilters(new CloudRunIapFilter(identity));
-        }
+        builder.addFilters(cloudRun ? new CloudRunIapFilter(identity) : new CloudRunIapFilter());
         return builder.addFilters(new RequestBodyLimitFilter())
             .addInterceptors(new RequestBodyLimitFilter.RejectUnexpectedBody(),
                 new UserIapInterceptor(identity, enforced), new RequestBodyLimitFilter.Enforce()).build();
@@ -176,6 +174,31 @@ public class UserHttpUTest {
         verify(employeeService, times(4)).createEmployee(any(Employee.class));
         verify(employeeService, times(4)).updateEmployee(any(Employee.class));
         verify(employeeService, times(4)).deleteEmployee(1);
+    }
+
+    @Test
+    public void crossOriginIapWritesAreForbiddenButSameOriginAndProgrammaticWritesWork() throws Exception {
+        String jwt = assertion(OWNER);
+        for (var app : List.of(resourceMvc(true, true), resourceMvc(true, false))) {
+            for (var write : resourceWrites()) {
+                for (String site : List.of("cross-site", "same-site")) {
+                    app.perform(write.get().header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", site))
+                        .andExpect(status().isForbidden());
+                }
+            }
+            app.perform(delete("/client/1").header("Sec-Fetch-Site", "cross-site"))
+                .andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(clientService, projectService, employeeService);
+        var app = resourceMvc(true, true);
+        app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", "same-origin"))
+            .andExpect(status().isOk());
+        app.perform(delete("/client/1").header(ASSERTION_HEADER, jwt)).andExpect(status().isOk());
+        app.perform(get("/unknown").header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", "cross-site"))
+            .andExpect(status().isNotFound());
+        app.perform(head("/unknown").header(ASSERTION_HEADER, jwt).header("Sec-Fetch-Site", "same-site"))
+            .andExpect(status().isNotFound());
+        verify(clientService, times(2)).deleteClient(1);
     }
 
     @Test

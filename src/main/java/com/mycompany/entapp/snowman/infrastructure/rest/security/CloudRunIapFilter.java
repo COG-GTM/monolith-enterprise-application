@@ -8,10 +8,12 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.MalformedURLException;
+import java.util.Collections;
 
 public class CloudRunIapFilter implements Filter {
 
@@ -46,12 +48,18 @@ public class CloudRunIapFilter implements Filter {
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
-        if (identity != null && request instanceof HttpServletRequest httpRequest
-                && !isPublicPath(httpRequest.getRequestURI())) {
-            try {
-                request.setAttribute(VERIFIED_CALLER, identity.authenticate(httpRequest.getHeader(ASSERTION_HEADER)));
-            } catch (ResponseStatusException e) {
-                ((HttpServletResponse) response).setStatus(e.getStatusCode().value());
+        if (request instanceof HttpServletRequest httpRequest) {
+            String assertion = httpRequest.getHeader(ASSERTION_HEADER);
+            if (identity != null && !isPublicPath(httpRequest.getRequestURI())) {
+                try {
+                    request.setAttribute(VERIFIED_CALLER, identity.authenticate(assertion));
+                } catch (ResponseStatusException e) {
+                    ((HttpServletResponse) response).setStatus(e.getStatusCode().value());
+                    return;
+                }
+            }
+            if (assertion != null && isCrossOriginWrite(httpRequest)) {
+                ((HttpServletResponse) response).setStatus(HttpServletResponse.SC_FORBIDDEN);
                 return;
             }
         }
@@ -60,5 +68,13 @@ public class CloudRunIapFilter implements Filter {
 
     private static boolean isPublicPath(String path) {
         return "/health".equals(path) || "/health/".equals(path) || "/app/info".equals(path);
+    }
+
+    private static boolean isCrossOriginWrite(HttpServletRequest request) {
+        if (HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod())) {
+            return false;
+        }
+        return Collections.list(request.getHeaders("Sec-Fetch-Site")).stream()
+            .anyMatch(site -> "cross-site".equalsIgnoreCase(site) || "same-site".equalsIgnoreCase(site));
     }
 }
