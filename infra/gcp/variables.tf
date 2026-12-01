@@ -134,6 +134,33 @@ variable "cutover_api_read_only" {
   nullable    = false
 }
 
+variable "api_rate_limit" {
+  description = "Optional Cloud Armor API throttle per source IP, sized from staging traffic. Null disables it."
+  type = object({
+    count        = number
+    interval_sec = number
+  })
+  default = null
+
+  validation {
+    condition = var.api_rate_limit == null ? true : try(
+      var.api_rate_limit.count >= 1 && var.api_rate_limit.count <= 1000000 &&
+      floor(var.api_rate_limit.count) == var.api_rate_limit.count &&
+      contains([10, 30, 60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600], var.api_rate_limit.interval_sec),
+      false
+    )
+    error_message = "Set the API rate limit to a whole request count from 1 to 1000000 and a Cloud Armor interval of 10, 30, 60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, or 3600 seconds."
+  }
+
+  validation {
+    condition = var.api_rate_limit != null || !(
+      var.cutover_reverse_replication_verified || var.cutover_api_read_only ||
+      var.return_api_read_only || try(var.dc_failback.route_api, false)
+    )
+    error_message = "Configure and verify the staging-sized API rate limit before attesting cutover readiness, applying the cutover or return write fence, or routing the API to DC."
+  }
+}
+
 variable "return_verification_image" {
   description = "A digest-pinned Python 3 image with trusted CA certificates for the optional in-VPC Cloud Run return verifier."
   type        = string

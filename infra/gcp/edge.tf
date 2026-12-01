@@ -3,6 +3,7 @@ locals {
   synthetic_probe_iap_path   = "request.path == ${jsonencode(local.synthetic_probe_path)}"
   dc_verification_armor_host = "has(request.headers['host']) && request.headers['host'].lower() == ${jsonencode(local.dc_verification_domain)}"
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
+  api_policy_keys            = ["app", "predns", "dc-api", "dc-writer"]
   uptime_check_ip_batches = chunklist(distinct(sort([
     for checker in data.google_monitoring_uptime_check_ips.public.uptime_check_ips :
     "${checker.ip_address}/${strcontains(checker.ip_address, ":") ? 128 : 32}"
@@ -106,7 +107,7 @@ resource "google_compute_security_policy" "app" {
   }
 
   rule {
-    action   = contains(["app", "dc-api", "dc-writer", "predns"], each.key) ? "allow" : "deny(403)"
+    action   = contains(local.api_policy_keys, each.key) ? "allow" : "deny(403)"
     priority = 2147483647
     match {
       versioned_expr = "SRC_IPS_V1"
@@ -205,6 +206,34 @@ resource "google_compute_security_policy" "app" {
         rate_limit_threshold {
           count        = 10
           interval_sec = 60
+        }
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = contains(local.api_policy_keys, each.key) ? var.api_rate_limit[*] : []
+
+    content {
+      action      = "throttle"
+      priority    = 2000
+      description = "Limit API requests per source IP"
+
+      match {
+        versioned_expr = "SRC_IPS_V1"
+        config {
+          src_ip_ranges = ["*"]
+        }
+      }
+
+      rate_limit_options {
+        conform_action = "allow"
+        exceed_action  = "deny(429)"
+        enforce_on_key = "IP"
+
+        rate_limit_threshold {
+          count        = rule.value.count
+          interval_sec = rule.value.interval_sec
         }
       }
     }

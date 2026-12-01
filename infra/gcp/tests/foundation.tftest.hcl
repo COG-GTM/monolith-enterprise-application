@@ -1041,6 +1041,7 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
   command = plan
 
   variables {
+    api_rate_limit                       = { count = 1200, interval_sec = 60 }
     cutover_reverse_replication_verified = true
     maintenance_mode                     = false
     quartz_enabled                       = true
@@ -1053,6 +1054,56 @@ run "enable_cloud_run_after_reverse_replication_is_verified" {
     }) == tomap({ QUARTZ_ENABLED = "true", MAINTENANCE_MODE = "false" })
     error_message = "A verified cutover can exit maintenance and enable Quartz."
   }
+}
+
+run "reject_cutover_attestation_without_api_throttle" {
+  command = plan
+
+  variables {
+    cutover_reverse_replication_verified = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_cutover_write_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    cutover_api_read_only = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_return_write_fence_without_api_throttle" {
+  command = plan
+
+  variables {
+    return_api_read_only = true
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_invalid_api_throttle_count" {
+  command = plan
+
+  variables {
+    api_rate_limit = { count = 1.5, interval_sec = 60 }
+  }
+
+  expect_failures = [var.api_rate_limit]
+}
+
+run "reject_invalid_api_throttle_interval" {
+  command = plan
+
+  variables {
+    api_rate_limit = { count = 1200, interval_sec = 11 }
+  }
+
+  expect_failures = [var.api_rate_limit]
 }
 
 run "enable_cloud_run_after_reverse_replica_retirement" {
@@ -1112,6 +1163,7 @@ run "reject_reverse_replica_retirement_with_return_fence" {
   command = plan
 
   variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
     rollback_window_open    = false
     reverse_replica_retired = true
     return_api_read_only    = true
@@ -1332,6 +1384,7 @@ run "verify_return_revision_while_blocking_api_writes" {
     return_verification_image                 = "us-central1-docker.pkg.dev/snowman-test/snowman/verifier@sha256:${strrev(format("%064d", 3))}"
     return_tag_access                         = "private"
     return_api_read_only                      = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
     ci_deploy_service_account_email           = "github-deploy@snowman-test.iam.gserviceaccount.com"
     dc_failback = {
       ip_address              = "10.80.2.25"
@@ -2860,6 +2913,7 @@ run "route_primary_api_and_health_to_dc" {
     predns_iap_access_members                 = ["user:snowman-canary@example.org", "serviceAccount:snowman-canary@snowman-test.iam.gserviceaccount.com"]
     predns_iap_audience                       = "/projects/123456789012/global/backendServices/987654325"
     cutover_api_read_only                     = true
+    api_rate_limit                            = { count = 1200, interval_sec = 30 }
     dc_failback = {
       ip_address              = "10.80.2.25"
       port                    = 8090
@@ -2955,6 +3009,27 @@ run "route_primary_api_and_health_to_dc" {
       ])
     )
     error_message = "Log every primary request and enforce the temporary write deny only on the primary policy, preserving all baseline WAF rules on pre-DNS."
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["app", "predns", "dc-api"] :
+      one([
+        for rule in google_compute_security_policy.app[key].rule :
+        rule.priority == 2000 && !rule.preview &&
+        one(rule.match).versioned_expr == "SRC_IPS_V1" &&
+        toset(one(one(rule.match).config).src_ip_ranges) == toset(["*"]) &&
+        one(rule.rate_limit_options).enforce_on_key == "IP" &&
+        one(rule.rate_limit_options).conform_action == "allow" &&
+        one(rule.rate_limit_options).exceed_action == "deny(429)" &&
+        one(one(rule.rate_limit_options).rate_limit_threshold).count == 1200 &&
+        one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 30
+        if rule.action == "throttle"
+      ])
+      ]) && alltrue([
+      for rule in google_compute_security_policy.app["dc-verification"].rule : rule.action != "throttle"
+    ])
+    error_message = "Each primary, pre-DNS, and DC API policy must throttle all sources by IP after its deny rules without changing the read-only DC verification policy."
   }
 
   assert {
@@ -3056,6 +3131,7 @@ run "reject_dc_api_route_without_verification_backend" {
   command = plan
 
   variables {
+    api_rate_limit = { count = 1200, interval_sec = 60 }
     dc_failback = {
       ip_address = "10.80.2.25"
       port       = 8090
@@ -3065,6 +3141,27 @@ run "reject_dc_api_route_without_verification_backend" {
   }
 
   expect_failures = [var.dc_failback]
+}
+
+run "reject_dc_api_route_without_api_throttle" {
+  command = plan
+
+  variables {
+    iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
+    iap_synthetic_probe_service_account_email = "snowman-probe@snowman-test.iam.gserviceaccount.com"
+    manage_app_iap_settings                   = true
+    manage_dc_iap_settings                    = true
+    dc_failback = {
+      ip_address          = "10.80.2.25"
+      port                = 8090
+      zone                = "us-central1-a"
+      verification_domain = "verify.snowman.example.org"
+      route_health        = true
+      route_api           = true
+    }
+  }
+
+  expect_failures = [var.api_rate_limit]
 }
 
 run "reject_dc_health_route_without_verification_backend" {
@@ -3954,6 +4051,7 @@ run "fence_predns_and_primary_for_return" {
     predns_iap_access_members = ["user:snowman-canary@example.org"]
     predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
     return_api_read_only      = true
+    api_rate_limit            = { count = 1200, interval_sec = 60 }
   }
 
   override_resource {
@@ -4088,6 +4186,7 @@ run "configure_separate_iap_dc_writer_replacements" {
   command = plan
 
   variables {
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"
@@ -4142,6 +4241,18 @@ run "configure_separate_iap_dc_writer_replacements" {
     )
     error_message = "Only inventory writers must be granted access through the dedicated TLS-authenticated DC hybrid backend and JWT audience."
   }
+
+  assert {
+    condition = one([
+      for rule in google_compute_security_policy.app["dc-writer"].rule :
+      rule.priority == 2000 && !rule.preview &&
+      one(rule.rate_limit_options).enforce_on_key == "IP" &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).count == 1200 &&
+      one(one(rule.rate_limit_options).rate_limit_threshold).interval_sec == 60
+      if rule.action == "throttle"
+    ])
+    error_message = "The temporary DC writer API must also enforce the configured per-source IP throttle."
+  }
 }
 
 run "reject_dc_writer_replacements_at_cutover" {
@@ -4149,6 +4260,7 @@ run "reject_dc_writer_replacements_at_cutover" {
 
   variables {
     cutover_api_read_only                     = true
+    api_rate_limit                            = { count = 1200, interval_sec = 60 }
     manage_app_iap_settings                   = true
     manage_dc_iap_settings                    = true
     iap_programmatic_client_id                = "123456789012-fixture.apps.googleusercontent.com"

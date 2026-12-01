@@ -99,6 +99,39 @@ If evidence is missing or the digest changed, repeat the staging check
 and do not start the freeze until it passes. This preflight does not
 replace the in-VPC exact-revision check on the production tag.
 
+## API rate-limit preflight
+
+`api_rate_limit` defaults to `null` (off). In staging, measure requests
+per source IP for the primary, pre-DNS and DC APIs, including the temporary
+DC writer route when used. Use representative peak traffic, bursts, and
+retries from the caller inventory. Count concurrent callers behind the
+same NAT or proxy together: they share one IP quota. Choose a supported
+`interval_sec` and a request `count` above the highest expected combined
+burst in that window, with headroom. Test the proposed settings using
+representative callers from shared egress. Require that expected requests
+pass without HTTP 429 and record the peak rates, headroom, chosen settings,
+and staging results. If there is no threshold that accommodates legitimate
+peaks while protecting the backend, stop and revisit the limit or caller
+egress design rather than exempting the shared source.
+
+Set `api_rate_limit = { count = COUNT, interval_sec = INTERVAL_SECONDS }`
+to the recorded values in production before freezing writes. In a separate
+reviewed apply, enable the rule and check the live policies on the primary,
+pre-DNS, DC failback API, and temporary DC writer API wherever provisioned.
+Verify the priority-2000 rule throttles by source IP with the recorded
+threshold, returns HTTP 429 above it, and is not in preview. Existing WAF
+and write-fence denies take precedence. The health and read-only DC
+verification policies are unchanged. Budgets are per backend, not a shared
+quota across all routes.
+
+Do not start the production write freeze if the staging evidence is missing,
+any required policy is absent or in preview, or its live threshold differs
+from the rehearsed values. Terraform rejects cutover attestation, the
+cutover and return write fences, and switching the API to DC without a
+configured threshold. It cannot verify staging traffic or prevent a manual
+freeze; the operator must verify the evidence and live policies before
+pausing writers.
+
 ## Before a future staging deployment
 
 - Supply the existing billed `project_id`, `region` (defaults to `us-central1`),
@@ -650,8 +683,9 @@ Before the production freeze, complete the
 [revision-aware health preflight](#revision-aware-health-preflight)
 for the approved cutover app image and the
 [staging Liquibase status rehearsal](#rehearse-the-liquibase-status-job-in-staging)
-for the approved Liquibase digest. Do not freeze writes if either check
-fails or the candidate digest changes.
+for the approved Liquibase digest, and pass the
+[API rate-limit preflight](#api-rate-limit-preflight). Do not freeze writes
+if any check fails or a candidate digest changes.
 
 At the production freeze, pause legacy writes and drain their requests
 and database transactions on the old DC app. Confirm client and project
