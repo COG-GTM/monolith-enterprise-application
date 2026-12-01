@@ -166,11 +166,14 @@ failback is still in progress.
 
 Use refreshed saved plans for targeted reverse-replication database work,
 including recovery and its Cloud SQL IAM dependencies, the
-[outage-forced API fence](#dc-failback), the two rollback-window PITR
+[outage-forced API fence](#dc-failback), the failed pre-maintenance DC
+health rollback, the two rollback-window PITR
 health-only handoffs [to DC](#pitr-during-the-rollback-window) and
 [back to Cloud Run](#recover-when-dc-cannot-serve-health), and the
 [return API fence handoff](#hand-off-the-cloud-run-api-fence). Other Cloud
-Run or routing changes require interactive Terraform applies. For targeted
+Run or routing changes require interactive Terraform applies. Review
+health-only saved plans without `-target`; only exact `/health` routing
+and its URL-map tests may change. For targeted
 reverse-replication database work, before planning,
 pause CI deploys, wait for in-flight deploys to finish, and record the live
 Cloud Run service and Liquibase job image digests, or that either workload
@@ -214,14 +217,16 @@ When the Liquibase job is also enabled, the same input adds these bindings:
   bootstrap reserve 90 seconds for rollout operations plus up to 230
   seconds for the health probe (12 ten-second requests and 11 ten-second
   waits). The 1,080-second default leaves 100 seconds for earlier steps
-  in the 25-minute job. The Terraform cap is not a guarantee: CI refuses
-  to proceed if the timeout and reserve do not fit the actual time remaining.
+  in the 1,500-second job. CI only proceeds when elapsed time plus the
+  configured timeout and reserve total strictly less than 1,500 seconds.
+  The maximum timeout never fits with the 320-second reserve.
   CI checks the reserve again before updating the service, since a
   no-traffic update can pin the previously serving revision. It also
   rechecks before moving traffic: if the update used up the reserve, CI
   leaves the candidate at zero traffic and operators must check the prior
   revision's traffic pin. First cutover and Liquibase-only DC return
-  do not run that health probe and keep the 90-second margin.
+  do not run that health probe and keep the 90-second margin. At the
+  1,180-second cap they must reach the Liquibase gate in under 230 seconds.
 - `google_service_account_iam_member.liquibase_ci` grants Service Account User
   (`roles/iam.serviceAccountUser`) on the Liquibase runtime account for
   `iam.serviceAccounts.actAs`.
@@ -526,7 +531,7 @@ probes, never evidence of health.
 
    <a id="pre-dns-iap-isolation"></a>
 
-   Before the freeze, follow [#86's pre-DNS backend setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
+   Before the freeze, follow [#86's pre-DNS backend setup](../../infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance).
    If using the optional pre-created primary-host certificate, follow
    [#86's certificate setup](https://github.com/COG-GTM/monolith-enterprise-application/blob/dfeb33550813dac5d94baf4c85254d2bfeecd3de/infra/gcp/README.md)
    and set `primary_cutover_certificate_name`. Terraform checks the exact
@@ -541,9 +546,8 @@ probes, never evidence of health.
    `snowman-predns` backend and its own serverless NEG to the same Cloud
    Run service. A separate hostname on the main backend is not isolation.
    Exact `/health` on both hosts routes to the IAP-free health backend.
-   Verify the live
-   URL map, DNS, managed TLS certificate, and effective IAP grants.
-   Limit `predns_iap_access_members` to approved write-canary principals.
+   Verify the live URL map and effective IAP grants.
+   Limit `predns_iap_access_members` to approved programmatic writer-canary principals.
    Cloud Armor runs before IAP; do not copy normal production or read-only
    grants. Before enabling the pre-DNS, DC verification, or temporary writer
    host mapping, complete [#86's organization-scoped IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/7d5618b57a43d298c15fac5728322dd8c6f53443/infra/gcp/README.md#iap-inheritance-preflight)
@@ -551,19 +555,24 @@ probes, never evidence of health.
    expanded groups and conditional grants, and inspect shared and individual
    backend grants in the IAP console. Stop if access could exceed the intended
    principal and path scopes or if the evidence is incomplete.
-   Verify approved signed-in browser and service-token access with the
-   pre-DNS backend's IAP configuration. Using an ordinary production user
-   allowed on the primary backend but not approved for canaries, require
-   IAP HTTP 403 with `X-Goog-IAP-Generated-Response: true` on signed-in
-   `GET /app/info` through `predns_hostname`.
-   Do not follow redirects or count an application-level denial. Record
-   the TLS, routing, policy and allow/deny results; failure blocks the freeze.
-   If the service still runs the bootstrap placeholder, verify approved
-   identities reach its distinctive page through IAP (use its root path,
-   not `/app/info`). An IAP denial must still come from IAP. A placeholder
-   response proves edge access only, not Snowman's JWT verification.
-   If production instead serves a Snowman maintenance revision, require
-   #89 `5479dc1` or equivalent that verifies IAP before draining. Send a
+   Before publishing pre-DNS, stage the exact same-run staging-verified
+   digest from the production repository with no traffic, maintenance on
+   and Quartz off. If repositories are isolated, copy and independently
+   verify the digest first. Require the named revision to be Ready and
+   verify its resolved digest, both mode flags, and the exact main and
+   pre-DNS audiences in that order. Then pin it at 100% by name, clear old
+   tags, and verify the live pin. Keep production DNS on DC. Stop if the
+   revision or pin cannot be verified. CI's protected `first_cutover`
+   job later checks that the attested maintenance pin uses this digest
+   before Liquibase; its post-Liquibase deployment still stages at zero
+   traffic behind that pin. Publish only pre-DNS and verify DNS, managed
+   TLS, and approved programmatic service-token access. Using an ordinary
+   production user allowed on the primary backend but not approved for
+   canaries, require IAP HTTP 403 with
+   `X-Goog-IAP-Generated-Response: true` on signed-in `GET /app/info`
+   through `predns_hostname`. Do not follow redirects or count an
+   application-level denial. Record the TLS, routing, policy and
+   allow/deny results; failure blocks the freeze. Send a
    signed-in `GET /user/{userId}` as an approved canary principal. Require
    HTTP 503 with `Retry-After: 60` and correlate the 503 with that
    revision's request log. This proves assertion acceptance, not row
@@ -575,8 +584,8 @@ probes, never evidence of health.
 
    Before freezing production writes, prove dual-audience JWT verification
    on a serving Snowman revision with the exact main and pre-DNS audiences
-   for its environment and no DC audiences. If production serves either
-   the placeholder or a Snowman maintenance revision, use staging evidence
+   for its environment and no DC audiences. While production serves the
+   Snowman maintenance revision, use staging evidence
    from the same approved Snowman image digest intended for production,
    configured with the exact staging main and pre-DNS backend audiences.
    A maintenance response does not prove authorized row access. Send authenticated
@@ -585,8 +594,7 @@ probes, never evidence of health.
    revision. Use a database where that disposable fixture is available and
    roll out a staging revision with maintenance off through Terraform for
    the check, as in the transition to regular staging traffic.
-   If production already serves Snowman outside maintenance, obtain the
-   proof there before freezing. If staging evidence was used, repeat on the
+   Repeat on the
    first production Snowman API revision with maintenance off and the exact
    production audiences, before writer canaries or DNS cutover.
 
@@ -926,8 +934,8 @@ probes, never evidence of health.
    authorized employee record. Missing or failed checks block DNS. Do not
    use the pre-DNS or DC verification hostname for these checks or add the
    readers to the separate writer-canary allowlist.
-   For browser writers, run each canary from the real application origin
-   against the approved IAP endpoint with the browser-generated
+   Do not send browser writer canaries to pre-DNS. On the final primary
+   hostname, run each from the real application origin with the browser-generated
    `Sec-Fetch-Site` unchanged. A 403 or a canary requiring an altered
    origin or header blocks writer sign-off. Headerless CLI canaries
    (omit `Sec-Fetch-Site`) qualify only for programmatic writers.
@@ -970,7 +978,7 @@ probes, never evidence of health.
    delete only by the verified ID and name. Reconcile multiple matches
    instead of deleting by name. Verify zero matches before a new gate attempt.
    Only exact `/health` bypasses IAP, using the active health backend. Each
-   writer uses its own production credentials to
+   programmatic writer uses its own production credentials to
    verify an authorized call on every route it uses. For each owner-only
    delete writer, require a signed-in `GET /user/{id}` of its own row to
    return HTTP 200 and `POST /user/update` targeting another user's ID to
@@ -1018,10 +1026,18 @@ probes, never evidence of health.
    Only after the helper verifies 100% latest routing, drain and delete the
    untagged maintenance revision as an authorized operator, verify it is
    absent with zero running instances. Keep the primary write block active
-   until every writer canary and all post-DNS checks pass. In a separate
-   interactive apply, set `cutover_api_read_only = false` and verify the
-   temporary block is gone while the normal WAF rules and isolated canary
-   IAP policy remain. Only then resume writes through the verified IAP-backed
+   through those checks. From each browser writer's real origin and
+   production identity on the final hostname, verify an authorized read
+   and require a disposable write probe to get Cloud Armor HTTP 502,
+   not HTTP 403, with no data change. Keep CI and routine writers paused.
+   In a separate interactive apply, set `cutover_api_read_only = false`
+   and verify that normal WAF and isolated pre-DNS IAP remain unchanged.
+   Verify supported authorized browser writes on approved disposable data
+   from the same origin and identity with `Sec-Fetch-Site` unchanged.
+   HTTP 403 blocks authorized-write sign-off; retain the separate
+   expected-denial checks for unauthorized operations. If a check fails,
+   immediately restore and verify the deny and keep writers and CI paused.
+   Only then resume writes through the verified IAP-backed
    replacements. Confirm each writer succeeds as its own production identity.
    If a switch fails, pause that writer without reopening the legacy listener.
    Permanently retire the listener only after all callers pass and the old DNS
@@ -1105,9 +1121,16 @@ all DC backends use it for TLS SNI and certificate validation, independent
 of the HTTP host.
 Before production failback, pass and record
 [#86's staging Quartz rehearsal](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
-Before killing the executing Cloud Run instance, record its exact
+In the write-capable staging drill, begin the Cloud Run maintenance pin
+transition while the designated old instance is executing the reporting
+job. After verifying the Quartz-off maintenance pin and removing all old
+tags, verify that only the designated Quartz-enabled owner remains.
+With the job still executing, record its exact
 `QRTZ_FIRED_TRIGGERS` row for `SCHED_NAME = 'snowman'`, including entry ID,
-instance, fired and scheduled times, and trigger name and group.
+instance, fired and scheduled times, and trigger name and group. Then
+kill that owner, verify it stays stopped and the exact row remains on
+Cloud SQL, and keep the maintenance pin and tags unchanged. Rerun the
+drill if the owner drained or the row is missing.
 After the DC scheduler clears the trigger stranded by the Cloud Run
 instance, kill a clustered DC scheduler mid-execution in staging only
 if it is not the TLS listener's active upstream. Poll public
@@ -1194,7 +1217,13 @@ with no Cloud Run service or revision change. Apply only that reviewed
 plan interactively. Require unauthenticated HTTP 200/UP on the primary
 hostname and any configured `predns_hostname`; match a unique non-secret
 User-Agent, Host and exact path in a fresh DC listener log for each.
-Do not apply either fence until these checks pass. Keep health on DC.
+If DC health verification fails before either fence or the maintenance
+pin, pause CI and drain deploys. Set only `dc_failback.route_health = false`
+and apply a reviewed, untargeted saved plan limited to exact `/health`
+routing and its URL-map tests. Describe the live global `snowman` URL
+map; require public health rules to point to `snowman-health` and the
+API to remain on Cloud Run. Stop failback and investigate. Otherwise
+keep health on DC and do not apply either fence until all checks pass.
 
 Use [an image with #89's maintenance and Quartz switches](https://github.com/COG-GTM/monolith-enterprise-application/blob/6149715d56d6f895360da545178cf7124d18dd10/README.md#clustering)
 or a later image that retains both. Start time-bounded snoozes for the
@@ -1213,6 +1242,11 @@ requests reaching the drain return HTTP 503 with `Retry-After: 60`. Keep
 public health on read-only DC throughout the drain. Wait for in-flight
 writes and Quartz work to drain, older instances to stop, and DC
 replication to catch up through the last Cloud Run write.
+In the write-capable staging drill, compare the exact Cloud SQL
+`QRTZ_FIRED_TRIGGERS` row recorded before the kill to the row on DC
+after catch-up and before revoking workload grants or stopping or
+removing the reverse channel. If it is missing or differs, stop and
+rerun the drill without starting DC Quartz.
 
 Use the reverse-replication channel established at cutover. For planned
 failback the named maintenance pin is the API fence; leave
@@ -1339,7 +1373,7 @@ Liquibase runs and verify in-flight deployments and migrations have finished.
 Before changing the maintenance inputs, test the read-only DC listener
 using [#86's DC failback health checks](../../infra/gcp/README.md#verify-dc-failback-before-shifting-api-traffic).
 If the listener is healthy and public health is not already there, save a
-separate plan that sets only
+separate untargeted plan that sets only
 `dc_failback.route_health = true`, leaving `dc_failback.route_api = false`.
 Require only exact `/health` routing and its URL-map tests to change and
 reject any Cloud Run service or revision change. Apply only that reviewed plan.
@@ -1440,7 +1474,7 @@ Follow [#86's Cloud Run-only PITR branch](../../infra/gcp/README.md#recover-when
    If private tag access was prepared or enabled, close it without changing
    either route; verify the default URL is disabled and the public health
    invoker is restored. If public health is on DC, keep
-   `pitr_cloud_run_only = false` for a separate saved plan setting only
+   `pitr_cloud_run_only = false` for a separate untargeted saved plan setting only
    `dc_failback.route_health = false`. Approve only the exact `/health`
    route and its URL-map tests moving to Cloud Run; reject changes to API
    routing, fences, or the Cloud Run service or revisions. Apply only that
@@ -1581,7 +1615,9 @@ post-outage inspection. Record the marker transaction's GTID and verify
 it is in the former primary's final post-drain GTID set but absent from
 both DC and the restored instance. Require the primary-only reconciliation to find that
 transaction in the preserved evidence, recover the marker on the restored
-instance, and verify the exact row before reseeding DC.
+instance, and verify its exact identifier and contents before reseeding
+DC. A missing or mismatched synthetic marker fails the drill; data-owner
+loss approval is for actual PITR data loss only.
 Missing evidence, RPO over five minutes, or RTO over one hour on either
 path blocks production cutover.
 
@@ -1669,11 +1705,7 @@ and Liquibase write grants, then turn it back on. Do not alter the
 replication account. Compare both accounts' `SHOW GRANTS` against the
 original scopes; stop if any grant is missing or broader. Reconfirm that
 the Cloud SQL fence holds, the source GTIDs and workload sessions are
-unchanged, and the reverse channel is stopped and reset. In the
-write-capable staging drill, require the exact first fired-trigger row
-recorded on Cloud SQL to be present on DC while DC Quartz is still off.
-If it is missing or differs, rerun the drill with a new stranded row
-instead of starting DC Quartz. Only then clear
+unchanged, and the reverse channel is stopped and reset. Only then clear
 both DC read-only flags and verify both global values are 0 before starting
 Quartz or the canary.
 Start the Quartz-enabled DC app on a separate upstream with

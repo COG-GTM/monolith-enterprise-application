@@ -677,12 +677,21 @@ jobs:
         env:
           RELEASE_DIGEST: ${{ steps.publish.outputs.app_digest }}
           STAGING_HEALTH_VERIFIED_DIGEST: ${{ inputs.staging_health_verified_digest }}
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
         run: |
           if [[ ! "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
             "$RELEASE_DIGEST" != "$STAGING_HEALTH_VERIFIED_DIGEST" ]]; then
             echo "::error::First cutover requires same-run staging HTTP 200/UP with the serving revision for the exact app digest. Keep writes frozen if already paused and stop the cutover."
             exit 1
           fi
+          gcloud run revisions describe "$MAINTENANCE_REVISION" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e --arg revision "$MAINTENANCE_REVISION" --arg digest "$RELEASE_DIGEST" '
+              ($revision | length > 0) and .metadata.name == $revision and
+              any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+              (.status.imageDigest | split("@") | last) == $digest
+            ' > /dev/null ||
+            { echo "::error::The attested production maintenance revision must already use the same-run staging-verified digest. Keep writes frozen and stop the cutover."; exit 1; }
       - name: Run the Liquibase job before deploying the app
         if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
         shell: bash
@@ -793,9 +802,12 @@ jobs:
               ' > /dev/null ||
               { echo "::error::The first-cutover maintenance template changed; refusing to deploy."; exit 1; }
           fi
-          if [[ "$FIRST_CUTOVER" != true && "$PREPARE_DC_RETURN" != true ]]; then
-            reserve=$((ROLLOUT_MARGIN_SECONDS + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
-              (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+          if [[ "$PREPARE_DC_RETURN" != true ]]; then
+            reserve=$ROLLOUT_MARGIN_SECONDS
+            if [[ "$FIRST_CUTOVER" != true ]]; then
+              reserve=$((reserve + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+                (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+            fi
             remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT)))
             if (( remaining <= reserve )); then
               echo "::error::Not enough time left for the ${reserve}s rollout reserve; leaving the service and traffic unchanged."
@@ -834,19 +846,20 @@ jobs:
             ' > /dev/null ||
             { echo "::error::The new revision is not using the approved digest with maintenance on and Quartz off. Keep writes frozen and stop the cutover."; exit 1; }
           gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
-            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" \
-              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg cutover "${FIRST_CUTOVER:-}" '
-              ($revision != $maintenance or ($bootstrap == "true" and $cutover == "false")) and
+            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
               .status.latestReadyRevisionName == $revision and
               .status.latestCreatedRevisionName == $revision and
               all(.status.traffic[]; (.tag // "") == "") and
               ([.status.traffic[] | select((.percent // 0) > 0)] |
                 length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true)
             ' > /dev/null ||
-            { echo "::error::The first-cutover revision is not Ready behind the exact maintenance pin."; exit 1; }
+            { echo "::error::The release revision is not Ready or traffic is not on the exact maintenance pin."; exit 1; }
           if [[ "$RELEASE_REVISION" == "$MAINTENANCE_REVISION" ]]; then
-            printf 'Staging bootstrap revision %s is already pinned and Ready with maintenance on and Quartz off. The health probe must still pass.\n' \
+            printf 'Revision %s is already pinned and Ready with maintenance on and Quartz off.\n' \
               "$RELEASE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${STAGING_BOOTSTRAP:-}" == true ]]; then
+              echo 'The health probe must still pass.' >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             printf 'First-cutover revision `%s` is Ready with maintenance on, Quartz off, and zero traffic. Traffic remains pinned to `%s`.\n' \
               "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"

@@ -183,7 +183,7 @@ Verify separately that 008 is recorded as `EXECUTED` or `RERAN` in
 `update`. Status does not validate the Quartz schema. This gate requires the #90
 container changes carrying #89 `45938be`, which makes 008 run on every
 `liquibase update`. After promotion, require the job's `update` to pass
-before rolling out the app or unfreezing writes.
+before staging the normal-mode revision or unfreezing writes.
 
 Set production `HEALTH_HOST` to Terraform's `predns_hostname` before
 DNS cutover. Switch to Terraform's `domain` only after verifying primary
@@ -676,15 +676,20 @@ ID and author. Use the [release runbook's comparison](docs/migration/cloud-run-r
 
 Before freezing writes, pass the [pre-DNS IAP isolation gate](docs/migration/cloud-run-releases.md#pre-dns-iap-isolation).
 Use #86's dedicated `snowman-predns` backend on `predns_hostname`. Limit
-`predns_iap_access_members` to approved write-canary principals or vetted
+`predns_iap_access_members` to approved programmatic writer canary principals or vetted
 groups containing only those principals. Do not add read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
 a signed-in ordinary production user must receive IAP HTTP 403 there.
-Verify the live revision's `IAP_AUDIENCE` against the exact primary
+Before publishing pre-DNS, stage the same-run staging-verified digest
+in production with no traffic, maintenance on and Quartz off. Verify
+the Ready revision, its resolved digest, mode flags, and `IAP_AUDIENCE`
+against the exact primary
 and pre-DNS assertion audiences (`iap_audience` and the
 `predns_backend_iap_audience` output, which matches `predns_iap_audience`).
-If production serves Snowman in maintenance, use #89 `5479dc1` or equivalent
+Then pin it by name, clear old tags and verify the live pin while
+production DNS remains on DC.
+Use #89 `5479dc1` or equivalent
 so app IAP verification runs before the drain. Require a signed-in
 `GET /user/{userId}` from an approved canary principal to return HTTP 503
 with `Retry-After: 60`, matching the revision's request log. This proves
@@ -693,8 +698,7 @@ unsigned request on that protected path through the pre-DNS load balancer
 must get an IAP-generated 401 or HTTP 302 to Google sign-in. Do not follow
 redirects or enable the Cloud Run default URL to test it. The app-level
 401 is covered by #89's maintenance tests.
-The placeholder can prove IAP routing only. If either
-serves production, prove both JWT audiences before the freeze using
+Prove both JWT audiences before the freeze using
 the approved production candidate digest in staging with maintenance
 off and the exact staging backend audiences. Repeat with the exact
 production audiences after production maintenance lifts and before
@@ -839,6 +843,8 @@ DC failback stays unavailable until DC is repaired and reverse replication
 is re-attested. Run [both timed staging PITR rehearsals](docs/migration/cloud-run-releases.md#timed-staging-pitr-rehearsals).
 Inject the outage immediately after the final primary marker is acknowledged
 and count the measured acknowledgement-to-outage delay in the rehearsal RPO.
+The healthy-DC drill must recover the exact primary-only synthetic marker;
+loss approval applies only to actual PITR data loss.
 On either path, missing evidence, RPO over five minutes, or RTO over one
 hour blocks production cutover. RTO ends when normal Cloud Run traffic
 resumes after the canaries and `LATEST` rechecks.
@@ -883,7 +889,7 @@ switch the migrated readers to the primary Cloud Run IAP hostname and verify a s
 cutover, move the verified writer replacements to the primary Cloud Run
 IAP hostname. They need IAP credentials and any endpoint-specific
 authorization.
-Before DNS or routine writes, require each writer to use its own production
+Before DNS, require each programmatic writer to use its own production
 IAP credential on the dedicated pre-DNS backend to verify access on
 its routes. Recheck that backend's canary-only IAP grants and the ordinary
 user's IAP 403 before sending any writer canary. Also require an ordinary
@@ -893,13 +899,17 @@ after. Record the approved disposable name before the request and do not
 retry an inconclusive POST. Follow the [primary write block checks and
 exact-row cleanup](docs/migration/cloud-run-releases.md#primary-cutover-write-block).
 On failure, re-pin maintenance and keep the write block, DNS and writes
-frozen. Lift the block only after every writer canary and post-DNS check
-passes. Keep the private `return-check` tag until the API revision
+frozen. Browser writers do not canary pre-DNS. After DNS, from their real
+origins on the final hostname, require an authorized read and an HTTP 502
+write-deny probe with unchanged `Sec-Fetch-Site`. With routine writers
+still paused, lift the deny for approved disposable browser-write canaries.
+A 403 blocks authorized-write sign-off; restore the deny if a check fails.
+Keep the private `return-check` tag until the API revision
 has 100% traffic; after tag removal verify fresh serving Quartz check-ins
 before deleting maintenance. See the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not sign off on cutover until each caller has verified an authorized Cloud
 Run IAP call with its production identity for every route it uses.
-Before DNS moves, each owner-only delete writer's own production IAP
+Before DNS moves, each programmatic owner-only delete writer's own production IAP
 identity on `predns_hostname` must
 receive HTTP 200 from `GET /user/{id}` for its own row and HTTP 403 from
 `POST /user/update` targeting another user's ID. Rehearse self-delete only
@@ -908,11 +918,12 @@ Do not grant admin for this check. Self-update is not a pass criterion:
 `saveUser` is unimplemented.
 Use gated saved plans for targeted reverse-replication database work and
 its DB IAM dependencies, the [outage-forced API fence](docs/migration/cloud-run-releases.md#dc-failback),
-the two rollback-window PITR health-only handoffs
+the failed pre-maintenance DC health rollback and the two rollback-window PITR health-only handoffs
 [to DC](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
 or [back to Cloud Run](docs/migration/cloud-run-releases.md#recover-when-dc-cannot-serve-health),
 and the [return API fence handoff](docs/migration/cloud-run-releases.md#hand-off-the-cloud-run-api-fence).
-Use interactive applies for other Cloud Run or routing changes. For
+Review health-only saved plans without `-target`; only exact health routing
+and its URL-map tests may change. Use interactive applies for other Cloud Run or routing changes. For
 database-only applies, keep CI paused from before planning until both live image
 digests have been [checked after apply](docs/migration/cloud-run-releases.md#verify-digests-after-a-database-only-apply).
 Before any routing change, verify each `iap_access_members` caller has
@@ -1123,10 +1134,12 @@ Before production failback, pass the [staging rehearsals](docs/migration/cloud-r
 the read-only API switch uses no writer backend and skips DC write
 grants, the Cloud SQL fence, DC promotion and Quartz on DC. Verify the
 normal Cloud Run revision and restore both routes and `LATEST` before
-resuming staging CI. In the write-capable rehearsal, verify that the
-exact fired-trigger row recorded on Cloud SQL is present on DC before
-starting DC Quartz; rerun the drill if it is missing or differs. Kill
-only a non-upstream DC Quartz instance mid-execution. Public `/health`
+resuming staging CI. In the write-capable rehearsal, verify the Quartz-off
+maintenance pin and remove old tags before capturing the exact Cloud SQL
+fired-trigger row and killing its owner. Require the exact row on DC
+before revoking grants or removing the reverse channel. Rerun if it is
+missing or differs. For the second kill, stop only a non-upstream DC
+Quartz instance mid-execution. Public `/health`
 must remain HTTP 200 `UP` while the peer clears the exact stranded row.
 Prove no replay using the Quartz tables and DC binlog, not app logs.
 Pause CI and manual Liquibase runs against Cloud SQL before starting and
@@ -1137,7 +1150,9 @@ Pass the [production paging preflight](docs/migration/cloud-run-releases.md#prod
 Before changing maintenance inputs, move public health to read-only DC in
 its own reviewed interactive apply with no Cloud Run service or revision change.
 Verify health on the primary and any pre-DNS hostname before fencing
-either path. Start the time-bounded
+either path. If it fails before maintenance or either fence, restore health
+to Cloud Run using an untargeted health-only plan, verify the live URL
+map, and stop failback. Start the time-bounded
 Cloud Run API and signed-in IAP paging snoozes before applying maintenance;
 leave public uptime and DC alerts active.
 

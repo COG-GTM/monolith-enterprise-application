@@ -962,7 +962,7 @@ class CloudRunPreflightTest(unittest.TestCase):
         for maintenance, quartz, live_digest, pin, expected, *bootstrap_retry in (
             *cases,
             ("true", "false", APP_DIGEST, "snowman-cutover", 0, False),
-            ("true", "false", APP_DIGEST, "snowman-cutover", 1, True),
+            ("true", "false", APP_DIGEST, "snowman-cutover", 0, True),
             ("true", "false", VERIFIER_DIGEST, "snowman-cutover", 1, False),
         ):
             maintenance_revision = "snowman-cutover" if bootstrap_retry else "snowman-maintenance"
@@ -982,7 +982,7 @@ class CloudRunPreflightTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                if bootstrap_retry and expected == 0:
+                if bootstrap_retry == [False] and expected == 0:
                     self.assertIn("The health probe must still pass", (Path(temp) / "summary").read_text())
 
     def test_cloud_run_requires_user_ownership(self):
@@ -1149,10 +1149,20 @@ class CloudRunPreflightTest(unittest.TestCase):
                                   summary.read_text())
                 else:
                     self.assertFalse(output.exists())
-                result = subprocess.run(["bash", "-eo", "pipefail", "-c", require],
-                                        env={**env, "STAGING_HEALTH_VERIFIED_DIGEST": digest},
-                                        capture_output=True, text=True)
-                self.assertEqual(result.returncode, int(digest != APP_DIGEST), result.stderr)
+                for pinned_digest in (APP_DIGEST, VERIFIER_DIGEST):
+                    with self.subTest(pinned_digest=pinned_digest):
+                        production = {"metadata": {"name": "snowman-maintenance"},
+                                      "status": {"imageDigest": f"registry/snowman@{pinned_digest}",
+                                                 "conditions": [{"type": "Ready", "status": "True"}]}}
+                        result = subprocess.run(
+                            ["bash", "-eo", "pipefail", "-c", mock + require],
+                            env={**env, "MAINTENANCE_REVISION": "snowman-maintenance",
+                                 "STAGING_HEALTH_VERIFIED_DIGEST": digest,
+                                 "MOCK_REVISION": json.dumps(production)},
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual(result.returncode, int(digest != APP_DIGEST or pinned_digest != APP_DIGEST),
+                                         result.stdout + result.stderr)
 
     def test_first_cutover_accepts_only_an_attested_safe_legacy_maintenance_pin(self):
         script = self.workflow_script("Check the release health route reaches Cloud Run")
@@ -1665,12 +1675,16 @@ class CloudRunPreflightTest(unittest.TestCase):
               echo 'updated service' >&2
               echo candidate ;;
             "run services describe")
-              echo '{"metadata":{"annotations":{"run.googleapis.com/ingress":"internal-and-cloud-load-balancing"}}}' ;;
+              jq -nc '{metadata:{annotations:{"run.googleapis.com/ingress":"internal-and-cloud-load-balancing"}},
+                spec:{template:{spec:{containers:[{env:[
+                  {name:"MAINTENANCE_MODE",value:"true"},{name:"QUARTZ_ENABLED",value:"false"}]}]}}}}' ;;
             *) return 1 ;;
           esac
         }
         """
-        for remaining in (321, 320):
+        for remaining in (321, 320, 91, 90):
+            first_cutover = remaining < 320
+            has_budget = remaining > (90 if first_cutover else 320)
             with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as temp:
                 output = Path(temp) / "output"
                 result = subprocess.run(
@@ -1678,13 +1692,13 @@ class CloudRunPreflightTest(unittest.TestCase):
                     env={**os.environ, **ROLLOUT_BUDGET, "DEPLOY_STARTED_AT": "1000",
                          "DEPLOY_TIMEOUT_SECONDS": "1500", "MOCK_NOW": str(2500 - remaining),
                          "CLOUD_RUN_SERVICE": "snowman", "APP_IMAGE": "app@" + APP_DIGEST,
-                         "FIRST_CUTOVER": "false", "PREPARE_DC_RETURN": "false", "GITHUB_OUTPUT": str(output),
+                         "FIRST_CUTOVER": str(first_cutover).lower(), "PREPARE_DC_RETURN": "false", "GITHUB_OUTPUT": str(output),
                          "GCP_PROJECT_ID": "snowman-test", "GCP_REGION": "us-central1"},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, int(remaining == 320), result.stdout + result.stderr)
-                self.assertEqual("updated service" in result.stderr, remaining > 320)
-                if remaining > 320:
+                self.assertEqual(result.returncode, int(not has_budget), result.stdout + result.stderr)
+                self.assertEqual("updated service" in result.stderr, has_budget)
+                if has_budget:
                     self.assertEqual(output.read_text(), "revision=candidate\n")
                 else:
                     self.assertIn("leaving the service and traffic unchanged", result.stdout)
