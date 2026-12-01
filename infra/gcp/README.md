@@ -213,8 +213,10 @@ DNS/TLS, app, database and Slack destination are ready:
    with the hardened DC build and the staging `dc_app_iap_audience` output.
    Record passing private HTTPS listener, direct health, and signed-in DC
    reads while DC is read-only and before Cloud Run enters maintenance. If
-   any fails, stop the rehearsal without starting the freeze. Verify the
-   verification canary POST is disabled after the API switch. Restore
+   any fails, stop the rehearsal without starting the freeze. Complete the
+   staging-only read-only routing rehearsal and return traffic to Cloud Run
+   before the maintenance rehearsal. Verify the verification canary POST
+   is disabled after the full API switch. Restore
    connector enforcement only after both DC routes pass the post-switch checks.
    After a successful staged API switch, end the freeze snooze and repeat
    the drill against the probe account's grant on the **DC API backend**,
@@ -339,8 +341,8 @@ DNS/TLS, app, database and Slack destination are ready:
   Terraform passes it to the app as `IAP_AUDIENCE` for JWT verification. Use
   the numeric project number and backend ID, not an OAuth client ID or a
   backend name. Cloud Run keeps this single audience; only the DC app needs
-  both values. DMS and staging bootstrap plans that omit the app do not need
-  this input.
+  the three-value list. DMS and staging bootstrap plans that omit the app do
+  not need this input.
   Both images need MySQL Connector/J and the Cloud SQL Java connector.
   The Liquibase image's entrypoint must support `update` and `status --verbose`.
   Bundle the changelogs under `/liquibase/changelog/src/main/resources/db/`,
@@ -625,12 +627,52 @@ the destination runs MySQL 8.0.30 or later and uses Terraform's
 
 Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
-`snowman:006-quartz-jobstore` and `snowman:007-user-iap-subject` (and any
-pending prerequisites). Backfill `user.iap_subject` on DC MySQL using each
+`snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
+`snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
+Backfill `user.iap_subject` on DC MySQL using each
 caller's verified IAP subject. Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
+
+**Before the write freeze**, run `liquibase status --verbose` from the exact
+digest-pinned cutover job image against a staging or DC-snapshot copy that
+contains DC's applied changelog. Pin
+`LIQUIBASE_COMMAND_CHANGELOG_FILE=src/main/resources/db/liquibase-changelog-schema.xml`
+without a leading slash and `LIQUIBASE_SEARCH_PATH=/liquibase/changelog`;
+preserve the source directory tree under that root. Require **no pending
+changesets apart from repeatable 008** (`snowman:008-validate-quartz-jobstore`,
+`runAlways=true`).
+
+Since status only lists pending entries, run the same image and
+`liquibase status --verbose` against a separate disposable MySQL schema
+with no Liquibase history, using the same path and changelog filters.
+Capture its stdout as `resolved-status.txt` and require both status runs
+to succeed. Compare all 14 resolved changesets' IDs, authors, and exact
+filenames with DC's recorded rows, including the already-applied 008.
+Use an approved read-only MySQL login profile for the DC query:
+
+```sh
+(
+  set -euo pipefail
+  export LC_ALL=C
+  mysql --login-path=dc-readonly --batch --raw --skip-column-names snowman \
+    -e 'SELECT ID, AUTHOR, FILENAME FROM DATABASECHANGELOG' | sort > dc-changesets.tsv
+  awk -F '::' 'BEGIN { OFS="\t" } NF==3 && /^[[:space:]]+/ {
+    sub(/^[[:space:]]+/, "", $1); print $2, $3, $1
+  }' resolved-status.txt | sort > resolved-changesets.tsv
+  test "$(wc -l < dc-changesets.tsv)" -eq 14
+  test "$(wc -l < resolved-changesets.tsv)" -eq 14
+  diff -u dc-changesets.tsv resolved-changesets.tsv
+)
+```
+
+Stop before freezing writes if status fails, any other changeset is pending,
+or the comparison fails. Once writes are frozen and DMS has drained, recheck
+the final DC changelog against the same manifest **before promotion**. Re-run
+status with the same image against a fresh DC-snapshot copy; require **no
+pending changesets apart from repeatable 008**. Do not run Liquibase on the
+unpromoted DMS destination.
 
 #### Reverse replication to DC
 
@@ -843,18 +885,30 @@ the snooze once the applicable checks pass, unless it has already expired.
 
 2. Run `liquibase status --verbose` with the same job, image and promoted
    database connection intended for releases. Override the args for this
-   execution only, then read the execution logs. Require zero pending changesets:
+   execution only, then read the execution logs. Require **no pending
+   changesets apart from repeatable 008**:
 
    ```sh
    gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
      --args=status,--verbose --wait
    ```
 
-3. Stop cutover if status fails or any changeset is pending. Compare the IDs,
-   authors, and filenames reported as pending with the recorded rows; a
+3. Stop cutover if status fails or any changeset other than repeatable 008
+   is pending. Compare all 14 promoted rows to the pre-freeze manifest and
+   compare any unexpected pending IDs, authors, and filenames with those rows; a
    differing filename for an already-applied changeset can indicate path
    drift. Reconcile the discrepancy and rerun status. Do not run
-   `liquibase update` or backfill `user.iap_subject` on Cloud SQL at cutover.
+   `liquibase update` to work around an unexpected pending changeset or
+   backfill `user.iap_subject` on Cloud SQL at cutover. Once the checks pass,
+   run the same job's `update` against promoted Cloud SQL while writes remain
+   frozen so repeatable 008 validates Quartz JobStore:
+
+   ```sh
+   gcloud run jobs execute snowman-liquibase --project=PROJECT_ID --region=REGION \
+     --args=update --wait
+   ```
+
+   Require a successful execution before unfreezing writes.
 
 4. Before switching production DNS, provision the production DC failback backend
    using the preparation steps below. Apply the production `iap_access_members`
@@ -966,10 +1020,16 @@ the snooze once the applicable checks pass, unless it has already expired.
 
 **Production prerequisite:** rehearse failback in staging with a stranded
 Quartz trigger in the staging database. Record that every older Cloud Run
-revision stopped before DC started, and that the DC scheduler removed the old
-fired-trigger row and fired the reporting job as described below. After the
+revision stopped before DC became writable or started Quartz, and that the DC
+scheduler removed the old fired-trigger row and fired the reporting job as
+described below. After the
 staging API switch, record successful main-host reads by an ordinary caller
 granted access via `iap_access_members`, not a verification operator or probe.
+In staging only, also rehearse routing to the read-only DC API backend
+with Quartz and the write canary off. Require a signed-in API read through
+the primary and each retained hostname, and the primary-host paging probe,
+all reaching the DC app with HTTP 200. Restore staging API routing to Cloud
+Run after that check, before rehearsing the maintenance and write transition.
 Do not run production failback until that rehearsal passes.
 
 Prepare DNS and TLS **before the failback window**; do not wait for the API
@@ -1075,6 +1135,65 @@ image digests before resuming CI.
    ```
 
    The last check is for TLS only; it does not replace the signed-in check.
+   Before changing either route, compare the output with the live numeric
+   backend IDs in order. Run this as a migration operator with project and
+   backend read access; #92 preflight checks only the Cloud Run audience.
+
+   ```sh
+   (
+     set -euo pipefail
+     project_number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+     [[ $project_number =~ ^[0-9]+$ ]]
+     expected=()
+     for backend in snowman snowman-dc-verification snowman-dc-api; do
+       id=$(gcloud compute backend-services describe "$backend" --global \
+         --project="$PROJECT_ID" --format='value(id)')
+       [[ $id =~ ^[0-9]+$ ]]
+       expected+=("/projects/${project_number}/global/backendServices/${id}")
+     done
+     actual=$(terraform output -raw dc_app_iap_audience)
+     test "$actual" = "$(IFS=,; echo "${expected[*]}")"
+   )
+   ```
+
+   Stop on any mismatch, including an out-of-order or extra entry. Confirm
+   the running DC app has that exact audience list. Recheck before routing
+   if a backend is replaced or the deployment changes.
+
+   **Before Cloud Run enters maintenance**, keep DC MySQL read-only and
+   still replicating. Start or restart the DC app with
+   `MAINTENANCE_MODE=false`, `QUARTZ_ENABLED=false`, and
+   `USER_OWNERSHIP_ENFORCED=true` so it can serve reads without scheduling jobs.
+   Keep both production route flags and the verification write canary off.
+   From the designated ops host, check the private listener directly once
+   for the verification, primary, and each retained API hostname. Set
+   `API_HOST` to each hostname in turn, keeping verification-host SNI:
+
+   ```sh
+   curl --silent --show-error --include \
+     --resolve 'VERIFICATION_DOMAIN:DC_TLS_PORT:DC_PRIVATE_IP' \
+     --header "Host: ${API_HOST}" 'https://VERIFICATION_DOMAIN:DC_TLS_PORT/health'
+   ```
+
+   Require normal certificate validation and HTTP 200 with
+   `{"status":"UP"}` for every hostname; verify the ops host cannot reach a
+   non-health route directly. If the listener, certificate or hostnames
+   change, repeat these checks before routing. This does not expose
+   unauthenticated public `/health` on retained hostnames.
+
+   Through the IAP-protected DC verification hostname, require HTTP 200
+   and the expected user data for `GET /user/USER_ID` both as a permitted
+   signed-in browser user and separately as an authorized service caller.
+   For the service call, use a Google-signed OIDC ID token including the
+   caller's email with `iap_programmatic_client_id` as its audience.
+   Do not follow redirects; verify the request reached the DC app, not just
+   the frontend TLS endpoint. Keep production main and retained hosts
+   routed to Cloud Run. A main-host read at this point tests the Cloud Run
+   backend, not DC. Exercise the DC API audience through the main and
+   retained hosts in the staging routing rehearsal and again after the
+   production API route moves; no production host points to the DC API
+   backend before that move.
+
    With `dc_failback.route_api = false`, inspect the live backend policies in
    the IAP console. On **snowman-dc-api**, require the dedicated probe account's
    `roles/iap.httpsResourceAccessor` binding managed by
@@ -1090,48 +1209,14 @@ image digests before resuming CI.
    As the dedicated probe service account, mint a Google-signed OIDC ID token
    with the account email included and the `iap_programmatic_client_id` output
    as audience. Send it as an Authorization bearer token on `GET /app/info`
-   to the live main API hostname backed by Cloud Run. Require HTTP 200 and
-   app-info JSON with an integer `id` and a string or null `version`, without
-   following redirects. Also confirm a fresh passing **Snowman signed-in IAP
-   read** result. Do not freeze writes unless both reads succeed. Do not
-   repeat this manual `/app/info` check against the maintenance revision.
-
-   **Before Cloud Run enters maintenance**, keep both public routes on
-   Cloud Run, keep DC MySQL read-only and replicating, and keep the DC canary
-   POST disabled. Run the DC app with `MAINTENANCE_MODE=false` so IAP reads
-   can succeed, and `QUARTZ_ENABLED=false` so the DC scheduler cannot write.
-   Do not stop replication or make DC writable for these checks.
-
-   From the designated ops host, verify exact `/health` returns HTTP 200
-   and `{"status":"UP"}` directly from the private DC listener with the
-   verification Host header, and that a direct non-health API request is
-   denied. Repeat the health check with the primary and each retained API
-   hostname from `additional_certificate_domains` as the HTTP Host header.
-   Set `VERIFICATION_DOMAIN` to `dc_failback.verification_domain`,
-   `DC_TLS_PORT` and `DC_PRIVATE_IP` to the listener's port and IP, and
-   `API_HOST` to the Host header under test:
-
-   ```sh
-   curl --silent --show-error --include \
-     --resolve "${VERIFICATION_DOMAIN}:${DC_TLS_PORT}:${DC_PRIVATE_IP}" \
-     --header "Host: ${API_HOST}" "https://${VERIFICATION_DOMAIN}:${DC_TLS_PORT}/health"
-   ```
-
-   Require normal TLS certificate validation for the verification hostname
-   on each request. This direct listener check does not expose public
-   `/health` on retained hostnames. Repeat it before routing if the listener,
-   certificate, or hostnames have changed.
-
-   Through the DC verification hostname, repeat the signed-in
-   [pre-cutover `GET /user/{id}` canary](#before-cutover-to-the-promoted-cloud-sql-instance).
-   Also require HTTP 200 from the DC app for that read as the allowed test
-   service account, using a Google-signed OIDC ID token with the account
-   email included and `iap_programmatic_client_id` as the audience. As the
-   dedicated probe account, send `GET /app/info` to the DC verification
-   hostname with the same token requirements as the main-host read above.
-   Require HTTP 200 and app-info JSON, without following redirects.
-   If any preflight check fails, stop before creating the snooze or putting
-   Cloud Run into maintenance.
+   to both the live main hostname backed by Cloud Run and the verification
+   hostname backed by the read-only DC. Do not probe the main hostname while
+   it serves the Cloud Run maintenance revision, which returns HTTP 503 on
+   `/app/info`. On each host require HTTP 200 and
+   app-info JSON with an integer `id` and a string or null `version`, without following
+   redirects. Also require a fresh passing **Snowman signed-in IAP read**
+   result on the main hostname. If any preflight check fails, stop before
+   creating the snooze, entering Cloud Run maintenance, or freezing writes.
 4. Pause CI deployments and use a Snowman image built from PR #89 commit
    `6149715` or later that retains the maintenance and Quartz switches.
    **Immediately before entering maintenance**, create a time-boxed Cloud
@@ -1188,9 +1273,9 @@ image digests before resuming CI.
 
    Confirm a single 100% traffic target following the latest ready revision
    (`latestRevision: true`), the maintenance revision with Quartz off.
-   Keep the main API and public `/health` on Cloud Run. Before checking
-   replication or starting the DC app, confirm older revisions have drained
-   and no Quartz run remains in flight:
+   Keep the main API and public `/health` on Cloud Run. Before promoting DC
+   MySQL to writable or enabling Quartz on DC, confirm older Cloud Run
+   revisions have drained and no Quartz run remains in flight:
 
    - In Metrics Explorer, confirm zero active **and** idle instances for
      every older revision. Use `run.googleapis.com/container/instance_count`
@@ -1228,10 +1313,10 @@ image digests before resuming CI.
    (`requestsRecovery=false`). If recovery cannot be verified, stop and
    leave public `/health` on Cloud Run.
 
-   Only now set `dc_failback.enable_canary_write = true` and apply
-   interactively. Through the verification hostname, sign in with IAP and
-   confirm the canary write succeeds and is recorded. If it fails, stop and
-   leave public `/health` on Cloud Run.
+   Then set `dc_failback.enable_canary_write = true` and apply interactively. Through the
+   verification hostname, sign in with IAP and confirm the canary write
+   succeeds and is recorded on DC. If it fails, stop and leave public
+   `/health` on Cloud Run.
 
 6. **Only after all the above gates pass**, set
    `dc_failback.route_health = true` and run `terraform apply` without a plan
