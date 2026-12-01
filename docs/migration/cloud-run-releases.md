@@ -1483,10 +1483,12 @@ Before production cutover, time both paths with the rollback window open:
 For each drill, record RTO from the simulated outage until the primary-host
 canaries and `LATEST` rechecks pass and Cloud Run serves normal traffic.
 Record start and end times and route, revision, and fence evidence.
-Measure RPO before reconciliation, from the restore-point timestamp to the
-last committed write before recovery on the relevant DC replica or former
-Cloud SQL primary. Record both timestamps. Missing evidence, RPO over five
-minutes, or RTO over one hour on either path blocks production cutover.
+For both paths, record the former Cloud SQL primary's final commit boundary
+after verifying the drain and confirming no writers can still commit.
+Before reconciliation, measure RPO from the restore-point timestamp to
+the last committed write at that boundary. Record both timestamps; do not
+substitute the DC replica's last applied commit. Missing evidence, RPO
+over five minutes, or RTO over one hour on either path blocks production cutover.
 
 ### PITR after DC retirement
 
