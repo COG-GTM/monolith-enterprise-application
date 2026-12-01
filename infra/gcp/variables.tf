@@ -153,7 +153,7 @@ variable "restore_workload_iam_under_forced_deny" {
 }
 
 variable "return_api_read_only" {
-  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during the return from DC."
+  description = "Deny non-GET/HEAD requests on both Cloud Run API backends during a return from DC or Cloud SQL PITR."
   type        = bool
   default     = false
   nullable    = false
@@ -1017,11 +1017,11 @@ variable "reverse_replica_retired" {
   validation {
     condition = !var.reverse_replica_retired || (
       !var.forced_failback_fence && !var.cloud_sql_failback_fence &&
-      !var.return_api_read_only && !var.cutover_api_read_only &&
+      !var.cutover_api_read_only &&
       var.return_tag_access == "disabled" &&
       !try(var.dc_failback.route_api, false) && !try(var.dc_failback.route_health, false)
     )
-    error_message = "Do not combine reverse_replica_retired with cutover, failback, or return fences, temporary tag access, or live DC routes."
+    error_message = "Do not combine reverse_replica_retired with cutover or failback fences, temporary tag access, or live DC routes."
   }
 }
 
@@ -1077,12 +1077,12 @@ variable "ci_deploy_service_account_email" {
 variable "liquibase_task_timeout_seconds" {
   description = "Cloud Run task timeout in seconds for the Liquibase job."
   type        = number
-  default     = 1200
+  default     = 1080
   nullable    = false
 
   validation {
-    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 168 * 60 * 60 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
-    error_message = "The Liquibase task timeout must be a whole number from 1 second to 168 hours (604800 seconds)."
+    condition     = var.liquibase_task_timeout_seconds >= 1 && var.liquibase_task_timeout_seconds <= 25 * 60 - 320 && floor(var.liquibase_task_timeout_seconds) == var.liquibase_task_timeout_seconds
+    error_message = "The Liquibase task timeout must be a whole number from 1 to 1180 seconds, reserving 320 seconds of the 25-minute CI deploy window."
   }
 }
 

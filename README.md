@@ -400,8 +400,10 @@ MySQL always goes through the same TLS check as the app, regardless of
 JDBC service provider on the Maven classpath; no driver override is needed.
 
 For Cloud SQL, use a reviewed forward changeset through CI's fixed
-Liquibase `update` job, or follow the [PITR runbook](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
-if data was lost. Do not run `liquibase:rollback` against Cloud SQL.
+Liquibase `update` job. If data was lost, use
+[PITR during the rollback window](docs/migration/cloud-run-releases.md#pitr-during-the-rollback-window)
+or [PITR after DC retirement](infra/gcp/README.md#recover-with-pitr-after-dc-retirement).
+Do not run `liquibase:rollback` against Cloud SQL.
 
 For local or DC databases only, follow the [007 rollback procedure](#roll-back-changeset-007)
 and confirm 008 and 007 are the two most recently applied changesets:

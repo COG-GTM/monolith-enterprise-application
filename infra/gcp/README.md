@@ -260,7 +260,8 @@ pausing writers.
   layout and Maven's normalized changelog path.
   To roll back a Cloud SQL schema change, ship a reviewed forward changeset
   through CI's fixed Liquibase `update` job. If data was lost, follow the
-  [Cloud SQL PITR procedure](#outage-forced-failback-fence) instead.
+  [rollback-window PITR](#outage-forced-failback-fence) or
+  [PITR after DC retirement](#recover-with-pitr-after-dc-retirement), as applicable.
   `liquibase:rollback` is for local and legacy DC databases only.
 - The workloads authenticate to private Cloud SQL with their respective service accounts.
   Terraform generates only Cloud SQL connector JDBC URLs, with no embedded
@@ -281,10 +282,13 @@ pausing writers.
   job has its own URL with `liquibase_socket_timeout_ms` (default `0`, no read
   timeout), so long changesets aren't subject to the app's 30-second limit.
   Separately, `liquibase_task_timeout_seconds` limits the whole job task to
-  1,200 seconds (20 minutes) by default (Cloud Run maximum: 168 hours).
-  The default leaves five minutes in the 25-minute CI deploy window for
-  other steps and its 90-second safety margin. CI refuses to launch the job
-  unless the configured timeout still fits in the remaining window.
+  1,080 seconds (18 minutes) by default for both the update and status jobs.
+  The 25-minute CI deploy window reserves 320 seconds after Liquibase:
+  90 seconds for rollout and 230 seconds for the full health probe. The
+  default leaves another 100 seconds for earlier steps in a normal release
+  or staging bootstrap. The configurable task timeout is capped at 1,180
+  seconds; CI still refuses to launch Liquibase if the configured timeout
+  plus that reserve does not fit in the time actually remaining.
   For an operator-supplied direct MySQL URL, set `socketTimeout` exactly once
   in the URL query (for example, `?sslMode=VERIFY_IDENTITY&socketTimeout=30000`).
   Do not set it in individual host entries, including in multi-host URLs:
@@ -2255,8 +2259,10 @@ traffic switch to provision the verification hostname.
 
 ### Outage-forced failback fence
 
-Rehearse this path and its return in staging. Use this API fence only if
-Cloud Run cannot roll a maintenance revision. The API fence is not
+Rehearse this path and its return in staging. For failback, use this API
+fence only if Cloud Run cannot roll a maintenance revision. Rollback-window
+PITR uses the same deny for IAM adoption regardless of rollout availability.
+The API fence is not
 permission to promote DC: Cloud SQL must be reachable to complete the
 final GTID/binlog audit and source recheck in the
 [shared database fence](#cloud-sql-database-fence-for-both-failback-paths).
@@ -2273,14 +2279,26 @@ For PITR during the rollback window, set the recovery Terraform inputs
 `cloud_sql_instance_name`. Keep maintenance on, Quartz off, and traffic
 off the restored instance until it passes the
 [return-target adoption checks](#adopt-and-verify-the-return-target).
-Use the restored instance as the target for the import, IAM and connector,
-and maintenance revision steps only; do not run the DMS promotion or DC
-route-switch steps. Set `cloud_sql_instance_name` and import the restored
-instance into the existing Terraform resource address. Recreate or import
-the app and Liquibase IAM database users. Restore and verify workload IAM
-using step 1 of the
+Use the restored instance as the target for the import, IAM, connector,
+and maintenance revision steps only; do not run DMS promotion or switch
+the API to DC. Pause routine writers and CI, and confirm in-flight
+deployments and Liquibase executions have finished. Before changing
+`cloud_sql_instance_name` or importing, verify the read-only DC health listener as in
+[DC failback step 4](#verify-dc-failback-before-shifting-api-traffic).
+If public health is not already there, save and apply a separate
+health-only plan setting `dc_failback.route_health = true`; keep
+`dc_failback.route_api = false`. Verify the public `GET /health` returns
+HTTP 200 with `status: UP` and correlates to a fresh DC listener log
+entry. Stop if this check fails. If the unconditional deny is not already
+live, apply just the Cloud Armor policy change in
+[step 1 below](#apply-the-forced-api-deny) and verify the priority-0 deny
+on every configured Cloud Run API policy. Do not run the shared database
+fence or switch the API to DC. With that deny live, set
+`cloud_sql_instance_name` and import the restored instance into the existing
+Terraform resource address. Recreate or import the app and Liquibase IAM
+database users. Restore and verify workload IAM using step 1 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence), with writers paused
-and any forced deny still live, before applying the connector and revision
+and the forced deny still live, before applying the connector and revision
 changes that depend on those grants. Repoint both connectors. Before
 serving traffic, verify and pin a new Cloud Run maintenance revision with
 Quartz off that targets the restored instance, and verify both workloads
@@ -2322,8 +2340,11 @@ After re-attesting, keep routine writers and CI paused. Keep
 `dc_failback.route_api = false`. With the verified maintenance pin in
 place, complete steps 2 and 3 of the
 [API fence handoff](#hand-off-the-cloud-run-api-fence) without changing
-either route or opening writes. Keep public health on the verified read-only
-DC listener during private tag verification. Adapt the
+either route or opening writes. Use the PITR canaries below instead of
+the shared handoff's HTTP canaries; do not send PITR writes to pre-DNS.
+Require the verified DC health route before setting `return_tag_access`
+to `prepared` or `private`, and keep it there until tag access is
+`disabled` and the public Cloud Run invoker is restored. Adapt the
 [return candidate checks](#return-traffic-to-cloud-run)
 to the restored Cloud SQL target: stage the approved digest with
 `MAINTENANCE_MODE=false` and Quartz enabled, without shifting traffic.
@@ -2331,6 +2352,8 @@ Verify the exact revision, database target and Quartz startup through the
 restricted tag and pinned verifier. Pin 100% of Cloud Run traffic to that
 verified non-maintenance revision by name, clean up the tag and verifier
 access, and move public health to Cloud Run. Do not switch the API to DC.
+
+#### Verify PITR recovery on the primary hostname
 
 With the write deny still live, require public health to report the
 recovered revision as UP and require fresh Quartz check-ins from only
@@ -2367,7 +2390,8 @@ If the handoff or either check fails, restore the write deny and verified
 recovery pin; keep CI paused and stop.
 
 If any other check fails, restore the write deny and verified maintenance pin;
-keep writers paused and DC fenced. Never retry a POST whose outcome is
+keep writers paused and, if it has not been retired, DC fenced.
+Never retry a POST whose outcome is
 unknown. If the response was lost or API cleanup is unavailable, have
 the DBA look up the exact recorded name on restored Cloud SQL and delete
 only the verified ID and name after confirming a single match with no
@@ -2395,6 +2419,8 @@ pause CI deployments and all Cloud SQL Liquibase runs. Confirm in-flight
 Liquibase executions have finished. Stop if Cloud Armor cannot enforce the
 deny.
 
+#### Apply the forced API deny
+
 1. Set `forced_failback_fence = true` and
    `restore_workload_iam_under_forced_deny = false` in the environment's
    Terraform inputs.
@@ -2417,9 +2443,44 @@ deny.
    apply only the reviewed file with `terraform apply forced-api-fence.tfplan`.
    Verify each live policy has
    a priority-0, non-preview `deny(502)` for all sources. A permitted IAP
-   caller through each API hostname must receive HTTP **502**, with **no
+   caller sending a signed GET through each API hostname must receive HTTP **502**, with **no
    `Retry-After` header**, rather than the normal maintenance response. The
    separate health and DC backend policies do not change.
+
+### Recover with PITR after DC retirement
+
+Use this path only after the rollback window is closed and
+`reverse_replica_retired = true`. Leave that attestation set and the live
+reverse-replication attestation cleared. Do not perform any DC
+GTID, channel, or scheduler checks, route health or API traffic to DC, or
+enable private tag verification. Keep `return_tag_access = "disabled"`
+and verify through the primary hostname.
+
+1. Pause CI deployments, Liquibase runs, and routine writers;
+   wait for in-flight deploys and migrations to finish. Set
+   `maintenance_mode = true`, `quartz_enabled = false`, and
+   `return_api_read_only = true`. Save and apply a targeted API policy
+   plan (primary and pre-DNS if configured) that adds only the priority-10
+   write deny. Verify it is live before adopting the restored instance;
+   leave both DC routes and both failback fences off.
+2. Restore Cloud SQL into a fresh instance. Use only the instance import
+   and IAM database user steps of
+   [return-target adoption](#adopt-and-verify-the-return-target). Restore
+   MySQL grants and narrowly retarget workload IAM with
+   [handoff step 1](#hand-off-the-cloud-run-api-fence), using the live
+   method-specific deny instead of the forced deny. Repoint both
+   connectors, verify the exact target and workload logins, and verify and
+   pin a Quartz-off maintenance revision against the restored instance.
+   Verify primary `GET /health` reports `UP` and that exact revision.
+3. With the write deny still live, stage the approved digest with normal
+   mode and Quartz on, without shifting traffic. Inspect its resolved
+   digest, exact connector target and configuration; then pin it by name.
+   The primary API can now serve reads; routine writers and CI stay paused.
+   Run the [primary-host PITR canaries and LATEST handoff](#verify-pitr-recovery-on-the-primary-hostname):
+   verify the exact serving revision and Quartz before lifting the deny,
+   then require the signed checks and cleanup before resuming. If a check
+   fails, keep or restore the write deny and verified maintenance pin; do
+   not fall back to DC.
 
 ### Cloud SQL database fence for both failback paths
 
@@ -2869,7 +2930,8 @@ if a plan or live check does not match the step.
    and after the IAM apply. Save a plan with
    `-target=google_project_iam_member.cloud_sql`. The only permitted
    resource changes are creating missing grants or, with maintenance on,
-   Quartz off and the forced deny live, replacing any of the four grants
+   Quartz off and the forced deny live (or the method-specific write deny
+   live after DC retirement), replacing any of the four grants
    still scoped to the former instance. Such replacements may change only
    the condition's instance name, not the project, member, role, condition
    title or description. Do not allow standalone deletes, SQL user changes,
@@ -2904,10 +2966,12 @@ if a plan or live check does not match the step.
    on every affected policy. Reject a plan that installs it while removing
    the priority-0 rule, or changes IAM, routing, or anything else. After
    applying, confirm the priority-0 rule is absent and the priority-10
-   rule is unchanged. In both the staging rehearsal and production,
-   once each applicable API hostname reaches its Cloud Run policy and
-   serves the verified non-maintenance revision, send a signed
-   non-GET/HEAD write canary on a harmless path and a signed
+   rule is unchanged. For PITR, use the primary-host-only recovery
+   canaries in the [PITR procedure](#outage-forced-failback-fence) instead
+   of the HTTP checks here. For a return from DC in either the staging
+   rehearsal or production, once each applicable API hostname reaches
+   its Cloud Run policy and serves the verified non-maintenance revision,
+   send a signed non-GET/HEAD write canary on a harmless path and a signed
    `GET /user/{id}` for a known authorized record. Require HTTP 502 for
    the write and HTTP 200 with the expected record for the GET. On the
    primary hostname, correlate the write with the priority-10 Cloud

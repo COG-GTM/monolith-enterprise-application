@@ -55,6 +55,29 @@ resource "google_monitoring_uptime_check_config" "health" {
   ]
 }
 
+resource "google_monitoring_alert_policy" "health_uptime" {
+  display_name          = "Snowman HTTPS health uptime"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = var.notification_channels
+
+  conditions {
+    display_name = "Snowman public HTTPS health check failing"
+
+    condition_threshold {
+      filter          = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"${google_monitoring_uptime_check_config.health.uptime_check_id}\""
+      comparison      = "COMPARISON_LT"
+      threshold_value = 1
+      duration        = "60s"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_FRACTION_TRUE"
+      }
+    }
+  }
+}
+
 resource "google_monitoring_alert_policy" "app_backend_5xx" {
   display_name          = "Snowman API backend 5xx"
   combiner              = "OR"

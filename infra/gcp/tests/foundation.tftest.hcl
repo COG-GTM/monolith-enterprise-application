@@ -596,8 +596,11 @@ run "protected_foundation" {
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1200s"
-    error_message = "The Liquibase task must default to 20 minutes to leave headroom in the CI deploy window."
+    condition = (
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1080s" &&
+      google_cloud_run_v2_job.liquibase_status[0].template[0].template[0].timeout == "1080s"
+    )
+    error_message = "Both Liquibase tasks must default to 18 minutes to leave headroom in the CI deploy window."
   }
 
   assert {
@@ -756,12 +759,12 @@ run "accept_maximum_liquibase_task_timeout" {
 
   variables {
     enable_liquibase_job           = true
-    liquibase_task_timeout_seconds = 604800
+    liquibase_task_timeout_seconds = 1180
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "604800s"
-    error_message = "The job must use the configured timeout up to the 168-hour Cloud Run limit."
+    condition     = google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1180s"
+    error_message = "The job must use the configured timeout up to the CI budget limit."
   }
 }
 
@@ -769,7 +772,7 @@ run "reject_liquibase_task_timeout_above_limit" {
   command = plan
 
   variables {
-    liquibase_task_timeout_seconds = 604801
+    liquibase_task_timeout_seconds = 1181
   }
 
   expect_failures = [var.liquibase_task_timeout_seconds]
@@ -851,7 +854,7 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
     liquibase_image                = null
     enable_liquibase_job           = true
     app_max_instances              = 3
-    liquibase_task_timeout_seconds = 1800
+    liquibase_task_timeout_seconds = 1140
   }
 
   plan_options {
@@ -863,7 +866,7 @@ run "preserve_ci_owned_images_when_workload_settings_change" {
       google_cloud_run_v2_service.app.template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/app@sha256:${strrev(format("%064d", 1))}" &&
       google_cloud_run_v2_job.liquibase[0].template[0].template[0].containers[0].image == "us-central1-docker.pkg.dev/snowman-test/snowman/liquibase@sha256:${strrev(format("%064d", 2))}" &&
       google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3 &&
-      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1800s"
+      google_cloud_run_v2_job.liquibase[0].template[0].template[0].timeout == "1140s"
     )
     error_message = "Terraform must update workload settings without reverting CI-owned images to the bootstrap image."
   }
@@ -1417,7 +1420,20 @@ run "reject_reverse_replica_retirement_with_failback_fence" {
   expect_failures = [var.reverse_replica_retired]
 }
 
-run "reject_reverse_replica_retirement_with_return_fence" {
+run "reject_reverse_replica_retirement_with_cutover_fence" {
+  command = plan
+
+  variables {
+    api_rate_limit          = { count = 1200, interval_sec = 60 }
+    rollback_window_open    = false
+    reverse_replica_retired = true
+    cutover_api_read_only   = true
+  }
+
+  expect_failures = [var.reverse_replica_retired]
+}
+
+run "post_retirement_pitr_keeps_health_public_and_fences_api_writes" {
   command = plan
 
   variables {
@@ -1427,7 +1443,16 @@ run "reject_reverse_replica_retirement_with_return_fence" {
     return_api_read_only    = true
   }
 
-  expect_failures = [var.reverse_replica_retired]
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.public) == 1 &&
+      google_cloud_run_v2_service.app.default_uri_disabled &&
+      length(google_sql_user.reverse_replication) == 0 &&
+      length(google_project_iam_member.cloud_sql) == 4 &&
+      toset([for rule in google_compute_security_policy.app["app"].rule : rule.priority if rule.action == "deny(502)"]) == toset([10])
+    )
+    error_message = "PITR after retirement must keep Cloud Run health public through the load balancer, retain workload grants, and fence writes without DC or tag access."
+  }
 }
 
 run "reject_verifier_target_when_tag_access_returns_to_prepared" {
@@ -2648,6 +2673,35 @@ run "monitoring_only_health_route" {
       one(one(google_monitoring_uptime_check_config.health.content_matchers).json_path_matcher).json_matcher == "EXACT_MATCH"
     )
     error_message = "An HTTP 200 with a DOWN status must not pass the health check."
+  }
+}
+
+run "public_health_uptime_pages_the_on_call_channels" {
+  command = plan
+
+  variables {
+    notification_channels = ["projects/snowman-test/notificationChannels/123"]
+  }
+
+  override_resource {
+    target          = google_monitoring_uptime_check_config.health
+    override_during = plan
+    values = {
+      uptime_check_id = "snowman-health-fixture"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.health_uptime.enabled &&
+      toset(google_monitoring_alert_policy.health_uptime.notification_channels) == toset(var.notification_channels) &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).filter == "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"snowman-health-fixture\"" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).comparison == "COMPARISON_LT" &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).threshold_value == 1 &&
+      one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).duration == "60s" &&
+      one(one(one(google_monitoring_alert_policy.health_uptime.conditions).condition_threshold).aggregations).per_series_aligner == "ALIGN_FRACTION_TRUE"
+    )
+    error_message = "Failures of the existing public health check must trigger an alert on the on-call channels."
   }
 }
 
