@@ -89,8 +89,14 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         } catch (URISyntaxException e) {
             throw new IllegalStateException("JMS broker URL is not a valid URI");
         }
-        if ((uri.getRawAuthority() != null && uri.getRawAuthority().contains("@")) || hasPasswordOption(uri.getRawQuery())) {
+        String authority = uri.getRawAuthority();
+        String path = uri.getRawPath();
+        if ((authority != null && authority.contains("@")) || (path != null && path.contains("@"))
+                || hasPasswordOption(uri.getRawQuery())) {
             throw new IllegalStateException("JMS broker URL must not contain credentials; use JMS_USERNAME and JMS_PASSWORD");
+        }
+        if (authority == null || (path != null && !path.isEmpty() && !"/".equals(path)) || uri.getRawFragment() != null) {
+            throw new IllegalStateException("JMS broker URL must be ssl://host:port with no path or fragment");
         }
         return url;
     }

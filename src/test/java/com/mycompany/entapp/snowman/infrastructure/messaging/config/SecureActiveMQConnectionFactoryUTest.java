@@ -20,6 +20,7 @@ public class SecureActiveMQConnectionFactoryUTest {
         newFactory("ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
         newFactory("ssl://broker.internal:61617?socket.enabledProtocols=TLSv1.2", "snowman", "s3cret").afterPropertiesSet();
         newFactory("ssl://broker.internal:61617?jms.clientIDPrefix=password-reset", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("ssl://broker.internal:61617/", "snowman", "s3cret").afterPropertiesSet();
     }
 
     @Test
@@ -49,7 +50,7 @@ public class SecureActiveMQConnectionFactoryUTest {
 
     @Test
     public void rejectsCredentialsEmbeddedInUrl() {
-        for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://snowman:top@secret@broker:61617",
+        for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://snowman:top@secret@broker:61617", "ssl:///snowman:topsecret@broker:61617",
                 "ssl://broker:61617?jms.password=topsecret",
                 "ssl://broker:61617?socket.keyStorePassword=topsecret", "ssl://broker:61617?jms.pass%77ord=topsecret",
                 "ssl://broker:61617?x=1%26jms.password%3Dtopsecret"}) {
@@ -70,7 +71,8 @@ public class SecureActiveMQConnectionFactoryUTest {
 
     @Test
     public void errorMessageDoesNotEchoBrokerUrl() {
-        for (String url : new String[]{"tcp://user:pw@broker:61616?jms.password=topsecret", "not a uri %% topsecret", "ssl://user:topsecret@broker:61617/%%", "admin topsecret:x@broker"}) {
+        for (String url : new String[]{"tcp://user:pw@broker:61616?jms.password=topsecret", "not a uri %% topsecret", "ssl://user:topsecret@broker:61617/%%", "admin topsecret:x@broker",
+                "ssl://broker:61617/topsecret", "ssl:topsecret", "ssl://broker:61617#topsecret"}) {
             try {
                 new SecureActiveMQConnectionFactory(url);
                 fail("expected rejection");
