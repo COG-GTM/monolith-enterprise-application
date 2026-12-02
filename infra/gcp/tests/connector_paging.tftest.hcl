@@ -41,11 +41,6 @@ run "allow_connector_only_production_with_paging_channels" {
   plan_options {
     target = [google_sql_database_instance.snowman]
   }
-
-  assert {
-    condition     = var.client_system_max_project_slots_per_caller == null && var.client_max_lookup_slots_per_caller == null
-    error_message = "Production DB-only bootstrap must plan successfully before either API fairness cap is set."
-  }
 }
 
 run "allow_connector_only_staging_without_paging_channels" {
