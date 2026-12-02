@@ -54,7 +54,7 @@ The `/user` endpoints require HTTP Basic credentials of an administrator and ret
 (including when no administrator is configured). Configure it through the environment, storing only a hash:
 
 ```
-echo -n 'choose-a-strong-password' | java -cp target/Snowman-jar-with-dependencies.jar \
+echo -n 'choose-a-strong-password' | java -cp target/Snowman.jar \
     com.mycompany.entapp.snowman.infrastructure.security.PasswordHasher
 export SNOWMAN_ADMIN_USERNAME=admin
 export SNOWMAN_ADMIN_PASSWORD_HASH='pbkdf2_sha256$310000$...'
