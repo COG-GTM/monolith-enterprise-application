@@ -18,13 +18,14 @@ public class SecureActiveMQConnectionFactoryUTest {
     @Test
     public void acceptsAuthenticatedTlsBroker() {
         newFactory("ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("SSL://broker.internal:61617?socket.enabledProtocols=TLSv1.2", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("ssl://broker.internal:61617?socket.enabledProtocols=TLSv1.2", "snowman", "s3cret").afterPropertiesSet();
     }
 
     @Test
     public void rejectsNonTlsAndCompositeTransports() {
         for (String url : new String[]{
                 "tcp://localhost:61616",
+                "SSL://localhost:61617",
                 "nio://localhost:61616",
                 "nio+ssl://localhost:61617",
                 "auto+ssl://localhost:61617",

@@ -10,7 +10,6 @@ import org.springframework.beans.factory.InitializingBean;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
-import java.util.Locale;
 
 /**
  * ActiveMQ connection factory that refuses to start unless the broker connection is
@@ -78,7 +77,7 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
 
     private static String schemeOf(String url) {
         int colon = url.indexOf(':');
-        return colon <= 0 ? "" : url.substring(0, colon).toLowerCase(Locale.ROOT);
+        return colon <= 0 ? "" : url.substring(0, colon);
     }
 
     private static String blankToNull(String value) {
