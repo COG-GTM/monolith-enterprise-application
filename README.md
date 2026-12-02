@@ -45,10 +45,13 @@ backend web service.
 - Java JDK 7
 - Maven
 - MySQL
+- ActiveMQ broker (TLS + authentication)
  
  
 1. Start up MySQL Server 
-2. run `run.sh` script
+2. Start an ActiveMQ broker with an authenticated `ssl://` connector and export `JMS_USERNAME`/`JMS_PASSWORD`
+   (plus `JMS_SSL_TRUSTSTORE` if its certificate isn't in the JVM truststore); see [Messaging](#messaging)
+3. run `run.sh` script
 
 ### <a name="architecture"></a>Software Architecture
 
