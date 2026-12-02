@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `ef9611d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef9611d)
+[#96 at `d814cc3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/d814cc3)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -331,14 +331,13 @@ Consumer instances that split work on the same JMS queue must share one
 Pub/Sub subscription. Separate subscriptions would each receive every message.
 Create each subscription with `--expiration-period=never`; by default
 31 days of inactivity deletes the subscription and its retained messages.
-Configure each subscription to retain messages from the earliest allowed
-seek time until the consumer switches. Set `--message-retention-duration`
-to at least the planned gap from the earliest applicable seek bound (the
-earlier of a consumer's JMS read stop and the first direct publish to its
-topic, if any) to the last consumer switch, plus the longest cutover slip.
-Set it at subscription creation or before the first
-bridge or direct publish. Record creation and all settings-change times
-and values, for example using Admin Activity audit logs. Enable
+For each consumer, set its subscription's `--message-retention-duration`
+to at least the planned gap from its seek bound (the earlier of its JMS
+read stop and the first direct publish to its topic, if any) to that
+consumer's switch, plus the longest cutover slip. Set it at subscription
+creation or before the first bridge or direct publish. Record creation and
+all settings-change times and values, for example using Admin Activity
+audit logs. Enable
 `--retain-acked-messages` if anything acknowledges messages before the
 switch, including harness fixture or bridged-message checks. Subscription
 retention defaults to 7 days and can be set up to 31 days. If the planned
@@ -385,9 +384,10 @@ conditions in order:
 
 1. Verify every JMS send to that queue is stopped or bridged to the matching
    Pub/Sub topic, including Snowman's own `both` dual-publish sends.
-2. Verify the queue is empty on every broker serving it or bridge its
-   remaining backlog to the matching topic only after the last JMS
-   consumer has stopped reading the queue. Bridging the backlog does
+2. After the last consumer stops reading JMS and no bridged send still
+   copies to the live queue, verify the queue is empty on every broker
+   serving it or bridge its remaining backlog to the matching topic.
+   An earlier empty-queue check does not count. Bridging the backlog does
    not satisfy the first condition. Recheck every broker for new unhandled
    messages immediately before switching; if any appear, repeat the drain
    and recheck.
@@ -1981,7 +1981,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `0e56e6d` or later: changeset 008
+Use the changelog from PR #89 commit `40339ea` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -2292,7 +2292,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `0e56e6d` or later with
+Use a Cloud Run image containing PR #89 commit `40339ea` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -3723,7 +3723,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d/README.md)
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea/README.md)
 using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
 ADC file for the rehearsal migration identity. It must be readable by the
 container user and usable without host-only paths. Use the socket-factory
@@ -4113,7 +4113,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `0e56e6d` or later that retains the maintenance and
+   from PR #89 commit `40339ea` or later that retains the maintenance and
    Quartz switches.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
@@ -5748,7 +5748,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `0e56e6d` or its equivalent: on Cloud
+tags. Use a build containing #89 at `40339ea` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP

@@ -356,7 +356,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `0e56e6d` or later, with Quartz off) serves `/health` while
+revision (PR #89 `40339ea` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `ef9611d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef9611d)
+[#96 at `d814cc3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/d814cc3)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -844,14 +844,13 @@ earlier messages, and seeking cannot recover them.
 Instances that split the work of one JMS queue share one Pub/Sub
 subscription; separate subscriptions each receive every message.
 Create each subscription with `--expiration-period=never` so it and its
-retained messages are not deleted after 31 days of inactivity. Retain
-messages from the earliest allowed seek time through the switch.
-Set subscription `--message-retention-duration` to at least the gap from
-the earliest applicable seek bound (the earlier of a consumer's JMS read stop
-and the first direct publish to its topic, if any) to the last consumer
-switch, plus the longest cutover slip. Set retention
-at creation or before the first bridge or direct publish, and record
-creation and settings-change times and values using audit evidence.
+retained messages are not deleted after 31 days of inactivity. For each
+consumer, set its subscription's `--message-retention-duration` to at
+least the planned gap from its seek bound (the earlier of its JMS read
+stop and the first direct publish to its topic, if any) to that consumer's
+switch, plus the longest cutover slip. Set retention at creation or before
+the first bridge or direct publish, and record creation and settings-change
+times and values using audit evidence.
 Do not switch if history is missing or retention was ever shorter than
 the time elapsed since the seek point. Set `--retain-acked-messages` if harness fixtures,
 bridged-message checks, or anything else acknowledges messages before the
@@ -892,12 +891,13 @@ sent over JMS. Verify that `JMSCorrelationID` becomes `correlationId` and
 every publisher-set JMS property is carried as a same-name Pub/Sub
 attribute. Missing publisher or parity evidence blocks that queue's switch.
 The last JMS consumer starts Pub/Sub consumption only if both conditions
-hold: first, every JMS send to the queue is stopped or bridged to the matching Pub/Sub topic,
-including Snowman's own `both` dual-publish sends; second, the queue is empty
-on every serving broker or its backlog is bridged to the matching topic
-after the last JMS consumer has stopped reading the queue.
-Bridging the backlog does not satisfy the first condition. Before switching,
-recheck every broker for new unhandled messages; repeat the drain and recheck
+hold: first, every JMS send to the queue is stopped or bridged to the
+matching Pub/Sub topic, including Snowman's own `both` dual-publish sends;
+second, after the last consumer stops reading JMS and no bridged send
+still copies to the live queue, the queue is empty on every serving broker
+or its backlog is bridged to the matching topic. An earlier empty-queue check
+does not count. Bridging the backlog does not satisfy the first condition.
+Before switching, recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its
 subscription no later than the earlier of its JMS read stop and the first
 direct publish to its topic. If there was no direct publish, the JMS read
