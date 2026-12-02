@@ -299,16 +299,22 @@
                         </configuration>
                     </execution>
                     <execution>
+                        <!-- one fixed file name, so a stale jar under the pre-8.0.31 artifactId can never shadow a newer driver -->
                         <id>copy-jdbc-driver</id>
                         <phase>package</phase>
                         <goals>
-                            <goal>copy-dependencies</goal>
+                            <goal>copy</goal>
                         </goals>
                         <configuration>
-                            <includeScope>runtime</includeScope>
-                            <includeArtifactIds>mysql-connector-java,mysql-connector-j</includeArtifactIds>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>mysql</groupId>
+                                    <artifactId>mysql-connector-java</artifactId>
+                                    <version>${mysql.version}</version>
+                                    <destFileName>mysql-connector-j.jar</destFileName>
+                                </artifactItem>
+                            </artifactItems>
                             <outputDirectory>${project.build.directory}/drivers</outputDirectory>
-                            <stripVersion>true</stripVersion>
                         </configuration>
                     </execution>
                 </executions>
@@ -357,7 +363,7 @@
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.mycompany.entapp.snowman.EnterpriseApplication</mainClass>
                                     <manifestEntries>
-                                        <Class-Path>lib/hibernate-core.jar lib/hibernate-commons-annotations.jar drivers/mysql-connector-java.jar drivers/mysql-connector-j.jar</Class-Path>
+                                        <Class-Path>lib/hibernate-core.jar lib/hibernate-commons-annotations.jar drivers/mysql-connector-j.jar</Class-Path>
                                     </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">

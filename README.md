@@ -122,7 +122,7 @@ attaching to Snowman itself:
 | `mysql-connector-java` / `mysql-connector-j` | GPL-2.0 with Universal FOSS Exception | `target/drivers/` (runtime-provided, do not redistribute) |
 
 `Snowman.jar` loads them through its manifest `Class-Path`, so keep `lib/` and `drivers/` next to the jar. When
-distributing, ship `Snowman.jar` and `lib/`; the operator supplies MySQL Connector/J in `drivers/`.
+distributing, ship `Snowman.jar` and `lib/`; the operator supplies MySQL Connector/J as `drivers/mysql-connector-j.jar`.
 Generate a full license report with `mvn org.codehaus.mojo:license-maven-plugin:aggregate-third-party-report`.
 
 ### <a name="embedded-jetty"></a>Embedded Jetty
