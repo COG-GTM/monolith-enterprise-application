@@ -3,11 +3,12 @@
 --   SET @snowman_db_username = 'snowman_app';
 --   SET @snowman_db_password = '<strong unique password>';
 --   SOURCE src/main/resources/db/scripts/init-db.sql;
+-- The account only accepts TLS connections (REQUIRE SSL), matching sslMode=REQUIRED in application.properties.
 -- Use the same values for SNOWMAN_DB_USERNAME / SNOWMAN_DB_PASSWORD when running the application.
 
 CREATE DATABASE IF NOT EXISTS snowman;
 
-SET @create_user = CONCAT('CREATE USER ', QUOTE(@snowman_db_username), '@''localhost'' IDENTIFIED BY ', QUOTE(@snowman_db_password));
+SET @create_user = CONCAT('CREATE USER ', QUOTE(@snowman_db_username), '@''localhost'' IDENTIFIED BY ', QUOTE(@snowman_db_password), ' REQUIRE SSL');
 PREPARE stmt FROM @create_user;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;

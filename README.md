@@ -49,14 +49,25 @@ backend web service.
  
 1. Start up MySQL Server 
 2. Create the application account with a strong, unique password (see `src/main/resources/db/scripts/init-db.sql`)
-3. Export the database credentials (they are not stored in the repository or the jar):
+3. Enable TLS on MySQL and on the ActiveMQ broker (an `ssl://` transport connector plus
+   broker authentication, e.g. the `simpleAuthenticationPlugin` or JAAS).
+4. Export the credentials (they are not stored in the repository or the jar):
    ```
    export SNOWMAN_DB_USERNAME=snowman_app
    export SNOWMAN_DB_PASSWORD='<strong unique password>'
-   # optional, defaults to jdbc:mysql://localhost:3306/snowman?createDatabaseIfNotExist=true
-   export SNOWMAN_DB_URL=jdbc:mysql://dbhost:3306/snowman
+   # optional, defaults to jdbc:mysql://localhost:3306/snowman?sslMode=REQUIRED
+   export SNOWMAN_DB_URL='jdbc:mysql://dbhost:3306/snowman?sslMode=REQUIRED'
+   # optional, defaults to REQUIRED; VERIFY_CA / VERIFY_IDENTITY also check the server certificate
+   export SNOWMAN_DB_SSL_MODE=VERIFY_IDENTITY
+
+   export SNOWMAN_JMS_USERNAME=snowman
+   export SNOWMAN_JMS_PASSWORD='<strong unique password>'
+   # optional, defaults to ssl://localhost:61617
+   export SNOWMAN_JMS_BROKER_URL=ssl://brokerhost:61617
    ```
-4. run `run.sh` script
+   If the MySQL or broker certificate is not signed by a CA in the JVM trust store, pass
+   `-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>` to `java`.
+5. run `run.sh` script
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -140,7 +151,8 @@ To run, execute the maven liquibase plugin by...
 Liquibase uses the same `SNOWMAN_DB_URL` / `SNOWMAN_DB_USERNAME` / `SNOWMAN_DB_PASSWORD` environment
 variables as the application (or `-Dliquibase.url` / `-Dliquibase.username` / `-Dliquibase.password`), so
 migrations always target the database the application connects to. Without `SNOWMAN_DB_URL` it falls back
-to the URL in `src/main/resources/db/liquibase.properties`.
+to the URL in `src/main/resources/db/liquibase.properties`. Include `sslMode=REQUIRED` (or stricter) in
+`SNOWMAN_DB_URL` so migrations also run over TLS.
 
 Running update patches:
 
