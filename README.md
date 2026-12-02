@@ -135,7 +135,7 @@ disposable database only. First confirm that
 mvn liquibase:update
 ```
 
-With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#database-migration),
+With [#89’s configuration](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#database-migration),
 set `JDBC_URL` and `JDBC_USERNAME` and supply the password only through
 `JDBC_PASSWORD` before running local Maven Liquibase. Do not set
 `liquibase.password`, which Maven can log with `-X`. The Maven Liquibase
@@ -162,7 +162,7 @@ mvn compile liquibase:update
 ```
 
 On a local or disposable database only, follow the
-[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#roll-back-changeset-007).
+[#89 rollback procedure](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#roll-back-changeset-007).
 Confirm that 008 and 007 are the two most recently applied changesets
 before rolling back through 007:
 
@@ -180,7 +180,7 @@ For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
 executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/4ed361653ed2ce8ff60ceae4884fe24104b4ee8c/.github/workflows/cloud-run-deploy.yml) are merged.
 
-For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L527-L652),
+For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#L527-L652),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL MySQL socket-factory URL, even with a MySQL password,
 bind-mount only `LIQUIBASE_ADC_FILE` read-only and point
@@ -226,7 +226,7 @@ app deployer roll out the app. The operator's Liquibase timeout does not count
 against CI's rollout budget.
 
 At the write freeze and before promotion, [export the frozen DC changeset
-identities](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L821-L843) (`ID`, `AUTHOR`, `FILENAME`) from `DATABASECHANGELOG`.
+identities](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#L876-L898) (`ID`, `AUTHOR`, `FILENAME`) from `DATABASECHANGELOG`.
 Record the retained manifest path and SHA-256 alongside the DMS boundary
 in a record restricted to authorized operators.
 
@@ -240,7 +240,7 @@ changeset in the status output. Separately, use the verified read-only
 promoted database for 008’s exact `ID`, `AUTHOR`, and `FILENAME`. Require
 `EXECUTED` or `RERAN`; neither status nor the manifest identity comparison
 checks the execution type. [Verify the retained manifest’s SHA-256 and compare
-its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/0e56e6d6121037aac2fb079b12e2ed7241ab31a3/README.md#L867-L891).
+its identities with the promoted database](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#L930-L954).
 If any status or manifest check fails, keep writes frozen; do not approve
 publication or run the update. Production uses
 the exact smoke-tested image archive attested by the successful same-commit
