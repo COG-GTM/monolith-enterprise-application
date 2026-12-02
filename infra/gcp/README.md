@@ -4290,7 +4290,19 @@ instance, then complete steps 2 and 3 of the API fence handoff below.
 
 Before using this handoff in production, rehearse it in staging on the
 primary Cloud Run API policy and, if configured for the return, the
-pre-DNS policy. In the Cloud Run-only PITR rehearsal, enter step 2 with
+pre-DNS policy. The #92 release workflow (first cutover and DC return)
+and the operator promotion helper must check the exact expression for
+each backend independently. Keep the primary expression below for
+`snowman`; for `snowman-predns`, supply the nonempty value of
+`terraform output -raw predns_priority_10_expression` from the applied
+workspace to both gates as their expected expression. Keep their live
+policy attachment, enforced priority-10 `deny(502)`, and no higher-priority
+enforced rule checks. If pre-DNS is present and either #92 gate still
+expects the primary expression there, stop before release or promotion
+and use a reviewed #92 revision that supports the separate expectation.
+Do not weaken the pre-DNS fence to make an older gate pass.
+
+In the Cloud Run-only PITR rehearsal, enter step 2 with
 `forced_failback_fence = true`,
 `cutover_reverse_replication_verified = false`, and
 `cutover_reverse_replication_instance_name = null`. Record live policy
@@ -4700,7 +4712,9 @@ SQL_INSTANCE=$(terraform output -raw cloud_sql_instance_name) &&
 ```
 
 1. The helper re-reads the live execution and tag, checks the exact
-   revision and digest and the live write deny, and pins 100% of Cloud Run
+   revision and digest and the live deny on each configured backend
+   against its own expression from the [API fence handoff](#hand-off-the-cloud-run-api-fence),
+   and pins 100% of Cloud Run
    traffic to `RETURN_REVISION` while retaining the tag. Only at its
    `verifier-removed` prompt, clear `return_verification_target` and apply
    with the same cleanup targets above, adding

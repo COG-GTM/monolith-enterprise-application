@@ -23,6 +23,11 @@ output "predns_backend_iap_audience" {
   value       = local.predns_backend_audience
 }
 
+output "predns_priority_10_expression" {
+  description = "Exact Cloud Armor priority-10 expression required by release and return promotion checks, or null when pre-DNS is disabled."
+  value       = var.predns_hostname == null ? null : local.predns_deny_expression
+}
+
 output "cloud_sql_instance_name" {
   description = "Name of the active Cloud SQL instance for administration."
   value       = google_sql_database_instance.snowman.name

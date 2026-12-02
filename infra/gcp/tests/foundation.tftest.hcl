@@ -6115,7 +6115,8 @@ run "allow_only_exact_predns_get_probes_after_promotion_without_cutover_fences" 
       one([
         for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]) == "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')"
+      ]) == output.predns_priority_10_expression &&
+      output.predns_priority_10_expression == "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')"
     )
     error_message = "Pre-DNS must deny writes, HEAD and off-path GET even without the cutover or return fences."
   }
@@ -6175,8 +6176,8 @@ run "fence_predns_and_primary_for_return" {
       try(one([
         for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]), null) == (key == "predns" ? "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')" : "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')")
-    ])
+      ]), null) == (key == "predns" ? output.predns_priority_10_expression : "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')")
+    ]) && output.predns_priority_10_expression == "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')"
     error_message = "Both Cloud Run API policies must deny writes and the legacy project-delete path during return."
   }
 
