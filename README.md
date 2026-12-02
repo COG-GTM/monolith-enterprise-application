@@ -121,7 +121,7 @@ On the broker:
   subscription on connect). Pre-create the two
   queues and the topic (e.g. `<destinations>` in `activemq.xml`), or also grant admin on them so the first send can create them.
 
-Before cutting over, move the Payroll, Invoice and notification consumers to the `ssl://` connector with their own
+Before cutting over, pre-create the destinations (consumers with only read can't create them), then move the Payroll, Invoice and notification consumers to the `ssl://` connector with their own
 credentials, and grant each of them read on the destination it consumes plus read/admin on
 `ActiveMQ.Advisory.TempQueue,ActiveMQ.Advisory.TempTopic`.
 
