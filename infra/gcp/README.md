@@ -651,7 +651,9 @@ and supply the VPN inputs as above.
 Terraform still requires `domain` and `iap_access_members` for both this plan
 and the post-promotion backup-reconciliation apply, even though neither targets
 Cloud Run or IAP. For production, configure `notification_channels` before the
-bootstrap plan and keep it set for reconciliation. For example, include these
+bootstrap plan and keep it set for reconciliation. The fairness cap inputs
+may remain unset for these targeted plans; set both before the first plan
+that manages the staging or production Cloud Run API service. For example, include these
 inputs in production `terraform.tfvars`:
 
 ```hcl

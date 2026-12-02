@@ -2079,7 +2079,7 @@ run "reject_staging_without_project_fairness_cap" {
     client_system_max_project_slots_per_caller = null
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [google_cloud_run_v2_service.app]
 }
 
 run "reject_production_without_lookup_fairness_cap" {
@@ -2092,10 +2092,10 @@ run "reject_production_without_lookup_fairness_cap" {
   }
 
   plan_options {
-    target = [google_sql_database_instance.snowman]
+    target = [google_cloud_run_v2_service.app]
   }
 
-  expect_failures = [var.deployment_environment]
+  expect_failures = [google_cloud_run_v2_service.app]
 }
 
 run "reject_invalid_fairness_caps" {

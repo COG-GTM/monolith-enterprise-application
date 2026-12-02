@@ -22,13 +22,6 @@ variable "deployment_environment" {
     condition     = contains(["production", "staging", "local"], var.deployment_environment)
     error_message = "Set deployment_environment to production, staging, or local."
   }
-
-  validation {
-    condition = var.deployment_environment == "local" || (
-      var.client_system_max_project_slots_per_caller != null && var.client_max_lookup_slots_per_caller != null
-    )
-    error_message = "Set client_system_max_project_slots_per_caller and client_max_lookup_slots_per_caller in staging and production."
-  }
 }
 
 variable "region" {
@@ -557,7 +550,7 @@ locals {
 }
 
 variable "client_system_max_project_slots_per_caller" {
-  description = "Per-IAP-subject limits on starting and waiting for project enrichments per Cloud Run instance. Required in staging and production."
+  description = "Per-IAP-subject limits on starting and waiting for project enrichments per Cloud Run instance. Required when managing the staging or production API service."
   type        = number
   default     = null
 
@@ -572,7 +565,7 @@ variable "client_system_max_project_slots_per_caller" {
 }
 
 variable "client_max_lookup_slots_per_caller" {
-  description = "Maximum running and queued client DB lookups per IAP subject per Cloud Run instance. Required in staging and production."
+  description = "Maximum running and queued client DB lookups per IAP subject per Cloud Run instance. Required when managing the staging or production API service."
   type        = number
   default     = null
 

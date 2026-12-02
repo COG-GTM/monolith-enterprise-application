@@ -2,11 +2,9 @@ mock_provider "google" {}
 mock_provider "google-beta" {}
 
 variables {
-  project_id                                 = "snowman-test"
-  client_system_max_project_slots_per_caller = 2
-  client_max_lookup_slots_per_caller         = 3
-  domain                                     = "snowman.example.org"
-  iap_access_members                         = ["group:snowman@example.org"]
+  project_id         = "snowman-test"
+  domain             = "snowman.example.org"
+  iap_access_members = ["group:snowman@example.org"]
   dc_vpn = {
     gateway_ips    = ["192.0.2.10", "192.0.2.11"]
     bgp_cidrs      = ["169.254.10.0/30", "169.254.10.4/30"]
@@ -42,6 +40,11 @@ run "allow_connector_only_production_with_paging_channels" {
 
   plan_options {
     target = [google_sql_database_instance.snowman]
+  }
+
+  assert {
+    condition     = var.client_system_max_project_slots_per_caller == null && var.client_max_lookup_slots_per_caller == null
+    error_message = "Production DB-only bootstrap must plan successfully before either API fairness cap is set."
   }
 }
 

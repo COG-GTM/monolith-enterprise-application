@@ -39,6 +39,13 @@ resource "google_cloud_run_v2_service" "app" {
     ignore_changes = [template[0].containers[0].image]
 
     precondition {
+      condition = var.deployment_environment == "local" || (
+        var.client_system_max_project_slots_per_caller != null && var.client_max_lookup_slots_per_caller != null
+      )
+      error_message = "Set client_system_max_project_slots_per_caller and client_max_lookup_slots_per_caller before managing the staging or production Cloud Run API service."
+    }
+
+    precondition {
       condition = var.return_tag_access != "private" ? true : try(alltrue([
         for binding in lookup(jsondecode(one(data.google_cloud_run_v2_service_iam_policy.return_tag_access).policy_data), "bindings", []) :
         contains(keys(local.return_tag_allowed_service_members), binding.role) &&
