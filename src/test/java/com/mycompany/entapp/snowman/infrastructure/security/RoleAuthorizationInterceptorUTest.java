@@ -17,7 +17,6 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.nio.charset.Charset;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collections;
 
 import static org.junit.Assert.*;
@@ -73,7 +72,7 @@ public class RoleAuthorizationInterceptorUTest {
     @Test
     public void givenMalformedAuthorization_whenGetEmployee_thenReturn401() throws Exception {
         for (String header : Arrays.asList("Bearer abc", "Basic", "Basic !!!not-base64!!!",
-            "Basic " + Base64.getEncoder().encodeToString("no-colon".getBytes(Charset.forName("UTF-8"))))) {
+            "Basic " + Base64Codec.encode("no-colon".getBytes(Charset.forName("UTF-8"))))) {
             HttpServletResponse headerResponse = Mockito.mock(HttpServletResponse.class);
             givenAuthorization(header);
 
@@ -107,7 +106,7 @@ public class RoleAuthorizationInterceptorUTest {
 
     @Test
     public void givenAdmin_whenAnyEmployeeEndpoint_thenAllow() throws Exception {
-        givenAuthorization("basic " + Base64.getEncoder().encodeToString(
+        givenAuthorization("basic " + Base64Codec.encode(
             (ADMIN_USER + ":" + ADMIN_PASSWORD).getBytes(Charset.forName("UTF-8"))));
 
         for (HandlerMethod handler : allEmployeeHandlers()) {
@@ -153,7 +152,7 @@ public class RoleAuthorizationInterceptorUTest {
     }
 
     private static String basic(String username, String password) {
-        return "Basic " + Base64.getEncoder().encodeToString(
+        return "Basic " + Base64Codec.encode(
             (username + ":" + password).getBytes(Charset.forName("UTF-8")));
     }
 

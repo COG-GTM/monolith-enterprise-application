@@ -17,7 +17,6 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 
@@ -105,7 +104,7 @@ public class RoleAuthorizationInterceptor implements HandlerInterceptor {
 
         String decoded;
         try {
-            decoded = new String(Base64.getDecoder().decode(authorizationHeader.substring(BASIC_PREFIX.length()).trim()),
+            decoded = new String(Base64Codec.decode(authorizationHeader.substring(BASIC_PREFIX.length()).trim()),
                 UTF_8);
         } catch (IllegalArgumentException e) {
             return null;
