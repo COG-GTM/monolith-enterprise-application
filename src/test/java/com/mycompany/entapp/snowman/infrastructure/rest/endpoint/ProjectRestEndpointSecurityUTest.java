@@ -30,6 +30,7 @@ public class ProjectRestEndpointSecurityUTest {
 
     private static final String READ_WRITE = "Bearer rw-token";
     private static final String READ_ONLY = "Bearer ro-token";
+    private static final String DATE_STARTED = "2018/01/01";
 
     @Mock
     private ProjectService projectService;
@@ -95,15 +96,45 @@ public class ProjectRestEndpointSecurityUTest {
 
     @Test
     public void testReadWriteTokenReachesHandlers() throws Exception {
-        mockMvc.perform(post("/project/create").param("title", "x").param("clientId", "1")
-            .header("Authorization", READ_WRITE)).andExpect(status().isOk());
+        mockMvc.perform(post("/project/create").param("title", "x").param("dateStarted", DATE_STARTED)
+            .param("clientId", "1").header("Authorization", READ_WRITE)).andExpect(status().isOk());
         mockMvc.perform(post("/project/update").param("projectId", "5").param("title", "y")
-            .header("Authorization", READ_WRITE)).andExpect(status().isOk());
+            .param("dateStarted", DATE_STARTED).header("Authorization", READ_WRITE)).andExpect(status().isOk());
         mockMvc.perform(delete("/project/5/delete").header("Authorization", READ_WRITE))
             .andExpect(status().isOk());
 
         Mockito.verify(projectService).createProject(Matchers.any(Project.class));
         Mockito.verify(projectService).updateProject(Matchers.any(Project.class));
         Mockito.verify(projectService).deleteProject(5);
+    }
+
+    @Test
+    public void testCrossSiteGetLinksDoNotWrite() throws Exception {
+        mockMvc.perform(get("/project/create").param("projectId", "5").param("title", "junk"))
+            .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(get("/project/update").param("projectId", "5").param("title", "junk"))
+            .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(get("/project/update%7D").param("projectId", "5").param("title", "junk")
+            .header("Authorization", READ_WRITE)).andExpect(status().isNotFound());
+        mockMvc.perform(post("/project/update%7D").param("projectId", "5").param("title", "junk")
+            .header("Authorization", READ_WRITE)).andExpect(status().isNotFound());
+
+        Mockito.verifyZeroInteractions(projectService);
+    }
+
+    @Test
+    public void testUpdateRejectsInvalidProject() throws Exception {
+        mockMvc.perform(post("/project/update").param("projectId", "5").param("dateStarted", DATE_STARTED)
+            .header("Authorization", READ_WRITE)).andExpect(status().isBadRequest());
+        mockMvc.perform(post("/project/update").param("projectId", "5").param("title", "")
+            .param("dateStarted", DATE_STARTED).header("Authorization", READ_WRITE))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/project/update").param("projectId", "5").param("title", "123456789012345678901")
+            .param("dateStarted", DATE_STARTED).header("Authorization", READ_WRITE))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/project/update").param("projectId", "5").param("title", "y")
+            .header("Authorization", READ_WRITE)).andExpect(status().isBadRequest());
+
+        Mockito.verify(projectService, Mockito.never()).updateProject(Matchers.any(Project.class));
     }
 }

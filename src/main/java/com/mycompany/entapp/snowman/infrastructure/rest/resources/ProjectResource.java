@@ -5,12 +5,17 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.rest.resources;
 
+import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Size;
 import java.util.Date;
 
 public class ProjectResource {
 
     private int projectId;
+    @NotNull
+    @Size(min = 1, max = 20)
     private String title;
+    @NotNull
     private Date dateStarted;
     private Date dateEnded;
     private Integer clientId;

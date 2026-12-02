@@ -52,7 +52,7 @@ public class ProjectRestEndpoint {
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
-    public ResponseEntity<?> updateProject(ProjectResource projectResource) {
+    public ResponseEntity<?> updateProject(@Valid ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);
         return ResponseEntity.ok().build();
