@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.infrastructure.db.dao.UserDao;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
+import com.mycompany.entapp.snowman.infrastructure.security.PasswordHasher;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -21,6 +22,8 @@ import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(MockitoJUnitRunner.class)
 public class UserServiceImplUTest {
@@ -62,9 +65,52 @@ public class UserServiceImplUTest {
 
         Mockito.doNothing().when(userDao).saveUser(user);
 
-        userService.createUser(user);
+        userService.updateUser(user);
 
         Mockito.verify(userDao, Mockito.times(1)).saveUser(user);
+    }
+
+    @Test
+    public void testCreateUserStoresHashedPassword() {
+        User user = getUser(1);
+
+        userService.createUser(user);
+
+        assertTrue(PasswordHasher.isHash(user.getPassword()));
+        assertTrue(PasswordHasher.matches("Password", user.getPassword()));
+        Mockito.verify(userDao).saveUser(user);
+    }
+
+    @Test
+    public void testUpdateUserStoresHashedPassword() {
+        User user = getUser(1);
+
+        userService.updateUser(user);
+
+        assertTrue(PasswordHasher.matches("Password", user.getPassword()));
+        Mockito.verify(userDao).saveUser(user);
+    }
+
+    @Test
+    public void testAlreadyHashedPasswordIsNotHashedAgain() {
+        User user = getUser(1);
+        String hash = PasswordHasher.hash("Password");
+        user.setPassword(hash);
+
+        userService.updateUser(user);
+
+        assertEquals(hash, user.getPassword());
+    }
+
+    @Test
+    public void testUpdateWithoutPasswordLeavesItUnset() {
+        User user = getUser(1);
+        user.setPassword(null);
+
+        userService.updateUser(user);
+
+        assertNull(user.getPassword());
+        Mockito.verify(userDao).saveUser(user);
     }
 
     @Test
