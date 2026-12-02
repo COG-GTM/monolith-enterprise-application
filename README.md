@@ -105,7 +105,8 @@ Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One
 ### <a name="uber-jar"></a>Uber Jar
 
 As part of the deployment process, Application is packaged up in a "uber" runnable executable jar.
-This jar contains all dependencies copied in. And can be easily run from a command line with:
+This jar contains all permissively licensed dependencies copied in; the copyleft ones listed below sit next to it in
+`target/lib/` and `target/drivers/`. It can be run from a command line with:
 
 ```java
 java -jar target/Snowman.jar
@@ -113,13 +114,28 @@ java -jar target/Snowman.jar
 
 This whole process is achieved by the [Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/)
 
+Copyleft dependencies are kept out of the uber jar so it can be distributed without their source/relinking obligations
+attaching to Snowman itself:
+
+| Dependency | License | Location after `mvn package` |
+|---|---|---|
+| `hibernate-core`, `hibernate-commons-annotations` | LGPL-2.1 | `target/lib/` (unmodified, replaceable jars) |
+| `mysql-connector-java` / `mysql-connector-j` | GPL-2.0 with Universal FOSS Exception | `target/drivers/` (runtime-provided, do not redistribute) |
+
+`Snowman.jar` loads them through its manifest `Class-Path`, so keep `lib/` and `drivers/` next to the jar. When
+distributing, ship `Snowman.jar` and `lib/`; the operator supplies MySQL Connector/J as `drivers/mysql-connector-j.jar`.
+Generate a full license report with `mvn org.codehaus.mojo:license-maven-plugin:aggregate-third-party-report`.
+
+CDDL-1.1/GPL-2.0-with-Classpath-Exception jars (e.g. `javax.ws.rs-api`, `javax.el`) stay inside `Snowman.jar`: the
+Classpath Exception permits bundling them unmodified.
+
 ### <a name="embedded-jetty"></a>Embedded Jetty
 
 Rather than deploying the application in either a full blown JavaEE application server (JBoss/Wildfly, Websphere, Weblogic, Geronimo etc)
 or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into the application in the form of
 "Embedded Jetty". 
 
-All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
+Dependencies are packaged in the Uber jar (plus the `lib/` and `drivers/` jars it references) so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
 
 ### <a name="database-migration"></a>Database Migration
