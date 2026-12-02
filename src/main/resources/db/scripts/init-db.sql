@@ -11,7 +11,7 @@
 CREATE DATABASE IF NOT EXISTS snowman;
 
 -- An existing account (e.g. from an earlier setup) gets the new password and REQUIRE SSL too.
-SET @create_user = CONCAT('CREATE USER IF NOT EXISTS ', QUOTE(@snowman_db_username), '@''localhost''');
+SET @create_user = CONCAT('CREATE USER IF NOT EXISTS ', QUOTE(@snowman_db_username), '@''localhost'' IDENTIFIED BY ', QUOTE(@snowman_db_password), ' REQUIRE SSL');
 PREPARE stmt FROM @create_user;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
