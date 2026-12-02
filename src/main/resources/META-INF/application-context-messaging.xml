@@ -4,8 +4,16 @@
        xsi:schemaLocation="http://www.springframework.org/schema/beans
         http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean id="amqConnectionFactory" class="org.apache.activemq.ActiveMQConnectionFactory">
+    <!-- TLS + broker authentication; startup fails on non-TLS URLs or missing credentials -->
+    <bean id="amqConnectionFactory"
+          class="com.mycompany.entapp.snowman.infrastructure.messaging.config.SecureActiveMQConnectionFactory">
         <constructor-arg index="0" value="${jms.brokerUrl}"/>
+        <property name="userName" value="${jms.username}"/>
+        <property name="password" value="${jms.password}"/>
+        <property name="trustStore" value="${jms.ssl.trustStore}"/>
+        <property name="trustStorePassword" value="${jms.ssl.trustStorePassword}"/>
+        <property name="keyStore" value="${jms.ssl.keyStore}"/>
+        <property name="keyStorePassword" value="${jms.ssl.keyStorePassword}"/>
     </bean>
 
     <bean id="connectionFactory" class="org.springframework.jms.connection.CachingConnectionFactory">

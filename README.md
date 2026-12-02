@@ -98,6 +98,19 @@ implementing underlying Messaging System (Message Brokers, Message Queues, Topic
  
 Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One of the commonly used MQ out there. 
 
+The broker connection must be TLS-encrypted and authenticated; the application refuses to start otherwise.
+Configure it through environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `JMS_BROKER_URL` | TLS broker URL, default `ssl://localhost:61617` (`ssl://`, `nio+ssl://`, `auto+ssl://`, or `failover:(ssl://...)`) |
+| `JMS_USERNAME` / `JMS_PASSWORD` | Broker credentials (required) |
+| `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (`file:`/`classpath:`); blank uses the JVM default (`javax.net.ssl.trustStore`) |
+| `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates |
+
+On the broker, expose only an `ssl://` transport connector and disable anonymous access
+(e.g. `simpleAuthenticationPlugin` or `jaasAuthenticationPlugin` with `anonymousAccessAllowed="false"`).
+
 ### <a name="caching"></a>Caching
 
 [TBD]
