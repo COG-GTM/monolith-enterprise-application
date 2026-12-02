@@ -10,9 +10,6 @@ import org.springframework.beans.factory.InitializingBean;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import java.io.InputStream;
-import java.security.KeyStore;
 
 /**
  * ActiveMQ connection factory that refuses to start unless the broker connection is
@@ -35,6 +32,9 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         if (isBlank(getUserName()) || isBlank(getPassword())) {
             throw new IllegalStateException(
                     "JMS broker credentials are required: set JMS_USERNAME and JMS_PASSWORD");
+        }
+        if (trustStore != null && trustStorePassword == null) {
+            throw new IllegalStateException("JMS_SSL_TRUSTSTORE_PASSWORD is required when JMS_SSL_TRUSTSTORE is set");
         }
         if (keyStore != null && keyStorePassword == null) {
             throw new IllegalStateException("JMS_SSL_KEYSTORE_PASSWORD is required when JMS_SSL_KEYSTORE is set");
@@ -63,16 +63,7 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
 
     @Override
     protected TrustManager[] createTrustManager() throws Exception {
-        if (trustStore == null) {
-            return null;
-        }
-        KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
-        try (InputStream in = getInputStream(trustStore)) {
-            store.load(in, trustStorePassword == null ? null : trustStorePassword.toCharArray());
-        }
-        TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        factory.init(store);
-        return factory.getTrustManagers();
+        return trustStore == null ? null : super.createTrustManager();
     }
 
     @Override

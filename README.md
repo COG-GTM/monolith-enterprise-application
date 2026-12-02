@@ -108,7 +108,7 @@ Configure it through environment variables:
 |---|---|
 | `JMS_BROKER_URL` | Broker URL, default `ssl://localhost:61617`; only the `ssl://` transport is accepted (no `failover:`/`static:` composites) |
 | `JMS_USERNAME` / `JMS_PASSWORD` | Broker credentials (required) |
-| `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (filesystem path or `file:` URL); blank uses the JVM default (`javax.net.ssl.trustStore`); the password is optional |
+| `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (filesystem path or `file:` URL); blank uses the JVM default (`javax.net.ssl.trustStore`); the password is required when a truststore is set |
 | `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates; the password is required when a keystore is set |
 
 On the broker, expose only an `ssl://` transport connector and disable anonymous access
