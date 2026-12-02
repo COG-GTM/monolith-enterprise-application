@@ -892,7 +892,9 @@ for the maintenance and client-enrichment reads. Give it no app-admin
 privileges and do not use it for writes. Do not add other read-only testers:
 IAP grants are not method-scoped and Cloud Armor evaluates requests before
 IAP, so an email header cannot be used to restrict writes. In addition,
-a signed-in ordinary production user must receive IAP HTTP 403 there.
+a signed-in ordinary production user who is not approved for pre-DNS
+probes must receive an IAP-generated 403 on both `/app/info` and the
+exact listed fixture used by the approved probe.
 Before freezing writes, rehearse the digest-only app copy in staging
 between separate Artifact Registry repositories, then run the production
 manifest check against the destination using the production deploy
@@ -1231,7 +1233,8 @@ IAP hostname. They need IAP credentials and any endpoint-specific
 authorization.
 Before DNS, require an approved pre-DNS principal to get HTTP 200 on a
 listed read-probe path and an IAP denial on an unlisted numeric fixture
-path. A bodyless POST to a listed path must receive HTTP 502 from the
+path. Repeat the ordinary user's IAP-generated 403 on both the exact
+listed fixture and `/app/info`. A bodyless POST to a listed path must receive HTTP 502 from the
 permanent priority-10 deny without reaching the app. Also require an ordinary
 user's write and a signed project-delete GET through the primary load
 balancer to return HTTP 502 with matching priority-10 deny logs. Verify

@@ -840,9 +840,14 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    production user allowed on the primary backend but not approved for
    canaries, require IAP HTTP 403 with
    `X-Goog-IAP-Generated-Response: true` on signed-in `GET /app/info`
-   through `predns_hostname`. Do not follow redirects or count an
-   application-level denial. Record the TLS, routing, policy and
-   allow/deny results; failure blocks the freeze. Send a
+   through `predns_hostname`. With that same identity, repeat the GET
+   on the exact fixture listed in `predns_read_probe_paths` that the
+   approved verifier uses below. Require the same IAP-generated 403 on
+   both paths. The off-list `/app/info` check proves path isolation but
+   cannot detect an overbroad principal grant on an allowed fixture path.
+   Do not follow redirects or count an application-level denial.
+   Record the TLS, routing, policy and allow/deny results; failure blocks
+   the freeze. Send a
    signed-in `GET /user/{userId}` as an approved programmatic read-probe principal,
    or `GET /client/{id}` for the known enrichment fixture as the designated
    browser-only verifier. Require
@@ -1258,7 +1263,8 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    writer and its methods and routes, including non-`/user` routes. Keep DC
    in maintenance and routine writers paused; use `predns_hostname` only
    for approved read probes. Recheck its path-scoped IAP policy and the
-   ordinary production user's IAP HTTP 403 from the
+   ordinary production user's IAP-generated HTTP 403 on both `/app/info`
+   and the exact allowed read-probe fixture from the
    [pre-freeze gate](#pre-dns-iap-isolation). Keep that policy read-only
    even after routine writes resume.
    Also, before any writer canary, have an ordinary signed-in production
