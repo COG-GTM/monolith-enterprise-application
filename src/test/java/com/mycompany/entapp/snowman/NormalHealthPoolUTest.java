@@ -124,7 +124,6 @@ public class NormalHealthPoolUTest {
                     "jdbc.connectionTimeoutMs", "500", "hibernate.hbm2ddl.auto", "none",
                     "hibernate.dialect", "org.hibernate.dialect.H2Dialect", "iap.audience", "",
                     "QUARTZ_ENABLED", "false")));
-
             var servletContext = new ServletContextHandler("/");
             var servlet = new ServletHolder(new DispatcherServlet(context));
             servlet.setInitOrder(1);

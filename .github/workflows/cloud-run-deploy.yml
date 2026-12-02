@@ -1,0 +1,1329 @@
+name: Release Snowman to Cloud Run
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      staging_release_run:
+        type: string
+      liquibase_publication_run:
+        type: string
+      image_archive:
+        type: string
+      liquibase_execution:
+        type: string
+      first_cutover:
+        type: boolean
+        default: false
+      staging_bootstrap:
+        type: boolean
+        default: false
+      prepare_dc_return:
+        type: boolean
+        default: false
+      prepare_dc_return_digest:
+        type: string
+        default: ''
+      verify_dc_return_digest:
+        type: string
+        default: ''
+      update_dc_return:
+        type: boolean
+        default: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.ENABLE_GCP_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: cloud-run-${{ inputs.target }}
+      queue: max
+    env:
+      DEPLOY_TIMEOUT_SECONDS: '1500'
+      ROLLOUT_MARGIN_SECONDS: '90'
+      RELEASE_HEALTH_ATTEMPTS: '12'
+      RELEASE_HEALTH_REQUEST_SECONDS: '10'
+      RELEASE_HEALTH_BACKOFF_SECONDS: '10'
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT: ${{ vars.GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT }}
+      GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER: ${{ vars.GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER }}
+      ARTIFACT_REGISTRY_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
+      CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+      CLOUD_SQL_INSTANCE_NAME: ${{ vars.CLOUD_SQL_INSTANCE_NAME }}
+      LIQUIBASE_JOB: ${{ vars.LIQUIBASE_JOB }}
+      RETURN_VERIFICATION_JOB: snowman-return-verification
+      HEALTH_HOST: ${{ vars.HEALTH_HOST }}
+      BROWSER_WRITER_CANARY_IAP_AUDIENCE: ${{ vars.BROWSER_WRITER_CANARY_IAP_AUDIENCE }}
+      TARGET: ${{ inputs.target }}
+      PREPARE_DC_RETURN: ${{ inputs.prepare_dc_return || inputs.verify_dc_return_digest != '' }}
+      PREPARE_DC_RETURN_DIGEST: ${{ inputs.prepare_dc_return_digest }}
+      VERIFY_DC_RETURN_DIGEST: ${{ inputs.verify_dc_return_digest }}
+      UPDATE_DC_RETURN: ${{ inputs.update_dc_return }}
+      FIRST_CUTOVER: ${{ inputs.first_cutover }}
+      STAGING_BOOTSTRAP: ${{ inputs.staging_bootstrap }}
+      LIQUIBASE_EXECUTION: ${{ inputs.liquibase_execution }}
+      LIQUIBASE_PUBLICATION_RUN: ${{ inputs.liquibase_publication_run }}
+      STAGING_RELEASE_RUN: ${{ inputs.staging_release_run }}
+    steps:
+      - name: Audit release approval variable scopes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.VARIABLE_SCOPE_AUDIT_TOKEN }}
+        run: |
+          printf 'DEPLOY_STARTED_AT=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set VARIABLE_SCOPE_AUDIT_TOKEN in the protected $TARGET environment."
+            exit 1
+          fi
+          protected=(
+            APPROVED_LIQUIBASE_DIGEST
+            LIQUIBASE_GUARD_STAGING_VERIFIED
+            LIQUIBASE_REVIEWED_JOB_JSON
+            APPROVED_RETURN_APP_DIGEST
+            APPROVED_RETURN_VERIFIER_DIGEST
+            CLOUD_RUN_CUTOVER_COMPLETE
+            CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
+            CLOUD_RUN_RETURN_IAM_VERIFIED
+            CLOUD_RUN_BOOTSTRAP_IMAGE
+          )
+          protected_json=$(printf '%s\n' "${protected[@]}" | jq -R . | jq -s .)
+          variable_names() {
+            gh api --paginate --slurp "$1?per_page=30" |
+              jq -ec '
+                if length > 0 and all(.[]; (.total_count | type == "number") and
+                  (.variables | type == "array" and all(.[]; (.name | type == "string")))) and
+                  ((map(.variables | length) | add) as $count | all(.[]; .total_count == $count))
+                then [.[].variables[].name | ascii_upcase] | unique
+                else error("incomplete or malformed variable inventory")
+                end
+              '
+          }
+          for endpoint in variables organization-variables; do
+            if ! conflicts=$(variable_names "repos/$GITHUB_REPOSITORY/actions/$endpoint" |
+              jq -er --argjson reserved "$protected_json" 'map(select(. as $name | $reserved | index($name))) | join(", ")'); then
+              echo "::error::Cannot audit $endpoint for $TARGET approval variables. Check the audit token and its repository Variables read permission."
+              exit 1
+            fi
+            if [[ -n "$conflicts" ]]; then
+              echo "::error::Remove $conflicts from $endpoint scope; these names are reserved for protected environments."
+              exit 1
+            fi
+          done
+          [[ "$TARGET" == staging || "$TARGET" == production ]] || exit 1
+          environment_endpoint="repos/$GITHUB_REPOSITORY/environments/$TARGET/variables"
+          if ! names=$(variable_names "$environment_endpoint"); then
+            echo "::error::Cannot list variables in the protected $TARGET environment. Check the audit token's repository Environments read permission."
+            exit 1
+          fi
+          for name in "${protected[@]}"; do
+            if [[ "$name" != CLOUD_RUN_BOOTSTRAP_IMAGE && "$name" != LIQUIBASE_GUARD_STAGING_VERIFIED &&
+                  "$name" != LIQUIBASE_REVIEWED_JOB_JSON && "$TARGET" == staging && "${STAGING_BOOTSTRAP:-}" == true ]]; then
+              continue
+            fi
+            required=false
+            case "$name" in
+              APPROVED_LIQUIBASE_DIGEST)
+                if [[ "${UPDATE_DC_RETURN:-}" == true || ( "$TARGET" == production && "$PREPARE_DC_RETURN" != true ) ]]; then required=true; fi ;;
+              APPROVED_RETURN_APP_DIGEST)
+                if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then required=true; fi ;;
+              APPROVED_RETURN_VERIFIER_DIGEST)
+                if [[ -n "${VERIFY_DC_RETURN_DIGEST:-}" ]]; then required=true; fi ;;
+              CLOUD_RUN_CUTOVER_COMPLETE)
+                if [[ "$TARGET" == production && "$FIRST_CUTOVER" != true ]]; then required=true; fi ;;
+              CLOUD_RUN_CUTOVER_DRAIN_VERIFIED)
+                if [[ "$TARGET" == production && "$FIRST_CUTOVER" == true ]]; then required=true; fi ;;
+              CLOUD_RUN_RETURN_IAM_VERIFIED)
+                if [[ "$PREPARE_DC_RETURN" == true ]]; then required=true; fi ;;
+            esac
+            value=
+            if [[ "$required" == true ]] || jq -e --arg name "$name" 'index($name) != null' <<< "$names" > /dev/null; then
+              if ! value=$(gh api "$environment_endpoint/$name" |
+                jq -er --arg name "$name" '
+                  select(.name == $name) | .value |
+                  select(type == "string" and length > 0 and (test("[[:cntrl:]]") | not))
+                '); then
+                echo "::error::Cannot read $name from the protected $TARGET environment or its value is empty or malformed."
+                exit 1
+              fi
+            fi
+            if [[ "$name" == LIQUIBASE_REVIEWED_JOB_JSON && -n "$value" ]]; then
+              if ! jq -es '
+                length == 1 and (.[0] | type == "object") and
+                all(.[0].template.template.containers[]?.env[]? |
+                    select(.name | test("PASSWORD$"; "i"));
+                  (has("value") | not) and
+                  (.valueSource.secretKeyRef | type == "object" and
+                    (.secret | type == "string" and length > 0) and
+                    (.version | type == "string" and length > 0)))
+              ' <<< "$value" > /dev/null 2>&1; then
+                echo "::error::LIQUIBASE_REVIEWED_JOB_JSON must be one job object with password environment entries omitted or backed by a Secret Manager reference; do not store literal passwords."
+                exit 1
+              fi
+            fi
+            if [[ "$name" == CLOUD_RUN_BOOTSTRAP_IMAGE ]]; then
+              value=${value:-us-docker.pkg.dev/cloudrun/container/hello@sha256:3507f639ad4691c681838df21d75ddc440eac855f0c3cb599b733a2fa2073e63}
+              if [[ ! "$value" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
+                echo "::error::CLOUD_RUN_BOOTSTRAP_IMAGE must be a digest-pinned image matching Terraform cloud_run_bootstrap_image."
+                exit 1
+              fi
+              name=BOOTSTRAP_IMAGE
+            fi
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
+      - name: Reject stale releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          master_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          if [[ "$master_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::This commit is no longer the tip of master. Run the release from current master."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check rollout configuration
+        shell: bash
+        run: |
+          if [[ "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == staging &&
+               "$PREPARE_DC_RETURN" != true && "$FIRST_CUTOVER" != true ]] ||
+              { echo "::error::Bootstrap is a separate manual staging mode."; exit 1; }
+          elif [[ "$FIRST_CUTOVER" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TARGET" == production &&
+               "$PREPARE_DC_RETURN" != true && "$CLOUD_RUN_CUTOVER_COMPLETE" != true ]] ||
+              { echo "::error::First cutover is a separate manual production mode, only before cutover is complete."; exit 1; }
+          elif [[ "$TARGET" == production && "$CLOUD_RUN_CUTOVER_COMPLETE" != true ]]; then
+            echo "::error::Keep normal production releases and DC return disabled until reverse replication is verified and the first cutover Quartz gate is recorded."
+            exit 1
+          fi
+          if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERIFY_DC_RETURN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$VERIFY_DC_RETURN_DIGEST" == "${APPROVED_RETURN_APP_DIGEST:-}" ]] ||
+              { echo "::error::Return verification requires a manual dispatch and a digest matching APPROVED_RETURN_APP_DIGEST."; exit 1; }
+          fi
+          if [[ "$PREPARE_DC_RETURN" == true && -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${PREPARE_DC_RETURN_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$PREPARE_DC_RETURN_DIGEST" == "${APPROVED_RETURN_APP_DIGEST:-}" ]] ||
+              { echo "::error::Require prepare_dc_return_digest to match APPROVED_RETURN_APP_DIGEST from the passing staging rehearsal."; exit 1; }
+          elif [[ -n "${PREPARE_DC_RETURN_DIGEST:-}" ]]; then
+            echo "::error::Supply prepare_dc_return_digest only when preparing a return, not when verifying it."
+            exit 1
+          fi
+          if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$PREPARE_DC_RETURN" != true &&
+               -z "$VERIFY_DC_RETURN_DIGEST" && "$FIRST_CUTOVER" != true && "${STAGING_BOOTSTRAP:-}" != true ]] ||
+              { echo "::error::Return Liquibase update requires a separate manual dispatch."; exit 1; }
+          fi
+          for key in GCP_PROJECT_ID GCP_REGION GCP_WIF_PROVIDER GCP_DEPLOY_SERVICE_ACCOUNT \
+            ARTIFACT_REGISTRY_REPOSITORY CLOUD_RUN_SERVICE LIQUIBASE_JOB HEALTH_HOST; do
+            if [[ -z ${!key} ]]; then
+              echo "::error::Missing deployment variable $key"
+              exit 1
+            fi
+          done
+          [[ "$GCP_REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ && "$GCP_PROJECT_ID" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] ||
+            { echo "::error::GCP_REGION and GCP_PROJECT_ID must be valid Google resource segments."; exit 1; }
+          [[ "$ARTIFACT_REGISTRY_REPOSITORY" == "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/snowman" ]] ||
+            { echo "::error::Artifact Registry URL does not match the target project and region"; exit 1; }
+          [[ "$HEALTH_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] ||
+            { echo "::error::HEALTH_HOST must be a hostname without a scheme or path"; exit 1; }
+      - name: Load the exact-commit staging health evidence
+        if: inputs.target == 'production' && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        id: staging_evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          evidence=$(mktemp -d)
+          bash scripts/cloud-run-download-evidence.sh "$STAGING_RELEASE_RUN" snowman-staging-evidence "$evidence"
+          jq -ers '
+            def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
+            select(length == 1) | .[0] | select(.app_digest == .health_verified_digest) |
+            [("app_digest=" + (.app_digest | digest)),
+             ("liquibase_digest=" + (.liquibase_digest | digest)),
+             ("health_verified_digest=" + (.health_verified_digest | digest)),
+             ("publication_run=" + (.publication_run | strings | select(test("^[1-9][0-9]*\\z")))),
+             ("image_archive=" + (.image_archive | strings | select(test("^snowman-images-attempt-[1-9][0-9]{0,8}\\z"))))] |
+             select(length == 5) | join("\n")
+          ' "$evidence/staging.json" >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Staging evidence is missing the verified digests or exact image archive."; exit 1; }
+      - name: Select the release image archive
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        id: image_archive
+        shell: bash
+        env:
+          STAGING_ARCHIVE: ${{ steps.staging_evidence.outputs.image_archive }}
+          STAGING_ARCHIVE_RUN: ${{ steps.staging_evidence.outputs.publication_run }}
+          BUILD_ARCHIVE: ${{ inputs.image_archive }}
+        run: |
+          if [[ "$TARGET" == production ]]; then
+            name=$STAGING_ARCHIVE
+            run=$STAGING_ARCHIVE_RUN
+          else
+            name=$BUILD_ARCHIVE
+            run=$GITHUB_RUN_ID
+          fi
+          [[ "$name" =~ ^snowman-images-attempt-[1-9][0-9]{0,8}$ && "$run" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::Missing the exact release image archive."; exit 1; }
+          printf 'name=%s\nrun=%s\n' "$name" "$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        id: images
+        continue-on-error: true
+        with:
+          name: ${{ steps.image_archive.outputs.name }}
+          run-id: ${{ steps.image_archive.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Stop if the release images are unavailable
+        if: steps.images.outcome == 'failure'
+        run: |
+          echo "::error::Could not download the release images. If the artifact expired, start a full release run from master; do not rerun only the deployment."
+          exit 1
+      - run: docker load --input snowman-images.tar.gz
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        if: "!inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''"
+        with:
+          name: snowman-release-validator
+          path: target
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Check release permissions
+        shell: bash
+        run: |
+          set +x
+          access_token=$(gcloud auth print-access-token)
+          google_api() {
+            curl --fail --silent --show-error --max-time 30 \
+              --header @- "$@" <<< "Authorization: Bearer $access_token"
+          }
+          repository_url="https://artifactregistry.googleapis.com/v1/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/repositories/${ARTIFACT_REGISTRY_REPOSITORY##*/}"
+          if [[ "$PREPARE_DC_RETURN" != true && "${UPDATE_DC_RETURN:-}" != true ]]; then
+            google_api --json '{"permissions":["artifactregistry.repositories.uploadArtifacts"]}' "$repository_url:testIamPermissions" |
+            jq --exit-status '.permissions | index("artifactregistry.repositories.uploadArtifacts") != null' > /dev/null ||
+            { echo "::error::Could not verify artifactregistry.repositories.uploadArtifacts on the release repository. Grant roles/artifactregistry.writer through Terraform."; exit 1; }
+          fi
+          run_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION"
+          service_url="$run_url/services/$CLOUD_RUN_SERVICE"
+          google_api --json '{"permissions":["run.services.get","run.services.update","run.operations.get","run.revisions.get"]}' "$service_url:testIamPermissions" |
+            jq --exit-status '(.permissions // []) as $granted |
+              (["run.services.get","run.services.update","run.operations.get","run.revisions.get"] - $granted | length) == 0' > /dev/null ||
+            { echo "::error::Could not verify snowmanCiAppDeployer grants on the Snowman service."; exit 1; }
+          service=$(google_api "$service_url")
+          jq -e '.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"' <<< "$service" > /dev/null ||
+            { echo "::error::Cloud Run ingress must be internal-and-cloud-load-balancing before deployment."; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            [[ "${APPROVED_RETURN_APP_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+              jq -e --arg image "$ARTIFACT_REGISTRY_REPOSITORY/snowman@$APPROVED_RETURN_APP_DIGEST" '
+                [.template.containers[0].image] == [$image]
+              ' <<< "$service" > /dev/null ||
+              { echo "::error::The live Cloud Run template must already use the approved return digest. Stage it without traffic and with Quartz off, and check the refreshed Terraform plan before proceeding."; exit 1; }
+          fi
+          [[ "${CLOUD_SQL_INSTANCE_NAME:-}" =~ ^[a-z][a-z0-9-]{0,97}$ ]] ||
+            { echo "::error::Set CLOUD_SQL_INSTANCE_NAME from the Terraform output."; exit 1; }
+          connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
+          jq -e '.template.containers[0]' <<< "$service" |
+            jq -e --arg connection "$connection" --arg url JDBC_URL --arg user JDBC_USERNAME \
+              --arg password JDBC_PASSWORD --arg account snowman-app -f scripts/cloud-run-check-database.jq > /dev/null ||
+            { echo "::error::The Cloud Run app connector and IAM database user must match the active Cloud SQL instance. Require the Cloud SQL socket factory and, without a nonempty literal password, enableIamAuth=true."; exit 1; }
+          app_runtime_sa=$(jq --exit-status --raw-output '.template.serviceAccount | select(type == "string" and length > 0)' <<< "$service") ||
+            { echo "::error::Could not read the Snowman service's configured runtime service account."; exit 1; }
+          google_api --json '{"permissions":["iam.serviceAccounts.actAs"]}' \
+            "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$app_runtime_sa:testIamPermissions" |
+            jq --exit-status '.permissions | index("iam.serviceAccounts.actAs") != null' > /dev/null ||
+            { echo "::error::Could not verify iam.serviceAccounts.actAs on the Snowman runtime service account for the deploy identity."; exit 1; }
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            [[ "$CLOUD_RUN_RETURN_IAM_VERIFIED" == "$GCP_PROJECT_ID/$GCP_REGION/$CLOUD_RUN_SERVICE" ]] ||
+              { echo "::error::Have an operator verify direct and inherited invocation access for the private tag, then record CLOUD_RUN_RETURN_IAM_VERIFIED in the target environment."; exit 1; }
+            jq --exit-status '.defaultUriDisabled != true and .invokerIamDisabled != true' <<< "$service" > /dev/null ||
+              { echo "::error::Prepare private tag access through Terraform before running DC return verification."; exit 1; }
+            gcloud compute security-policies describe snowman --project "$GCP_PROJECT_ID" --format='value(name)' > /dev/null ||
+              { echo "::error::Enable the Terraform return write block and its CI policy-read grant."; exit 1; }
+            return_digest=${VERIFY_DC_RETURN_DIGEST:-${PREPARE_DC_RETURN_DIGEST:-}}
+            if [[ -n "$return_digest" ]]; then
+              curl -q --fail --silent --show-error --max-time 30 --head --header @- \
+                --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+                "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman/manifests/$return_digest" \
+                <<< "Authorization: Bearer $access_token" > /dev/null ||
+                { echo "::error::Cannot read the approved app digest in the target Artifact Registry repository."; exit 1; }
+            fi
+            if [[ -n "$VERIFY_DC_RETURN_DIGEST" ]]; then
+              job_url="$run_url/jobs/$RETURN_VERIFICATION_JOB"
+              google_api --json '{"permissions":["run.jobs.get","run.jobs.run","run.executions.get","run.executions.list"]}' "$job_url:testIamPermissions" |
+                jq --exit-status '(.permissions // []) as $granted |
+                  (["run.jobs.get","run.jobs.run","run.executions.get","run.executions.list"] - $granted | length) == 0' > /dev/null ||
+                { echo "::error::Apply the Terraform job-scoped return verification grants before running $RETURN_VERIFICATION_JOB."; exit 1; }
+            fi
+            exit 0
+          fi
+      - name: Check Terraform-managed release settings
+        id: settings
+        shell: bash
+        run: |
+          service=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json)
+          if [[ "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            jq --exit-status --arg bootstrap "${STAGING_BOOTSTRAP:-}" '
+              def setting($name; $value):
+                [.spec.template.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
+              setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false") and
+              all(.status.traffic[]; (.tag // "") == "") and
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].percent == 100 and ($bootstrap == "true" or .[0].latestRevision != true))
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::Require a maintenance pin, no existing tags, and Terraform maintenance on with Quartz off." >&2; exit 1; }
+            maintenance_revision=$(jq -er '.status.traffic[] | select(.percent == 100) |
+              .revisionName | select(type == "string" and length > 0)' <<< "$service")
+            if [[ "$FIRST_CUTOVER" == true ]]; then
+              [[ "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" == "$maintenance_revision" ]] ||
+                { echo "::error::Complete the operator revision drain before promotion, then set CLOUD_RUN_CUTOVER_DRAIN_VERIFIED to the exact maintenance revision in the protected production environment." >&2; exit 1; }
+            fi
+          elif [[ "$TARGET" == staging && "$PREPARE_DC_RETURN" != true ]]; then
+            jq --exit-status '
+              [.spec.template.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+              length == 1 and .[0].value == "false" and .[0].valueFrom == null
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::Set MAINTENANCE_MODE=false explicitly in the staging service template through Terraform before releasing." >&2; exit 1; }
+          else
+            jq --exit-status '
+              all(.spec.template.spec.containers[0].env[]?;
+                .name != "MAINTENANCE_MODE" or .value == "false")
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::End Cloud Run maintenance mode through Terraform before releasing." >&2; exit 1; }
+          fi
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ( "$TARGET" == staging || "$TARGET" == production ) ]] ||
+              { echo "::error::Preparing a DC return requires a manual staging or production dispatch." >&2; exit 1; }
+            jq --exit-status --arg digest "$VERIFY_DC_RETURN_DIGEST" '
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].percent == 100 and .[0].latestRevision != true) and
+              ($digest != "" or all(.status.traffic[]; (.tag // "") == "")) and
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "QUARTZ_ENABLED" and .value == "true") and
+              any(.spec.template.spec.containers[0].env[]?;
+                .name == "MAINTENANCE_MODE" and .value == "false")
+            ' <<< "$service" > /dev/null ||
+              { echo "::error::Pin traffic to the named maintenance revision, clear tags, and apply the return settings through Terraform first." >&2; exit 1; }
+          fi
+          serving_revisions=$(jq --exit-status --raw-output '
+            [.status.traffic[] | select((.percent // 0) > 0) | .revisionName] |
+            select(length > 0 and all(.[]; type == "string" and length > 0)) |
+            unique[]
+          ' <<< "$service") ||
+            { echo "::error::Cannot identify the Cloud Run revisions serving traffic." >&2; exit 1; }
+          while IFS= read -r revision; do
+            serving_revision=$(gcloud run revisions describe "$revision" \
+              --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
+              { echo "::error::Cannot inspect serving Cloud Run revision $revision (requires run.revisions.get)." >&2; exit 1; }
+            jq --exit-status --arg revision "$revision" --arg prepare "$PREPARE_DC_RETURN" --arg cutover "$FIRST_CUTOVER" \
+              --arg update "${UPDATE_DC_RETURN:-}" --arg target "$TARGET" \
+              --arg bootstrap "${STAGING_BOOTSTRAP:-}" --arg bootstrap_image "${BOOTSTRAP_IMAGE:-}" \
+              --arg app_prefix "${ARTIFACT_REGISTRY_REPOSITORY:-}/snowman@sha256:" '
+              def safe_maintenance:
+                [.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE") | .value] == ["true"] and
+                [.spec.containers[0].env[]? | select(.name == "QUARTZ_ENABLED") | .value] == ["false"];
+              .metadata.name == $revision and
+              (.spec.containers[0] | type == "object") and
+              (if $bootstrap == "true" then
+                .spec.containers[0].image == $bootstrap_image or
+                (safe_maintenance and
+                  (.spec.containers[0].image | strings | select(startswith($app_prefix)) |
+                    ltrimstr($app_prefix) | test("^[0-9a-f]{64}\\z")))
+              elif $prepare == "true" or $cutover == "true" or $update == "true" then
+                safe_maintenance
+              elif $target == "staging" then
+                [.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+                length == 1 and .[0].value == "false" and .[0].valueFrom == null
+              else
+                all(.spec.containers[0].env[]?; .name != "MAINTENANCE_MODE" or .value == "false")
+              end)
+            ' <<< "$serving_revision" > /dev/null ||
+              { echo "::error::Serving revision $revision does not match the requested release mode. Complete the operator-led return before a normal release." >&2; exit 1; }
+            if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+              jq -e --arg digest "$APPROVED_RETURN_APP_DIGEST" '
+                any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+                (.status.imageDigest | if type == "string" then (split("@") | last) == $digest else false end)
+              ' <<< "$serving_revision" > /dev/null ||
+                { echo "::error::Require the pinned maintenance revision to be Ready at the approved return digest. Leave both DC routes in place."; exit 1; }
+              jq -e '.spec.containers[0]' <<< "$serving_revision" |
+                jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:${CLOUD_SQL_INSTANCE_NAME:-}" \
+                  --arg url JDBC_URL --arg user JDBC_USERNAME --arg password JDBC_PASSWORD --arg account snowman-app \
+                  -f scripts/cloud-run-check-database.jq > /dev/null ||
+                { echo "::error::Redeploy and pin a maintenance revision against the promoted Cloud SQL instance. Require the Cloud SQL socket factory and enableIamAuth=true for passwordless login."; exit 1; }
+            fi
+          done <<< "$serving_revisions"
+          if [[ "$PREPARE_DC_RETURN" == true || "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            printf 'maintenance_revision=%s\n' "$serving_revisions" >> "$GITHUB_OUTPUT"
+          fi
+          # #86 (adbf46f) hard-codes ownership enforcement in infra/gcp/run.tf.
+          jq --exit-status '
+            all(.spec.template.spec.containers[0].env[]?;
+              .name != "USER_OWNERSHIP_ENFORCED" or .value == "true")
+          ' <<< "$service" > /dev/null ||
+            { echo "::error::Set USER_OWNERSHIP_ENFORCED=true in Cloud Run through Terraform before releasing." >&2; exit 1; }
+          if [[ "${UPDATE_DC_RETURN:-}" != true && -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            validator=(java -cp target/Snowman.jar com.mycompany.entapp.snowman.domain.service.impl.ClientProjectsUrl)
+            if [[ "$PREPARE_DC_RETURN" == true ]]; then
+              if [[ ! "${PREPARE_DC_RETURN_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ||
+                 "$PREPARE_DC_RETURN_DIGEST" != "${APPROVED_RETURN_APP_DIGEST:-}" ]]; then
+                echo "::error::Require the approved return app digest for client URL validation." >&2
+                exit 1
+              fi
+              registry="${ARTIFACT_REGISTRY_REPOSITORY%%/*}"
+              image="$ARTIFACT_REGISTRY_REPOSITORY/snowman@$PREPARE_DC_RETURN_DIGEST"
+              gcloud auth configure-docker "$registry" --quiet
+              docker pull "$image"
+              validator_dir=$(mktemp -d)
+              trap 'rm -f -- "$validator_dir/CheckReturnClientProjectsUrl.class"; rmdir -- "$validator_dir"' EXIT
+              javac -d "$validator_dir" scripts/CheckReturnClientProjectsUrl.java
+              validate_return_url() {
+                docker run --rm --interactive --pull=never --network none --read-only \
+                  --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
+                  --mount "type=bind,source=$validator_dir/CheckReturnClientProjectsUrl.class,target=/app/CheckReturnClientProjectsUrl.class,readonly" \
+                  --entrypoint /usr/bin/env "$image" -i /opt/java/openjdk/bin/java \
+                  -XX:-UsePerfData -cp /app:/app/Snowman.jar CheckReturnClientProjectsUrl >/dev/null 2>&1
+              }
+              validator=(validate_return_url)
+            fi
+            jq --exit-status --join-output '
+              [.spec.template.spec.containers[0].env[]? | select(.name == "CLIENT_SYSTEM_PROJECTS_URL")] |
+              select(length == 1 and .[0].valueFrom == null) | .[0].value | strings |
+              select(test("\\A[^{}]*\\{clientId\\}[^{}]*\\z"))
+            ' <<< "$service" |
+              "${validator[@]}" ||
+              { echo "::error::Set a valid Terraform-managed CLIENT_SYSTEM_PROJECTS_URL with exactly one literal {clientId} in its path or query and no other braces. Require a valid host and port, and HTTPS or loopback HTTP." >&2; exit 1; }
+          fi
+          jq --exit-status '
+            any(.spec.template.spec.containers[0].env[]?;
+              .name == "JMS_BROKER_URL" and ((.value // "") | test("\\S")))
+          ' <<< "$service" > /dev/null ||
+            { echo "::error::Set a nonempty Terraform-managed JMS_BROKER_URL on the Snowman service before releasing."; exit 1; }
+          jq --raw-output '.spec.template.spec.containers[0].env[]? | select(.name == "JMS_BROKER_URL") | .value // empty' <<< "$service" |
+            python3 -c '
+          import sys
+          from urllib.parse import unquote_plus, urlsplit
+
+          def has_credential_keys(query):
+              keys = (unquote_plus(part.partition("=")[0]).lower()
+                      for part in query.rsplit("?", 1)[-1].split("&"))
+              return any(key in {"jms.username", "jms.password"} for key in keys)
+
+          def contains_credentials(url):
+              if url.lower().startswith("failover:("):
+                  endpoints, separator, options = url[len("failover:("):].rpartition(")")
+                  if not separator or (options and not options.startswith(("?", "#"))):
+                      raise ValueError
+                  options = urlsplit(options).query
+                  return any(contains_credentials(endpoint.strip()) for endpoint in endpoints.split(",")) or has_credential_keys(options)
+              if url.lower().startswith("failover:"):
+                  return contains_credentials(url[len("failover:"):])
+              parsed = urlsplit(url)
+              if not parsed.scheme or not parsed.hostname:
+                  raise ValueError
+              return parsed.username is not None or has_credential_keys(parsed.query)
+
+          try:
+              if any(contains_credentials(url.strip()) for url in sys.stdin):
+                  sys.exit("::error::Do not put credentials in the Terraform-managed JMS_BROKER_URL. Use JMS_USERNAME and JMS_PASSWORD.")
+          except ValueError:
+              sys.exit("::error::Invalid Terraform-managed JMS_BROKER_URL.")
+          '
+          jq --exit-status '
+            any(.spec.template.spec.containers[0].env[]?;
+              .name == "IAP_AUDIENCE" and
+              ((.value // "") | split(",") |
+                length > 0 and all(.[];
+                  gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "") |
+                  test("\\A/projects/0*[1-9][0-9]*/global/backendServices/0*[1-9][0-9]*\\z"))))
+          ' <<< "$service" > /dev/null ||
+            { echo "::error::Set Terraform iap_audience to the real backend audience before releasing: use one or more comma-separated /projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID paths with nonzero numeric IDs and no empty entries. The bootstrap placeholder is not valid for a release."; exit 1; }
+          backend=$(gcloud compute backend-services describe snowman --global \
+            --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
+            { echo "::error::Cannot read the Snowman IAP backend; grant snowmanCiBackendReader (compute.backendServices.get only) on the main snowman backend to the CI deploy identity." >&2; exit 1; }
+          jq --exit-status '.iap.enabled == true' <<< "$backend" > /dev/null ||
+            { echo "::error::Enable IAP on the public Snowman API backend before releasing." >&2; exit 1; }
+          backend_id=$(jq --raw-output '.id' <<< "$backend")
+          project_number=$(jq --raw-output '.metadata.namespace // ""' <<< "$service")
+          [[ "$project_number" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::The Cloud Run service metadata.namespace must contain the deployment project's nonzero numeric project number." >&2; exit 1; }
+          printf 'project_number=%s\n' "$project_number" >> "$GITHUB_OUTPUT"
+          [[ "$backend_id" =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::The Snowman IAP backend must report a nonzero numeric ID." >&2; exit 1; }
+          audience="/projects/$project_number/global/backendServices/$backend_id"
+          audiences=$(jq -ec '
+            [.spec.template.spec.containers[0].env[]? | select(.name == "IAP_AUDIENCE") |
+              (.value // "") | split(",")[] | gsub("\\A[\\x00-\\x20]+|[\\x00-\\x20]+\\z"; "")] | unique
+          ' <<< "$service")
+          canary_audience=${BROWSER_WRITER_CANARY_IAP_AUDIENCE:-}
+          if [[ -n "$canary_audience" ]] &&
+            [[ ! "$canary_audience" =~ ^/projects/$project_number/global/backendServices/[1-9][0-9]*$ ||
+               "$canary_audience" == "$audience" ]]; then
+            echo "::error::Set BROWSER_WRITER_CANARY_IAP_AUDIENCE to the distinct Terraform-verified canary backend audience." >&2
+            exit 1
+          fi
+          if [[ -n "$canary_audience" ]]; then
+            canary_backend=$(gcloud compute backend-services describe snowman-browser-canary --global \
+              --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') &&
+            canary_id=$(jq -er 'select(.iap.enabled == true) | .id | strings | select(test("^[1-9][0-9]*$"))' <<< "$canary_backend") &&
+            [[ "$canary_audience" == "/projects/$project_number/global/backendServices/$canary_id" ]] ||
+              { echo "::error::Require the live IAP-enabled browser canary backend, its backend-scoped reader grant, and its exact audience. If the backend was retired, verify its audience is absent from the service and unset BROWSER_WRITER_CANARY_IAP_AUDIENCE in this GitHub environment." >&2; exit 1; }
+          fi
+          predns_audience=
+          predns_backend=
+          backends=(snowman)
+          if [[ "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            predns_missing="ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:"$'\n'" - The resource 'projects/$GCP_PROJECT_ID/global/backendServices/snowman-predns' was not found"
+            if ! predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
+              --project "$GCP_PROJECT_ID" --format=json 2>&1); then
+              [[ "$predns_backend" == "$predns_missing" ]] ||
+                { echo "::error::Cannot establish whether snowman-predns exists; verify the backend reader binding." >&2; exit 1; }
+              predns_backend=
+            else
+              jq -se 'length == 1 and .[0].name == "snowman-predns"' <<< "$predns_backend" > /dev/null ||
+                { echo "::error::Unexpected snowman-predns backend response." >&2; exit 1; }
+            fi
+          elif [[ "$FIRST_CUTOVER" == true ]] ||
+            jq -e --arg canary "$canary_audience" 'map(select(. != $canary)) | length > 1' <<< "$audiences" > /dev/null; then
+            predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
+              --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
+              { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
+            [[ -n "$predns_backend" ]] ||
+              { echo "::error::Cannot read snowman-predns; backend response was empty." >&2; exit 1; }
+          fi
+          if [[ -n "$predns_backend" ]]; then
+            predns_id=$(jq -r 'select(.iap.enabled == true) | .id' <<< "$predns_backend")
+            [[ "$predns_id" =~ ^[1-9][0-9]*$ && "$predns_id" != "$backend_id" ]] ||
+              { echo "::error::Enable IAP on snowman-predns and verify its distinct numeric backend ID." >&2; exit 1; }
+            predns_audience="/projects/$project_number/global/backendServices/$predns_id"
+            backends+=(snowman-predns)
+          fi
+          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" --arg canary "$canary_audience" '
+            . == ([$audience, $predns, $canary] | map(select(length > 0)) | sort)
+          ' <<< "$audiences" > /dev/null ||
+            { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
+          if [[ "$FIRST_CUTOVER" == true || "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            fence=return_api_read_only
+            if [[ "$FIRST_CUTOVER" == true ]]; then
+              fence=cutover_api_read_only
+            fi
+            read_only_match="(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+            for backend in "${backends[@]}"; do
+              policy="projects/$GCP_PROJECT_ID/global/securityPolicies/$backend"
+              if [[ "$backend" == snowman-predns ]]; then
+                fence="the permanent pre-DNS policy"
+              fi
+              gcloud compute backend-services describe "$backend" --global --project "$GCP_PROJECT_ID" --format=json |
+                jq -e --arg policy "$policy" '.securityPolicy | type == "string" and (. == $policy or endswith("/" + $policy))' > /dev/null &&
+              gcloud compute security-policies describe "$backend" --project "$GCP_PROJECT_ID" --format=json |
+                jq -e --arg match "$read_only_match" '
+                  .rules | type == "array" and all(.[]; .priority >= 10 or .preview == true) and
+                  any(.[]; .priority == 10 and .preview != true and
+                    .action == "deny(502)" and .match.expr.expression == $match)
+                ' > /dev/null ||
+                { echo "::error::Enable $fence and verify the live priority-10 write block on $backend." >&2; exit 1; }
+            done
+          fi
+      - name: Check the release health route reaches Cloud Run
+        if: (inputs.target == 'production' || (inputs.target == 'staging' && !inputs.staging_bootstrap)) && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == ''
+        shell: bash
+        env:
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}
+        run: |
+          traffic=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='json(status.traffic)')
+          if [[ "$FIRST_CUTOVER" == true ]]; then
+            digest="$STAGING_HEALTH_VERIFIED_DIGEST"
+            image="$ARTIFACT_REGISTRY_REPOSITORY/snowman@$digest"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || -z "$MAINTENANCE_REVISION" ||
+              "$CLOUD_RUN_CUTOVER_DRAIN_VERIFIED" != "$MAINTENANCE_REVISION" ]] ||
+              ! jq -e --arg pin "$MAINTENANCE_REVISION" '
+                [.status.traffic[]? | select((.percent // 0) > 0)] |
+                length == 1 and .[0].percent == 100 and .[0].revisionName == $pin and .[0].latestRevision != true
+              ' <<< "$traffic" > /dev/null ||
+              ! revision=$(gcloud run revisions describe "$MAINTENANCE_REVISION" \
+                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json) ||
+              ! jq -e --arg pin "$MAINTENANCE_REVISION" --arg image "$image" --arg digest "$digest" '
+                  def setting($name; $value):
+                    [.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
+                  .metadata.name == $pin and .spec.containers[0].image == $image and
+                  any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+                  (.status.imageDigest | split("@") | last) == $digest and
+                  setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
+                ' <<< "$revision" > /dev/null; then
+              echo "::error::First-cutover health preflight requires the Ready named maintenance pin at the staging-verified production digest." >&2
+              exit 1
+            fi
+            connection="$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME"
+            jq -e --arg connection "$connection" '
+              .metadata.annotations // {} |
+              (has("run.googleapis.com/cloudsql-instances") | not) or
+              .["run.googleapis.com/cloudsql-instances"] == $connection
+            ' <<< "$revision" > /dev/null &&
+              jq -e '.spec.containers[0]' <<< "$revision" |
+                jq -e --arg connection "$connection" --arg url JDBC_URL --arg user JDBC_USERNAME \
+                  --arg password JDBC_PASSWORD --arg account snowman-app -f scripts/cloud-run-check-database.jq > /dev/null ||
+              { echo "::error::First-cutover maintenance pin must use the promoted Cloud SQL instance in its JDBC connector, IAM database user, and any Cloud SQL instance annotation." >&2; exit 1; }
+          fi
+          health_probe=$(mktemp -d)
+          trap 'rm -rf "$health_probe"' EXIT
+          health="$health_probe/body"
+          for attempt in {1..6}; do
+            http_status=$(curl --silent --show-error --max-time 10 --header 'Cache-Control: no-cache' \
+              --dump-header "$health_probe/headers" --output "$health" --write-out '%{http_code}' "https://$HEALTH_HOST/health") ||
+              { echo "::error::Cannot reach HEALTH_HOST over HTTPS before Liquibase runs." >&2; exit 1; }
+            [[ "$http_status" == 429 ]] || break
+            if [[ "$attempt" == 6 ]]; then
+              echo "::error::HEALTH_HOST /health remained rate limited (HTTP 429) before Liquibase runs." >&2
+              exit 1
+            fi
+            echo "HEALTH_HOST /health rate limited (HTTP 429); backing off 10 seconds before retrying." >&2
+            sleep 10
+          done
+          case "$http_status" in
+            401|403|3[0-9][0-9])
+              echo "::error::HEALTH_HOST /health must be public before Liquibase runs. Use Terraform domain or the configured predns_hostname, not an IAP-protected additional_certificate_domains alias (HTTP $http_status)." >&2
+              exit 1
+              ;;
+          esac
+          if [[ "$TARGET" == staging ]] && ! awk '
+            /^HTTP\/[0-9.]+ / { count = valid = 0 }
+            tolower($0) ~ /^x-snowman-health-origin:/ {
+              count++
+              if (substr($0, index($0, ":") + 1) ~ /^[ \t]*cloud-run[ \t]*\r?$/) valid++
+            }
+            END { exit !(count == 1 && valid == 1) }
+          ' "$health_probe/headers"; then
+            echo "::error::Staging HEALTH_HOST /health must return exactly one X-Snowman-Health-Origin: cloud-run header before Liquibase runs." >&2
+            exit 1
+          fi
+          if [[ "$FIRST_CUTOVER" == true ]]; then
+            jq -se --arg pin "$MAINTENANCE_REVISION" --arg code "$http_status" '
+              length == 1 and $code == "200" and .[0].status == "UP" and .[0].revision == $pin
+            ' "$health" > /dev/null ||
+              { echo "::error::First-cutover /health must return HTTP 200/UP for the named maintenance pin before Liquibase runs." >&2; exit 1; }
+            exit 0
+          fi
+          if ! jq --slurp --exit-status --argjson service "$traffic" --arg code "$http_status" '
+              length == 1 and (.[0] | type == "object" and (.revision as $revision |
+                (($code == "200" and .status == "UP") or ($code == "503" and .status == "DOWN")) and
+                ($revision | type == "string" and length > 0) and
+                any($service.status.traffic[]?; (.percent // 0) > 0 and .revisionName == $revision)))
+            ' "$health" > /dev/null; then
+            # #86's digest-pinned bootstrap image does not expose Snowman's revision-aware /health.
+            if [[ "$TARGET" != staging ]] && serving_revision=$(jq --exit-status --raw-output '
+              [.status.traffic[] | select((.percent // 0) > 0)] |
+              select(length == 1 and .[0].percent == 100) |
+              .[0].revisionName | select(type == "string" and length > 0)
+            ' <<< "$traffic") &&
+              serving_image=$(gcloud run revisions describe "$serving_revision" \
+                --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
+                --format='value(spec.containers[0].image)') &&
+              [[ "$serving_image" == "$BOOTSTRAP_IMAGE" ]]; then
+              if [[ "$http_status" == 200 ]] &&
+                grep -Fq '<title>Congratulations | Cloud Run</title>' "$health" &&
+                grep -Fq 'Congratulations, you successfully deployed a container image to Cloud Run' "$health"; then
+                echo "::notice::HEALTH_HOST returned the Cloud Run bootstrap page for the sole serving bootstrap revision. The post-rollout exact-revision health probe is still required."
+                exit 0
+              fi
+              echo "::error::HEALTH_HOST must return the Cloud Run bootstrap page before Liquibase runs." >&2
+              exit 1
+            fi
+            echo "::error::HEALTH_HOST /health must identify a revision serving Cloud Run traffic before Liquibase runs." >&2
+            exit 1
+          fi
+      - name: Push the release images to Artifact Registry
+        id: publish
+        if: "!inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_APP_DIGEST: ${{ steps.staging_evidence.outputs.app_digest }}
+          STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
+        run: |
+          set +x
+          if [[ "$TARGET" == production ]]; then
+            [[ "$STAGING_APP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$STAGING_LIQUIBASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ &&
+               "$STAGING_LIQUIBASE_DIGEST" == "$APPROVED_LIQUIBASE_DIGEST" ]] ||
+              { echo "::error::Require valid staging digests and approval of the exact staging Liquibase digest before publishing." >&2; exit 1; }
+          fi
+          gcloud auth configure-docker "${ARTIFACT_REGISTRY_REPOSITORY%%/*}" --quiet
+          images=(app liquibase)
+          for image in "${images[@]}"; do
+            name="$ARTIFACT_REGISTRY_REPOSITORY/snowman"
+            local_image=snowman-ci-release-app
+            if [[ "$image" == liquibase ]]; then
+              name+="-liquibase"
+              local_image=snowman-ci-liquibase
+            fi
+            if [[ "$TARGET" == production && "$FIRST_CUTOVER" == true && "$image" == app ]]; then
+              digest="$STAGING_APP_DIGEST"
+              registry="${name%%/*}"
+              path="${name#*/}"
+              if [[ "$registry" != "$GCP_REGION-docker.pkg.dev" || ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+                ! token=$(gcloud auth print-access-token) || [[ -z "$token" ]] ||
+                ! manifest_hash=$(curl --fail --silent --show-error --max-time 30 \
+                  --header @- \
+                  --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+                  "https://$registry/v2/$path/manifests/$digest" \
+                  <<< "Authorization: Bearer $token" | sha256sum) ||
+                [[ "sha256:${manifest_hash%% *}" != "$digest" ]]; then
+                echo "::error::The verified staging app digest must resolve in the production repository. Verify the operator's digest-only copy before continuing."
+                exit 1
+              fi
+              unset token
+            else
+              tag="$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+              docker tag "$local_image" "$tag"
+              docker push "$tag" | tee push.log
+              digest=$(awk '$2 == "digest:" && $4 == "size:" { print $3 }' push.log)
+            fi
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Docker did not report a unique digest for $image"
+              exit 1
+            fi
+            if [[ "$TARGET" == production ]]; then
+              expected="$STAGING_APP_DIGEST"
+              if [[ "$image" == liquibase ]]; then expected="$STAGING_LIQUIBASE_DIGEST"; fi
+              if [[ "$digest" != "$expected" ]]; then
+                echo "::error::The pushed production $image digest does not match staging"
+                exit 1
+              fi
+            fi
+            digest_ref="$name@$digest"
+            printf '%s=%s\n' "$image" "$digest_ref" >> "$GITHUB_OUTPUT"
+            printf '%s_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+            printf -- '- `%s`\n' "$digest_ref" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Load the successful Liquibase publication record
+        if: inputs.liquibase_execution != ''
+        id: publication_evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+          STAGING_APP_DIGEST: ${{ steps.staging_evidence.outputs.app_digest }}
+          STAGING_LIQUIBASE_DIGEST: ${{ steps.staging_evidence.outputs.liquibase_digest }}
+          STAGING_ARCHIVE: ${{ steps.staging_evidence.outputs.image_archive }}
+        run: |
+          [[ "$LIQUIBASE_PUBLICATION_RUN" =~ ^[1-9][0-9]*/[1-9][0-9]{0,8}$ ]] ||
+            { echo "::error::Select the exact publication run-ID/attempt."; exit 1; }
+          evidence=$(mktemp -d)
+          bash scripts/cloud-run-download-evidence.sh "$LIQUIBASE_PUBLICATION_RUN" "snowman-$TARGET-publication" "$evidence"
+          jq -ers --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
+            --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg repo "$ARTIFACT_REGISTRY_REPOSITORY" \
+            --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" --arg return_update "$UPDATE_DC_RETURN" \
+            --arg staging "$STAGING_RELEASE_RUN" --arg staging_app "$STAGING_APP_DIGEST" \
+            --arg staging_liquibase "$STAGING_LIQUIBASE_DIGEST" --arg approved "$APPROVED_LIQUIBASE_DIGEST" \
+            --arg publication "$LIQUIBASE_PUBLICATION_RUN" --arg staging_archive "$STAGING_ARCHIVE" '
+              def digest: strings | select(test("^sha256:[0-9a-f]{64}\\z"));
+              select(length == 1) | .[0] |
+              select(.target == $target and .project == $project and .project_number == $number and
+                .region == $region and .job == $job and .first_cutover == $cutover and
+                .staging_bootstrap == $bootstrap and .return_update == $return_update and .staging_run == $staging and
+                .publication == $publication) |
+              (.liquibase_digest | digest) as $liquibase |
+              (.published | strings | select(test("^[0-9TZ:.\\-]+\\z"))) as $published |
+              (if $return_update == "true" then
+                select(.app_digest == "" and $liquibase == $approved and .image_archive == "") | ""
+              else (.app_digest | digest) end) as $app |
+              (if $return_update == "true" then ""
+              else (.image_archive | strings | select(test("^snowman-images-attempt-[1-9][0-9]{0,8}\\z"))) end) as $archive |
+              select($target != "production" or $return_update == "true" or
+                ($app == $staging_app and $liquibase == $staging_liquibase and $liquibase == $approved and
+                 $archive == $staging_archive)) |
+              ["app_digest=" + $app, "app=" + $repo + "/snowman@" + $app,
+               "liquibase=" + $repo + "/snowman-liquibase@" + $liquibase,
+               "liquibase_digest=" + $liquibase, "published=" + $published, "image_archive=" + $archive] | join("\n")
+            ' "$evidence/publication.json" >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Publication evidence is missing or does not match the selected target and release mode."; exit 1; }
+      - name: Require exact-commit staging health evidence for first cutover
+        if: inputs.target == 'production' && inputs.first_cutover
+        shell: bash
+        env:
+          RELEASE_IMAGE: ${{ steps.publication_evidence.outputs.app || steps.publish.outputs.app }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest || steps.publish.outputs.app_digest }}
+          STAGING_HEALTH_VERIFIED_DIGEST: ${{ steps.staging_evidence.outputs.health_verified_digest }}
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+        run: |
+          if [[ ! "$RELEASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
+            "$RELEASE_DIGEST" != "$STAGING_HEALTH_VERIFIED_DIGEST" ]]; then
+            echo "::error::First cutover requires same-commit staging HTTP 200/UP with the serving revision for the exact app digest. Keep writes frozen if already paused and stop the cutover."
+            exit 1
+          fi
+          gcloud run revisions describe "$MAINTENANCE_REVISION" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e --arg revision "$MAINTENANCE_REVISION" --arg digest "$RELEASE_DIGEST" --arg image "$RELEASE_IMAGE" '
+              ($revision | length > 0) and .metadata.name == $revision and
+              ($image | length > 0) and .spec.containers[0].image == $image and
+              any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+              (.status.imageDigest | split("@") | last) == $digest
+            ' > /dev/null ||
+            { echo "::error::The attested production maintenance revision must already use the same-run staging-verified digest. Keep writes frozen and stop the cutover."; exit 1; }
+      - name: Require a distinct Liquibase publisher
+        if: inputs.liquibase_execution != ''
+        shell: bash
+        run: |
+          [[ -n "$GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER" &&
+             -n "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "$GCP_DEPLOY_SERVICE_ACCOUNT" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "snowman-liquibase@$GCP_PROJECT_ID.iam.gserviceaccount.com" &&
+             "$GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT" != "snowman-liquibase-executor@$GCP_PROJECT_ID.iam.gserviceaccount.com" ]] ||
+            { echo "::error::Configure the independent Liquibase execution reader and its WIF provider." >&2; exit 1; }
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: inputs.liquibase_execution != ''
+        id: liquibase_reader
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Publish or verify the Liquibase release
+        id: liquibase
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == ''"
+        shell: bash
+        env:
+          IMAGE_ARCHIVE: ${{ steps.image_archive.outputs.name }}
+          TARGET: ${{ inputs.target }}
+          LIQUIBASE_IMAGE: ${{ steps.publication_evidence.outputs.liquibase || steps.publish.outputs.liquibase }}
+          APP_DIGEST: ${{ steps.publish.outputs.app_digest }}
+          PUBLISHED: ${{ steps.publication_evidence.outputs.published }}
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+          LIQUIBASE_READER_TOKEN: ${{ steps.liquibase_reader.outputs.access_token }}
+        run: |
+          if [[ "${LIQUIBASE_GUARD_STAGING_VERIFIED:-}" != true ]]; then
+            echo "::error::Liquibase is disabled until LIQUIBASE_GUARD_STAGING_VERIFIED=true is recorded in the protected environment." >&2
+            exit 1
+          fi
+          reviewed_job=$(jq -ces 'select(length == 1) | .[0] | objects' <<< "${LIQUIBASE_REVIEWED_JOB_JSON:-}") ||
+            { echo "::error::Liquibase job drift cannot be checked without one reviewed v2 job object." >&2; exit 1; }
+          if [[ "$TARGET" == production || "${UPDATE_DC_RETURN:-}" == true ]]; then
+            if [[ ! "$APPROVED_LIQUIBASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Set the production environment variable APPROVED_LIQUIBASE_DIGEST to the approved sha256 image digest." >&2
+              exit 1
+            fi
+            if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
+              LIQUIBASE_IMAGE="$ARTIFACT_REGISTRY_REPOSITORY/snowman-liquibase@$APPROVED_LIQUIBASE_DIGEST"
+            elif [[ "$LIQUIBASE_IMAGE" != *@"$APPROVED_LIQUIBASE_DIGEST" ]]; then
+              echo "::error::The production Liquibase image digest does not match APPROVED_LIQUIBASE_DIGEST." >&2
+              exit 1
+            fi
+          fi
+          if [[ ! "$LIQUIBASE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Require a digest-pinned Liquibase image." >&2
+            exit 1
+          fi
+          job_url="https://run.googleapis.com/v2/projects/$GCP_PROJECT_ID/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          set +x
+          run_api() {
+            curl --fail --silent --show-error --max-time 15 --header @- "$@" \
+              <<< "Authorization: Bearer $token"
+          }
+          if [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
+            token=$(gcloud auth print-access-token)
+            run_api --head --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://$GCP_REGION-docker.pkg.dev/v2/$GCP_PROJECT_ID/snowman/snowman-liquibase/manifests/$APPROVED_LIQUIBASE_DIGEST" > /dev/null ||
+              { echo "::error::Cannot read the approved Liquibase digest in the target Artifact Registry repository." >&2; exit 1; }
+          fi
+          check_reviewed_job() {
+            printf '%s\n' "$reviewed_job" "$reviewed_job" |
+              jq -es --arg job "$LIQUIBASE_JOB" --arg image "" \
+                -f infra/gcp/liquibase-job.jq > /dev/null ||
+              { echo "::error::Invalid Liquibase reviewed baseline; require the fixed update command and arguments." >&2; return 1; }
+            jq -e '.template.template.containers[0]' <<< "$reviewed_job" |
+              jq -e --arg connection "$GCP_PROJECT_ID:$GCP_REGION:$CLOUD_SQL_INSTANCE_NAME" \
+                --arg url LIQUIBASE_COMMAND_URL --arg user LIQUIBASE_COMMAND_USERNAME \
+                --arg password LIQUIBASE_COMMAND_PASSWORD --arg account snowman-liquibase \
+                -f scripts/cloud-run-check-database.jq > /dev/null ||
+              { echo "::error::Require the reviewed Liquibase update against the target database." >&2; return 1; }
+            jq -e '
+              select(.template.taskCount == 1 and .template.template.maxRetries == 0) |
+              .template.template.timeout | strings | test("^[1-9][0-9]{0,5}s\\z")
+            ' <<< "$reviewed_job" > /dev/null ||
+              { echo "::error::Require one Liquibase task with explicit maxRetries=0 and a Terraform-managed timeout." >&2; return 1; }
+          }
+          check_reviewed_job
+          if [[ -z "${LIQUIBASE_EXECUTION:-}" ]]; then
+            published=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+            publication="$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+            jq -n --arg target "$TARGET" --arg project "$GCP_PROJECT_ID" --arg number "$GCP_PROJECT_NUMBER" \
+              --arg region "$GCP_REGION" --arg job "$LIQUIBASE_JOB" --arg published "$published" \
+              --arg digest "${LIQUIBASE_IMAGE##*@}" --arg app "$APP_DIGEST" \
+              --arg cutover "$FIRST_CUTOVER" --arg bootstrap "$STAGING_BOOTSTRAP" \
+              --arg return_update "$UPDATE_DC_RETURN" --arg staging "$STAGING_RELEASE_RUN" \
+              --arg publication "$publication" --arg archive "$IMAGE_ARCHIVE" \
+              '{target:$target, project:$project, project_number:$number, region:$region, job:$job, published:$published,
+                liquibase_digest:$digest, app_digest:$app, first_cutover:$cutover, staging_bootstrap:$bootstrap,
+                return_update:$return_update, staging_run:$staging, publication:$publication, image_archive:$archive}' > "$RUNNER_TEMP/publication.json"
+            printf 'Liquibase published for %s: %s at %s (publication %s).\n' \
+              "$TARGET" "$LIQUIBASE_IMAGE" "$published" "$publication" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Next: use this digest only after this attempt succeeds. The named operator uses the guarded executor outside CI, then dispatches resume with this publication run-ID/attempt and the full successful execution name.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          job_resource="${job_url#https://run.googleapis.com/v2/}"
+          numeric_job="projects/$GCP_PROJECT_NUMBER/locations/$GCP_REGION/jobs/$LIQUIBASE_JOB"
+          token=${LIQUIBASE_READER_TOKEN:?Missing Liquibase execution reader token}
+          evidence=(python3 scripts/cloud-run-liquibase-evidence.py)
+          id=$("${evidence[@]}" id "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job")
+          receipt=$(mktemp)
+          executions=$(mktemp)
+          run_api "$job_url/executions/$id" > "$receipt"
+          next=
+          declare -A seen_pages=()
+          while :; do
+            page=$(run_api --get --data-urlencode "pageToken=$next" "$job_url/executions") ||
+              { echo "::error::Cannot list Liquibase executions; check the job-scoped run.executions.list grant." >&2; exit 1; }
+            jq -cs 'select(length == 1) | .[0] | objects |
+              (.executions // []) | arrays | .[]' <<< "$page" >> "$executions"
+            next=$(jq -ers 'select(length == 1) | .[0] | objects |
+              select((.executions // []) | type == "array") | (.nextPageToken // "") | strings' <<< "$page")
+            [[ -n "$next" ]] || break
+            [[ ! ${seen_pages[$next]+seen} ]] || { echo "::error::Repeated execution page token." >&2; exit 1; }
+            seen_pages[$next]=1
+          done
+          execution=$("${evidence[@]}" verify "$LIQUIBASE_EXECUTION" "$job_resource" "$numeric_job" \
+            "$LIQUIBASE_IMAGE" "$PUBLISHED" "$receipt" "$executions" <<< "$reviewed_job")
+          if [[ "$TARGET" == staging && "${UPDATE_DC_RETURN:-}" != true ]]; then
+            printf 'Staging Liquibase update execution: `%s`\nImage: `%s`\n' \
+              "$execution" "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$FIRST_CUTOVER" == true ]]; then
+            printf 'Approved Liquibase update succeeded for `%s`. Keep Quartz off until the operator verifies repeatable 008 ran, reverse replication, and the scheduler handoff.\n' \
+              "$LIQUIBASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${UPDATE_DC_RETURN:-}" == true ]]; then
+            printf 'Approved return Liquibase update succeeded for `%s` on `%s`. Verify repeatable changeset 008 in the execution logs before continuing.\n' \
+              "$LIQUIBASE_IMAGE" "$CLOUD_SQL_INSTANCE_NAME" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: "!inputs.prepare_dc_return && inputs.verify_dc_return_digest == '' && inputs.liquibase_execution == ''"
+        with:
+          name: snowman-${{ inputs.target }}-publication-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/publication.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Update the existing Cloud Run service
+        id: release
+        if: "!inputs.update_dc_return && inputs.verify_dc_return_digest == '' && (inputs.prepare_dc_return || steps.liquibase.outputs.verified == 'true')"
+        shell: bash
+        env:
+          APP_IMAGE: ${{ steps.publication_evidence.outputs.app }}
+        run: |
+          tag=()
+          if [[ "$PREPARE_DC_RETURN" == true ]]; then
+            tag=(--tag return-check --revision-suffix "return-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+            APP_IMAGE="$ARTIFACT_REGISTRY_REPOSITORY/snowman@$PREPARE_DC_RETURN_DIGEST"
+          fi
+          if [[ "$FIRST_CUTOVER" == true || "${STAGING_BOOTSTRAP:-}" == true ]]; then
+            gcloud run services describe "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+              jq --exit-status '
+                def setting($name; $value):
+                  [.spec.template.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
+                setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
+              ' > /dev/null ||
+              { echo "::error::The first-cutover maintenance template changed; refusing to deploy."; exit 1; }
+          fi
+          if [[ "$PREPARE_DC_RETURN" != true ]]; then
+            reserve=$ROLLOUT_MARGIN_SECONDS
+            if [[ "$FIRST_CUTOVER" != true ]]; then
+              reserve=$((reserve + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+                (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+            fi
+            remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT)))
+            if (( remaining <= reserve )); then
+              echo "::error::Not enough time left for the ${reserve}s rollout reserve; leaving the service and traffic unchanged."
+              exit 1
+            fi
+          fi
+          revision=$(gcloud run services update "$CLOUD_RUN_SERVICE" --image "$APP_IMAGE" --no-traffic \
+            "${tag[@]}" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet \
+            --format='value(status.latestCreatedRevisionName)')
+          if [[ -z "$revision" ]]; then
+            echo "::error::Cloud Run did not report the release revision"
+            exit 1
+          fi
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e '.metadata.annotations["run.googleapis.com/ingress"] == "internal-and-cloud-load-balancing"' > /dev/null ||
+            { echo "::error::Cloud Run ingress is not internal-and-cloud-load-balancing after update; refusing to route traffic."; exit 1; }
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Verify first cutover revision remains in maintenance
+        if: (inputs.first_cutover || inputs.staging_bootstrap) && steps.liquibase.outputs.verified == 'true'
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+        run: |
+          target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+          gcloud run revisions describe "$RELEASE_REVISION" "${target[@]}" --format=json |
+            jq --exit-status --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
+              def setting($name; $value):
+                [.spec.containers[0].env[]? | select(.name == $name) | .value] == [$value];
+              .metadata.name == $revision and
+              (.status.imageDigest | split("@") | last) == $digest and
+              setting("MAINTENANCE_MODE"; "true") and setting("QUARTZ_ENABLED"; "false")
+            ' > /dev/null ||
+            { echo "::error::The new revision is not using the approved digest with maintenance on and Quartz off. Keep writes frozen and stop the cutover."; exit 1; }
+          gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+            jq --exit-status --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+              .status.latestReadyRevisionName == $revision and
+              .status.latestCreatedRevisionName == $revision and
+              all(.status.traffic[]; (.tag // "") == "") and
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true)
+            ' > /dev/null ||
+            { echo "::error::The release revision is not Ready or traffic is not on the exact maintenance pin."; exit 1; }
+          if [[ "$RELEASE_REVISION" == "$MAINTENANCE_REVISION" ]]; then
+            printf 'Revision %s is already pinned and Ready with maintenance on and Quartz off.\n' \
+              "$RELEASE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${STAGING_BOOTSTRAP:-}" == true ]]; then
+              echo 'The health probe must still pass.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            printf 'First-cutover revision `%s` is Ready with maintenance on, Quartz off, and zero traffic. Traffic remains pinned to `%s`.\n' \
+              "$RELEASE_REVISION" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify the return revision is ready and traffic is still pinned
+        if: inputs.prepare_dc_return || inputs.verify_dc_return_digest != ''
+        shell: bash
+        env:
+          GCP_PROJECT_NUMBER: ${{ steps.settings.outputs.project_number }}
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+          MAINTENANCE_REVISION: ${{ steps.settings.outputs.maintenance_revision }}
+        run: |
+          target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+          return_target() {
+            gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+            jq --slurp --exit-status --compact-output --arg revision "$RELEASE_REVISION" --arg maintenance "$MAINTENANCE_REVISION" '
+              select(length == 1) | .[0] | select(
+              .status.latestReadyRevisionName as $ready |
+              $ready != $maintenance and ($revision == "" or $ready == $revision) and
+              .status.latestCreatedRevisionName == $ready and
+              ([.status.traffic[] | select((.percent // 0) > 0)] |
+                length == 1 and .[0].revisionName == $maintenance and .[0].percent == 100 and .[0].latestRevision != true) and
+              ([.status.traffic[] | select((.tag // "") != "")] |
+                length == 1 and .[0].tag == "return-check" and .[0].revisionName == $ready and (.[0].percent // 0) == 0)) |
+              .status.traffic[] | select(.tag == "return-check") |
+              select(.url | type == "string" and test("^https://return-check---[a-z0-9-]+([.][a-z0-9-]+)*[.]run[.]app\\z")) |
+              {revisionName, url}
+            '
+          }
+          mapping=$(return_target) ||
+            { echo "::error::The tagged return revision is not ready or traffic is not pinned to maintenance."; exit 1; }
+          revision=$(jq -r '.revisionName' <<< "$mapping")
+          tag_url=$(jq -r '.url' <<< "$mapping")
+          service_url="https://${tag_url#https://return-check---}"
+          digest=${VERIFY_DC_RETURN_DIGEST:-$PREPARE_DC_RETURN_DIGEST}
+          image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "${image##*@}" == "$digest" ]] ||
+            { echo "::error::The live tagged revision does not match the approved image digest."; exit 1; }
+          if [[ -z "$VERIFY_DC_RETURN_DIGEST" ]]; then
+            printf 'Prepared return revision `%s` at `%s` (digest `%s`). Traffic remains on `%s`. Configure the verifier through Terraform before dispatching verification.\n' \
+              "$revision" "$tag_url" "$digest" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          target_matches() {
+            jq --exit-status --arg revision "$revision" --arg tag "$tag_url" --arg service "$service_url" '
+              def matches($name; $value):
+                [.[] | select(.name == $name)] | length == 1 and .[0].value == $value and .[0].valueSource == null;
+              matches("EXPECTED_REVISION"; $revision) and matches("TAG_URL"; $tag) and matches("SERVICE_URL"; $service)
+            ' > /dev/null
+          }
+          run_api() (
+            set +x
+            local token
+            token=$(gcloud auth print-access-token) || return
+            curl --fail --silent --show-error --max-time 30 --header @- "$@" \
+              <<< "Authorization: Bearer $token"
+          )
+          run_url=https://run.googleapis.com/v2
+          job_suffix="locations/$GCP_REGION/jobs/$RETURN_VERIFICATION_JOB"
+          job_resource="projects/$GCP_PROJECT_ID/$job_suffix"
+          numeric_job="projects/$GCP_PROJECT_NUMBER/$job_suffix"
+          job=$(run_api "$run_url/$job_resource")
+          verifier_identity="snowman-return-verifier@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+          verifier=(bash scripts/cloud-run-check-verifier.sh "${APPROVED_RETURN_VERIFIER_DIGEST:-}" "$verifier_identity")
+          verifier_container=$(jq -e '.template.template' <<< "$job" | "${verifier[@]}") ||
+            { echo "::error::The Terraform verifier must use the dedicated account, approved image digest, fixed command, only the three target environment variables, and no volumes or mounts."; exit 1; }
+          jq -e --arg job "$job_resource" --arg numeric "$numeric_job" '
+            select(.name == $job or .name == $numeric) | .template.template.containers[0].env
+          ' <<< "$job" | target_matches ||
+            { echo "::error::The Terraform verifier target does not match the live tagged revision."; exit 1; }
+          etag=$(jq -er '.etag | strings | select(length > 0)' <<< "$job") ||
+            { echo "::error::The checked return verification job has no etag; refusing to run it."; exit 1; }
+          execution=$(run_api --json "$(jq -nc --arg etag "$etag" '{etag:$etag}')" "$run_url/$job_resource:run" |
+            jq -er --arg prefix "$job_resource/executions/" --arg numeric "$numeric_job/executions/" '
+              select(.error == null) | (.response.name // .metadata.name) |
+              select(type == "string" and
+                ((startswith($prefix) and (ltrimstr($prefix) | test("^[a-z0-9-]+$"))) or
+                 (startswith($numeric) and (ltrimstr($numeric) | test("^[a-z0-9-]+$")))))
+            ') ||
+            { echo "::error::Return verification could not start against the checked etag. Reverify the job before retrying."; exit 1; }
+          for attempt in {1..18}; do
+            if receipt=$(run_api "$run_url/$execution") &&
+              jq -e --arg job "$job_resource" --arg numeric "$numeric_job" --arg id "${execution##*/}" '
+                (.name == ($job + "/executions/" + $id) or .name == ($numeric + "/executions/" + $id)) and
+                (.completionTime | type == "string" and length > 0)
+              ' <<< "$receipt" > /dev/null; then
+              jq -e '.taskCount == 1 and .succeededCount == 1 and
+                any(.conditions[]?; .type == "Completed" and .state == "CONDITION_SUCCEEDED")
+              ' <<< "$receipt" > /dev/null ||
+                { echo "::error::The exact in-VPC verification execution failed. Keep maintenance pinned. For a confirmed HTTP 503, see the runbook for starting a fresh verification within the deadline."; exit 1; }
+              image=$(gcloud run revisions describe "$revision" "${target[@]}" --format='value(status.imageDigest)')
+              execution_container=$(jq -e '.template' <<< "$receipt" | "${verifier[@]}") &&
+                [[ "$(jq -r '.image' <<< "$execution_container")" == "$(jq -r '.image' <<< "$verifier_container")" ]] &&
+                jq -e '.env' <<< "$execution_container" | target_matches &&
+                [[ "$(return_target)" == "$mapping" && "${image##*@}" == "$digest" ]] ||
+                { echo "::error::The execution inputs, live tag mapping, or image digest changed during verification."; exit 1; }
+              printf 'In-VPC HTTP and exact health revision verified for tagged revision `%s` (digest `%s`, execution `%s`). Traffic remains on `%s`.\n' \
+                "$revision" "$digest" "$execution" "$MAINTENANCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$attempt" != 18 ]]; then sleep 5; fi
+          done
+          echo "::error::The in-VPC execution did not reach terminal status in time. Keep maintenance pinned and confirm that execution is no longer running before any fresh verification."
+          exit 1
+      - name: Route traffic to the release revision
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          reserve=$((ROLLOUT_MARGIN_SECONDS + RELEASE_HEALTH_ATTEMPTS * RELEASE_HEALTH_REQUEST_SECONDS +
+            (RELEASE_HEALTH_ATTEMPTS - 1) * RELEASE_HEALTH_BACKOFF_SECONDS))
+          remaining=$((DEPLOY_TIMEOUT_SECONDS - ($(date +%s) - DEPLOY_STARTED_AT)))
+          if (( remaining <= reserve )); then
+            echo "::error::Not enough time left for the ${reserve}s rollout reserve after the service update; refusing to route traffic to the candidate. Check the existing traffic pin."
+            exit 1
+          fi
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --quiet
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq --exit-status --arg revision "$RELEASE_REVISION" '
+              ([.status.traffic[] | select(.revisionName == $revision) | .percent // 0] | add) == 100
+            ' > /dev/null || { echo "::error::The release revision is not serving all traffic"; exit 1; }
+      - name: Verify serving staging revision is out of maintenance
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -e --arg revision "$RELEASE_REVISION" '
+              .metadata.name == $revision and
+              ([.spec.containers[0].env[]? | select(.name == "MAINTENANCE_MODE")] |
+                length == 1 and .[0].value == "false" and .[0].valueFrom == null)
+            ' > /dev/null ||
+            { echo "::error::Serving staging revision $RELEASE_REVISION must explicitly set MAINTENANCE_MODE=false before smoke testing."; exit 1; }
+      - name: Smoke-test the load balancer health route
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          url="https://$HEALTH_HOST/health"
+          for ((attempt=1; attempt<=RELEASE_HEALTH_ATTEMPTS; attempt++)); do
+            status=
+            if status=$(curl --silent --show-error --max-time "$RELEASE_HEALTH_REQUEST_SECONDS" --header 'Cache-Control: no-cache' \
+              --output health.json --write-out '%{http_code}' "$url") &&
+              [[ "$status" == 200 ]] && jq -es --arg revision "$RELEASE_REVISION" \
+                'length == 1 and (.[0] | type == "object" and .status == "UP" and .revision == $revision)' health.json > /dev/null; then
+              echo "Load balancer health returned HTTP 200 and UP for $RELEASE_REVISION."
+              exit 0
+            fi
+            if (( attempt < RELEASE_HEALTH_ATTEMPTS )); then
+              if [[ "$status" == 429 ]]; then
+                echo "HEALTH_HOST /health rate limited (HTTP 429); backing off $RELEASE_HEALTH_BACKOFF_SECONDS seconds before retrying." >&2
+              fi
+              sleep "$RELEASE_HEALTH_BACKOFF_SECONDS"
+            fi
+          done
+          echo "::error::The HTTPS /health endpoint did not return HTTP 200 and UP for release revision $RELEASE_REVISION"
+          exit 1
+      - name: Restore latest-revision routing after a healthy release
+        if: "!inputs.first_cutover && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'"
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          target=(--project "$GCP_PROJECT_ID" --region "$GCP_REGION")
+          verify_route() {
+            gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+              jq -e --arg revision "$RELEASE_REVISION" --argjson latest "$1" '
+                (if $latest then
+                  .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision
+                else true end) and
+                ([.status.traffic[] | select((.percent // 0) > 0)] |
+                  length == 1 and .[0].revisionName == $revision and .[0].percent == 100 and
+                  (.[0].latestRevision // false) == $latest)
+              ' > /dev/null
+          }
+          gcloud run services describe "$CLOUD_RUN_SERVICE" "${target[@]}" --format=json |
+            jq -e --arg revision "$RELEASE_REVISION" '
+              .status.latestCreatedRevisionName == $revision and .status.latestReadyRevisionName == $revision
+            ' > /dev/null ||
+            { echo "::error::The healthy release ($RELEASE_REVISION) is not both latest-created and latest-ready; leaving traffic pinned."; exit 1; }
+          if ! gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-latest "${target[@]}" --quiet ||
+            ! verify_route true; then
+            if gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --to-revisions="$RELEASE_REVISION=100" "${target[@]}" --quiet &&
+              verify_route false; then
+              echo "::error::LATEST verification failed; restored the exact pin to $RELEASE_REVISION."
+            else
+              echo "::error::LATEST verification failed; pin NOT confirmed for $RELEASE_REVISION. Check live traffic immediately."
+            fi
+            exit 1
+          fi
+      - name: Record verified staging health digest
+        id: staging_health_evidence
+        if: inputs.target == 'staging' && !inputs.staging_bootstrap && !inputs.prepare_dc_return && !inputs.update_dc_return && inputs.verify_dc_return_digest == '' && steps.liquibase.outputs.verified == 'true'
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+          RELEASE_DIGEST: ${{ steps.publication_evidence.outputs.app_digest }}
+          LIQUIBASE_DIGEST: ${{ steps.publication_evidence.outputs.liquibase_digest }}
+          IMAGE_ARCHIVE: ${{ steps.publication_evidence.outputs.image_archive }}
+        run: |
+          gcloud run revisions describe "$RELEASE_REVISION" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            jq -es --arg revision "$RELEASE_REVISION" --arg digest "$RELEASE_DIGEST" '
+              ($digest | test("^sha256:[0-9a-f]{64}\\z")) and length == 1 and
+              (.[0] | type == "object" and .metadata.name == $revision and
+                (.status.imageDigest | split("@") | last) == $digest)
+            ' > /dev/null ||
+            { echo "::error::The healthy staging revision does not match the published app digest."; exit 1; }
+          printf 'digest=%s\n' "$RELEASE_DIGEST" >> "$GITHUB_OUTPUT"
+          jq -n --arg app "$RELEASE_DIGEST" --arg liquibase "$LIQUIBASE_DIGEST" \
+            --arg publication "${LIQUIBASE_PUBLICATION_RUN%/*}" --arg archive "$IMAGE_ARCHIVE" \
+            '{app_digest:$app, liquibase_digest:$liquibase, health_verified_digest:$app,
+              publication_run:$publication, image_archive:$archive}' > "$RUNNER_TEMP/staging.json"
+          printf 'Staging health: HTTP 200 / UP on serving revision `%s` at digest `%s`.\n' \
+            "$RELEASE_REVISION" "$RELEASE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.staging_health_evidence.outputs.digest != ''
+        with:
+          name: snowman-staging-evidence-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging.json
+          retention-days: 30
+          if-no-files-found: error

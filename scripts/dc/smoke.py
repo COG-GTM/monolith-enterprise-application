@@ -88,12 +88,18 @@ def expect_incomplete_body(method, path, partial_body, expected, *, timeout, con
     print(f"{method} {path} with an incomplete body -> {expected}", flush=True)
 
 
-def wait_for_snowman():
+def expected_health(expected_revision):
+    if expected_revision is None:
+        return {"status": "UP"}
+    return {"status": "UP", "revision": expected_revision}
+
+
+def wait_for_snowman(expected_revision=None):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
             status, body, _ = request("GET", "/health")
-            if status == 200 and json.loads(body) == {"status": "UP"}:
+            if status == 200 and json.loads(body) == expected_health(expected_revision):
                 return
         except (URLError, TimeoutError, ConnectionResetError):
             pass
@@ -207,6 +213,15 @@ def check_unsigned_read_budget(assertion):
     expect("GET", "/app/info", 200)
     print("Shared unsigned read limit rejected app-info while four project reads were held; "
           "signed app-info and health stayed available, and all four unsigned read permits recovered", flush=True)
+
+
+def check_capacity_smoke_caps():
+    for name in ("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"):
+        result = subprocess.run(
+            ["docker", "compose", "exec", "-T", "app", "sh", "-c",
+             '[ "$(printenv "$1")" = 0 ]', "capacity-smoke", name],
+        )
+        check(result.returncode == 0, f"Capacity smoke requires {name}=0 in the Compose app container")
 
 
 def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
@@ -392,19 +407,22 @@ def check_user_ownership():
               "admin read 200 before delete and 404 after)", flush=True)
 
 
-def check_health(path="/health"):
+def check_health(path="/health", *, expected_revision=None):
     health = json.loads(expect("GET", path, 200))
-    check(health == {"status": "UP"}, f"Unexpected health response: {health!r}")
+    expected = expected_health(expected_revision)
+    check(health == expected, f"{path}: expected {expected!r}, got {health!r}")
 
 
-def check_maintenance():
-    wait_for_snowman()
-    check_health()
-    check_health("/health/")
+def check_maintenance(expected_revision=None):
+    wait_for_snowman(expected_revision)
+    check_health(expected_revision=expected_revision)
+    check_health("/health/", expected_revision=expected_revision)
     expect("GET", "/app/info?password=smoke-placeholder", 400)
     expect("GET", "/app/info", 503, retry_after="60")
     print("Maintenance smoke passed (/health and /health/ 200, password query 400, "
           "app info 503 with Retry-After: 60)", flush=True)
+    if expected_revision is not None:
+        print(f"Production image maintenance health reported revision {expected_revision}", flush=True)
 
 
 def check_gtid_settings():
@@ -436,6 +454,7 @@ def check_migrations():
 
 def main():
     wait_for_snowman()
+    check_capacity_smoke_caps()
     check_health()
     check_health("/health/")
     check_gtid_settings()
@@ -469,7 +488,11 @@ def main():
         expect_client_content_type_rejections("/client/new", writer, {"clientName": client_name})
         for site in ("cross-site", "same-site"):
             expect("POST", "/client/new", 403, payload=create, assertion=writer, sec_fetch_site=site)
+            check(sql(f"SELECT COUNT(*) FROM client WHERE client_name = '{client_name}'") == "0",
+                  f"{site} write created a client despite HTTP 403")
         expect("POST", "/client/new", 403, payload=create, assertion=writer, origin="https://other.example.test")
+        check(sql(f"SELECT COUNT(*) FROM client WHERE client_name = '{client_name}'") == "0",
+              "Disallowed Origin write created a client despite HTTP 403")
         expect("POST", "/client/new", 200, payload=create, assertion=writer)
         client_id = int(sql(f"SELECT id FROM client WHERE client_name = '{client_name}'"))
         client_path = f"/client/{client_id}"
@@ -555,9 +578,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--maintenance", action="store_true", help="Check a stack started in maintenance mode")
     mode.add_argument("--user-ownership", action="store_true", help="Check a stack with user ownership enforced")
+    parser.add_argument("--expected-revision", help="Require this revision in maintenance health responses")
     args = parser.parse_args()
+    if args.expected_revision is not None and not args.maintenance:
+        parser.error("--expected-revision requires --maintenance")
     if args.maintenance:
-        check_maintenance()
+        check_maintenance(args.expected_revision)
     elif args.user_ownership:
         check_user_ownership()
     else:

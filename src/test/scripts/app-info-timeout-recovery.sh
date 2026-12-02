@@ -30,7 +30,7 @@ api_sessions() {
 }
 
 [[ $(mysql <<< 'SELECT COUNT(*) FROM app_info;') == 0 ]]
-LOG_LEVEL=INFO ./run.sh > "$log" 2>&1 &
+K_REVISION= LOG_LEVEL=INFO ./run.sh > "$log" 2>&1 &
 app=$!
 paused=0
 cleanup() {

@@ -368,7 +368,14 @@
                 <version>3.2.5</version>
                 <configuration>
                     <excludedEnvironmentVariables>
-                        JDBC_URL,JDBC_USERNAME,JDBC_PASSWORD,JMS_BROKER_URL,JMS_USERNAME,JMS_PASSWORD
+                        <excludedEnvironmentVariable>K_SERVICE</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>K_REVISION</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_URL</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_USERNAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JDBC_PASSWORD</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_BROKER_URL</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_USERNAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>JMS_PASSWORD</excludedEnvironmentVariable>
                     </excludedEnvironmentVariables>
                 </configuration>
             </plugin>
