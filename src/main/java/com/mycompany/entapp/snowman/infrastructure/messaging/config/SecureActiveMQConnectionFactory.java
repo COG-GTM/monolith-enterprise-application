@@ -120,7 +120,7 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         } catch (UnsupportedEncodingException | IllegalArgumentException e) {
             return true;
         }
-        for (String option : query.split("[&;]")) {
+        for (String option : query.split("[&;?]")) {
             if (option.split("=", 2)[0].toLowerCase(Locale.ROOT).contains("password")) {
                 return true;
             }

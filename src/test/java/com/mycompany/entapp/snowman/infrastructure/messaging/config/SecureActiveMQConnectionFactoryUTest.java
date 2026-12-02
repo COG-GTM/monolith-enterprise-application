@@ -53,6 +53,7 @@ public class SecureActiveMQConnectionFactoryUTest {
         for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://snowman:top@secret@broker:61617", "ssl:///snowman:topsecret@broker:61617",
                 "ssl://broker:61617?jms.password=topsecret",
                 "ssl://broker:61617?socket.keyStorePassword=topsecret", "ssl://broker:61617?jms.pass%77ord=topsecret", "ssl://broker:61617?jms.pass%2577ord=topsecret",
+                "ssl://broker:61617?a=1?socket.keyStorePassword=topsecret",
                 "ssl://broker:61617?x=1%26jms.password%3Dtopsecret"}) {
             try {
                 new SecureActiveMQConnectionFactory(url);
