@@ -18,40 +18,47 @@ public class SecureActiveMQConnectionFactoryUTest {
     @Test
     public void acceptsAuthenticatedTlsBroker() {
         newFactory("ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("nio+ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("auto+ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("failover:(ssl://a:61617,ssl://b:61617)?randomize=false&updateURIsSupported=false", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("failover:ssl://a:61617?updateURIsSupported=false", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("SSL://broker.internal:61617?socket.enabledProtocols=TLSv1.2", "snowman", "s3cret").afterPropertiesSet();
     }
 
     @Test
-    public void rejectsPlaintextTransports() {
+    public void rejectsNonTlsAndCompositeTransports() {
         for (String url : new String[]{
                 "tcp://localhost:61616",
-                "TCP://localhost:61616",
                 "nio://localhost:61616",
-                "auto://localhost:61616",
+                "nio+ssl://localhost:61617",
+                "auto+ssl://localhost:61617",
                 "ws://localhost:61614",
                 "amqp://localhost:5672",
                 "vm://localhost",
-                "failover:(ssl://a:61617,tcp://b:61616)",
-                "failover:tcp://b:61616",
-                "failover:()",
-                "failover:(ssl://a:61617",
+                "failover:(ssl://a:61617,ssl://b:61617)",
+                "static:(ssl://a:61617)",
                 "localhost:61616",
-                ""}) {
-            assertRejected(newFactory(url, "snowman", "s3cret"), "TLS transport");
+                "",
+                null}) {
+            try {
+                new SecureActiveMQConnectionFactory(url);
+                fail("expected rejection of " + url);
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("ssl:// transport"));
+            }
         }
     }
 
+    @Test(expected = IllegalStateException.class)
+    public void rejectsSwitchingToPlaintextAfterConstruction() {
+        newFactory("ssl://broker:61617", "snowman", "s3cret").setBrokerURL("tcp://broker:61616");
+    }
+
     @Test
-    public void rejectsFailoverThatAcceptsBrokerAdvertisedUris() {
-        for (String url : new String[]{
-                "failover:(ssl://a:61617,ssl://b:61617)",
-                "failover:(ssl://a:61617)?randomize=false",
-                "failover:(ssl://a:61617)?updateURIsSupported=true",
-                "failover:ssl://a:61617"}) {
-            assertRejected(newFactory(url, "snowman", "s3cret"), "updateURIsSupported=false");
+    public void errorMessageDoesNotEchoBrokerUrl() {
+        for (String url : new String[]{"tcp://user:pw@broker:61616?jms.password=topsecret", "not a uri %% topsecret"}) {
+            try {
+                new SecureActiveMQConnectionFactory(url);
+                fail("expected rejection");
+            } catch (IllegalStateException e) {
+                assertFalse(e.getMessage(), e.getMessage().contains("topsecret") || e.getMessage().contains("pw@"));
+            }
         }
     }
 
@@ -61,16 +68,6 @@ public class SecureActiveMQConnectionFactoryUTest {
         assertRejected(newFactory("ssl://broker:61617", "", ""), "credentials");
         assertRejected(newFactory("ssl://broker:61617", "snowman", " "), "credentials");
         assertRejected(newFactory("ssl://broker:61617", " ", "s3cret"), "credentials");
-    }
-
-    @Test
-    public void errorMessageMasksUserInfoInBrokerUrl() {
-        try {
-            newFactory("tcp://user:pw@broker:61616", "snowman", "s3cret").afterPropertiesSet();
-            fail("expected rejection");
-        } catch (IllegalStateException e) {
-            assertFalse(e.getMessage().contains("pw"));
-        }
     }
 
     @Test

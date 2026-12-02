@@ -103,7 +103,7 @@ Configure it through environment variables:
 
 | Variable | Purpose |
 |---|---|
-| `JMS_BROKER_URL` | TLS broker URL, default `ssl://localhost:61617` (`ssl://`, `nio+ssl://`, `auto+ssl://`, or `failover:(ssl://...)?updateURIsSupported=false`) |
+| `JMS_BROKER_URL` | Broker URL, default `ssl://localhost:61617`; only the `ssl://` transport is accepted (no `failover:`/`static:` composites) |
 | `JMS_USERNAME` / `JMS_PASSWORD` | Broker credentials (required) |
 | `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (filesystem path or `file:` URL); blank uses the JVM default (`javax.net.ssl.trustStore`) |
 | `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates |
