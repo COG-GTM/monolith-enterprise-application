@@ -50,7 +50,8 @@ public class SecureActiveMQConnectionFactoryUTest {
     @Test
     public void rejectsCredentialsEmbeddedInUrl() {
         for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://broker:61617?jms.password=topsecret",
-                "ssl://broker:61617?socket.keyStorePassword=topsecret", "ssl://broker:61617?jms.pass%77ord=topsecret"}) {
+                "ssl://broker:61617?socket.keyStorePassword=topsecret", "ssl://broker:61617?jms.pass%77ord=topsecret",
+                "ssl://broker:61617?x=1%26jms.password%3Dtopsecret"}) {
             try {
                 new SecureActiveMQConnectionFactory(url);
                 fail("expected rejection of embedded credentials");
