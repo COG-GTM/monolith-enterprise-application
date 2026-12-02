@@ -113,8 +113,9 @@ Configure it through environment variables:
 
 On the broker, expose only an `ssl://` transport connector and disable anonymous access
 (e.g. `simpleAuthenticationPlugin` with `anonymousAccessAllowed="false"`, or `jaasAuthenticationPlugin`,
-which has no anonymous access), and grant the Snowman user only the payroll/invoice/notification queues
-via `authorizationPlugin`.
+which has no anonymous access). If you restrict destinations with `authorizationPlugin`, grant the Snowman user
+write on queues `payroll-system-queue` and `invoice-system-queue` and topic `notification-topic`, plus
+read/write/admin on `ActiveMQ.Advisory.>` (the client subscribes to advisory topics when it opens a connection).
 
 ### <a name="caching"></a>Caching
 
