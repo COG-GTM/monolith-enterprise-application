@@ -459,8 +459,10 @@ consumer has stopped reading JMS, never before: a send that reached only the bri
 consumer still read JMS was never read there, and the seek to the JMS stop would acknowledge its
 Pub/Sub copy unread. No broker serving these queues retires until every JMS send to them has
 stopped (a bridged publisher still fills its bridge queue) and, checked after that, the live queue
-and every bridge copy queue are empty on it; a message left in a copy queue has no other route to
-the topic.
+and every bridge copy queue are empty on it, along with every dead-letter queue (`ActiveMQ.DLQ` or
+a per-queue DLQ) holding messages from these queues, each emptied by its queue owner handling it or
+republishing it to the topic after the consumer's JMS stop; a message left in a copy or dead-letter
+queue has no other route to the topic.
 Bridging the backlog means publishing each message left on the live queue to the topic after
 the consumer's JMS stop, even if the bridge already published a copy of it earlier: the seek
 acknowledges that earlier copy, so a backlog message counts as bridged only through a publish after
