@@ -187,7 +187,9 @@ revision, digest and IAP audiences, then pin it for pre-DNS while production
 DNS still points to DC. Verify the primary write deny before promotion.
 The pre-DNS priority-10 write deny is permanent and independent of
 promotion and fence flags. Pre-DNS IAP grants match only the pre-DNS
-host and the exact read paths in `predns_read_probe_paths`. Before DNS,
+host and the exact read paths in `predns_read_probe_paths`. During backfill,
+bind the dedicated user fixture named by the exact `/user/{id}` path to
+the non-admin verifier's validated IAP subject. Before DNS,
 run only the approved programmatic reads there; after promotion repeat
 them against the normal revision. Browser writers canary after DNS on
 the isolated final hostname, from their real origin with unmodified
@@ -286,7 +288,8 @@ DC production, use a reviewed forward changeset or restore from backup;
 changeset 004's rollback truncates the `user` table.
 Keep traffic pinned to the verified maintenance revision and check the
 guarded `snowman-liquibase` execution logs for repeatable 008 before
-enabling Quartz.
+enabling Quartz. Changeset 008 rejects extra unique indexes on the
+validated Quartz JobStore tables.
 Before freezing writes, verify that both DC MySQL and Cloud SQL have all
 13 Quartz JobStore columns from changeset 008 as `bigint` rather than
 relying on Liquibase status alone.
@@ -356,7 +359,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `eabadde` or later, with Quartz off) serves `/health` while
+revision (PR #89 `edbc402` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the

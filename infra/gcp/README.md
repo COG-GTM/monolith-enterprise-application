@@ -1994,8 +1994,9 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `eabadde` or later: changeset 008
-rejects undersized Quartz JobStore columns. Before freezing writes, query
+Use the changelog from PR #89 commit `edbc402` or later: changeset 008
+rejects undersized Quartz JobStore columns and extra unique indexes on
+the validated Quartz JobStore tables. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
 `NEXT_FIRE_TIME`, `PREV_FIRE_TIME`, `START_TIME`, `END_TIME`,
@@ -2028,8 +2029,13 @@ write fence is lifted, and routine writes resume. A caller passing its
 own canary does not release its queue. Drain queued deletes only through
 each caller's verified IAP replacement, never through the legacy listener.
 
-Backfill `user.iap_subject` on DC MySQL only for existing `/user` callers,
-using their verified IAP subjects. Never run these changes during the full dump.
+Backfill `user.iap_subject` on DC MySQL for existing `/user` callers,
+using their verified IAP subjects. As part of the backfill, reserve a
+dedicated disposable user row whose numeric ID matches the exact
+`/user/{id}` in `predns_read_probe_paths`. Bind that row to the full
+`sub` from the non-admin pre-DNS verifier's validated IAP assertion.
+Do not reuse a real user's row or add that subject to `IAP_ADMIN_SUBJECTS`.
+Never run these changes during the full dump.
 DMS must copy the Quartz tables, the
 `user.iap_subject` column and its populated mappings, and their
 `DATABASECHANGELOG` entries to Cloud SQL; verify all of them after promotion.
@@ -2296,7 +2302,9 @@ For a browser-only inventory, use a dedicated, individually approved
 programmatic verifier as the sole member for the maintenance and client
 enrichment checks. Give it no other Snowman access or app-admin privileges.
 Set `predns_read_probe_paths` to the exact numeric `/client/{id}` and
-`/user/{id}` fixture paths required by the checks below. IAP conditions
+`/user/{id}` fixture paths required by the checks below. The user fixture
+must be bound to the non-admin verifier's IAP subject during the backfill.
+IAP conditions
 scope each grant to the pre-DNS host and those paths; Cloud Armor enforces
 the method restriction. Do not grant access to ordinary readers, copy
 `iap_access_members`, or reuse general access groups. On this global
@@ -2305,7 +2313,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `eabadde` or later with
+Use a Cloud Run image containing PR #89 commit `edbc402` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -3736,7 +3744,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/eabadde/README.md)
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/edbc402/README.md)
 using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
 ADC file for the rehearsal migration identity. It must be readable by the
 container user and usable without host-only paths. Use the socket-factory
@@ -4126,7 +4134,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `eabadde` or later that retains the maintenance and
+   from PR #89 commit `edbc402` or later that retains the maintenance and
    Quartz switches.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
@@ -5761,7 +5769,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `eabadde` or its equivalent: on Cloud
+tags. Use a build containing #89 at `edbc402` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
