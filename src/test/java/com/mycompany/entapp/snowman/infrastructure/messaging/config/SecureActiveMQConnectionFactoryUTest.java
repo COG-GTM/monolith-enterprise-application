@@ -46,6 +46,20 @@ public class SecureActiveMQConnectionFactoryUTest {
         }
     }
 
+    @Test
+    public void rejectsCredentialsEmbeddedInUrl() {
+        for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://broker:61617?jms.password=topsecret",
+                "ssl://broker:61617?socket.keyStorePassword=topsecret"}) {
+            try {
+                new SecureActiveMQConnectionFactory(url);
+                fail("expected rejection of embedded credentials");
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("must not contain credentials"));
+                assertFalse(e.getMessage(), e.getMessage().contains("topsecret"));
+            }
+        }
+    }
+
     @Test(expected = IllegalStateException.class)
     public void rejectsSwitchingToPlaintextAfterConstruction() {
         newFactory("ssl://broker:61617", "snowman", "s3cret").setBrokerURL("tcp://broker:61616");

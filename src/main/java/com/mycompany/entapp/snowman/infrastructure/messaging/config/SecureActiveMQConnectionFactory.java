@@ -12,6 +12,7 @@ import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Locale;
 
 /**
  * ActiveMQ connection factory that refuses to start unless the broker connection is
@@ -80,10 +81,15 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
             throw new IllegalStateException("JMS broker URL must use the ssl:// transport (e.g. ssl://host:61617), got scheme: "
                     + (scheme.matches("[A-Za-z][A-Za-z0-9+.-]{0,15}") ? scheme : "<invalid>"));
         }
+        URI uri;
         try {
-            new URI(url);
+            uri = new URI(url);
         } catch (URISyntaxException e) {
             throw new IllegalStateException("JMS broker URL is not a valid URI");
+        }
+        String query = uri.getRawQuery();
+        if (uri.getRawUserInfo() != null || (query != null && query.toLowerCase(Locale.ROOT).contains("password"))) {
+            throw new IllegalStateException("JMS broker URL must not contain credentials; use JMS_USERNAME and JMS_PASSWORD");
         }
         return url;
     }
