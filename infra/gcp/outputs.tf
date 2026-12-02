@@ -60,6 +60,11 @@ output "browser_writer_canary_endpoint" {
   }
 }
 
+output "programmatic_writer_canary_backend" {
+  description = "Name of the shared isolated writer backend, or null when it is not configured."
+  value       = one(google_compute_backend_service.browser_canary[*].name)
+}
+
 output "programmatic_writer_canary_iap_audience" {
   description = "Numeric IAP JWT audience of the shared isolated writer backend, or null when the canary backend is not configured."
   sensitive   = true

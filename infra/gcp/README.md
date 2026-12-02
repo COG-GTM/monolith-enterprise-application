@@ -2307,8 +2307,12 @@ Application IAP JWT and route authorization checks still apply.
    Browser and programmatic canaries share that audience; it must match
    `browser_writer_canary_endpoint.iap_audience`. Compare it to
    `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_ID` using
-   the live project number and numeric ID of the `snowman-browser-canary`
-   backend. Verify the live IAP policy and trusted certificate for the
+   the live project number and numeric ID of the backend named by
+   `terraform output -raw programmatic_writer_canary_backend`
+   (`snowman-browser-canary`). Supply the backend name and numeric audience
+   to #92 as protected inputs `PROGRAMMATIC_WRITER_CANARY_BACKEND` and
+   `PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE`, respectively.
+   Verify the live IAP policy and trusted certificate for the
    final hostname. Set
    `browser_writer_canary_iap_audience` in Terraform and
    `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the target GitHub Actions
